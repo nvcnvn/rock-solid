@@ -1,4 +1,4 @@
-RUNNING: every fix is in its commit; the last seeds, `internal/node`, the kernel tests and `scripts/fault-cost.sh` are still to finish.
+READY: findings 1, 3, 4, 5 and the mailbox note are fixed; finding 2 is `cloud/emptysettle`'s. One recording is refused, the known #519.
 
 # clientfix10: what review-client10 found (#482, #509), and the coordinator's note
 
@@ -48,4 +48,26 @@ Here a program that opened the file after the other node's truncate was still gi
 
 ## Checks
 
-Lint, the models and the recordings passed; the table follows with the last results.
+On the code of the final tip (95be1136), fresh seeds from **473460001**, drawn here. Up to four processes side by side, one CPU each, so times are long.
+
+| Check | Result |
+| --- | --- |
+| `internal/fsclient`, `sim`, `meta`, `node`, whole | PASSED, in 8, 2, 3 and 8 parts; 1,426 s, 43 s, 129 s and 591 s of processes |
+| 300 fresh seeds of each of the 31 seeded tests of `internal/fsclient` | PASSED |
+| `scripts/fuse-review.sh kernel`, as root | PASSED, 453 s, no test skipped |
+| Recall and purge recordings, seeds 0 to 39 and 20 fresh | 717 passed, 1 refused: `recall-truncate-25-2`, `ExtensionNeverExposes`, #519, as the review found on base-client10 |
+| `scripts/conform.sh plants recall` | PASSED, 54 s |
+| recall: the 9 ci configurations with a truncate, and all its negatives with one | PASSED; `ci-truncate-own` 7.1 million states, 388 s here with 4 workers |
+| purge: the 4 ci configurations that check `ReadsOwnWrites`, and the 2 negatives on reads | PASSED; `ci-drain-held` 1,439 s with 1 worker |
+| `scripts/fault-cost.sh`, `scripts/pathcost.sh --check recall`, `purge` | PASSED |
+| `scripts/lint.sh`, `MODEL_GATE_BASE` at base-client8, `pool_room_test.go` formatted and not committed | PASSED, 793 s |
+| The 6 commits I made or changed, each alone: vet, and the tests of these fixes it holds | PASSED |
+
+- `fault-cost.sh` and `ci-drain-held` were first killed for want of memory beside other runs; each passed when run again.
+- Each new rule was taken out in turn, and its test failed.
+
+## Not checked
+
+- The recall configurations with no truncate: nothing they can reach changed. The other purge configurations: only the new property and a constant that is off were added. The gate runs both, as the spec files changed.
+- `deep` configurations, `scripts/conform.sh plants purge`, and `cmd/rock-solid` beyond its kernel tests.
+- `cloud/clientfix10-c` beyond the recall plants, three negatives and the recordings of seeds 19, 25 and 48.
