@@ -11,7 +11,7 @@
 \* and the purge. ask holds, per node, the requests in flight whose landing no spec variable
 \* does: a truncate or utimes (tx), the deletion of the lock's key (free), the answer to a drain
 \* (dr), the opens sent (asks) and those landed and not answered (opens), and the chunk writes sent
-\* and not yet ended (fly). key says that the node's fence found the lock its own or free, and late
+\* and not yet ended (fly), and the settles sent that have not landed (gaps). key says that the node's fence found the lock its own or free, and late
 \* that it sent a commit after the fence. buffered says that the write-back buffer holds writes, and syncs has each FLUSH
 \* and FSYNC in hand: due while a write acknowledged before it came may have no commit answered, and
 \* sent once a commit that carries them all was sent, lost if the mount gave them up meanwhile.
@@ -30,7 +30,7 @@ VARIABLES line, ask,
 tvs == <<line, ask, took>>
 
 Idle == [tx |-> "no", s |-> 0, c |-> 0, free |-> FALSE, dr |-> "no", settle |-> FALSE, cut |-> FALSE, sz |-> 0, fly |-> 0, asks |-> 0, opens |-> 0,
-         key |-> FALSE, late |-> FALSE, buffered |-> FALSE, syncs |-> {}]
+         key |-> FALSE, late |-> FALSE, buffered |-> FALSE, syncs |-> {}, gaps |-> {}]
 
 \* The spec's frames of the steps used here.
 InSteps == UNCHANGED <<tier2, held, avars, mp, tvars, lk, rel, cm>> /\ PurgeFirst /\ HoldsWrites
@@ -172,6 +172,13 @@ Line(l) ==
            /\ Same /\ Ask(n, [a EXCEPT !.free = TRUE]) /\ took' = "stutter"
         \/ /\ l.k = "unlocked"
            /\ lk # n /\ Same /\ Ask(n, [a EXCEPT !.free = FALSE]) /\ took' = "stutter"
+        \/ /\ l.k = "settles"
+           /\ Same /\ Ask(n, [a EXCEPT !.gaps = @ \cup {l.v}]) /\ took' = "stutter"
+        \/ /\ l.k = "gapsettled"
+           /\ l.v \notin a.gaps /\ Same /\ UNCHANGED ask /\ took' = "stutter"
+        \/ /\ l.k = "refused" /\ l.of = "settles"
+           /\ Same /\ took' = "stutter"
+           /\ IF l.known THEN \E to \in a.gaps : Ask(n, [a EXCEPT !.gaps = @ \ {to}]) ELSE UNCHANGED ask
         \* Every write sent before the answer ended.
         \/ /\ l.k = "drain"
            /\ a.fly = 0 /\ ~a.buffered /\ a.dr = "no" /\ Same
@@ -183,7 +190,7 @@ Line(l) ==
         \* successor tells the handles of the file are lost.
         \/ /\ l.k = "adopted"
            /\ IF cm[n].on \/ l.lost THEN CommitLost(n, l.lost, l.lost) /\ took' = "CommitLost" ELSE Same /\ took' = "stutter"
-           /\ Ask(n, [Idle EXCEPT !.free = a.free])
+           /\ Ask(n, [Idle EXCEPT !.free = a.free, !.gaps = a.gaps])
         \/ /\ l.k = "lapsed"
            /\ LeaseEnd(n) /\ AsStep /\ UNCHANGED ask /\ took' = "LeaseEnd"
         \/ /\ l.k = "fenced"
@@ -234,16 +241,17 @@ TimesLand(n) ==
 \* of its attributes.
 DrainLands(n) ==
     LET a == ask[n]
-        answered == Ask(n, [a EXCEPT !.dr = "answered", !.cut = cut # NoCut, !.sz = size])
+        answered == Ask(n, [a EXCEPT !.dr = "answered", !.cut = CutDue, !.sz = size])
     IN  /\ a.dr = "asked"
         /\ \/ ~Open(n) /\ dr[n].st = "no" /\ Same /\ answered /\ took' = "stutter"
            \/ DrainTake(n) /\ Rest /\ UNCHANGED ask /\ took' = "DrainTake"
            \/ DrainFlushed(n) /\ Rest /\ UNCHANGED ask /\ took' = "DrainFlushed"
-           \/ /\ a.settle => cut = NoCut
+           \/ /\ IF a.settle THEN ~CutDue ELSE drain.by = "none"
               /\ DrainAnswer(n) /\ Rest /\ answered /\ took' = "DrainAnswer"
            \* A settle's ask that a truncate since overtook: the node cuts nothing, and as the owner asks anew
-           \* for the truncate, it does not count this answer.
-           \/ /\ a.settle /\ cut # NoCut /\ dr[n].st = "held" /\ Serving(n)
+           \* for the truncate, it does not count this answer. Nor does it a truncate's that a settle since finds.
+           \/ /\ IF a.settle THEN CutDue ELSE drain.by # "none"
+              /\ dr[n].st = "held" /\ Serving(n)
               /\ dr' = [dr EXCEPT ![n].st = "no"]
               /\ UNCHANGED <<store, size, sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg, hc, hd, pc, attr,
                              kvars, dflags, buf, iw, oq, wq, lease, paused, evicted, fenced, rereg, tier2, held, avars,
@@ -254,6 +262,8 @@ Lands ==
     \/ \E n \in Nodes : \/ CommitLand(n) /\ UNCHANGED ask /\ took' = "CommitLand"
                         \/ /\ ask[n].free /\ ~rel.peer /\ ReleaseEnd(n)
                            /\ UNCHANGED ask /\ took' = "ReleaseEnd"
+                        \/ /\ ~fenced[n] /\ \E to \in ask[n].gaps : GapSettle(n, to) /\ Ask(n, [ask[n] EXCEPT !.gaps = @ \ {to}])
+                           /\ Rest /\ took' = "GapSettle"
                         \/ OpenLands(n) \/ TruncateLands(n) \/ TimesLand(n) \/ DrainLands(n)
     \/ DrainAsk /\ Rest /\ UNCHANGED ask /\ took' = "DrainAsk"
     \/ Punch /\ Rest /\ UNCHANGED ask /\ took' = "Punch"
@@ -267,12 +277,16 @@ TraceNext ==
           /\ line' = line + 1
        \/ line <= Len(Trace) /\ Lands /\ UNCHANGED line
     /\ UNCHANGED late
+    \* An order of landings that shows lost bytes is one the run did not take: a settle of a client that was fenced, or
+    \* the count of its last answer, has no line that tells when it landed, or whether. A run that did show them has
+    \* no other order, so no step takes its line.
+    /\ ExtensionNeverExposes'
 
 TraceSpec == TraceInit /\ [][TraceNext]_<<vars, tvs>>
 
 \* A state's name leaves out what allows or forbids no line: the coverage name, what the kernels hold,
 \* the floors of reads, when a purge ran, and the budgets, which the data module makes ample.
-TraceView == <<store, size, members, hc, dflags, buf, iw, lease, fenced, hist.acked, hist.failed, hist.bufd,
+TraceView == <<store, size, members, hc, dflags, buf, iw, lease, fenced, hist.acked, hist.failed, hist.spared, hist.bufd,
                cut, drain, dr, stale, tf.lost, lk, rel, cm, mark, line, ask>>
 
 Progress == IF line > TLCGet(1) THEN TLCSet(1, line) /\ PrintT(<<"line", line>>) ELSE TRUE

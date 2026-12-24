@@ -85,4 +85,6 @@ const (
 	FileUnanswered
 	// FileUndone: size dirty, the kernel's truncate after a failed direct write taken, which leaves the node's uncommitted writes no size past size.
 	FileUndone
+	// FileGapSettled: end dirty, the answer of a FileSettles taken that put the entry, end as there.
+	FileGapSettled
 )

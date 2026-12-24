@@ -62,7 +62,7 @@ When each run happens in CI is under **Continuous integration** below.
 | | `AppendsKept`, `NoAppendZeros`, `AppendLive`, `MappedFresh` | None yet: phase 7's write-shared I/O registers them |
 | | `SeenAfterDrain` | None yet: phase 7's **A page of cut bytes outlives its drain** settles its rule first |
 | | `ReadsOwnWrites` | `fsclient`'s `invOwnWrites` |
-| | `NeverDeletesNewer`, `TruncatedBytesZero`, `ExtensionNeverExposes` (a truncate beside a recall) | The purge model's rows below |
+| | `NeverDeletesNewer`, `TruncatedBytesZero`, `ExtensionNeverExposes` (a truncate beside a recall, a settled gap) | The purge model's rows below |
 | | `NoRegrowOverPurge` | None yet: the truncate run's zero-word check excuses zeros any cut explains, so a size grown back over them passes it; **Cache modes under the seeded run** registers it |
 | Purge | `TruncatedBytesZero`, `ExtensionNeverExposes` | `fsclient`'s `invTruncCut` |
 | | `RerunSafe`, `NoChunkOfDeletedInode` | `meta`'s `invPurged`, over purgers that crash or lose their term mid-entry |
@@ -152,7 +152,8 @@ The gate checks the commits since `MODEL_GATE_BASE`, the merge base with `origin
 
 **The recall trace.** The daemon's commits, POSIX locks, truncates and drains are checked against `recall.tla`'s Tier 1 on the mixed clients run and the truncate run of `internal/fsclient`, one trace a file, and on a script of the interleavings that broke the client before. A mount records what it does and hears: each write sent and ended, each commit, truncate and `utimes` sent and answered with the size it compares, each step of a lock's release, a drain's ask and answer, a close, an adoption. With tracing off a record costs a nil check.
 
-- What a mount cannot record, the landing of its requests at the owner and the owner's own steps, has no line: TLC places it anywhere the spec allows between the send and the answer (`Lands`). So a trace passes if some order of landings explains it, and an order the run did not take can hide a fault no line shows.
+- A [settle](freeing-space.md#a-gap-that-holds-bytes-is-settled) is recorded with its answer, as the bytes past the size may be a dead client's: the spec's purge zeroes them once every node with the file open answered its drain, and a commit over them before that is refused. Bytes the purge spared as their client lived may show once it dies, as the design has it. The recall model checks it by itself in `ci-gap-settle` and `ci-gap-settle-fence`. That a write looked at its gap is not compared: one that did not fails where its commit shows a dead client's bytes, if a drain had the spec store them.
+- What a mount cannot record, the landing of its requests at the owner and the owner's own steps, has no line: TLC places it anywhere the spec allows between the send and the answer (`Lands`). So a trace passes if some order of landings explains it, one that shows a program lost bytes (`ExtensionNeverExposes`) being none, and an order the run did not take can hide a fault no line shows.
 - Each line says whether the mount holds writes no commit carried, and fails when the spec's node does and the mount says it does not. This is what catches a lost commit, whichever step lost it.
 - An `fsync`, `fdatasync`, synced write or close that reports no error needs a commit answered that carries every write acknowledged before it came. It is matched by name to its arrival, since the mount may rightly hold later writes.
 - No commit, truncate, `utimes` or drain's answer may go ahead of the write-back buffer's flush, whose end is a line. A flush that fails is a line too, and its loss is the file handles' to report, which is not compared.
