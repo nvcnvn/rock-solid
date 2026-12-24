@@ -620,3 +620,60 @@ func TestAChangeIsAnsweredWholeThoughTheFileIsClosedMeanwhile(t *testing.T) {
 		})
 	}
 }
+
+// open(2) with O_CREAT, or mknod(2), makes f. Before the kernel has the answer another node renames f to g, writes it and
+// closes it, and a process here opens g: its LOOKUP waits for the attributes. The kernel takes the first answer
+// unchecked and drops the LOOKUP's, so the first gets no timeout, and the next read asks again. Beside a LOOKUP of
+// another file, or of a name not read yet, the answer keeps its timeout: a program that makes files pays nothing.
+func TestACallThatMadeItsFileHidesNoCloseFromALaterOpen(t *testing.T) {
+	const raced, unread, unrelated = "a LOOKUP of its new name", "a LOOKUP whose name is not read", "a LOOKUP of another file"
+	for name, req := range map[string]fuseproto.Request{
+		"create": {Opcode: fuseproto.OpCreate, NodeID: meta.RootInode, Name: []byte("f"), Mode: 0o100644, Flags: 1},
+		"mknod":  {Opcode: fuseproto.OpMknod, NodeID: meta.RootInode, Name: []byte("f"), Mode: 0o100644},
+	} {
+		for _, beside := range []string{raced, unread, unrelated} {
+			t.Run(name+" beside "+beside, func(t *testing.T) {
+				h := newMount(t, Config{})
+				d := h.mkdir(meta.RootInode, "d")
+				h.create(d, "h")
+				h.held = true
+				u := h.send(req)
+				of := func(u uint64) *op {
+					return h.m.ops[slices.IndexFunc(h.m.ops, func(o *op) bool { return o.req.Unique == u })]
+				}
+				for h.settleToTxn(); !made(of(u)); h.settleToTxn() {
+					h.answerNext()
+				}
+				sent := h.takeSent()
+				txn, ino := sent[len(sent)-1], of(u).child
+				landed := h.apply(txn.Txn)
+				if beside == raced {
+					other := h.another()
+					other.ok(other.rename(meta.RootInode, "f", d, "g"))
+					h.closes(ino)
+				}
+				look := h.lookup(d, map[string]string{raced: "g", unread: "h", unrelated: "h"}[beside])
+				if beside != unread {
+					for attr, _ := attrWait(of(look)); attr == 0; attr, _ = attrWait(of(look)) {
+						h.answerNext()
+					}
+				}
+				out := h.take()
+				h.m.TxnDone(&h.ctx, txn.Token, &landed, nil, &h.out)
+				h.serve()
+				h.settle()
+				if !h.answered(u) || h.answered(look) {
+					t.Fatal("not the order wanted", h.answered(u), h.answered(look))
+				}
+				if e := h.entry(u); (e.AttrValid != 0 || e.AttrValidNsec != 0) == (beside == raced) {
+					t.Errorf("answered size %d with a timeout of %d s", e.Attr.Size, e.AttrValid)
+				}
+				h.reads, h.held = out, false
+				h.settle()
+				if e := h.entry(look); beside == raced && e.Attr.Size != closedSize {
+					t.Errorf("the open of g got size %d, not %d", e.Attr.Size, closedSize)
+				}
+			})
+		}
+	}
+}
