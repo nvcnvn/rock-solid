@@ -175,6 +175,8 @@ to take them as they are.
 - One disk's copy of each such chunk is kept, and the other members' copies are replaced by it. It is the copy
   of the PG's primary, which the command names, or of another member where the primary does not hold the
   chunk's newest version.
+- If the disk with that copy dies or loses a log record before the others are replaced, the chunk is unfound
+  again. Bring the disk back, or if it is gone for good, declare it lost and run `pg give-up` once more.
 - That copy may mix new blocks with old ones, and its reads then show no error. Check the files the chunks
   belong to, or restore them.
 - The PG's disks may hold different copies, and only one is kept. To keep another member's, make that disk the
