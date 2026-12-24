@@ -333,7 +333,7 @@ var errNoPool = errors.New("does not exist")
 
 // target is the group of m that t routes to. It refuses a pool other than 0 that m's grants do not
 // hold, unless they hold none, as a control-plane leader's do until its first grant step; that, no
-// shard map or a group with no voter, as one committed before its node's disk was up, wraps errNotYet.
+// shard map or a group whose voters m does not reach yet (answers) wraps errNotYet.
 func target(m *meta.Membership, pool core.PoolID, t *meta.Txn) (*meta.Group, error) {
 	switch {
 	case pool == 0:
@@ -351,10 +351,25 @@ func target(m *meta.Membership, pool core.PoolID, t *meta.Txn) (*meta.Group, err
 		return nil, err
 	}
 	g := &m.Plans[slices.IndexFunc(m.Plans, func(g meta.Group) bool { return g.ID == id })]
-	if len(g.Voters) == 0 {
-		return nil, fmt.Errorf("%w: group %d has no voter", errNotYet, id)
+	if err := answers(m, g); err != nil {
+		return nil, fmt.Errorf("%w: %w", errNotYet, err)
 	}
 	return g, nil
+}
+
+// answers says why no request can reach g's leader by m: g has no voter, or m has no loop for a majority of them, as when
+// the control plane placed it on a disk whose node had stopped and was not marked down yet.
+func answers(m *meta.Membership, g *meta.Group) error {
+	n := 0
+	for _, v := range g.Voters {
+		if slices.ContainsFunc(m.Disks, func(d meta.DiskAddr) bool { return d.Disk == v.Disk }) {
+			n++
+		}
+	}
+	if 2*n <= len(g.Voters) {
+		return fmt.Errorf("group %d has %d voters, %d of them on nodes the control plane hears", g.ID, len(g.Voters), n)
+	}
+	return nil
 }
 
 // errUnanswered is a Txn sent and never answered, which may have committed.

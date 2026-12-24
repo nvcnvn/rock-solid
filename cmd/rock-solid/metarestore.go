@@ -82,11 +82,15 @@ func restoreMeta(cfg metaConfig, stdin io.Reader, stdout io.Writer) error {
 		if _, err := sendAdmin(cfg.adminConfig, &meta.Admin{Op: meta.AdminMembership}, &m); err != nil {
 			return unfinished(err)
 		}
-		if !slices.ContainsFunc(m.Plans[1:], func(g meta.Group) bool { return len(g.Voters) == 0 }) {
+		var err error
+		for i := range m.Plans[1:] {
+			err = cmp.Or(err, answers(&m, &m.Plans[1+i]))
+		}
+		if err == nil {
 			break
 		}
 		if time.Now().After(end) {
-			return unfinished(errors.New("no node took the new groups' voters within -timeout"))
+			return unfinished(fmt.Errorf("no node took the new groups' voters within -timeout: %w", err))
 		}
 		time.Sleep(time.Second)
 	}

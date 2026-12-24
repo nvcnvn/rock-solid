@@ -13,8 +13,8 @@ import (
 )
 
 // A membership that does not yet say where a create goes is one to read again: no pool known, as
-// just after a control-plane failover, no shard map, or a data group with no voter; a pool the
-// grants do not hold is refused.
+// just after a control-plane failover, no shard map, a data group with no voter, or one with most voters on disks whose
+// nodes the control plane has not heard since they stopped; a pool the grants do not hold is refused.
 func TestACreateWaitsForAMembershipThatPlacesIt(t *testing.T) {
 	f := meta.FS{Volume: 1, Req: &meta.Request{ID: 7}}
 	if err := f.CreateVolume(&meta.Volume{Pool: 1, Size: 1}, nil, 0, &meta.Attr{Mode: meta.ModeDir | 0o755, Nlink: 2}); err != nil {
@@ -24,6 +24,7 @@ func TestACreateWaitsForAMembershipThatPlacesIt(t *testing.T) {
 		return []meta.Group{{ID: 1}, {ID: 2, Start: []byte{meta.SpaceCtl + 1}, Voters: voters}}
 	}
 	pool1 := []meta.PoolGrant{{Pool: 1}}
+	three := []meta.Replica{{ID: 1, Disk: 1}, {ID: 2, Disk: 2}, {ID: 3, Disk: 3}}
 	for _, c := range []struct {
 		name string
 		m    meta.Membership
@@ -33,7 +34,10 @@ func TestACreateWaitsForAMembershipThatPlacesIt(t *testing.T) {
 		{"no such pool", meta.Membership{Grants: []meta.PoolGrant{{Pool: 2}}, Plans: groups(meta.Replica{ID: 1})}, "pool 1 does not exist"},
 		{"no map", meta.Membership{Grants: pool1}, "not yet"},
 		{"no voter", meta.Membership{Grants: pool1, Plans: groups()}, "not yet"},
-		{"placed", meta.Membership{Grants: pool1, Plans: groups(meta.Replica{ID: 1})}, ""},
+		{"voter with no loop", meta.Membership{Grants: pool1, Plans: groups(meta.Replica{ID: 1, Disk: 1})}, "not yet"},
+		{"one loop of three", meta.Membership{Grants: pool1, Plans: groups(three...), Disks: []meta.DiskAddr{{Disk: 2}}}, "not yet"},
+		{"two loops of three", meta.Membership{Grants: pool1, Plans: groups(three...), Disks: []meta.DiskAddr{{Disk: 2}, {Disk: 3}}}, ""},
+		{"placed", meta.Membership{Grants: pool1, Plans: groups(meta.Replica{ID: 1, Disk: 1}), Disks: []meta.DiskAddr{{Disk: 1}}}, ""},
 	} {
 		g, err := target(&c.m, 1, &f.Txn)
 		switch {
