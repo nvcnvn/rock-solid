@@ -128,8 +128,8 @@ func (p *swarmProc) took(op sim.Op) bool {
 		}
 		held := (kind == sim.FileRead || kind == sim.FileFsync) && p.m.lossHeld(op.Input[0]>>8, op)
 		p.reports = held && kind == sim.FileRead
-		if !p.m.left(from) && (names || p.m.lostAt[op.Input[0]>>8] < from) && !held {
-			p.w.fail(fmt.Errorf("client %d on mount %d: %s fails EIO, its mount in one session and no write of the file lost since %d", p.client, p.m.k, swarmCall(op), from))
+		if !p.m.left(from) && (names || p.m.lostAt[op.Input[0]>>8] < from) && !held && !p.m.refuses(op) {
+			p.w.fail(fmt.Errorf("client %d on mount %d: %s fails EIO, its mount in one session, no write of the file lost since %d and no process relying on a lock of a session before", p.client, p.m.k, swarmCall(op), from))
 			return false
 		}
 		p.w.excused++
