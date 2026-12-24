@@ -158,9 +158,9 @@ run_fsstress-kills() {
 			if grep -h . "$work/$d"-?.err; then case_result "$key:stderr" fail "$(head -qn1 "$work/$d"-?.err | head -1)"; fi
 			if python3 "$root/scripts/posix-kills.py" calls $away "$work/$d"-?.out; then case_result "$key:calls" pass; else case_result "$key:calls" fail; fi
 			# A file that lost writes reads as EIO on its node until an fsync reported the loss; what it reads as then must
-			# be the same everywhere.
+			# be the same everywhere. One file a sync: Ubuntu 26.04's ends at the first file that fails.
 			for m in a b; do
-				sudo find "$work/kills-$m/$d-$m" -type f -exec sync -d {} + >/dev/null 2>"$work/$d-$m.lost" || true
+				sudo find "$work/kills-$m/$d-$m" -type f -exec sync -d {} ';' >/dev/null 2>"$work/$d-$m.lost" || true
 				echo "   $key: $(grep -c ': Input/output error$' "$work/$d-$m.lost" || true) files of mount $m report lost writes"
 				! grep -v ': Input/output error$' "$work/$d-$m.lost" || case_result "$key:sync" fail "$(grep -v ': Input/output error$' "$work/$d-$m.lost" | head -1)"
 			done
