@@ -88,13 +88,15 @@ func refusedSweep(t *testing.T, status chunkstore.Status) {
 	if !r.until(purgeWithin, func() bool { answer(); return tries > 0 && only() }) {
 		t.Fatalf("at %d, %d tries of the refused chunk, the chunks held are %v", r.s.Time(), tries, r.kept())
 	}
-	before := tries
+	// The facts count on the node's own clock, which may run slower than the run's.
+	clock := func() core.Tick { return r.s.Node(sweeper.sr.id).Context().Now }
+	before, began := tries, clock()
 	r.until(3*chunkstore.SweepRetry, func() bool { answer(); return false })
 	if n := tries - before; n < 2 || n > 4 {
 		t.Errorf("%d tries in three rests", n)
 	}
-	l := sweeper.dl.D.sweepLeft(r.s.Node(sweeper.sr.id).Context().Now)
-	if l == nil || l.Inode != uint64(stuck.Inode) || l.Chunk != stuck.Index || l.Unfound != (status == chunkstore.StatusUnfound) || l.Refused == l.Unfound || l.Chunks != 1 || l.ForUs < 3*chunkstore.SweepRetry || l.PG == nil {
+	l := sweeper.dl.D.sweepLeft(clock())
+	if l == nil || l.Inode != uint64(stuck.Inode) || l.Chunk != stuck.Index || l.Unfound != (status == chunkstore.StatusUnfound) || l.Refused == l.Unfound || l.Chunks != 1 || l.ForUs < clock()-began || l.PG == nil {
 		t.Errorf("the disk's facts name the chunk left as %+v", l)
 	}
 	if len(sweeper.sr.nl.N.report.Swept) != 0 || !only() || r.recordGone() {
@@ -111,7 +113,7 @@ func refusedSweep(t *testing.T, status chunkstore.Status) {
 	if !r.until(purgeWithin, r.recordGone) {
 		t.Fatalf("at %d the volume's record stays with no chunk held", r.s.Time())
 	}
-	if l := sweeper.dl.D.sweepLeft(r.s.Node(sweeper.sr.id).Context().Now); l != nil {
+	if l := sweeper.dl.D.sweepLeft(clock()); l != nil {
 		t.Errorf("with the volume gone the disk's facts name %+v", l)
 	}
 	if err := r.inv.Check(); err != nil {
