@@ -554,7 +554,8 @@ sessions/neg-late-unlock.cfg	2
 sessions/neg-window-per-run.cfg	2
 voldel/ci-restore.cfg	181
 voldel/ci-restore-faults.cfg	401
-voldel/ci-restore-purge.cfg	72
+voldel/ci-restore-old.cfg	67
+voldel/ci-restore-purge.cfg	100
 voters/ci-ask-rounds-5.cfg	171
 voters/ci-die-live.cfg	21
 voters/ci-drop-learner.cfg	188
