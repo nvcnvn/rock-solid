@@ -229,3 +229,109 @@ func TestAskingForWhatIsKeptAllocatesNothing(t *testing.T) {
 		t.Fatalf("%v allocations each time", n)
 	}
 }
+
+// A pool over memory another used takes each buffer that one had out at its place, with its bytes, once: not again, not
+// one that overlaps it, crosses a region or reaches the reserve. What it took is never handed out until freed.
+func TestAPoolTakesABufferAtItsPlaceOnce(t *testing.T) {
+	const perRegion = 32
+	seeds.Run(t, 1, 50, func(seed uint64) {
+		r := NewRand(seed)
+		mem := [][]byte{make([]byte, perRegion*BlockSize), make([]byte, perRegion*BlockSize)}
+		before := NewPool(mem, 0)
+		var out []IOBuf
+		for {
+			b, err := before.Alloc(1 + int(r.Below(6*BlockSize)))
+			if err != nil {
+				break
+			}
+			before.Bytes(b)[0] = byte(b.Slot + 1)
+			out = append(out, b)
+		}
+		for i := 0; i < len(out); i++ {
+			if r.Chance(1, 3) {
+				before.Free(out[i])
+				out = append(out[:i], out[i+1:]...)
+			}
+		}
+		p := NewPool(mem, 0)
+		p.Reserve(BlockSize)
+		taken := map[uint32]IOBuf{}
+		at := make([]uint32, 2*perRegion)
+		for len(out) > 0 {
+			i := r.Below(uint64(len(out)))
+			b := out[i]
+			out = append(out[:i], out[i+1:]...)
+			n := len(before.Bytes(b))
+			got, ok := p.AllocAt(b.Slot, n-int(r.Below(BlockSize)))
+			if inReserve := int(b.Slot)+n/BlockSize == 2*perRegion; ok == inReserve {
+				t.Fatalf("seed %d: the buffer at %d of %d blocks: taken %t", seed, b.Slot, n/BlockSize, ok)
+			} else if inReserve {
+				continue
+			}
+			if got.Slot != b.Slot || len(p.Bytes(got)) != n || p.Bytes(got)[0] != byte(b.Slot+1) {
+				t.Fatalf("seed %d: the buffer at %d came back at %d with byte %d", seed, b.Slot, got.Slot, p.Bytes(got)[0])
+			}
+			taken[b.Slot] = got
+			for j := range n / BlockSize {
+				at[int(b.Slot)+j] = b.Slot + 1
+			}
+		}
+		used := func() (n int) {
+			for _, x := range at {
+				if x != 0 {
+					n += BlockSize
+				}
+			}
+			return n
+		}
+		for slot := range uint32(2*perRegion + 2) {
+			for run := range 7 {
+				free := run > 0 && int(slot)+run < 2*perRegion && int(slot)/perRegion == (int(slot)+run-1)/perRegion
+				for j := range run {
+					free = free && at[int(slot)+j] == 0
+				}
+				got, ok := p.AllocAt(slot, run*BlockSize)
+				if ok != free {
+					t.Fatalf("seed %d: %d blocks at %d: taken %t, free %t", seed, run, slot, ok, free)
+				}
+				if ok {
+					p.Free(got)
+				}
+			}
+		}
+		if p.Used() != used() || p.Live() != len(taken) {
+			t.Fatalf("seed %d: %d bytes of %d buffers used, want %d of %d", seed, p.Used(), p.Live(), used(), len(taken))
+		}
+		for {
+			b, err := p.Alloc(BlockSize)
+			if err != nil {
+				break
+			}
+			if at[b.Slot] != 0 {
+				t.Fatalf("seed %d: block %d of the buffer at %d is handed out", seed, b.Slot, at[b.Slot]-1)
+			}
+		}
+		if p.Used() != (2*perRegion-1)*BlockSize {
+			t.Fatalf("seed %d: a full pool uses %d bytes", seed, p.Used())
+		}
+		for _, b := range taken {
+			p.Free(b)
+			if got, ok := p.AllocAt(b.Slot, BlockSize); !ok || got == b {
+				t.Fatalf("seed %d: the freed place at %d is not taken again under a handle of its own", seed, b.Slot)
+			}
+		}
+	})
+}
+
+// A pool with as many buffers out as it may have takes none at its place either.
+func TestAPoolAtItsMostBuffersTakesNoneAtItsPlace(t *testing.T) {
+	p := NewPool([][]byte{make([]byte, 4*BlockSize)}, 1)
+	b, ok := p.AllocAt(1, BlockSize)
+	if _, second := p.AllocAt(2, BlockSize); !ok || second {
+		t.Fatalf("the first taken %t, the second %t", ok, second)
+	}
+	p.Free(b)
+	if _, ok := p.AllocAt(2, BlockSize); !ok {
+		t.Error("none is taken once the first was freed")
+	}
+}
