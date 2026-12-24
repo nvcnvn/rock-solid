@@ -265,6 +265,20 @@ func TestAListInFlightAcrossARebuildJoinsNothing(t *testing.T) {
 	eachWithout(t, listInFlight, func(p *replicaPlants) { p.joinAcrossRebuild = true })
 }
 
+// The lists were made from the answers of the run before the rebuild: persisted after it, they would join disk 2 to intervals
+// that count on versions it may have lost.
+func TestListsWaitingForTheirPassEndWithARebuild(t *testing.T) {
+	c, _, _ := heldReplyCluster(t, nil)
+	r := c.reps[1]
+	for id := range core.RequestID(3) {
+		r.pager.lists = append(r.pager.lists, listParts{peer: r.addr(1), id: id + 1, pg: pg0, interval: 1})
+	}
+	c.rebuildIndex(1)
+	if len(r.pager.lists) > 0 {
+		t.Fatalf("%d lists wait past the rebuild", len(r.pager.lists))
+	}
+}
+
 // Disk 2 persists each list again and again, as its acknowledgment is lost.
 func TestAMemberJoinsAnIntervalOnce(t *testing.T) {
 	c, _, _ := heldReplyCluster(t, nil)
