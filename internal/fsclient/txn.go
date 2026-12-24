@@ -39,7 +39,7 @@ func (m *Machine) TxnDone(ctx *core.Context, token uint64, r *meta.Result, err e
 		// must not reach the restored group: a mkdir would give lost files' inode numbers again. Only a
 		// reservation is of no session: it carries no replay record and no lock's session, and is no settle.
 		if o.fs.Txn.Replay == nil && o.lsess == 0 && !o.look.settling || cmp.Or(o.lsess, o.session) == m.cfg.Session {
-			o.copied = true
+			o.copied, o.twice = true, o.fs.Txn.Replay == nil
 			m.sendTxn(o, out)
 			return
 		}
