@@ -1,8 +1,8 @@
 {
  "cluster_map": {
-  "membership_age_us": 781034,
-  "memberships": 14,
-  "moves_to_next_voter_in_us": 6718966,
+  "membership_age_us": 110083,
+  "memberships": 15,
+  "moves_to_next_voter_in_us": 7379910,
   "reports_to": 3,
   "session_table_version": 0,
   "shard_map_version": 3,
@@ -18,7 +18,7 @@
     "rate_blocks_per_s": 0,
     "share_percent": 100,
     "tokens_blocks": 3315,
-    "window_age_us": 6798014,
+    "window_age_us": 8107054,
     "window_freed_blocks": 0,
     "window_spent_blocks": 0
    },
@@ -159,44 +159,44 @@
  "links": null,
  "loop_pairs": [
   {
-   "given_left_us": 3731832,
+   "given_left_us": 3751661,
    "given_support": 1,
-   "held_left_us": 2166386,
+   "held_left_us": 1797984,
    "held_support": 1,
    "loop": 1,
-   "margin_ppm": 38170,
+   "margin_ppm": 38126,
    "peer_loop": 1,
    "peer_node": 5,
-   "rate_bound_ppm": 1033170,
-   "shortest_round_trip_us": 99,
+   "rate_bound_ppm": 1033126,
+   "shortest_round_trip_us": 100,
    "step_check_trips": 0,
    "widened": true
   },
   {
-   "given_left_us": 3731832,
+   "given_left_us": 3751570,
    "given_support": 1,
-   "held_left_us": 2166386,
+   "held_left_us": 2836733,
    "held_support": 1,
    "loop": 1,
-   "margin_ppm": 38170,
+   "margin_ppm": 38124,
    "peer_loop": 2,
    "peer_node": 5,
-   "rate_bound_ppm": 1033170,
-   "shortest_round_trip_us": 99,
+   "rate_bound_ppm": 1033124,
+   "shortest_round_trip_us": 100,
    "step_check_trips": 0,
    "widened": true
   },
   {
-   "given_left_us": 3870505,
+   "given_left_us": 3872301,
    "given_support": 1,
-   "held_left_us": 2198158,
+   "held_left_us": 1828816,
    "held_support": 1,
    "loop": 1,
-   "margin_ppm": 30227,
+   "margin_ppm": 30418,
    "peer_loop": 1,
    "peer_node": 6,
-   "rate_bound_ppm": 1025227,
-   "shortest_round_trip_us": 99,
+   "rate_bound_ppm": 1025418,
+   "shortest_round_trip_us": 100,
    "step_check_trips": 0,
    "widened": true
   }
@@ -254,7 +254,7 @@
    "pg": 0,
    "pool": 1,
    "primary_writes": 0,
-   "read_lease_left_us": 2166386,
+   "read_lease_left_us": 1797984,
    "role": "primary",
    "short": 0,
    "state": "recovered",
@@ -300,7 +300,7 @@
    "pg": 2,
    "pool": 1,
    "primary_writes": 0,
-   "read_lease_left_us": 2166386,
+   "read_lease_left_us": 1828816,
    "role": "primary",
    "short": 0,
    "state": "recovered",
@@ -323,7 +323,7 @@
    "pg": 4,
    "pool": 1,
    "primary_writes": 0,
-   "read_lease_left_us": 2166386,
+   "read_lease_left_us": 1797984,
    "role": "primary",
    "short": 0,
    "state": "recovered",
@@ -369,7 +369,7 @@
    "pg": 6,
    "pool": 1,
    "primary_writes": 0,
-   "read_lease_left_us": 2166386,
+   "read_lease_left_us": 1828816,
    "role": "primary",
    "short": 0,
    "state": "recovered",
@@ -379,7 +379,7 @@
  "mounts": null,
  "node": {
   "answer_built_us": 0,
-  "boottime_us": 22781134,
+  "boottime_us": 22110174,
   "flags": null,
   "hosts": [
    {
@@ -409,7 +409,7 @@
    }
   ],
   "id": 4,
-  "monotonic_raw_us": 22781360,
+  "monotonic_raw_us": 22791408,
   "release": 1,
   "roles": [
    "storage",
@@ -448,7 +448,7 @@
    "leader": 1,
    "leader_changes": [
     {
-     "age_us": 6797034,
+     "age_us": 8116074,
      "leader": 1,
      "term": 1
     }
@@ -478,8 +478,8 @@
   "grants": null,
   "id": 1,
   "incarnation": 1,
-  "lease_left_us": 7988564,
-  "renewal_age_us": 594696
+  "lease_left_us": 7575570,
+  "renewal_age_us": 1007721
  },
  "table": {
   "epoch": 4,

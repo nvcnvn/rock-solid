@@ -1413,6 +1413,9 @@
       "cannot_reprotect": false,
       "cannot_reprotect_copying_pgs": 0,
       "grant_limit_blocks": 0,
+      "unheard_mounts": 0,
+      "unheard_blocks": 0,
+      "writes_wait": false,
       "disks": [],
       "domains": [],
       "placement_stalls": []

@@ -355,7 +355,7 @@
      "out": false,
      "window_us": 86400000000
     },
-    "heard_age_us": 811960,
+    "heard_age_us": 124429,
     "mark": "up",
     "slow_in_flap_window": false,
     "stalled_in_flap_window": false
@@ -370,7 +370,7 @@
      "out": false,
      "window_us": 86400000000
     },
-    "heard_age_us": 379250,
+    "heard_age_us": 381393,
     "mark": "up",
     "slow_in_flap_window": false,
     "stalled_in_flap_window": false
@@ -385,7 +385,7 @@
      "out": false,
      "window_us": 86400000000
     },
-    "heard_age_us": 379250,
+    "heard_age_us": 381393,
     "mark": "up",
     "slow_in_flap_window": false,
     "stalled_in_flap_window": false
@@ -400,7 +400,7 @@
      "out": false,
      "window_us": 86400000000
     },
-    "heard_age_us": 236079,
+    "heard_age_us": 245615,
     "mark": "up",
     "slow_in_flap_window": false,
     "stalled_in_flap_window": false
@@ -409,17 +409,17 @@
   "evictions": null,
   "nodes": [
    {
-    "heard_age_us": 812063,
+    "heard_age_us": 124543,
     "node": 4,
     "release": 1
    },
    {
-    "heard_age_us": 379354,
+    "heard_age_us": 381498,
     "node": 5,
     "release": 1
    },
    {
-    "heard_age_us": 236182,
+    "heard_age_us": 245716,
     "node": 6,
     "release": 1
    }
@@ -567,8 +567,11 @@
     "stranded": false,
     "stuck": null,
     "unbalanced": false,
+    "unheard_blocks": 0,
+    "unheard_mounts": 0,
     "unsized_disks": null,
-    "write_limit_percent": 20
+    "write_limit_percent": 20,
+    "writes_wait": false
    }
   ],
   "removed_voters": null,
@@ -578,9 +581,9 @@
  "links": null,
  "loop_pairs": [
   {
-   "given_left_us": 3176662,
+   "given_left_us": 3174519,
    "given_support": 1,
-   "held_left_us": 2619041,
+   "held_left_us": 2616897,
    "held_support": 1,
    "loop": 0,
    "margin_ppm": 10000,
@@ -592,9 +595,9 @@
    "widened": false
   },
   {
-   "given_left_us": 3318881,
+   "given_left_us": 3316738,
    "given_support": 1,
-   "held_left_us": 2619041,
+   "held_left_us": 2616897,
    "held_support": 1,
    "loop": 0,
    "margin_ppm": 10000,
@@ -627,7 +630,7 @@
  "mounts": null,
  "node": {
   "answer_built_us": 0,
-  "boottime_us": 23441062,
+  "boottime_us": 23443206,
   "flags": null,
   "hosts": [
    {
@@ -642,7 +645,7 @@
    }
   ],
   "id": 3,
-  "monotonic_raw_us": 23441288,
+  "monotonic_raw_us": 23443432,
   "release": 1,
   "roles": [
    "control-plane"
@@ -680,7 +683,7 @@
    "leader": 3,
    "leader_changes": [
     {
-     "age_us": 13284645,
+     "age_us": 13286789,
      "leader": 3,
      "term": 1
     }

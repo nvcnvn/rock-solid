@@ -211,31 +211,6 @@ func slowestRound(t *testing.T, adminAt func(int) string, nodes []int) time.Dura
 	return slowest.Duration()
 }
 
-// watchUnheard samples the control plane at p until stop is called and returns a report of whether, within
-// the last 3 s, it counted a mount at a whole write-back buffer or had no leader to count. A storage node's copy of the count is
-// up to a report, 1 s, older than the leader's.
-func watchUnheard(p *ctl) (lately func() bool, stop func()) {
-	var last atomic.Int64
-	done := make(chan struct{})
-	t0 := time.Now()
-	last.Store(-int64(time.Hour))
-	go func() {
-		for {
-			p.call(func(_ *core.Context, h *meta.CtlHost) {
-				if c := h.Control(); c == nil || c.Granted(1) >= meta.WritebackBuffer {
-					last.Store(int64(time.Since(t0)))
-				}
-			})
-			select {
-			case <-done:
-				return
-			case <-time.After(20 * time.Millisecond):
-			}
-		}
-	}()
-	return func() bool { return time.Since(t0)-time.Duration(last.Load()) < 3*time.Second }, sync.OnceFunc(func() { close(done) })
-}
-
 // Through the kernel, over TCP, a control plane and four node processes: storage nodes 2, 3 and 4,
 // each a disk of a pool of three replicas and a voter of the first data group, and client-only
 // node 5, with volume 1 mounted on node 2 and on node 5. A file written and closed on either
@@ -353,20 +328,6 @@ func TestAMountOnEachOfTwoNodesKeepsCloseToOpenAcrossAPauseAndAKill(t *testing.T
 
 	r := &recorder{t0: time.Now()}
 	var id atomic.Uint64
-	// firstWrite writes f whole, again while it fails for the bug #508 alone: ENOSPC on this all but empty pool while the
-	// control plane's leader, new or with its lease regained after its disk held a round for a second, counts each mount it has not
-	// heard from at a whole write-back buffer, the two together past the write_limit of a 1 GiB disk.
-	unheard, unwatch := watchUnheard(pc)
-	defer unwatch()
-	firstWrite := func(client uint32, mnt string, f int, i uint64) error {
-		for end := time.Now().Add(30 * time.Second); ; time.Sleep(100 * time.Millisecond) {
-			err := r.write(client, mnt, f, i)
-			if !errors.Is(err, unix.ENOSPC) || time.Now().After(end) || !unheard() {
-				return err
-			}
-			t.Logf("#508: f%d on %s: %v", f, mnt, err)
-		}
-	}
 	for f := range sharedFiles {
 		w, o := mnts[2], mnts[5]
 		if f%2 == 1 {
@@ -376,7 +337,7 @@ func TestAMountOnEachOfTwoNodesKeepsCloseToOpenAcrossAPauseAndAKill(t *testing.T
 		wrote, whole := errors.New("no write ended"), errors.New("no read ended")
 		var got []byte
 		if !returns(time.Minute, func() {
-			if wrote = firstWrite(uint32(100+f), w, f, i); wrote == nil {
+			if wrote = r.write(uint32(100+f), w, f, i); wrote == nil {
 				got, whole = r.read(uint32(100+f), o, f)
 			}
 		}) {
@@ -390,8 +351,6 @@ func TestAMountOnEachOfTwoNodesKeepsCloseToOpenAcrossAPauseAndAKill(t *testing.T
 			t.Fatalf("f%d written and closed on %s (failed: %v) read back otherwise on %s (failed: %v):\n%s", f, w, wrote, o, whole, said())
 		}
 	}
-
-	unwatch()
 
 	var locks [sharedFiles]sync.RWMutex
 	var writes, reads [2]atomic.Int64

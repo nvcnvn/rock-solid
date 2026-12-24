@@ -28,7 +28,8 @@ import (
 // count and, in rising disk ID order, each disk's ID, log, the node and loop that own it, its size
 // and log reserve, and its live blocks plus one, 0 for none, then a count and, in rising pool ID
 // order, each pool's ID and grants outstanding, then the shard map's version, a count and, in the
-// map's order, each group's ID and its entry as the control-plane group stores it, length first.
+// map's order, each group's ID and its entry as the control-plane group stores it, length first; at
+// its end, a count and the unheard part of the first pools' grants, up to the last pool with any.
 // A replica's asks for new intervals are a count and each ask's epoch, pool, PG index and interval,
 // with no token. The leader's answer that a node delete metadata replicas is a count and each
 // replica's group and ID, with no token. A session heartbeat's token is its request and its body
@@ -473,12 +474,21 @@ func EncodeDisks(pool core.BufPool, group uint64, m *Membership, msg *core.Msg) 
 	for _, n := range m.Maint {
 		body = binary.AppendUvarint(body, uint64(n))
 	}
+	n := len(m.Grants)
+	for n > 0 && m.Grants[n-1].Unheard == 0 {
+		n--
+	}
+	body = binary.AppendUvarint(body, uint64(n))
+	for _, g := range m.Grants[:n] {
+		body = binary.AppendUvarint(body, g.Unheard)
+	}
 	return encodeBody(pool, group, KindDisks, 0, body, msg)
 }
 
 // DecodeDisks decodes a disk membership message into m, reusing its slices; one that does not
 // decode, has a token, or whose disk IDs are not nonzero and rising, pool IDs not rising or write
-// limits over 100, format level past 32 bits, or nodes in maintenance not rising, is ErrMalformed.
+// limits over 100, format level past 32 bits, nodes in maintenance not rising, or unheard parts for
+// more pools than it has or none for the last they name, is ErrMalformed.
 func DecodeDisks(pool core.BufPool, msg *core.Msg, m *Membership) error {
 	m.Disks, m.Grants, m.Plans, m.Maint = m.Disks[:0], m.Grants[:0], m.Plans[:0], m.Maint[:0]
 	b, err := untokened(pool, KindDisks, msg)
@@ -526,6 +536,12 @@ func DecodeDisks(pool core.BufPool, msg *core.Msg, m *Membership) error {
 			break
 		}
 		m.Maint = append(m.Maint, uint32(x))
+	}
+	unheard := d.optCount()
+	d.bad = d.bad || unheard > uint64(len(m.Grants))
+	for i := uint64(0); i < unheard && !d.bad; i++ {
+		m.Grants[i].Unheard = d.uvarint()
+		d.bad = d.bad || i == unheard-1 && m.Grants[i].Unheard == 0
 	}
 	if d.bad || f > math.MaxUint32 {
 		m.Disks, m.Grants, m.Plans, m.Maint = m.Disks[:0], m.Grants[:0], m.Plans[:0], m.Maint[:0]

@@ -34,6 +34,9 @@ line is linked; this page says what to expect.
   ([Sessions and fencing](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/sessions.md#sessions-and-fencing))
 - **A PVC's size is a quota** on the sum of its files' sizes: a write past it fails with `ENOSPC`, and `df`
   shows it as the volume's size.
+- **A write fails with `ENOSPC` only when the volume or its pool is full.** Just after the control plane changed
+  its leader, a write to a pool with little room waits instead, for up to 35 s if a mount died at the same
+  time, while `rock-solid status` says that the pool has room and for how many mounts its writes wait.
 - **`stat` shows when a file was made** (its birth time), except for files made by a build from before
   2026-12-23, which show none.
 - **A mount survives its daemon's restart,** through the descriptor holder in the CSI node plugin pod.

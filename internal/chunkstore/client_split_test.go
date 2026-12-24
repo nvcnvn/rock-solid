@@ -27,11 +27,13 @@ type mountClient struct {
 	busy map[uint64]core.ChunkID
 	next uint64
 	err  error
+	// ends is how each write completed, by token.
+	ends map[uint64]Status
 }
 
 // newMountClient starts incarnation inc of the cluster's session, its client taking every event of the client node.
 func newMountClient(c *rcluster, inc uint64, plant clientPlants) *mountClient {
-	m := &mountClient{c: c, cl: NewClient(ClientConfig{Session: 1, Incarnation: inc, IDBase: core.RequestID(inc) << 40}), fill: map[core.ChunkID]byte{}, busy: map[uint64]core.ChunkID{}}
+	m := &mountClient{c: c, cl: NewClient(ClientConfig{Session: 1, Incarnation: inc, IDBase: core.RequestID(inc) << 40}), fill: map[core.ChunkID]byte{}, busy: map[uint64]core.ChunkID{}, ends: map[uint64]Status{}}
 	m.cl.plant = plant
 	for k, d := range c.ids {
 		m.cl.SetAddr(d, c.loops[k])
@@ -75,6 +77,7 @@ func (m *mountClient) on(ctx *core.Context, acts []core.Action, f func(ctx *core
 	for _, d := range m.out.Done {
 		ch := m.busy[d.Token]
 		delete(m.busy, d.Token)
+		m.ends[d.Token] = d.Status
 		if d.Status != StatusOK && m.err == nil {
 			m.err = fmt.Errorf("the write of %d to %v, never answered before, completed %v", m.fill[ch], ch, d.Status)
 		}

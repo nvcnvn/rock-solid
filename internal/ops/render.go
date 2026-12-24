@@ -637,7 +637,7 @@ func (st *Status) Explain(kind, name string) (string, error) {
 		for _, c := range []struct {
 			on   bool
 			name string
-		}{{p.Full, "full"}, {p.NearFull, "near_full"}, {st.stuckNow(p.Pool), "stuck"}, {p.CannotReprotect, "cannot_reprotect"}, {p.Unbalanced, "unbalanced"}, {p.Stranded, "stranded"}} {
+		}{{p.Full, "full"}, {p.WritesWait, "writes_wait"}, {p.NearFull, "near_full"}, {st.stuckNow(p.Pool), "stuck"}, {p.CannotReprotect, "cannot_reprotect"}, {p.Unbalanced, "unbalanced"}, {p.Stranded, "stranded"}} {
 			if c.on {
 				conds = append(conds, c.name)
 			}
@@ -662,6 +662,13 @@ func (st *Status) Explain(kind, name string) (string, error) {
 			b.WriteString("figures  unknown: the leader runs a release that gives no raw size, so the grant cap, usable size and fit after losing the largest node are not known\n")
 		case p.Ready:
 			b.WriteString(fmt.Sprintf("grants   at most %s in all\n", mib(p.GrantLimit*core.BlockSize)))
+		}
+		if p.UnheardMounts > 0 {
+			b.WriteString(fmt.Sprintf("unheard  %s held back for %s the control plane has not heard from yet", mib(p.Unheard*core.BlockSize), count(int(p.UnheardMounts), "mount")))
+			if p.WritesWait {
+				b.WriteString(": the pool has room, its writes wait for them")
+			}
+			b.WriteString("\n")
 		}
 		for _, d := range p.Disks {
 			b.WriteString(fmt.Sprintf("disk %-4d", d.Disk))

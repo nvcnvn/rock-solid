@@ -1,8 +1,8 @@
 {
  "cluster_map": {
-  "membership_age_us": 233001,
-  "memberships": 14,
-  "moves_to_next_voter_in_us": 7266999,
+  "membership_age_us": 242998,
+  "memberships": 16,
+  "moves_to_next_voter_in_us": 7257002,
   "reports_to": 3,
   "session_table_version": 0,
   "shard_map_version": 3,
@@ -18,7 +18,7 @@
     "rate_blocks_per_s": 0,
     "share_percent": 100,
     "tokens_blocks": 3315,
-    "window_age_us": 6956592,
+    "window_age_us": 9007139,
     "window_freed_blocks": 0,
     "window_spent_blocks": 6
    },
@@ -71,11 +71,11 @@
    },
    "log_space": {
     "decision_room": true,
-    "durable_lsn": 14,
+    "durable_lsn": 16,
     "free_segments": 4091,
     "full": false,
     "lent_segments": 0,
-    "named_lsn": 10,
+    "named_lsn": 12,
     "naming": "",
     "newest_replay_lsn": 2,
     "persisting_missing_lists": 0,
@@ -86,7 +86,7 @@
    },
    "log_writes": {
     "data_blocks": 8,
-    "disk_blocks": 30
+    "disk_blocks": 32
    },
    "loop": 1,
    "member_ack_p99": null,
@@ -159,35 +159,35 @@
  "links": null,
  "loop_pairs": [
   {
-   "given_left_us": 3301494,
+   "given_left_us": 2923881,
    "given_support": 1,
-   "held_left_us": 2827102,
+   "held_left_us": 2817103,
    "held_support": 1,
    "loop": 1,
    "margin_ppm": 10000,
    "peer_loop": 1,
    "peer_node": 4,
-   "rate_bound_ppm": 975486,
+   "rate_bound_ppm": 975245,
    "shortest_round_trip_us": 102,
    "step_check_trips": 0,
    "widened": false
   },
   {
-   "given_left_us": 3724891,
+   "given_left_us": 3722102,
    "given_support": 1,
-   "held_left_us": 2813298,
+   "held_left_us": 2806963,
    "held_support": 1,
    "loop": 1,
-   "margin_ppm": 13451,
+   "margin_ppm": 12535,
    "peer_loop": 2,
    "peer_node": 5,
-   "rate_bound_ppm": 1008451,
+   "rate_bound_ppm": 1007535,
    "shortest_round_trip_us": 102,
    "step_check_trips": 0,
    "widened": true
   },
   {
-   "given_left_us": 3724891,
+   "given_left_us": 3722203,
    "given_support": 1,
    "held_left_us": 0,
    "held_support": 0,
@@ -379,7 +379,7 @@
  "mounts": null,
  "node": {
   "answer_built_us": 0,
-  "boottime_us": 23233104,
+  "boottime_us": 23243103,
   "flags": null,
   "hosts": [
    {
@@ -409,7 +409,7 @@
    }
   ],
   "id": 6,
-  "monotonic_raw_us": 23233330,
+  "monotonic_raw_us": 23243329,
   "release": 1,
   "roles": [
    "storage"
@@ -435,7 +435,7 @@
    "leader": 1,
    "leader_changes": [
     {
-     "age_us": 6956612,
+     "age_us": 9007159,
      "leader": 1,
      "term": 1
     }

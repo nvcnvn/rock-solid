@@ -620,7 +620,7 @@ func TakeMembership(ctx *core.Context, rep *chunkstore.Replica, ds []meta.DiskAd
 		return
 	}
 	for _, g := range gs {
-		rep.SetGrants(g.Pool, g.Grant)
+		rep.SetGrants(g.Pool, g.Grant, g.Unheard)
 		rep.SetPool(g.Pool, chunkstore.Pool{WriteLimit: g.WriteLimit})
 	}
 }

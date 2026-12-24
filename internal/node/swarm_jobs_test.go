@@ -133,8 +133,6 @@ func (p *swarmProc) took(op sim.Op) bool {
 			return false
 		}
 		p.w.excused++
-	case e == int32(fsclient.ENOSPC) && !names && p.m.noSpaceAt >= p.openAt:
-		p.w.noSpace++
 	default:
 		p.w.fail(fmt.Errorf("client %d on mount %d: %s fails with errno %d", p.client, p.m.k, swarmCall(op), e))
 		return false

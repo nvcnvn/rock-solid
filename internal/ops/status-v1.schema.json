@@ -2028,6 +2028,14 @@
           "unbalanced": {
             "type": "boolean"
           },
+          "unheard_blocks": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "unheard_mounts": {
+            "minimum": 0,
+            "type": "integer"
+          },
           "unsized_disks": {
             "items": {
               "minimum": 0,
@@ -2038,6 +2046,9 @@
           "write_limit_percent": {
             "minimum": 0,
             "type": "integer"
+          },
+          "writes_wait": {
+            "type": "boolean"
           }
         },
         "type": "object"
