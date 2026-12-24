@@ -23,11 +23,12 @@ import (
 // successor commits first, as no FLUSH will. Direct is set on one its open answered with direct I/O, which
 // the kernel reads around its page cache. Untold is set on one that has a loss of the past to report, which a
 // successor that takes its file's unsaved writes back must not clear with Lost, and Unkept on one whose
-// file's writes no entry of the kept area holds, as its index was full.
+// file's writes no entry of the kept area holds, as its index was full. ODirect is set on one whose open file is
+// O_DIRECT, and Undoes on one of a file a direct WRITE of failed, whose undoing by the kernel may be to come (mayUndo).
 type Handle struct {
 	Fh, Ino, Open, Failed, AttrLost     uint64
 	Lost, Wrote, Fenced, Unheld, Direct bool
-	Untold, Unkept                      bool
+	Untold, Unkept, ODirect, Undoes     bool
 }
 
 // Sleep is where a host's suspends had brought its clocks: Slept, CLOCK_BOOTTIME less
@@ -58,7 +59,8 @@ func (m *Machine) Handles(dst []Handle) []Handle {
 			continue
 		}
 		lost := !fenced && (h.lost != 0 || n != nil && unsaved(n))
-		a := Handle{Fh: fh, Ino: h.ino, Open: h.open, Failed: h.failed, Fenced: fenced, Lost: lost, Wrote: !fenced && !lost && n != nil && n.wrote, Direct: h.direct, Untold: !fenced && h.lost != 0, Unkept: !fenced && n != nil && n.unkept}
+		a := Handle{Fh: fh, Ino: h.ino, Open: h.open, Failed: h.failed, Fenced: fenced, Lost: lost, Wrote: !fenced && !lost && n != nil && n.wrote, Direct: h.direct, Untold: !fenced && h.lost != 0, Unkept: !fenced && n != nil && n.unkept,
+			ODirect: h.odirect, Undoes: !fenced && n != nil && n.failed}
 		if n != nil && !fenced {
 			a.AttrLost = n.attrLost
 		}
@@ -112,7 +114,7 @@ func (m *Machine) adopt(handles []Handle, out *Output) {
 		n := m.node(a.Ino)
 		n.heard = !a.Wrote && (n.heard || !n.wrote)
 		n.sess, n.wrote, n.attrLost = m.cfg.Session, n.wrote || a.Lost || a.Wrote, max(n.attrLost, a.AttrLost)
-		n.dropped, n.lossy = true, n.lossy || a.Lost
+		n.dropped, n.lossy, n.failed = true, n.lossy || a.Lost, n.failed || a.Undoes
 		n.reads.add(0, 1<<64-1, 0)
 		if a.Lost || a.Wrote {
 			n.reported = 1
@@ -120,7 +122,7 @@ func (m *Machine) adopt(handles []Handle, out *Output) {
 		if n.opens++; n.opens == 1 {
 			m.held = append(m.held, a.Ino)
 		}
-		m.handles[a.Fh] = &handle{ino: a.Ino, session: m.cfg.Session, file: true, lost: lostErr(a.Lost), open: a.Open, failed: a.Failed, adopted: true, released: a.Unheld, direct: a.Direct}
+		m.handles[a.Fh] = &handle{ino: a.Ino, session: m.cfg.Session, file: true, lost: lostErr(a.Lost), open: a.Open, failed: a.Failed, adopted: true, released: a.Unheld, direct: a.Direct, odirect: a.ODirect}
 		m.files = append(m.files, a.Fh)
 	}
 	m.changed = true

@@ -39,7 +39,7 @@ A call that failed promises nothing about its own range. Nothing acknowledged go
 
 An io_uring's write and truncate both show `io_uring_enter`, or in a worker of its own a program counter of 0 and an older call's number. A 32-bit program's write has a number of another table. A thread outside the mount's PID namespace arrives as PID 0. And the read can be [refused](#the-right-to-read-it).
 
-Such a truncate fails with `EIO` if its handle is `O_DIRECT` and it would cut the file, and either cut bytes the kernel was not told of, or follow a failed direct write of the file, or was resent after a restart. The kernel drops that answer to its own; a program reads the file's size, which tells the kernel, and asks again. Otherwise it cuts as asked, since refusing more would stop programs that did nothing wrong. That leaves one loss, whose steps are in [Guarantees](../operator/concepts/guarantees.md#what-does-not-yet).
+Such a truncate fails with `EIO` if its handle is `O_DIRECT` and it would cut the file, and either cut bytes the kernel was not told of, or follow a failed direct write of the file, or was resent after a restart. A daemon that takes over learns the first two from the [marks of the state](kept-buffers.md#which-entries-count); one whose predecessor wrote none knows a handle as `O_DIRECT` from its next write on. The kernel drops that answer to its own; a program reads the file's size, which tells the kernel, and asks again. Otherwise it cuts as asked, since refusing more would stop programs that did nothing wrong. That leaves one loss, whose steps are in [Guarantees](../operator/concepts/guarantees.md#what-does-not-yet).
 
 ## The right to read it
 

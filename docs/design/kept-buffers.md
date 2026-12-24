@@ -110,6 +110,7 @@ The generation, the area's layout version, the volume's pool and a byte of marks
 
 - **It still has an old loss to report.** The state calls a handle lost for two reasons: it was never told of an old loss, or its file has unsaved writes, which an older release would lose. A successor that takes the writes back clears the second and must keep the first, or the handle's `EIO` is dropped.
 - **Its file's writes have no entry,** as the index was full, and died with the daemon.
+- **The open file is `O_DIRECT`,** and **a direct write of its file failed** whose undoing may still come. By these a daemon tells the kernel's truncate from a program's where [nobody can say who sent it](failed-direct-writes.md#a-caller-that-cant-be-told). A successor without them takes the kernel's for a program's, cuts an answered append that was placed past the kernel's offset, and answers 0.
 
 **A handle called lost is no loss by itself** where the state names a generation. An entry goes in the middle of a request, at a commit or at a drain's cut, and the state that no longer calls the handle lost is written at its end. A daemon that dies between the two leaves a lost handle and no entry, though every write is stored, or cut. So a successor tells of a loss only where the state has a mark or lists the loss itself, or where an entry can't be read. An unreadable entry names no file, so then each file called lost that has no entry counts.
 
