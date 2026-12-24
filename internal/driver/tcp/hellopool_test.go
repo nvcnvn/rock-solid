@@ -54,3 +54,17 @@ func TestALoopWithItsPoolFullAnswersADial(t *testing.T) {
 		t.Fatalf("a got %q; a lost %v, b lost %v", got, a.m.lost, b.m.lost)
 	}
 }
+
+// A peer whose kernel takes the connection and whose loop stands still far longer than a hold lasts gets the
+// message once it goes on, as on a link that is up: with no frame that waits for room, nothing ends the dial.
+func TestADialNotAnsweredKeepsItsMessageForAStalledPeer(t *testing.T) {
+	r := newRig(t, 2, 1<<20)
+	a, b := r.nodes[0], r.nodes[1]
+	a.send(b.id, "one", nil, true)
+	a.fire()
+	for start := r.s.Time(); r.s.Time()-start < 10*core.PeerTimeout; {
+		r.s.Advance(r.s.Time() + 10*holdRetry)
+		a.l.Pass()
+	}
+	r.arrive(a, b, []string{"one"}, 4*holdRetry)
+}
