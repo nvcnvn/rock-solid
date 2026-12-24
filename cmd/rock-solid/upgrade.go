@@ -114,7 +114,7 @@ type walk struct {
 
 // plan is the nodes the walk restarts, in order: by ID, the node of the control-plane leader's
 // replica last, so the group fails over once; skipped and done nodes left out, an address that
-// answered as no node, and a node the cluster map holds no disk of that is no control-plane voter:
+// answered as no node, and a node the cluster map holds no disk of that is no control-plane voter and names no drive:
 // a mount daemon, which its mounter pod's restart restarts.
 func (w *walk) plan(st *ops.Status, done []uint32) []ops.NodeStatus {
 	var leader uint32
@@ -129,7 +129,7 @@ func (w *walk) plan(st *ops.Status, done []uint32) []ops.NodeStatus {
 		}
 	}
 	for _, n := range st.Nodes {
-		if n.Mark == "" && !slices.Contains(voters, n.Node) {
+		if n.Mark == "" && len(n.Devices) == 0 && !slices.Contains(voters, n.Node) {
 			continue
 		}
 		if n.Node != 0 && !slices.Contains(w.skip, n.Node) && !slices.Contains(done, n.Node) {

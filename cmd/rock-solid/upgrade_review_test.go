@@ -31,6 +31,27 @@ func TestUpgradeLeavesAMountDaemonToItsMounterPod(t *testing.T) {
 	}
 }
 
+// A storage node whose drives all still format, and so are no disks of the cluster yet, is restarted with the others, with no
+// maintenance mark, as the cluster map does not name it: it runs the old release too, and no pod's restart replaces it.
+func TestUpgradeRestartsANodeWhoseDrivesAllStillFormat(t *testing.T) {
+	c := newUpgradeCluster(t, 1)
+	c.runs[5] = 50
+	w := c.walk()
+	read := w.read
+	w.read = func() (*ops.Status, map[uint32]uint64) {
+		st, runs := read()
+		for i := range st.Nodes {
+			if n := &st.Nodes[i]; n.Node == 5 {
+				n.Mark, n.Devices = "", []ops.DeviceStatus{{Path: "/dev/a", State: "formatting"}, {Path: "/dev/b", State: "formatting"}}
+			}
+		}
+		return st, runs
+	}
+	if err := w.run(); err != nil || !slices.Equal(c.restarted, []uint32{2, 3, 4, 5, 1}) || slices.Contains(c.events, "mark 5") {
+		t.Fatalf("a walk with a node that still formats: %v, restarted %v, events %q", err, c.restarted, c.events)
+	}
+}
+
 // Review upgradewalk, blocker 2: a test that skips unless run as root runs only in
 // scripts/fuse-review.sh, which lists each and counts their passes; one left out
 // runs nowhere, so its item is ticked on a test no runner ever ran.
