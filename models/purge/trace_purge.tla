@@ -152,7 +152,7 @@ Line(l) ==
     \* A mark below the entry's start spares nothing.
     \/ /\ l.k = "counted"
        /\ LET en == purger.drain[l.i].en
-          IN IF l.n \in reg[l.i]
+          IN IF l.n \in Awaited(l.i)
              THEN /\ \E a \in purger.answers :
                         a.n = l.n /\ a.i = l.i /\ DrainTake(a) /\ (en[3] => Max(a.mark, en[1]) = Max(l.mark, en[1]))
                   /\ took' = "DrainTake"

@@ -213,6 +213,30 @@ var purgeScripts = []struct {
 			}
 		}
 	}},
+	{"forgetsWaiter", regPlants{forgetsWaiter: true}, purgePlants{}, func(o *owner, _ regPlants) {
+		o.begin()
+		o.open(1)
+		o.open(2)
+		a := o.file
+		o.file.AllocEnd = 0
+		if err := o.fs.Truncate(regFile, &a, &o.file, nil); err != nil {
+			o.t.Fatal(err)
+		}
+		o.propose()
+		ps := o.purge()
+		o.close(1)
+		o.later(PurgeIdle)
+		ps = append(ps, o.purge()...)
+		o.open(1)
+		o.later(PurgeIdle)
+		if ps = append(ps, o.purge()...); len(ps) == 0 {
+			o.drained(2)
+		}
+		o.run(ps...)
+		o.close(1)
+		o.close(2)
+		o.unlink()
+	}},
 }
 
 var twoLive = chunkstore.SessionTable{Version: 1, Acked: 1, Next: 3, Live: []uint64{1, 2}, Nodes: []uint32{3, 4}}
@@ -243,8 +267,19 @@ func (o *owner) open(session uint64) {
 func (o *owner) resume(session uint64) {
 	o.reg(RegReopen, session)
 	o.reg(RegReclaimed, session)
+	o.close(session)
+}
+
+func (o *owner) close(session uint64) {
 	o.conform.file(regFile, session, trace.FileReleased)
 	o.reg(RegRelease, session)
+}
+
+// drained has session answer the newest drain, and hear the owner's reply.
+func (o *owner) drained(session uint64) {
+	o.conform.on(0)(trace.Record{Name: trace.OutFile, Fields: [trace.MaxFields]uint64{regFile, session, uint64(trace.FileDrain), o.c.n[o.l].s.raft.Term() | o.sv.reg.lastDrain<<32}})
+	o.reg(RegDrained, session)
+	o.conform.file(regFile, session, trace.FileDrained)
 }
 
 // The scripted runs, whose traces conform.sh checks and, as purge-plant-<name>-scripted, expects rejected
