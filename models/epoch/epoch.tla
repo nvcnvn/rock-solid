@@ -1154,7 +1154,7 @@ Gated(n, c) == GatedOn(n, ddisk[n], c)
 \* the version it was logged under (rcv), so a block the disk holds from it
 \* carries that label, not the version of the write that wrote the block.
 \* A restart that loses the refill's record loses the label with it: an older
-\* block left on the disk is under its own write's (deep-former-lost).
+\* block left on the disk is under its own write's (heavy-former-lost).
 MapOf(d, c) == Held(d, c) \ GatedOn(dnode[d], d, c)
 Label(d, c, b) ==
     LET v == Content(c, MapOf(d, c))[b]
@@ -4615,7 +4615,7 @@ FormerSourcePlans == {[Plan(<<AddM(2, 3, 1), RemoveM(2)>>, <<[OneWhole[1] EXCEPT
 \* FormerFaultPlans: FormerSourcePlans with the faults at any point of the move (deep-former-faults).
 \* FormerLostPlans: two writes to the chunk, the second after the first, before the move's end, and then
 \* the former member too may restart past a lost record: past the first write's it still holds the
-\* second whole but cannot vouch for it (Unproven), so recovery must not read it (deep-former-lost).
+\* second whole but cannot vouch for it (Unproven), so recovery must not read it (heavy-former-lost).
 \* The faults come once both writes are acknowledged: a write no client heard OK for that one member holds
 \* is kept over the acknowledged ones, and the chunk is unfound once that member loses it.
 FormerFaultPlans == {[x EXCEPT !.f = @ \ {"aftermoves"}] : x \in FormerSourcePlans}
