@@ -257,6 +257,8 @@ type plants struct {
 	// piecesApart places each WRITE of an append at the end alone, and undoCuts takes the kernel's undoing
 	// of a failed direct write for a program's truncate.
 	piecesApart, undoCuts bool
+	// syncOwed counts a WRITE that syncs as answered once its bytes landed.
+	syncOwed bool
 	// startUnsized leaves the size out of what a mount's start takes from the volume's record, and
 	// overQuota lets a write grow the volume past the room its last sum left.
 	startUnsized, overQuota bool
@@ -423,6 +425,8 @@ type op struct {
 	// low the first of its call the mount placed; from is also the size a SETATTR through a handle came with.
 	placed    bool
 	from, low uint64
+	// write is an FSYNC made of a WRITE, which its answer answers (syncWrite).
+	write bool
 	// carry is a SETATTR of times that commits the node's writes acknowledged before it.
 	carry bool
 	creds Creds
@@ -548,12 +552,14 @@ func (m *Machine) done(o *op) {
 
 func (m *Machine) fail(o *op, errno fuseproto.Errno, out *Output) {
 	m.unanswered(o, trace.FileUnanswered)
-	if o.req.Opcode == fuseproto.OpWrite && !o.copy && o.req.Flags&openDirect != 0 {
+	if (o.req.Opcode == fuseproto.OpWrite && !o.copy || o.write) && o.req.Flags&openDirect != 0 {
 		m.node(o.req.NodeID).failed = true
 	}
 	if m.fenced(&o.req) {
 		errno = EIO
-		m.refusedSync(&o.req)
+		if !o.write {
+			m.refusedSync(&o.req)
+		}
 	} else if m.unsure(o) {
 		m.probe(o, errno, out)
 		return
@@ -602,6 +608,10 @@ func (m *Machine) empty(o *op, out *Output) {
 		out.Replies = fuseproto.AppendError(out.Replies, o.req.Unique, o.lost)
 	default:
 		m.synced(o, trace.FileSynced)
+		if o.write {
+			out.Replies = fuseproto.AppendWrite(out.Replies, o.req.Unique, o.req.Size)
+			break
+		}
 		out.Replies = fuseproto.AppendEmpty(out.Replies, o.req.Unique)
 	}
 	m.end(o, out)
