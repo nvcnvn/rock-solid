@@ -24,7 +24,9 @@ func TestAKeptAppendOutlivesAnUndoingWhoseCallerCantBeTold(t *testing.T) {
 		{"the open flags in no state", false, func(h *mount, _, fh uint64) { h.m.handles[fh].odirect = false }},
 		{"the failed WRITE in no state, and a stat", true, func(h *mount, ino, _ uint64) { h.m.nodes[ino].failed = false }},
 	} {
-		h, ino, fh := sharedLog(t, Config{Grants: granted(0, 64), WriteBack: 1 << 20, Size: 3*pieceLen + 100}, true)
+		cfg := keptConfig(t)
+		cfg.Size = 3*pieceLen + 100
+		h, ino, fh := sharedLog(t, cfg, true)
 		if tc.failed {
 			h.m.changed = false
 			h.errno(h.send(pieces(ino, fh, 2*pieceLen, words(3, 0, pieceLen))[0]), ENOSPC)
@@ -35,7 +37,7 @@ func TestAKeptAppendOutlivesAnUndoingWhoseCallerCantBeTold(t *testing.T) {
 		if h.m.nodes[ino].wb.buf == core.NoBuf {
 			t.Fatal("the append is not buffered")
 		}
-		h.keptSuccessor(ino, true)
+		h.keptSuccessor(true)
 		if tc.forget != nil {
 			tc.forget(h, ino, fh)
 		}
@@ -58,10 +60,12 @@ func TestAKeptAppendOutlivesAnUndoingWhoseCallerCantBeTold(t *testing.T) {
 // before it was moved: state in, the same three pages, the first of the call's two WRITEs failed before the crash and the second
 // after it; state out, all three pages once the kernel undid the call.
 func TestAKeptAppendOutlivesACallCutByTheCrash(t *testing.T) {
-	h, ino, fh := sharedLog(t, Config{Grants: granted(0, 64), WriteBack: 1 << 20, Size: 3*pieceLen + 100}, true)
+	cfg := keptConfig(t)
+	cfg.Size = 3*pieceLen + 100
+	h, ino, fh := sharedLog(t, cfg, true)
 	rs := pieces(ino, fh, 2*pieceLen, words(3, 0, 2*pieceLen))
 	h.errno(h.send(rs[0]), ENOSPC)
-	h.keptSuccessor(ino, true)
+	h.keptSuccessor(true)
 	h.errno(h.send(rs[1]), ENOSPC)
 	if errno, _ := h.cut(ino, fh, 2*pieceLen, CallWrite); errno != 0 {
 		t.Errorf("the undoing answered %d", errno)
