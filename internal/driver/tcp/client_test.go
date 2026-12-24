@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net"
 	"net/netip"
+	"slices"
 	"testing"
 	"time"
 
@@ -172,36 +173,30 @@ func TestAPeerThatDialedInIsForgottenWhenASendToItFails(t *testing.T) {
 	}
 }
 
-// A dialed-in peer whose hello the loop cannot answer for holdLimit, its pool full, is closed and
-// not kept. Its hello was read, so the machine may get one PeerLost for it, never more.
-func TestAPeerWhoseHelloCannotBeAnsweredIsNotKept(t *testing.T) {
+// A dialed-in peer whose link the loop closes for no_buffer, its answer held for holdLimit, is told to the
+// machine as one PeerLost and not kept.
+func TestAPeerThatDialedInIsForgottenOnceItsHoldEnds(t *testing.T) {
 	r := newRigOn(t, 1, 1<<20, true)
 	a := r.nodes[0]
 	held := fill(a.pool)
 	defer release(a.pool, held)
-	fd, err := DialTCP(netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), uint16(a.port)))
-	if err != nil {
-		t.Fatal(err)
-	}
+	x := core.NodeID{Node: 9}
+	fd := rawPeer(t, a.port, x, 0)
 	defer func() { _ = unix.Close(fd) }()
-	hello := encode(kindHello, putHello(make([]byte, helloLen), core.NodeID{Node: 9}, 1), nil)
-	for i := 0; i < 100; i++ {
-		if _, err = unix.Write(fd, hello); err == nil {
-			break
-		}
-		time.Sleep(time.Millisecond)
-	}
-	if err != nil {
-		t.Fatal(err)
-	}
-	for i := 0; i < 100 && a.links() == 0; i++ {
+	for i := 0; i < 100 && len(a.d.peers) == 0; i++ {
 		r.step(1)
 		time.Sleep(time.Millisecond)
+	}
+	a.send(x, "answer", nil, true)
+	a.fire()
+	r.step(1)
+	if a.links() != 1 || len(a.m.lost) != 0 {
+		t.Fatalf("with its answer held: links %d, lost %v", a.links(), a.m.lost)
 	}
 	for range holdLimit/holdRetry + 2 {
 		r.retry()
 	}
-	if a.links() != 0 || len(a.d.peers) != 0 || len(a.d.index) != 0 || len(a.m.lost) > 1 {
+	if a.links() != 0 || len(a.d.peers) != 0 || len(a.d.index) != 0 || !slices.Equal(a.m.lost, []core.NodeID{x}) {
 		t.Fatalf("links %d, peers %+v, lost %v", a.links(), a.d.peers, a.m.lost)
 	}
 }

@@ -105,8 +105,8 @@ func TestADialWithFramesHeldTakesItsPeersHelloAlone(t *testing.T) {
 	}
 }
 
-// A sender whose pool is full but for three blocks dials: one goes to the hello, two to the first message,
-// and the second message waits for room, which only the first message's buffer has. Nothing else in the
+// A sender whose pool is full but for three blocks dials: two go to the first message, and the second
+// message waits for room, which only the first message's buffer has. Nothing else in the
 // pool is freed, as when all of it is writes that wait for this peer's answers.
 func TestADialFromAFullPoolStillHearsItsPeersHello(t *testing.T) {
 	r := newRig(t, 2, 1<<20)
@@ -120,7 +120,7 @@ func TestADialFromAFullPoolStillHearsItsPeersHello(t *testing.T) {
 	held = held[:len(held)-3]
 	a.fire()
 	a.l.Pass()
-	// Another user of the pool takes the block the hello leaves.
+	// Another user of the pool takes the last block.
 	if x, err := a.pool.Alloc(core.BlockSize); err == nil {
 		held = append(held, x)
 	}
