@@ -59,7 +59,8 @@ func TestAReleaseOfAFreedFileCountsTheWritesLostWithIt(t *testing.T) {
 }
 
 // Each handle of a freed file hears of a loss once, however often the daemon restarts, and of a later loss again. The
-// daemon restarts with writes past the size, all of them lost, and with writes inside it, which only the freeing loses.
+// daemon restarts with writes past the size, all of them lost, and with writes inside it, which only the freeing loses. So it is
+// for one that keeps its buffers, where the index has no place for the file.
 func TestAHandleHearsOnceOfALossThroughRestarts(t *testing.T) {
 	const a, b, crash, inside, past, free = "fsync a", "fsync b", "crash", "write inside", "write past", "free"
 	for _, c := range []struct {
@@ -74,8 +75,13 @@ func TestAHandleHearsOnceOfALossThroughRestarts(t *testing.T) {
 		{"told, then writes past the size", []string{past, crash, a, b, past, free, a, b, a, b}, []int32{5, 5, 5, 5, 0, 0}},
 		{"writes over those lost", []string{past, crash, inside, free, a, b, a, b}, []int32{5, 5, 0, 0}},
 	} {
-		t.Run(c.name, func(t *testing.T) {
-			h := newMount(t, Config{})
+		for _, kept := range []bool{false, true} {
+			h, crashes := newMount(t, Config{}), (*mount).crash
+			if kept {
+				cfg := keptConfig(t)
+				cfg.Kept = newArea(t, 16<<20, 0)
+				h, crashes = newMount(t, cfg), func(h *mount) { h.keptSuccessor(true) }
+			}
 			ino, fa := h.create(meta.RootInode, "f")
 			fb := h.open(ino).Fh
 			h.ok(h.write(ino, fa, 0, words(1, 0, 4096)))
@@ -91,7 +97,7 @@ func TestAHandleHearsOnceOfALossThroughRestarts(t *testing.T) {
 					e, _ := h.reply(h.send(fuseproto.Request{Opcode: fuseproto.OpFsync, NodeID: ino, Fh: fh}))
 					got = append(got, e)
 				case crash:
-					h.crash()
+					crashes(h)
 				case inside:
 					h.ok(h.write(ino, fa, 0, words(1, 0, 4096)))
 				case past:
@@ -101,9 +107,9 @@ func TestAHandleHearsOnceOfALossThroughRestarts(t *testing.T) {
 				}
 			}
 			if !slices.Equal(got, c.want) {
-				t.Errorf("%v: the fsyncs gave %v, want %v", c.steps, got, c.want)
+				t.Errorf("%s, keeping buffers %t: %v: the fsyncs gave %v, want %v", c.name, kept, c.steps, got, c.want)
 			}
-		})
+		}
 	}
 }
 

@@ -81,6 +81,38 @@ func (m *Machine) Handles(dst []Handle) []Handle {
 	return dst
 }
 
+// ResumeKept hands a mount that resumed a predecessor's session whose state names a generation the entries that
+// count under it, their buffers taken at their places in Config.Kept, and the volume's pool: before SetGrants, as
+// the node's first heartbeat then counts their blocks, and before the session's first SetSession. The pool is in the state because the machine may
+// flush before the mount can read the volume's record, for a drain or a handle the predecessor was releasing.
+func (g *Mount) ResumeKept(pool core.PoolID, es []Entry) {
+	g.keptPool, g.kept, g.resumedKept = pool, es, true
+}
+
+// Handles appends to dst the file handles a successor adopting the mount takes (Machine.Handles). Before the mount's first
+// session they are its predecessor's; one Lost in a state that names no generation, as an older release writes, is Untold, or a
+// successor that reads it beside a generation would take it for writes the predecessor kept.
+func (g *Mount) Handles(dst []Handle) []Handle {
+	if g.m == nil {
+		n := len(dst)
+		dst = append(dst, g.adopted...)
+		for i := range dst[n:] {
+			h := &dst[n+i]
+			h.Untold = h.Untold || h.Lost && !g.resumedKept
+		}
+		return dst
+	}
+	return g.m.Handles(dst)
+}
+
+// Locks appends to dst the locks a successor adopting the mount takes (Machine.Locks).
+func (g *Mount) Locks(dst []Lock) []Lock {
+	if g.m == nil {
+		return append(dst, g.adoptedLocks...)
+	}
+	return g.m.Locks(dst)
+}
+
 // uncommitted reports acknowledged writes to n past its committed size, which a crash loses: one
 // inside the size has its data on the chunks already.
 func uncommitted(n *node) bool { return n.wrote && n.written > n.attr.Size }
@@ -103,6 +135,7 @@ func (m *Machine) adopt(handles []Handle, out *Output) {
 		if a.Lost {
 			m.lose(a.Ino, EIO)
 		}
+		told := a.Lost || a.Untold
 		if a.Fenced && a.Unheld {
 			continue
 		}
@@ -112,9 +145,9 @@ func (m *Machine) adopt(handles []Handle, out *Output) {
 			continue
 		}
 		n := m.node(a.Ino)
-		n.heard = !a.Wrote && (n.heard || !n.wrote)
+		n.heard = (told || !a.Wrote) && (n.heard || !n.wrote)
 		n.sess, n.wrote, n.attrLost = m.cfg.Session, n.wrote || a.Lost || a.Wrote, max(n.attrLost, a.AttrLost)
-		n.dropped, n.lossy, n.failed = true, n.lossy || a.Lost, n.failed || a.Undoes
+		n.dropped, n.lossy, n.failed = true, n.lossy || told, n.failed || a.Undoes
 		n.reads.add(0, 1<<64-1, 0)
 		if a.Lost || a.Wrote {
 			n.reported = 1
@@ -122,7 +155,7 @@ func (m *Machine) adopt(handles []Handle, out *Output) {
 		if n.opens++; n.opens == 1 {
 			m.held = append(m.held, a.Ino)
 		}
-		m.handles[a.Fh] = &handle{ino: a.Ino, session: m.cfg.Session, file: true, lost: lostErr(a.Lost), open: a.Open, failed: a.Failed, adopted: true, released: a.Unheld, direct: a.Direct, odirect: a.ODirect}
+		m.handles[a.Fh] = &handle{ino: a.Ino, session: m.cfg.Session, file: true, lost: lostErr(told), open: a.Open, failed: a.Failed, adopted: true, released: a.Unheld, direct: a.Direct, odirect: a.ODirect}
 		m.files = append(m.files, a.Fh)
 	}
 	m.changed = true
@@ -142,6 +175,30 @@ func (m *Machine) adopt(handles []Handle, out *Output) {
 			m.unheld(a.Fh, out)
 		}
 	}
+}
+
+// adoptKept is adopt for a predecessor that kept its write-back buffers, with es what their entries hold: each file
+// goes on with what it owed, and none of its handles lost it. A handle is Lost while its file has unsaved writes, which are lost
+// only if the index had no place for them (Unkept). With no entry otherwise, the predecessor flushed or
+// committed them and died before its state said so. A handle's loss of before is not the file's again: one no FSYNC reported is in the
+// state's own list (adoptUnreported).
+func (m *Machine) adoptKept(handles []Handle, es []Entry, out *Output) {
+	for _, e := range es {
+		n := m.node(e.Ino)
+		n.entry, n.wrote, n.written, n.wctime, n.shift = e, true, e.End, e.Ctime, e.Shift
+		if e.Buf != core.NoBuf {
+			n.wb = wbuf{buf: e.Buf, size: int(e.Size), at: e.At, base: e.Base, hi: e.Hi, charged: blocks(e.Base, e.Hi), kept: e.Base}
+			m.wbBytes += int(e.Size)
+		}
+	}
+	handles = slices.Clone(handles)
+	for i := range handles {
+		a := &handles[i]
+		n := m.nodes[a.Ino]
+		kept := n != nil && n.wrote
+		a.Wrote, a.Lost = a.Wrote || a.Lost || kept, a.Lost && a.Unkept && !kept
+	}
+	m.adopt(handles, out)
 }
 
 // lost is the errno of a FLUSH or FSYNC on a handle whose acknowledged writes were lost, 0 if
