@@ -6,6 +6,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/disklog/disklogtest"
 )
 
 // The manifest still lists as a slot segment one freed, TRIMmed and opened again for records since: one
@@ -32,7 +33,7 @@ func TestAListedSlotSegmentOpenedAgainKeepsItsRoundsOrIsCorruption(t *testing.T)
 		t.Fatalf("segment 2 was not opened again: %+v", hd)
 	}
 	acked := h.log.DurableLSN()
-	h.disk.FlipBit(h.geo.LBA(2, 0), 24, 0x10)
+	disklogtest.RotHeader(h.disk, h.geo.LBA(2, 0), 24, 0x10)
 	h.crashLanding()
 	if res := h.recover(disklog.ModeOpen); res.err == nil && res.durable < acked {
 		t.Fatalf("opened at LSN %d of %d acknowledged, reporting LSN %d dropped under no header", res.durable, acked, res.headerless)

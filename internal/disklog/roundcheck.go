@@ -26,13 +26,14 @@ func (l *Log) check(ctx *core.Context, t target, rec Record, r *round, items []q
 	l.checkImg = img
 	if t.roll {
 		h, err := DecodeSegmentHeader(img)
-		if err != nil || h != l.segmentHeader(t) {
+		if err != nil || h != l.segmentHeader(t) || !bytes.Equal(img[:sectorSize], img[core.BlockSize-sectorSize:core.BlockSize]) {
 			panic(fmt.Sprintf("disklog: decode check: segment header decodes to %+v, %v; want %+v", h, err, l.segmentHeader(t)))
 		}
 		img = img[core.BlockSize:]
 	}
-	if hb := int(binary.LittleEndian.Uint16(img[recHeaderBlocks:])) * core.BlockSize; hb > len(img) || core.GetCRC32C(img[recCRC:]) != headerCRC(img[:hb], recCRC) {
-		panic(fmt.Sprintf("disklog: decode check: LSN %d header fails its checksum as written", rec.LSN))
+	hb := int(binary.LittleEndian.Uint16(img[recHeaderBlocks:])) * core.BlockSize
+	if hb == 0 || hb > len(img) || core.GetCRC32C(img[recCRC:]) != recordCRC(img[:hb]) || sectorSum(img[:hb]) != [sectorSize]byte{} {
+		panic(fmt.Sprintf("disklog: decode check: LSN %d header fails its checksum or its parity as written", rec.LSN))
 	}
 	d, err := DecodeRecord(img, rec.Place, l.sb.SegmentBlocks-t.offset, l.checkEnt[:0])
 	l.checkEnt = d.Entries[:0]

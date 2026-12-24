@@ -7,6 +7,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/disklog/disklogtest"
 	"github.com/nvcnvn/rock-solid/internal/sim"
 )
 
@@ -30,7 +31,7 @@ func TestALossOnlyAMarkProvesOpensAgainBeforeTheNextRound(t *testing.T) {
 				if unread {
 					h.disk.StickyBad(last, last, sim.FailIO)
 				} else {
-					h.disk.FlipBit(last, 600, 1)
+					disklogtest.RotHeader(h.disk, last, 600, 1)
 				}
 				if landing != "no cut" {
 					h.cutBeforeFlush(func(lba core.LBA) bool {

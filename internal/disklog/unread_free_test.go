@@ -7,6 +7,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/disklog/disklogtest"
 	"github.com/nvcnvn/rock-solid/internal/sim"
 )
 
@@ -125,7 +126,7 @@ func TestALossLeavesTheHeadersOfOtherRecordsAlone(t *testing.T) {
 	}
 	at, durable := placesOf(h), h.log.DurableLSN()
 	h.crashLanding()
-	h.disk.FlipBit(at[3], 32, 1)
+	disklogtest.RotHeader(h.disk, at[3], 32, 1)
 	first, last := bytes.Clone(h.disk.Durable(at[1])), bytes.Clone(h.disk.Durable(at[3]))
 	h.failReads(at[1], at[11])
 	startsLosing(t, h, 1, durable, 11)
@@ -175,12 +176,12 @@ func TestAMisreadRoundInTheSegmentOfALostRoundDoesNotComeBack(t *testing.T) {
 	}
 	h.crashLanding(all...)
 	h.disk.FlipBit(at[2]+1, 7, 1)
-	h.disk.FlipBit(old, 2000, 1)
+	disklogtest.RotHeader(h.disk, old, 2000, 1)
 	startsLosing(t, h, 1, 3, 2)
 	h.reopen()
 	h.put(disklog.Hot, h.chunkWrite(200, 0, 1, 90))
 	h.crashLanding()
-	h.disk.FlipBit(old, 2000, 1)
+	disklogtest.RotHeader(h.disk, old, 2000, 1)
 	startsLosing(t, h, 2, 4, 2)
 }
 

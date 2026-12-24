@@ -13,6 +13,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/disklog/disklogtest"
 )
 
 // caseTB fails a check the harness makes during a scripted case with the case's testdata line
@@ -199,7 +200,7 @@ func runCommands(t testing.TB, d *datadriven.TestData, h *harness, lines []strin
 			xorBlock(h, core.LBA(v[0]), byte(v[1]))
 		case "flip":
 			v := nums(1, 3)
-			h.disk.FlipBit(core.LBA(v[0]), int(v[1]), byte(v[2]))
+			disklogtest.RotHeader(h.disk, core.LBA(v[0]), int(v[1]), byte(v[2]))
 		case "zeros":
 			v := nums(1, 1)
 			fmt.Fprintf(b, "%s: %v\n", line, isZeroBlock(h.read(core.LBA(v[0]), 1)))

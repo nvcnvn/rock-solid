@@ -11,6 +11,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/disklog/disklogtest"
 )
 
 func (h *harness) put(s disklog.Stream, it disklog.Item) {
@@ -543,7 +544,7 @@ func TestRecoverRejectsAnImplausibleHeaderLength(t *testing.T) {
 		h.put(disklog.Hot, h.chunkWrite(uint32(i), 0, 1, uint64(i+1)))
 	}
 	last := h.eventsOf(disklog.Durable)[2]
-	h.disk.FlipBit(last.LBA, 7, 0x40)
+	disklogtest.RotHeader(h.disk, last.LBA, 7, 0x40)
 	res := h.reopen()
 	if got := res.lsns(); res.err != nil || res.lost != 3 || res.durable != 3 || !slices.Equal(got, lsnRange(1, 2)) {
 		t.Fatalf("recovery %v replayed %v, lost %d, durable %d; want 1 and 2 replayed and LSN 3, its length rotted, lost", res.err, got, res.lost, res.durable)
@@ -631,7 +632,7 @@ func TestRecoveryThatEndsCorruptWritesNothing(t *testing.T) {
 		lsn    uint64
 	}{
 		{"none", func(*harness) {}, 0},
-		{"a bit of segment 3's header", func(h *harness) { h.disk.FlipBit(12, 30, 1) }, 3},
+		{"a bit of segment 3's header", func(h *harness) { disklogtest.RotHeader(h.disk, 12, 30, 1) }, 3},
 	}
 	modes := []struct {
 		name string

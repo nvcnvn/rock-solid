@@ -42,10 +42,10 @@ func superblockTrace(res *recovered) (*recovered, []string) {
 	return res, res.trace[:i+1]
 }
 
-// versionTwo makes the superblock at lba one of format version 2, its checksum good.
-func (h *harness) versionTwo(lba core.LBA) {
+// versionThree makes the superblock at lba one of format version 2, its checksum good.
+func (h *harness) versionThree(lba core.LBA) {
 	b := slices.Clone(h.read(lba, 1))
-	b[8] = 2
+	b[8] = 3
 	disklog.FixSegmentCRC(b)
 	h.disk.Put(lba, b)
 }
@@ -345,12 +345,12 @@ func TestASuperblockOfAnotherFormatVersionSaysSo(t *testing.T) {
 		damage func(h *harness)
 	}{
 		{"block 0 and the copy", func(h *harness) {
-			h.versionTwo(0)
-			h.versionTwo(63)
+			h.versionThree(0)
+			h.versionThree(63)
 		}},
-		{"block 0, the copy this version's, as an upgrade cut in half leaves them", func(h *harness) { h.versionTwo(0) }},
+		{"block 0, the copy this version's, as an upgrade cut in half leaves them", func(h *harness) { h.versionThree(0) }},
 		{"block 0, the copy zeros", func(h *harness) {
-			h.versionTwo(0)
+			h.versionThree(0)
 			h.disk.Put(63, make([]byte, core.BlockSize))
 		}},
 	}

@@ -7,6 +7,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/disklog/disklogtest"
 )
 
 // commit_depth 1. One record holds a write and a round of shard 9, which rots, and the newest record, a write, a round of shard 10 or a whole
@@ -124,7 +125,7 @@ func TestABadBlockAtTheEndBesideAPinnedLostRoundIsNotSilent(t *testing.T) {
 		h.put(disklog.Hot, h.chunkWrite(3, 0, 1, 6))
 		round := placesOf(h)[lost] + 2
 		h.crashLanding()
-		h.disk.FlipBit(round, 7, 1)
+		disklogtest.RotHeader(h.disk, round, 7, 1)
 		if res := h.reopen(); !slices.Equal(lostLSNs(res), []uint64{lost}) {
 			t.Fatalf("%v; want %d lost", res, lost)
 		}

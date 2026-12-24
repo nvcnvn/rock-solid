@@ -5,6 +5,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/disklog/disklogtest"
 )
 
 // A landed segment header that rotted since still shows as one, by its log ID, or by its index with its magic or the
@@ -38,7 +39,7 @@ func TestAHeaderWithMagicAndLogIDRottedIsCorruption(t *testing.T) {
 			h.run()
 			acked := h.log.DurableLSN()
 			for _, f := range flips {
-				h.disk.FlipBit(h.geo.LBA(2, 0), f.at, f.mask)
+				disklogtest.RotHeader(h.disk, h.geo.LBA(2, 0), f.at, f.mask)
 			}
 			h.crashLanding()
 			if res := h.recover(disklog.ModeOpen); res.err == nil && res.durable < acked {

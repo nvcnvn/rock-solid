@@ -5,6 +5,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/disklog/disklogtest"
 )
 
 // The header of the last record in the cleaner lane's open segment, whose blocks are live, rots behind the replay
@@ -54,7 +55,7 @@ func TestARottedLaneEndOnAFullDiskLosesNoBlock(t *testing.T) {
 		overwrite(h, r, hot, 64)
 	}
 	h.disk.Flush()
-	h.disk.FlipBit(rec, 60, 1)
+	disklogtest.RotHeader(h.disk, rec, 60, 1)
 	h.recoverStore(disklog.ModeOpen)
 	h.s.cfg.CleanFree = 4
 	for range 600 {

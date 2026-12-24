@@ -8,6 +8,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/disklog/disklogtest"
 	"github.com/nvcnvn/rock-solid/internal/sim"
 	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
@@ -164,9 +165,9 @@ func (d tornDisk) build(t *testing.T) (*harness, diskImage, bool) {
 		case "sector":
 			rotHeader(h, l)
 		case "lsn":
-			h.disk.FlipBit(l, lsnByte+1, 0xa8)
+			disklogtest.RotHeader(h.disk, l, lsnByte+1, 0xa8)
 		case "second":
-			h.disk.FlipBit(l, 600, 1)
+			disklogtest.RotHeader(h.disk, l, 600, 1)
 		case "data":
 			h.disk.FlipBit(l+1, 7, 1)
 		case "unread":

@@ -13,6 +13,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/chunkstore/storetest"
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/disklog/disklogtest"
 	"github.com/nvcnvn/rock-solid/internal/ops"
 	"github.com/nvcnvn/rock-solid/internal/sim"
 )
@@ -226,7 +227,7 @@ func TestInspectNamesARecordTheNodeGaveUp(t *testing.T) {
 	if !ok || e.Header == 0 {
 		t.Fatal("no record of chunk 3")
 	}
-	d.D.FlipBit(e.Header, 24, 0x10)
+	disklogtest.RotHeader(d.D, e.Header, 24, 0x10)
 	r.Reopen()
 	if at := r.S.Overwritten(); len(at) != 1 || at[0].LBA != e.Header {
 		t.Fatalf("the start gave up %+v; want block %d", at, e.Header)

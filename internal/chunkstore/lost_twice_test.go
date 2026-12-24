@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/disklog/disklogtest"
 )
 
 // Chunk a's 2.1 writes blocks 0 to 599 and 2.2 block 0 alone; decision 3 keeps both. The record with 2.1's last blocks then rots, or, with torn, 2.2's does
@@ -42,7 +43,7 @@ func TestASecondStartKeepsTheDoubtOfAChunk(t *testing.T) {
 			h.disk.FlipBit(last()+1, 60, 1)
 		} else {
 			h.sync(h.write(chunk(1), 0, fill(core.BlockSize, 1), 0))
-			h.disk.FlipBit(lost, 60, 1)
+			disklogtest.RotHeader(h.disk, lost, 60, 1)
 		}
 		report := func() (r ChunkPeer) {
 			ps, _ := h.peerState(pg, 2)
@@ -108,7 +109,7 @@ func TestADiskStartedTwicePastALostRecordIsRefilled(t *testing.T) {
 			t.Fatalf("the member does not serve: %v", st.Err())
 		}
 	}
-	c.s.Node(m).Disk(0).FlipBit(e.Header, 60, 1)
+	disklogtest.RotHeader(c.s.Node(m).Disk(0), e.Header, 60, 1)
 	start()
 	st := c.reps[m].Store()
 	if st.LostLSN() == 0 || st.Whole(testPool, a) != 0 {

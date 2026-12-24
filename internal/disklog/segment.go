@@ -22,7 +22,7 @@ const (
 	sgManifestBlock   = 48
 )
 
-// zeroSectors is what a segment header's block holds behind its first sector.
+// zeroSectors stands for the rest of a segment header's block in its checksum.
 var zeroSectors [core.BlockSize - sectorSize]byte
 
 // Stream tags which of the three streams a segment belongs to.
@@ -69,7 +69,7 @@ func (h SegmentHeader) check() error {
 	return nil
 }
 
-// AppendSegmentHeader appends the header encoded as one zero-padded block.
+// AppendSegmentHeader appends the header encoded as one block: its first sector holds it, its last sector the same bytes again, zeros between.
 func AppendSegmentHeader(dst []byte, h SegmentHeader) ([]byte, error) {
 	if err := h.check(); err != nil {
 		return dst, err
@@ -87,16 +87,26 @@ func AppendSegmentHeader(dst []byte, h SegmentHeader) ([]byte, error) {
 	binary.LittleEndian.PutUint32(b[sgManifestSegment:], h.Manifest.Segment)
 	binary.LittleEndian.PutUint32(b[sgManifestBlock:], h.Manifest.Block)
 	core.PutCRC32C(b[sgCRC:], headerCRC(b, sgCRC))
+	copy(b[core.BlockSize-sectorSize:], b[:sectorSize])
 	return dst, nil
 }
 
-// DecodeSegmentHeader decodes the block at the start of b by its first sector, which a write lands
-// whole or not at all: the sectors behind it hold nothing, whether they landed or not.
+// DecodeSegmentHeader decodes the block at the start of b by its first sector, which a write lands whole or not at all, or by its
+// last one, the copy, where the first is damaged.
 func DecodeSegmentHeader(b []byte) (SegmentHeader, error) {
 	if len(b) < core.BlockSize {
 		return SegmentHeader{}, ErrTruncated
 	}
-	b = b[:sectorSize]
+	h, err := decodeSegmentSector(b[:sectorSize])
+	if err == ErrBadMagic || err == ErrBadChecksum {
+		if c, cerr := decodeSegmentSector(b[core.BlockSize-sectorSize : core.BlockSize]); cerr == nil {
+			return c, nil
+		}
+	}
+	return h, err
+}
+
+func decodeSegmentSector(b []byte) (SegmentHeader, error) {
 	if string(b[:len(segmentMagic)]) != segmentMagic {
 		return SegmentHeader{}, ErrBadMagic
 	}

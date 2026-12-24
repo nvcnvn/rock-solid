@@ -8,6 +8,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/disklog/disklogtest"
 	"github.com/nvcnvn/rock-solid/internal/raftshard"
 	"github.com/nvcnvn/rock-solid/internal/sim"
 )
@@ -103,7 +104,7 @@ func TestAStoreThatHaltedAReplicaOverALostRoundOpensAgain(t *testing.T) {
 	if round == 0 || slotEnd == 0 {
 		t.Fatalf("a round beside a write at %d, a slot record to %d; want both", round, slotEnd)
 	}
-	r.disk.FlipBit(round, 60, 1)
+	disklogtest.RotHeader(r.disk, round, 60, 1)
 	bad := slotEnd + 300 // past the first MiB of the segment, a bad block in which fails the start
 	r.disk.StickyBad(bad, bad, sim.FailIO)
 

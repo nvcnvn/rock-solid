@@ -9,7 +9,7 @@ import (
 )
 
 // FormatVersion is the version every header of this format carries.
-const FormatVersion uint16 = 1
+const FormatVersion uint16 = 2
 
 var (
 	// ErrDiskTooSmall reports a disk that cannot hold four segments.
