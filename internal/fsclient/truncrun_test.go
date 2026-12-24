@@ -328,7 +328,11 @@ func (pr *runProc) truncNext() {
 			r.tg.writes[r.ids] = w
 			r.tg.byIno[pr.ino] = append(r.tg.byIno[pr.ino], w)
 			r.tape.Record(pr.ino, uint64(off+n), pr.d.k, "client %d on daemon %d: write %d bytes at %d of %s (inode %#x)", pr.client, pr.d.k, n, off, pr.name, pr.ino)
-			p.Write(off, words(r.ids, off, int(n)))
+			if r.ids%2 == 1 && !r.zeroOwed {
+				p.WriteSynced(off, words(r.ids, off, int(n)), sim.PageSize)
+			} else {
+				p.Write(off, words(r.ids, off, int(n)))
+			}
 			r.sizes[pr.ino] = max(size, off+n)
 		case k == 3 && r.recreates && rng.Chance(1, 2):
 			r.tape.Record(pr.ino, 0, pr.d.k, "client %d on daemon %d: create %s (inode %#x) over itself with O_TRUNC", pr.client, pr.d.k, pr.name, pr.ino)
@@ -662,16 +666,16 @@ func TestTheTruncateRunKeepsItsInvariantsOnItsFoundSeeds(t *testing.T) {
 
 // A flush the devices took while a refusal of its file's is still owed to the writer's handle, but
 // lost, fails the truncate run: the handle's failed fsync after it reports the refused flush's
-// loss, not this one's, whose write had landed. Seed 0 reads such a write back as zero.
+// loss, not this one's, whose write had landed. Seed 4 reads such a write back as zero.
 func TestAFlushLostWhileALossIsOwedFailsTheTruncateRun(t *testing.T) {
 	budget := seeds.Budget{Seeds: plantBudget}
-	if n := seeds.For(23, 59); !seeds.Catch(t, &budget, 0, n, func(seed uint64) (bool, error) {
+	if n := seeds.For(17, 60); !seeds.Catch(t, &budget, 4, n, func(seed uint64) (bool, error) {
 		r := newTruncRun(t, seed, plants{})
 		r.writeBack, r.zeroOwed = true, true
 		r.inv.Only(invTruncCut)
 		return breaks(r.run(), invTruncCut)
 	}) {
-		t.Errorf("the scan from seed 0 broke no %q", invTruncCut)
+		t.Errorf("the scan from seed 4 broke no %q", invTruncCut)
 	}
 }
 

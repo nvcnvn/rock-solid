@@ -77,8 +77,8 @@ func (m *Machine) Handles(dst []Handle) []Handle {
 }
 
 // uncommitted reports acknowledged writes to n past its committed size, which a crash loses: one
-// inside the size has its data on the chunks already.
-func uncommitted(n *node) bool { return n.wrote && n.written > n.attr.Size }
+// inside the size has its data on the chunks already, and one that syncs is acknowledged once committed.
+func uncommitted(n *node) bool { return n.wrote && min(n.written, n.acked) > n.attr.Size }
 
 // unsaved reports writes to n a crash of the daemon loses: uncommitted ones and those its buffer holds.
 func unsaved(n *node) bool { return uncommitted(n) || n.wb.buf != core.NoBuf }
@@ -148,7 +148,7 @@ func (m *Machine) adopt(handles []Handle, out *Output) {
 // The resent one reports writes lost at that crash too, as a kernel folds every writeback error
 // before an fsync returns into its EIO, so the handle is Lost no more. A WRITE does not fail: the
 // kernel drops its error when an earlier part of the same call was written, as one the
-// predecessor answered before its crash is.
+// predecessor answered before its crash is. Nor does one that syncs, which answers for its own bytes.
 func (m *Machine) lost(r *fuseproto.Request) fuseproto.Errno {
 	switch r.Opcode {
 	case fuseproto.OpFlush, fuseproto.OpFsync:
