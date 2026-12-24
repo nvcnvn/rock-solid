@@ -1,4 +1,4 @@
-RUNNING: every check has passed but the last one, 1,000 fresh seeds of the rot run on slot disks, which is under way.
+READY. Every check passed, in the parts the table below names.
 
 # One damaged sector of a log header loses no acknowledged write (#531)
 
@@ -93,7 +93,7 @@ First seed of every fresh run: 28911227352.
 | `lint.sh`, base d9af85a15 | every step passes, but not in one run: the script tests in one (cut at 10 min), all Go steps in another. In 2 of 5 runs, both in the background beside other jobs, `rwx-bench.py --selftest` failed on its interrupt; it passes alone here and on the base. Not explained, not touched by this branch |
 | disklog, chunkstore and every package that imports them: storetest, loop, looptest, nettest, meta, raftshard, node, lsm, ops, sim, uring, fsclient, cmd/rock-solid | all pass |
 | `TestRotAmongFaultsIsRepairedOrTrulyLost`, 1,000 seeds | passes |
-| `TestRotAmongFaultsOnSlotDisks...`, 1,000 seeds | under way |
+| `TestRotAmongFaultsOnSlotDisks...`, 1,000 seeds | passes (8,886 s) |
 | the seeds of the issue and of the mailbox | pass |
 | disklog's 15 seeded tests, 100 seeds each | pass |
 | chunkstore's seeded tests, 100 seeds each | 45 tests pass |
