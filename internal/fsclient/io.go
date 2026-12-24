@@ -738,7 +738,8 @@ func (m *Machine) still(a *meta.DrainAsk, chunk uint32, out *Output) {
 // shows: every truncate that leaves an entry moves the ctime past all before it, and the reply may come,
 // sent again, once the purge ran. The owner sends an ask again until it counts the answer, so one may
 // come after the purge too, when the bytes past the size are writes acknowledged since, under the
-// truncate's ctime or a later one, which it leaves. A settle's drain cuts none: the answer names the end of them, its mark, which no write
+// truncate's ctime or a later one, which it leaves. Beside a pending truncate the size read covers the node's writes that end
+// inside it, all of them stored by now, so it claims no size for those either. A settle's drain cuts none: the answer names the end of them, its mark, which no write
 // moves until the entry is gone. The mark leaves out the size the node holds, as a truncate that freed
 // nothing may have lowered the stored one since. A size the kernel holds past theirs, the node's own or
 // one another call lowered already, drops its attributes.
@@ -780,7 +781,7 @@ func (m *Machine) drain(o *op, out *Output) {
 			if m.plant.replyCuts || m.plant.settleCuts {
 				cuts = pending
 			}
-			if cuts && !m.plant.noCut {
+			if (cuts || pending && n.written <= n.attr.Size) && !m.plant.noCut {
 				n.written = 0
 			}
 			m.noted(o, trace.FileDrained, ino, n.attr.Size, pending)

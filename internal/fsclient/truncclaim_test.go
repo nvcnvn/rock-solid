@@ -217,3 +217,23 @@ func TestANodeShowsALowerCutAfterACommitItWroteOnBeside(t *testing.T) {
 		}
 	}
 }
+
+// A node truncates the file to 7000 bytes, writes inside it, and is asked to drain: the size it reads for its answer, with that
+// write stored, covers the write. So once another node has cut the file lower, an open on the first shows the lower size, not the
+// end of its write, with that cut's own drain still to come. The write still owes its mtime.
+func TestANodeShowsALowerCutAfterADrainFoundItsWriteInsideTheSize(t *testing.T) {
+	h, ino, fh := gapMount(t)
+	h.ok(h.write(ino, fh, 4096, pattern(4096)))
+	h.ok(h.sync(fuseproto.OpFsync, ino, fh))
+	h.resize(ino, 7000)
+	h.ok(h.write(ino, fh, 6000, pattern(500)))
+	h.drainLosing(h.ask(ino), false)
+	if !h.m.node(ino).wrote {
+		t.Error("the drain took the mtime the write owes for committed")
+	}
+	otherNode(h).resize(ino, 1000)
+	h.open(ino)
+	if size := h.sizeAnswered(ino); size != 1000 {
+		t.Errorf("after another node cut the file to 1000 an open shows %d", size)
+	}
+}
