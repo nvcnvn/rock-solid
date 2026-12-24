@@ -575,7 +575,7 @@ func (m *Machine) setattr(o *op, out *Output) {
 			n.reported, n.hidden, n.owed = 0, false, false
 		}
 		if cut {
-			n.written, n.others, n.lowered = min(n.written, s.Size), min(n.others, s.Size), m.seq
+			n.written, n.acked, n.others, n.lowered = min(n.written, s.Size), min(n.acked, s.Size), min(n.others, s.Size), m.seq
 		}
 		if s.Valid&fuseproto.AttrSize != 0 {
 			m.sizeStored(o, n)
