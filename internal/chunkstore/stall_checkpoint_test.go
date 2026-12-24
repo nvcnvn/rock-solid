@@ -43,6 +43,22 @@ func TestAStallWithEverySegmentPastTheReplayFloorCheckpointsAndGoesOn(t *testing
 	}
 }
 
+// Issue #543: overwrites of 20 blocks, two records each, leave every segment dead but past the replay floor, on a
+// disk with no checkpoint due. The stall's checkpoint passes them, and one record takes the last segment the reserve
+// lends to name its manifest; the rest of the write finds no room until that header is durable and the cleaner frees
+// the dead segments. No write fails with NoSpace on a disk that holds 40 live blocks.
+func TestAWriteWaitsForTheHeaderThatLetsTheCleanerFreeDeadSegments(t *testing.T) {
+	t.Parallel()
+	h := newHarnessOn(t, stallConfig(), stallGeo)
+	for i := range int(stallGeo.SegmentCount*stallGeo.SegmentBlocks) / 10 {
+		id := h.write(chunk(1+uint32(i%2)), 0, fill(20*core.BlockSize, byte(i)), 0)
+		h.settle()
+		if err := h.reply(id).Err; err != nil {
+			t.Fatalf("write %d of 20 blocks over dead ones: %v, %d segments free outside the reserve", i, err, h.s.log.FreeOutsideReserve())
+		}
+	}
+}
+
 // A checkpoint failed before the stall, and the stall makes nothing durable that would end the
 // wait a failed checkpoint sets (retryAfter, set by hand before each write here rather than by
 // failing one): the stall's one checkpoint per floor target still begins, or every segment past
