@@ -280,6 +280,7 @@ func (d *daemon) pass(ctx *core.Context, acts []core.Action, f func()) []core.Ac
 	d.flush()
 	d.r.heldStored(d)
 	d.r.seeUntold(d)
+	d.r.seeRefusing(d)
 	d.r.seeOwnCommits(d)
 	if d.r.truncating && d.g.m != nil {
 		d.noteTaken()

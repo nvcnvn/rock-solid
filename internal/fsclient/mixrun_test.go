@@ -584,6 +584,50 @@ func (r *fsRun) handSessions(t *chunkstore.SessionTable) {
 	}
 }
 
+// seeRefusing notes the windows in which d's mount says it refuses changes, at the end of each of
+// d's passes.
+func (r *fsRun) seeRefusing(d *daemon) {
+	ws := r.refusals[d.k]
+	open := len(ws) > 0 && ws[len(ws)-1][1] == 0
+	switch says := d.g.Refusing() != ""; {
+	case says && !open:
+		r.refusals[d.k] = append(ws, [2]core.Tick{r.s.Time(), 0})
+	case !says && open:
+		ws[len(ws)-1][1] = r.s.Time()
+	}
+}
+
+// leftUnlocked reports whether op, a write on daemon k, ran while the daemon said it refuses changes
+// and a process of its mount still held a lock whose unlock had failed EIO before the daemon took a
+// new session: the unlock let go of nothing, so the mount keeps the lock as left until the close.
+func (r *fsRun) leftUnlocked(k int, op sim.Op) bool {
+	if kind := op.Input[0] & 0xff; r.mix == nil || kind != sim.FileWrite && kind != sim.FileAppend {
+		return false
+	}
+	return slices.ContainsFunc(r.refusals[k], func(w [2]core.Tick) bool {
+		return w[0] <= op.Complete && (w[1] == 0 || w[1] >= op.Invoke)
+	}) && slices.ContainsFunc(r.ds[k].procs, func(pr *runProc) bool {
+		failed := core.Tick(0)
+		for _, l := range r.hist.Ops() {
+			if l.Client != pr.client || l.Invoke > op.Complete {
+				continue
+			}
+			switch l.Input[0] & 0xff {
+			case sim.FileLock:
+				failed = 0
+				if l.Done && l.Input[1] == 2 && l.Output[0] == uint64(EIO) {
+					failed = l.Complete
+				}
+			case sim.FileClose:
+				if l.Done && l.Complete < op.Invoke {
+					failed = 0
+				}
+			}
+		}
+		return failed != 0 && within(r.takes[k], failed, op.Complete)
+	})
+}
+
 // lockMoved is when inode ino's lock last moved on: now while a process holds it, else the last
 // grant or release, or call of a holder. A lock waits as long as others hold it, and locks promise
 // no order, so a mount whose processes hand one among themselves keeps its key from another
@@ -777,7 +821,8 @@ func TestTheMixedClientsRunKeepsItsInvariants(t *testing.T) {
 // the kernel's attributes, so a counter read serves a page from before the last holder's write;
 // a mount granting a lock over a conflicting owner of its own; a commit setting the node's own end
 // as the size, cutting another node's range; and an O_APPEND write placed at the offset the
-// kernel sent, over another node's record.
+// kernel sent, over another node's record. A mount that goes on refusing changes once the holder of a lock
+// of the session it left has closed the file fails calls no fault excuses.
 func TestPlantedBugsFailTheMixedClientsRun(t *testing.T) {
 	budget := seeds.Budget{Seeds: plantBudget}
 	for _, c := range []struct {
@@ -792,6 +837,7 @@ func TestPlantedBugsFailTheMixedClientsRun(t *testing.T) {
 		{plants{appendAtKernel: true}, 0, seeds.For(30, 30), invAppends},
 		{plants{piecesApart: true}, 0, seeds.For(30, 30), invAppends},
 		{plants{undoCuts: true}, 13, seeds.For(7, 30), invAppends},
+		{plants{leftSticks: true}, 0, seeds.For(2, 30), invErrno},
 	} {
 		if !seeds.Catch(t, &budget, c.seed, c.n, func(seed uint64) (bool, error) {
 			r := newMixRun(t, seed, c.p)
