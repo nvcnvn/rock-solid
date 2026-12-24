@@ -8,9 +8,10 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/sim"
 )
 
-// handOnRun is a swarm run with no fault and no job, its mounts held by their holders and the shared files made.
-func handOnRun(t *testing.T) *swarmRun {
-	w := newSwarmRun(t, 1, swarmDraw{disk: runDisk{replicas: 2}}, nil)
+// handOnRun is a swarm run with no fault and no job begun, its mounts held by their holders and the shared files made.
+func handOnRun(t *testing.T, d swarmDraw) *swarmRun {
+	d.disk.replicas = 2
+	w := newSwarmRun(t, 1, d, nil)
 	if err := w.volumes(); err != nil {
 		t.Fatal(err)
 	}
@@ -60,7 +61,7 @@ func TestTheSwarmsDaemonsAnswerACallDoneTwoDaemonsAgoAsItWasDone(t *testing.T) {
 	} {
 		for again, away := range map[string]core.Tick{"in its lease": 1_000_000, "past its lease": pastLease} {
 			t.Run(c.name+", the second away "+again, func(t *testing.T) {
-				w := handOnRun(t)
+				w := handOnRun(t, swarmDraw{})
 				m := w.mounts[1]
 				p := m.procs[0]
 				for _, call := range []func(p *sim.Process){func(p *sim.Process) { p.Create("old", flagsCreate) }, (*sim.Process).Close} {
