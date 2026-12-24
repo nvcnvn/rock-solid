@@ -179,7 +179,7 @@ func (m *Machine) tellLoss(o *op, e fuseproto.Errno) {
 	m.lose(m.dataIno(o), e)
 	for _, fh := range m.files {
 		if h := m.handles[fh]; (h.ino == m.dataIno(o) || m.plant.lossToAll) && h.session == m.cfg.Session && (!m.plant.lossToOwnOnly || fh == o.req.Fh) {
-			h.lost, m.changed = e, true
+			h.lost, h.gone, m.changed = e, false, true
 			if n := m.nodes[h.ino]; n != nil {
 				n.lossy = true
 			}
