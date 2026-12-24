@@ -81,12 +81,13 @@ else
 	fi
 	body=${body//$'\r'/}
 	# Only the first line is the Mac's (tools/sweep); the rest quotes hosts' logs. The commit, test and
-	# package come from that line, and the seed from the replay under the worktree line of that commit.
+	# package come from that line, and the seed from the replay under the worktree line of that commit, with -seeds.first,
+	# which a run draws by too. No other flag is taken: go test has some that run a command.
 	read -r commit test pkg < <(sed -nE '1s/^The seed sweep'\''s range [0-9]+ at ([0-9a-f]{7,40}) failed `(Test[A-Za-z0-9_]+)` in `((internal|cmd|tools)\/[a-z0-9_/]+)` .*/\1 \2 \3/p' <<<"$body") || true
 	[ -n "${pkg:-}" ] || failed "The issue's first line names no commit, test and package in the sweep's words."
-	seed=$({ grep -m1 -A1 -F "git worktree add --detach ../replay-${commit:0:12} $commit " <<<"$body" || true; } |
-		sed -nE "2s#^go test (\./)?$pkg -run '\^$test\\\$' -seed ([0-9]+)( .*)?\$#\2#p")
-	[ -n "$seed" ] || failed "The issue names no replay of \`$test\` at ${commit:0:12}, so there is no seed to replay."
+	read -r seed first < <({ grep -m1 -A1 -F "git worktree add --detach ../replay-${commit:0:12} $commit " <<<"$body" || true; } |
+		sed -nE "2s#^go test (\./)?$pkg -run '\^$test\\\$' -seed ([0-9]+)( -seeds\.first=[0-9]+)?\$#\2\3#p") || true
+	[ -n "$seed" ] || failed "The issue names no replay of \`$test\` at ${commit:0:12}, so there is no seed to replay, or one with a flag other than -seeds.first."
 	if ! git -C "$root" merge-base --is-ancestor "$commit" origin/main 2>/dev/null; then
 		"${timed[@]}" 300 git -C "$root" fetch -q origin main
 		git -C "$root" merge-base --is-ancestor "$commit" origin/main 2>/dev/null ||
@@ -94,10 +95,10 @@ else
 	fi
 	git -C "$root" worktree add -q --detach "$work/at" "$commit"
 	mkdir -p "$work/traces"
-	replay="CONFORM_DIR=\$dir go test -count=1 ./$pkg -run '^$test\$' -seed $seed"
+	replay="CONFORM_DIR=\$dir go test -count=1 ./$pkg -run '^$test\$' -seed $seed${first:+ $first}"
 	rc=0
 	(cd "$work/at" && ledger 2 4 "$test seed $seed" "${timed[@]}" 2400 env CONFORM_DIR="$work/traces" GOMEMLIMIT=3GiB go test -count=1 -timeout 30m "./$pkg" \
-		-run "^$test\$" -seed "$seed") >"$work/replay.log" 2>&1 || rc=$?
+		-run "^$test\$" -seed "$seed" ${first:+"$first"}) >"$work/replay.log" 2>&1 || rc=$?
 	if [ $rc = 0 ]; then
 		class=not-reproduced
 		report="Triage: **$class**. \`$test\` seed $seed passed on its replay at ${commit:0:12} on $(uname -sm), so no trace of it stands for the failure, and no model checked one. The failure may depend on the runner, its architecture, -race, or a non-determinism.

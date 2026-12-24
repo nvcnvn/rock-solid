@@ -46,9 +46,10 @@ expect "a run with no trace failed again" "(failed again)" "$tmp/none"
 # A seed that passes on its replay has a trace too, of a passing run: no class read from it may stand
 # for the failure (suspect-review blocker 2). Seed 0 of the primary-change run passes, and its trace
 # conforms. The body has CRLF line ends, as GitHub's web editor leaves them.
-issue TestPeeringKeepsAcknowledgedWritesAcrossPrimaries internal/chunkstore 0 | perl -pe 's/\n/\r\n/' >"$tmp/pass.md"
+issue TestPeeringKeepsAcknowledgedWritesAcrossPrimaries internal/chunkstore '0 -seeds.first=0' | perl -pe 's/\n/\r\n/' >"$tmp/pass.md"
 scripts/triage.sh -dry-run "$tmp/pass.md" >"$tmp/pass" 2>&1 || true
 expect "a seed that passes on its replay" "add-label not-reproduced" "$tmp/pass"
+expect "a replay draws by the issue's -seeds.first" "-seed 0 -seeds.first=0" "$tmp/pass"
 if grep -q "TLC" "$tmp/pass"; then
 	echo "FAIL a seed that passes on its replay is checked by TLC:"
 	cat "$tmp/pass"
@@ -66,6 +67,11 @@ else echo "ok   a seed that passes on its replay is not classed by its trace"; f
 } >"$tmp/noreplay.md"
 scripts/triage.sh -dry-run "$tmp/noreplay.md" >"$tmp/noreplay" 2>&1 || true
 expect "an issue with no replay" "add-label triage-failed" "$tmp/noreplay"
+
+# A flag of go test may run a command, so a replay with one is not run without it either.
+issue TestGoldenRequestsEncode internal/fuseproto '7 -exec=true' >"$tmp/flag.md"
+scripts/triage.sh -dry-run "$tmp/flag.md" >"$tmp/flag" 2>&1 || true
+expect "a replay with another flag" "add-label triage-failed" "$tmp/flag"
 
 # A commit not on origin/main is not replayed.
 off=$(git -c user.name=x -c user.email=x@x commit-tree "HEAD^{tree}" -p HEAD -m "triage-test: a commit on no branch")
