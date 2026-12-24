@@ -8,6 +8,7 @@ your own worktree, whose committed HEAD they check.
 | --- | --- |
 | `lane.py` (`lanecloud.py`) | the table of the work under way: each lane's stage, last sign of life, gate and next step; decides which reviewed lanes gate alone or together, and sends them; takes in what cloud sessions push; looks for what is stuck |
 | `pregate.sh` (`pregate-run.sh`) | the part of the gate's checks a change is most likely to fail, once before review and after each fix round; its last line names what it left to the gate, `--full` runs that too, but for [what only the gate runs](#what-only-the-gate-runs), `--models` runs only the model configurations named, on hosted, `--dry` prints the plan and both sizes |
+| `round.sh` | the random seeds of a change, which the gate does not run: every seeded test it reaches over a fresh range, those of the packages it touches for 10 minutes each, past every failure, each failing seed judged at main's tip; what it found runs first next time; `--dry` prints the plan |
 | `boxrun.sh` | one heavy command on the first Linux machine with room: the Mac's VMs, the laptop, the server, GitHub's hosted runners; while none has room it asks each again every 10 s |
 | `tryrun.sh`, `deeprun.sh` (`ghrun.sh`) | a wide seed or test run, or a deep TLC configuration, on GitHub's runners |
 | `testsum.sh` | what a log's run really ran, so a green run that ran nothing shows |
@@ -32,13 +33,12 @@ a link to `cloud-res.py`.
 `pregate.sh --full` plans its seeds with the gate's own script and the same regression ranges from the sweep's ledger, and runs past a failure, so
 one run shows them all. After it passed, a gate can still fail on:
 
-- its fresh seeds, which no other run has;
 - the conformance plants;
 - the `posix`, `maelstrom` and `getting-started` workflows, and a change of a workflow;
 - the model configurations past `MODELS_CAP`, when a changed model has more than 240 cpu-minutes of them;
 - a regression range main passed after the run, and what the change meets when it is rebased.
 
-The run names those of its change, except the fresh seeds and the last item. A seed that fails here and at main's tip too does not fail the gate. When the sweep's ledger can't be fetched, the run
+The run names those of its change, except the last item. The gate runs no random seeds: those are `round.sh`'s, before it. A seed that fails here and at main's tip too does not fail the gate. When the sweep's ledger can't be fetched, the run
 says so, takes range 0, and is no full pass.
 
 ## On a cloud machine
@@ -53,6 +53,7 @@ goes to a hosted runner once there was no room for 30 s.
 | `pregate.sh` | lint on the Mac, the rest where there is room | the same checks here and on hosted |
 | `boxrun.sh` | the first machine with room, hosted, the Mac last | `local` (Linux, so its pass counts in full), then `hosted`; other names are refused |
 | `tryrun.sh` | hosted, `rs-mac` or `sys2`; branch `try/<worktree>` | hosted alone; branch `try/<this branch>`, as every session's worktree has one name, or `try/cloud-<commit>-<this machine>` with no branch checked out |
+| `round.sh` | its groups side by side, or `--on mac` | one group after another, as each takes the 3 jobs; `--on mac` is this machine |
 | `deeprun.sh` | dispatches at once | waits for its place among this machine's hosted jobs |
 | `testsum.sh`, `report.py` | whole | whole, but `report.py` has no numbers of `health.py` |
 | `cancel.sh` | any run | the runs this machine started (`runs/own-runs.tsv`) |
@@ -75,7 +76,7 @@ same file. A pass GitHub refused counts as one.
 `cloud-push.sh` at each milestone, and find what a run printed, passed or not, in `runs/logs/` of the state folder, for a week.
 
 **Branches it leaves.** GitHub refuses a cloud session the deletion of a branch, so a `try/` branch stays after its run, and the script says so.
-Their names are used again, `try/<branch>`, `-deep` and `-box-1` to `-box-3`, so a lane leaves at most 5, which the coordinator deletes with the lane's `cloud/` branch.
+Their names are used again, `try/<branch>`, `-deep` and `-box-1` to `-box-3`, and a round, which runs in a checkout of its own, leaves `try/cloud-<commit>-<this machine>-r1` and, for its replays, `-box-1` to `-box-3`, so a lane leaves few, which the coordinator deletes with the lane's `cloud/` branch.
 
 **A new machine.** `cloud-setup.sh` is the setup script of the environment (its head has the line), or the first command of a session.
 
@@ -133,6 +134,14 @@ spec makes a new one. `--unchecked REASON` goes past it, for `plan --go` too whe
 A lane that changes Go code, or that holds another lane's commits, is taken by `ready`, `ship` and `batch` only once `pregate.sh --full` passed, as
 this Mac's state folder records, at the reviewed commit or the lane's tip. A rebase that `ship` makes itself asks for no new one, and neither does a batch, whose
 lanes were each asked. A pass on a cloud machine is not seen here. The same `--unchecked REASON` goes past it.
+
+A lane that changes Go code also needs a `round.sh` that counts for it, and so does one that changes testdata, an embedded file or `scripts/seeds.sh`
+when the gate's plan has a seeded test for it. It counts at those commits, and at a later one of the branch while nothing a seeded test may
+read differs, but no longer once main's new Go code touches a package the lane touches
+([why](../../docs/design/automation.md#random-seeds-before-the-gate)). After `ship` stopped for that, the branch is rebased already: run the round there and ship again.
+The round of a stack's top does not count for a lane under it, which gates as a commit of its own.
+
+No lane goes with a merge in it, `--unchecked` or not: what was edited in the merge itself is in no commit's files, so nothing would ask for its checks.
 
 `batch` puts lanes that each passed review, their package tests and lint through one gate: a gate run costs about an hour of runners
 whatever it carries, and a failure names its package, so lanes in different packages share one with little risk. It takes each lane
@@ -199,7 +208,7 @@ newest commit on origin/main. Work on a new branch cloud/<name> from <origin/mai
 WHAT IT MUST SHOW: <the outcomes, numbered; the plant that must make the test fail; the numbers to measure>.
 IF SOMETHING FAILS: decide with evidence whether the test or the product is wrong. <Fix it, or write its replay command and steps and leave
 it.> A possible loss of acknowledged data goes to the top of the report.
-CHECKS: <the packages' tests, the number of fresh seeds>, scripts/lint.sh, scripts/dev/pregate.sh once at the end.
+CHECKS: <the packages' tests>, scripts/lint.sh, scripts/dev/pregate.sh and scripts/dev/round.sh once at the end.
 PUSH: only with scripts/dev/cloud-push.sh, at each milestone, the first within an hour: what is not pushed is lost with
 the machine. Add commits, no merge and no rebase of what was pushed. A pushed message that turns out wrong: correct it in the report. Never another branch, never a force push, never a deletion. No pull request, issue or
 comment; no workflow started but by tryrun.sh, boxrun.sh and deeprun.sh <or: none at all>. Use none of the account's connectors. Keep the session busy until
