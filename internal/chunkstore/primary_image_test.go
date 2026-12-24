@@ -9,6 +9,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/disklog/disklogtest"
 	"github.com/nvcnvn/rock-solid/internal/sim"
 )
 
@@ -284,7 +285,7 @@ func listPastRestartRun(t *testing.T, plant bool) (Response, []byte) {
 	if !imaged() {
 		t.Fatalf("members %v: the shape needs disk %d deciding with disk %d its image member", r.members(), m, p)
 	}
-	c.s.Node(uint32(pn)).Disk(0).FlipBit(e.Header, 60, 1)
+	disklogtest.RotHeader(c.s.Node(uint32(pn)).Disk(0), e.Header, 60, 1)
 	c.s.Crash(uint32(pn), func(int, int, core.LBA) bool { return false })
 	c.s.Restart(uint32(pn))
 	c.drop = nil

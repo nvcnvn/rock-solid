@@ -481,6 +481,36 @@ func TestARestartWithFormatOnAHeldLogIgnoresDiskBytes(t *testing.T) {
 	}
 }
 
+// A file with the log of another release is refused by -format as that, not as one that holds other data, and is left as it was.
+func TestFormatOnALogOfAnotherReleaseSaysSo(t *testing.T) {
+	t.Parallel()
+	const size = 64 << 20
+	g, err := disklog.GeometryFor(size)
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := disklog.AppendSuperblock(nil, disklog.Superblock{LogID: 7, Geometry: g})
+	if err != nil {
+		t.Fatal(err)
+	}
+	b[8]--
+	clear(b[12:16])
+	core.PutCRC32C(b[12:], core.CRC32C(b))
+	image := make([]byte, size)
+	copy(image, b)
+	path := filepath.Join(testDir(t), "ctl-another-release")
+	t.Cleanup(func() { _ = os.Remove(path) })
+	if err := os.WriteFile(path, image, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if held, err := createDisk(path, size); held || !errors.Is(err, disklog.ErrBadVersion) {
+		t.Fatalf("held %v, %v; want the version named", held, err)
+	}
+	if after, err := os.ReadFile(path); err != nil || !bytes.Equal(after, image) {
+		t.Fatalf("the refused file changed (%v)", err)
+	}
+}
+
 // A voter in its ask, a peer down, names in its facts that it asks and whom it waits on.
 func TestAnAskingVotersFactsNameTheSilentPeer(t *testing.T) {
 	t.Parallel()

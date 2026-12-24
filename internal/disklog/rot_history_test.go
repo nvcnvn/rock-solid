@@ -8,6 +8,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/disklog/disklogtest"
 	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
 
@@ -112,7 +113,7 @@ func TestRotAndPowerCutsAreToldApart(t *testing.T) {
 						bits = 5
 					}
 					b := int(r.Below(bits))
-					h.disk.FlipBit(x.lba, at+b/8, 1<<(b%8))
+					disklogtest.RotHeader(h.disk, x.lba, at+b/8, 1<<(b%8))
 					x.rotted = true
 				}
 			}
