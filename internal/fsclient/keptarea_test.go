@@ -44,18 +44,30 @@ type area struct {
 	// each pass then writes before its replies, as Mount.Flush does.
 	point func()
 	state *keptState
+	// gen is the generation entries are set under, and gens each one's.
+	gen  uint64
+	gens map[uint32]uint64
 }
 
 // keptState is what a successor takes of the mount's state.
 type keptState struct {
+	gen, session uint64
+
 	handles    []Handle
 	locks      []Lock
 	appends    []Append
 	unreported []Unreported
 }
 
-func stateOf(m *Machine) *keptState {
-	return &keptState{m.Handles(nil), m.Locks(nil), m.Appends(nil), m.Unreported(nil)}
+func (a *area) stateNow() *keptState {
+	a.current()
+	return &keptState{a.gen, a.m.cfg.Session, a.m.Handles(nil), a.m.Locks(nil), a.m.Appends(nil), a.m.Unreported(nil)}
+}
+
+// NewGeneration has a successor find the entries of before void once a state names the new one (kept).
+func (a *area) NewGeneration() {
+	a.at()
+	a.gen++
 }
 
 func (a *area) at() {
@@ -68,13 +80,13 @@ func (a *area) at() {
 func (a *area) flushed() {
 	if a.state != nil && (a.m.unsavedAppend() || a.m.changed) {
 		a.at()
-		a.m.changed, a.state = false, stateOf(a.m)
+		a.m.changed, a.state = false, a.stateNow()
 		a.note("state")
 	}
 }
 
 func newArea(t testing.TB, bytes, places int) *area {
-	return &area{BufPool: sim.NewPool(bytes, 0), t: t, places: places, entries: map[uint32]Entry{}}
+	return &area{BufPool: sim.NewPool(bytes, 0), t: t, places: places, entries: map[uint32]Entry{}, gens: map[uint32]uint64{}}
 }
 
 func (a *area) current() {
@@ -119,7 +131,7 @@ func (a *area) Set(e *Entry) bool {
 		a.onSet(e)
 	}
 	a.at()
-	a.entries[e.Index] = *e
+	a.entries[e.Index], a.gens[e.Index] = *e, a.gen
 	s := "entry"
 	if e.Buf != core.NoBuf {
 		s += fmt.Sprintf(" [%d,%d)", e.Base, e.Hi)
@@ -151,7 +163,7 @@ func (a *area) WriteState() {
 	}
 	a.at()
 	if a.state != nil {
-		a.state = stateOf(a.m)
+		a.state = a.stateNow()
 	}
 	a.told, a.appends = append(a.told, a.m.Handles(nil)), append(a.appends, a.m.Appends(nil))
 	a.unreported = len(a.m.Unreported(nil)) > 0
