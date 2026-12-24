@@ -282,6 +282,13 @@ MarkHeldSize == FALSE
 Marking == TRUE
 Mark(n, i) == SetMax({0} \cup {x.b + 1 : x \in Claims(n, i)} \cup (IF MarkHeldSize THEN {Held(n, i)[1]} ELSE {}))
 
+\* A read of a node's own writes past the size reads the purge entry first, and while a truncate's is
+\* pending ends at the size: the drain to come cuts those writes, as an extension under the truncate's
+\* attributes waits. A settle cuts none. A negative configuration replaces ReadAsksPurge with ReadAsksNot.
+ReadAsksPurge == TRUE
+ReadAsksNot == FALSE
+Served(n, i) == IF ReadAsksPurge /\ entry[i] # None /\ ~entry[i][3] THEN size[i] ELSE Mark(n, i)
+
 \* A write (st "raise") or a truncate up (st "up") past the size leaves a gap: the bytes between
 \* its start, or the new size, and the end of its node's writes past the size, acknowledged or sent,
 \* as the node knows it from attributes h.
@@ -1158,9 +1165,12 @@ TruncatedBytesZero ==
 ExtensionNeverExposes == ~flags.exposed
 
 \* A node shows its writes past the size it holds at once, so the bytes that were stale in their gap
-\* as they began read as zeros there before any commit.
+\* as they began read as zeros there before any commit, and so do the bytes a truncate cut there since,
+\* once the node holds its attributes: every node reads the gap on the disks, where they stay until the purge.
 OwnGapReadsZeros ==
-    \A w \in writes : w.st = "size" /\ Live(w.n) => \A b \in w.bad : b < Held(w.n, w.i)[1] \/ data[w.i][b] = 0
+    /\ \A w \in writes : w.st = "size" /\ Live(w.n) => \A b \in w.bad : b < Held(w.n, w.i)[1] \/ data[w.i][b] = 0
+    /\ \A n \in Nodes, i \in Inodes : Live(n) /\ i \in opens[n] /\ Held(n, i) = Current(i) =>
+          ~\E b \in Bytes : InRange(b, size[i], Served(n, i)) /\ ghost.cut[i][b] /\ data[i][b] = 1 /\ ~Hidden(i, b)
 
 \* A drain whose steps ended has drained every node with the file open of what it sent before the drain
 \* began, and heard each one's mark. A commit made since moves the version on, and leaves in flight
