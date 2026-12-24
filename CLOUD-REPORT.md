@@ -71,11 +71,11 @@ Likely fix: excuse a read so marked there. I found no open issue for it by title
 | Swarm run without the fix, 300 seeds, first 816644268 | 1 failure, the one above |
 | `scripts/fault-cost.sh` | passes, 99 s |
 | `scripts/pathcost.sh --check`, all 7 models | passes, 106 s |
-| Selected resend and state tests of `internal/fsclient` and `internal/frontend/fuse` | pass |
+| `internal/frontend/fuse` whole; six resend and append tests of `internal/fsclient` | pass |
 
 After the package tests and seeds ran, only the commit message was amended.
 
-Not run: the conformance recordings, as no spec and no traced code changed; `internal/meta` and the rest of `internal/fsclient`, as neither was touched.
+Not run: the conformance recordings, as no spec and no traced code changed; `internal/meta` and the rest of `internal/fsclient`, as neither was touched (a run of all of fsclient was cut off at 112 s with no result).
 
 ## Left
 
