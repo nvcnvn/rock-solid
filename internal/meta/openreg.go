@@ -175,6 +175,9 @@ const RecallTimeout = core.Tick(30_000_000)
 type regPlants struct {
 	unlinkOpen, releaseOnCommit, graceByTime, openInGrace, orphanInGrace bool
 	drainInGrace, anyDrainAnswer                                         bool
+	// forgetsWaiter has the owner stop waiting for a mount that still has the file open
+	// (neg-drain-forgets-waiter).
+	forgetsWaiter bool
 	// reclaimAnyTerm and reclaimNewerTerm are the protocol fuzzer's: a re-registration's end counts
 	// in the grace period whatever term it names, or if it names one above the owner's.
 	reclaimAnyTerm, reclaimNewerTerm bool
@@ -365,7 +368,7 @@ func (g *registry) scanStep(s *Shard, o *ownership) {
 
 // drained reports whether the purger may run e, at's pending purge entry, on s: at once when
 // the file is gone or no mount has it open, and otherwise once every mount that had it open when
-// its drain began answered, or left the registry as its session's fence was acknowledged. A
+// its drain began answered, or left the registry, by its last close or as its session's fence was acknowledged. A
 // replica that does not own the group, or owns it in its grace period, cannot tell who has the
 // file open. A drain begins anew for another entry or term, and ends when it reports true, with the
 // highest mark a mount answered: a settle spares the bytes below it.
@@ -405,7 +408,7 @@ func (g *registry) drained(s *Shard, at inodeAt, e Purge) (mark uint64, done boo
 	d := &g.drains[i]
 	d.wait = slices.DeleteFunc(d.wait, func(w awaited) bool {
 		_, ok := g.index[openKey{at, w.opener}]
-		return !ok
+		return !ok || g.plant.forgetsWaiter
 	})
 	if len(d.wait) > 0 {
 		return 0, false

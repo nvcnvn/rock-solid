@@ -333,14 +333,22 @@ Open(n, i) ==
     /\ UNCHANGED <<size, alloc, aver, linked, orphan, gone, data, exists, seen, entry, writes,
                    punches, opens, reg, grace, rereg, fence, inc, purger, budget, ghost, flags, held>>
 
+\* A drain waits no more for a node that closed the file, once its owner looks who has left. A look before
+\* the node opens the file again forgets it for good: it has no write from before, and takes the attributes
+\* with its open. After a later look the owner waits for its answer.
+Reopens(n, i) ==
+    IF purger.drain[i] # None /\ n \notin reg[i] /\ n \in purger.drain[i].wait
+    THEN {purger, [purger EXCEPT !.drain[i].wait = @ \ {n}]} ELSE {purger}
+
 \* The owner registers an open of a linked file, and takes none in its grace period; it
 \* answers an open of an unlinked one with a failure.
 Register(n, i) ==
     /\ opening[n][i] = "sent" /\ ~grace
     /\ opening' = [opening EXCEPT ![n][i] = IF linked[i] THEN "answer" ELSE "no"]
     /\ reg' = IF linked[i] THEN [reg EXCEPT ![i] = @ \cup {n}] ELSE reg
+    /\ purger' \in IF linked[i] THEN Reopens(n, i) ELSE {purger}
     /\ UNCHANGED <<size, alloc, aver, linked, orphan, gone, data, exists, seen, entry, writes,
-                   punches, opens, grace, rereg, fence, inc, purger, budget, ghost, flags>>
+                   punches, opens, grace, rereg, fence, inc, budget, ghost, flags>>
     /\ Takes(IF linked[i] THEN {n} ELSE {}, i)
 
 \* The owner's answer reaches the node, which hands out the handle, or registers again when
@@ -819,10 +827,12 @@ DrainStart(i) ==
                    opens, opening, reg, grace, rereg, fence, inc, budget, ghost, flags, held>>
 
 \* The owner asks a node again until it counts its answer, and an ask may arrive long after its drain
-\* ended: so a node may take one twice, or first once it closed the file, opened it again and wrote.
+\* ended: so a node may take one twice, or first once it closed the file, opened it again and wrote. The
+\* old owner's ask may come before it registers its open again with the new one. An answer with the file closed
+\* claims and cuts nothing: it is no step here.
 \* It answers its mark once the chunk writes it sent have returned.
 DrainAnswer(k) ==
-    /\ k \in purger.asks /\ k.n \in reg[k.i] /\ Ready(k.n) /\ Free(k.n, k.i) /\ NodeDrained(k.n, k.i)
+    /\ k \in purger.asks /\ (k.n \in reg[k.i] \/ k.i \in opens[k.n]) /\ Ready(k.n) /\ Free(k.n, k.i) /\ NodeDrained(k.n, k.i)
     /\ purger' = [purger EXCEPT !.at[k.n][k.i] = k,
                     !.answers = IF k.late THEN @ ELSE @ \cup {[n |-> k.n, i |-> k.i, mark |-> Mark(k.n, k.i)]}]
     /\ UNCHANGED <<size, alloc, aver, linked, orphan, gone, data, exists, seen, entry, writes, punches,
@@ -870,8 +880,11 @@ DrainHeard(n, i) ==
        /\ Takes({n}, i)
 
 \* A node that left the registry, its session's fence acknowledged, is waited for no more. With none
-\* left the owner drops the drain and its marks: each node's claims ended as it left.
-Answered(i) == Begun(i) /\ purger.drain[i].wait \cap reg[i] = {}
+\* left the owner drops the drain and its marks: each node's claims ended as it left. A negative
+\* configuration replaces Awaited with NoneAwaited.
+Awaited(i) == purger.drain[i].wait \cap reg[i]
+NoneAwaited(i) == {}
+Answered(i) == Begun(i) /\ Awaited(i) = {}
 AnswerMark(i) == IF DrainInSteps THEN (IF purger.drain[i] = None \/ reg[i] = {} THEN 0 ELSE purger.drain[i].mark)
                  ELSE SetMax({0} \cup {Mark(n, i) : n \in reg[i]})
 

@@ -205,6 +205,7 @@ purge/neg-mark-held-size	fsclient.markHeld	TestASettleIsNotSparedByAStaleLargerS
 purge/neg-settle-cuts-claims	fsclient.settleCuts	TestASettlesDrainKeepsTheWritesPastTheSize
 purge/neg-drain-in-grace	meta.drainInGrace	TestAnOwnerInItsGracePeriodRunsNoSettle
 purge/neg-drain-any-answer	meta.anyDrainAnswer	TestALateDrainAnswerCountsForNoLaterDrain
+purge/neg-drain-forgets-waiter	meta.forgetsWaiter	TestADrainForgetsOnlyTheMountsThatClosedTheFile
 purge/neg-drain-reply-lost	fsclient.replyCuts	TestATruncateHoldsThoughTheReplyToADrainAnswerIsLost
 purge/neg-drain-late-ask	fsclient.lateAskCuts	TestAnAskOfADrainThatEndedCutsNoWriteSince
 purge/neg-drain-first-ask	fsclient.lateAskCuts	TestAnAskOfADrainThatEndedCutsNoWriteSince
