@@ -232,8 +232,10 @@ type Replica struct {
 	dups     []dup
 	failed   []failedVer
 	bases    []baseFetch
-	// lost is the peers a PeerLost left with writes to send again, which new writes to them wait behind.
+	// lost is the peers a PeerLost left with writes to send again, which new writes to them wait behind; links what is on its way to each member, room bytes at most.
 	lost      []core.NodeID
+	links     []memberLink
+	room      int
 	unsettled []core.ChunkID
 	pending   []PoolChunk
 	// leftDue is set while the store may keep gated a version of a PG the table names this disk in no interval of;
@@ -284,6 +286,8 @@ type Replica struct {
 	// recs is the recoveries under way, released the held writes a recovery lets go.
 	recs     []recovery
 	released []heldMsg
+	// single is the peers whose link broke with more than one image asked of them, which are asked for one at a time until one came.
+	single []core.NodeID
 	// replaying is set while held writes are taken again, for the fenceOnArrival plant, takenAt the time the primary first took the one taken again; stFull once the store turned Full.
 	replaying, stFull, waits bool
 	takenAt                  core.Tick
@@ -410,7 +414,7 @@ func NewReplica(cfg ReplicaConfig, st *Store) *Replica {
 	}
 	lc.Resume = max(lc.Resume, lease.DefaultConfig.Resume)
 	base := cfg.Seed % (1 << 23) << 32
-	r := &Replica{cfg: cfg, st: st, lcfg: lc, rng: core.NewRand(cfg.Seed), holder: cfg.Holder, grantor: cfg.Grantor, nextID: base, leaseID: base, peerID: base, run: max(cfg.Seed, 1)}
+	r := &Replica{cfg: cfg, st: st, lcfg: lc, rng: core.NewRand(cfg.Seed), holder: cfg.Holder, grantor: cfg.Grantor, nextID: base, leaseID: base, peerID: base, run: max(cfg.Seed, 1), room: LinkRoom}
 	if r.holder == nil {
 		r.holder = lease.NewHolder(lc)
 	}
@@ -748,7 +752,7 @@ func (r *Replica) OnEvent(ctx *core.Context, ev *core.Event, out *ReplicaOutput)
 	case core.EvTimer:
 		switch ev.Timer {
 		case ResendTimer:
-			r.resend(out)
+			r.resend(ctx, out)
 		case RetryTimer:
 			r.retry(ctx, out)
 		case LeaseTimer:
@@ -816,6 +820,7 @@ func (r *Replica) recv(ctx *core.Context, ev *core.Event, out *ReplicaOutput) {
 		var rp Response
 		if r.undecoded.OK(kind, DecodeResponse(frame, data, &rp)) {
 			r.ack(ctx, ev.Peer, &rp, out)
+			r.arrived(ctx, ev.Peer, rp.ID, false, out)
 		}
 	case KindReadReply:
 		var rp Response
@@ -831,6 +836,7 @@ func (r *Replica) recv(ctx *core.Context, ev *core.Event, out *ReplicaOutput) {
 		var g Grant
 		if r.undecoded.OK(kind, DecodeGrant(frame, data, &g)) {
 			r.grant(ctx, ev.Peer, &g, out)
+			r.arrived(ctx, ev.Peer, g.ID, true, out)
 		}
 	case KindHeartbeat:
 		var hb Heartbeat
@@ -1146,7 +1152,7 @@ func (r *Replica) versionOf(req uint64) int {
 	return i
 }
 
-// ordered fans a version out to every up member of its interval but this disk, in parallel with the store logging it, unless the interval has ended since the client's write was taken or the PG is wider than maxMembers: then the version fails at once. A member a resend is due to gets it with the resend.
+// ordered fans a version out to every up member of its interval but this disk, in parallel with the store logging it, unless the interval has ended since the client's write was taken or the PG is wider than maxMembers: then the version fails at once. A member a resend is due to, or whose link has no room, gets it with the next resend.
 func (r *Replica) ordered(ctx *core.Context, o Reply, out *ReplicaOutput) {
 	i := r.versionOf(o.ID)
 	v := &r.vers[i]
@@ -1179,40 +1185,13 @@ func (r *Replica) ordered(ctx *core.Context, o Reply, out *ReplicaOutput) {
 	}
 	v.sentAt = ctx.Now
 	for k := range v.n {
-		if r.reachable(v.members[k]) && !slices.Contains(r.lost, r.addr(v.members[k])) {
-			r.send(v, k, out)
+		if r.reachable(v.members[k]) && !slices.Contains(r.lost, r.addr(v.members[k])) && r.send(ctx, v, k, out) {
 			v.timed |= 1 << k
 		}
 	}
 	if v.n > 0 {
 		r.armWait(ctx, out)
 	}
-}
-
-// sendShift places a send's number in the ID of the update it carries, above the version's store request, so an answer to a send a lost connection left behind is told from the answer to the send after it, whose buffer is still in the network.
-// The 8-bit number wraps after 256 sends of one version to one member, which ResendAfter spaces over at least 2.56 s: an answer that late waits on a member write stalled past member_timeout (1 s), whose disk failure detection marks down, ending the interval and its resends.
-const sendShift = 56
-
-func (r *Replica) send(v *version, k int, out *ReplicaOutput) {
-	v.sends[k]++
-	u := v.u
-	if !v.recover {
-		u.Request = uint64(v.msgID)
-	}
-	u.ID, u.HasExpect, u.Expect, u.Granted = core.RequestID(v.req)|core.RequestID(v.sends[k])<<sendShift, false, 0, false
-	u.PG.Epoch, u.PG.Interval = v.epoch, v.interval
-	switch u.Kind {
-	case KindWrite:
-		first, last := spanOf(u.Off, u.Len)
-		u.Kind, u.Off, u.Len = KindReplicaWrite, uint32(first)*core.BlockSize, uint32(last-first+1)*core.BlockSize
-	case KindPunch:
-		u.Kind = KindReplicaPunch
-	}
-	r.frame = AppendUpdate(r.frame[:0], &u)
-	a := core.Action{Kind: core.ActNetSend, Peer: r.addr(v.members[k]), Reserve: v.recover}
-	a.Msg.Len, a.Msg.Buf = uint16(copy(a.Msg.Body[:], r.frame)), v.buf
-	out.Actions = append(out.Actions, a)
-	v.out |= 1 << k
 }
 
 func (r *Replica) logged(ctx *core.Context, l Reply, out *ReplicaOutput) {
@@ -1493,56 +1472,6 @@ func (r *Replica) ask(out *ReplicaOutput) {
 		l.asked = true
 		out.note(trace.OutAsk, pgField(l.pg), uint64(l.interval), 0, 0, 0)
 		out.Asks = append(out.Asks, PGFields{Epoch: r.table.Epoch, PG: l.pg, Interval: l.interval})
-	}
-}
-
-// peerLost ends every send to the peer and has the writes it left unacknowledged sent again after ResendAfter, new writes to it waiting behind them; a base asked of it is asked of the next member.
-func (r *Replica) peerLost(ctx *core.Context, peer core.NodeID, out *ReplicaOutput) {
-	r.recoverLost(ctx, peer, out)
-	for i := len(r.bases) - 1; i >= 0; i-- {
-		if r.bases[i].asked == peer {
-			r.bases[i].unsure = true
-			r.askBase(ctx, i, out)
-		}
-	}
-	lost := false
-	for i := len(r.vers) - 1; i >= 0; i-- {
-		v := &r.vers[i]
-		for k := range v.n {
-			if r.addr(v.members[k]) == peer {
-				v.out &^= 1 << k
-				lost = lost || v.acked&(1<<k) == 0 && !v.done
-			}
-		}
-		r.release(ctx, i)
-	}
-	if lost && !slices.Contains(r.lost, peer) {
-		r.lost = append(r.lost, peer)
-	}
-	if lost && !r.armed {
-		r.armed = true
-		out.Actions = append(out.Actions, core.Action{Kind: core.ActSetTimer, Timer: ResendTimer, At: ctx.Now + ResendAfter})
-	}
-}
-
-// resend sends each member, in the order they were ordered, so a chunk's in version order, the writes of the PGs' current intervals it has neither acknowledged nor has a send of outstanding; a write of an interval that ended is left to the next interval's peering.
-func (r *Replica) resend(out *ReplicaOutput) {
-	r.armed, r.lost = false, r.lost[:0]
-	for n := range r.vers {
-		i := n
-		if r.plant.resendNewestFirst {
-			i = len(r.vers) - 1 - n
-		}
-		v := &r.vers[i]
-		_, e := r.table.named(PGFields{Epoch: v.epoch, PG: v.u.PG.PG, Interval: v.interval})
-		if v.done || !v.ordered || e == nil || v.interval != e.Interval {
-			continue
-		}
-		for k := range v.n {
-			if v.acked&(1<<k) == 0 && v.out&(1<<k) == 0 && r.reachable(v.members[k]) {
-				r.send(v, k, out)
-			}
-		}
 	}
 }
 

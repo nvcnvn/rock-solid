@@ -366,6 +366,10 @@ func (r *Replica) startRecovery(ctx *core.Context, i, j int, out *ReplicaOutput)
 		r.askSessions(out)
 		return
 	}
+	if peer := r.addr(rc.from); rc.from != r.cfg.Disk && slices.Contains(r.single, peer) && r.imagesFrom(peer) > 0 {
+		t.wait, r.waits = true, true
+		return
+	}
 	t.busy, rc.src = true, src
 	if src < maxMembers && e.Members[src].Mark != MarkUp {
 		l.reading |= 1 << src
@@ -661,16 +665,21 @@ func (r *Replica) setSessions(t SessionTable, answers uint64) {
 // fails the reads past recoverReadTimeout, whose chunks wait for the next retry.
 func (r *Replica) retryReads(ctx *core.Context, out *ReplicaOutput) {
 	r.roomFreed()
+	r.readAgain()
+	r.recoverOverdue(ctx, out)
+}
+
+// readAgain lets the chunks whose reads failed be tried again.
+func (r *Replica) readAgain() {
 	if r.waits {
 		r.waits = false
 		for i := range r.leads {
-			r.leads[i].silent = 0
+			r.leads[i].silent, r.leads[i].dry = 0, false
 			for j := range r.leads[i].todo {
 				r.leads[i].todo[j].wait = false
 			}
 		}
 	}
-	r.recoverOverdue(ctx, out)
 }
 
 // recoveryAsked serves a recovery read from the PG's primary in the PG's current interval, if this
@@ -899,6 +908,7 @@ func (r *Replica) recoverReply(ctx *core.Context, peer core.NodeID, rp *Response
 	var m blockMap
 	ok := rp.Status == StatusOK && buf != core.NoBuf && decodeBlockMap(ctx.Pool.Bytes(buf), &m) == nil
 	rotten := rp.Status == StatusUnfound
+	r.imageAnswered(peer, ok)
 	rc := r.recs[k]
 	if i := r.lead(rc.pg); i >= 0 && r.leads[i].interval == rc.interval {
 		l := &r.leads[i]
@@ -921,15 +931,6 @@ func (r *Replica) recoverReply(ctx *core.Context, peer core.NodeID, rp *Response
 	}
 	r.recoveryRead(ctx, k, buf, rp.Version, ok, rotten, out)
 	return true
-}
-
-// recoverLost fails the recovery reads asked of a peer whose connection broke.
-func (r *Replica) recoverLost(ctx *core.Context, peer core.NodeID, out *ReplicaOutput) {
-	for k := len(r.recs) - 1; k >= 0; k-- {
-		if rc := r.recs[k]; rc.rid != 0 && rc.source == peer {
-			r.recoveryRead(ctx, k, core.NoBuf, 0, false, false, out)
-		}
-	}
 }
 
 // dropRecoveries drops the recoveries, lists and covers of the PGs whose interval this disk no
