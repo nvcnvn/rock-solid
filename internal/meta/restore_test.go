@@ -520,3 +520,78 @@ func TestANodeIsSentNoPlacementTableAheadOfTheSessionTable(t *testing.T) {
 		}
 	}
 }
+
+// A leader whose buffers are all out sends a node behind the committed session table neither that table, which
+// needs one, nor a placement table or delta, which would fit a message without: the node would lead placement
+// groups again without having heard of a restore. Once a buffer is free its fetch is answered with both.
+func TestANodeIsSentNeitherTableWhileTheSessionTableHasNoBuffer(t *testing.T) {
+	r := newHostRun(t)
+	r.lead()
+	if s := r.start(core.NodeID{Node: 9}, 5); len(s) != 1 {
+		t.Fatalf("the client's start answered %+v", s)
+	}
+	r.run(DeadWait + leaderGrace)
+	for n := range uint64(core.MaxInlineMsg / 2) {
+		var m core.Msg
+		if err := EncodeSessionStart(r.pool, hostGroup, 6+n, &m); err != nil {
+			t.Fatal(err)
+		}
+		r.recv(core.NodeID{Node: 9}, m)
+	}
+	r.run(StepInterval * 3)
+	r.report(&NodeReport{Node: hostNode.Node, Opened: []OpenedDisk{{Device: 1, Log: 0x77, Blocks: 1 << 20}}})
+	kinds := func() (ks []byte) {
+		for _, a := range r.sent {
+			if _, k, _, _ := Peek(&a.Msg); a.Peer == hostNode && (k == KindSessions || k == KindTable || k == KindDelta) {
+				ks = append(ks, k)
+			}
+			free(&core.Context{Pool: r.pool}, &a.Msg)
+		}
+		r.sent = r.sent[:0]
+		return ks
+	}
+	kinds()
+	fetch := func() []byte {
+		var m core.Msg
+		if err := EncodeTableFetch(r.pool, hostGroup, &m); err != nil {
+			t.Fatal(err)
+		}
+		r.recv(hostNode, m)
+		return kinds()
+	}
+	commit := func() []byte {
+		r.do(0, func(ctx *core.Context, out *CtlHostOutput) {
+			r.h.cout.Push, r.h.cout.Tables = true, append(r.h.cout.Tables, hostNode.Node)
+			r.h.handOut(ctx, out)
+			r.h.cout.Push, r.h.cout.Tables = false, r.h.cout.Tables[:0]
+		})
+		r.drain()
+		return kinds()
+	}
+	if v := r.h.Control().SessionTable().Version; v == 0 || !r.h.Control().sessionsBehind(hostNode.Node) {
+		t.Fatalf("the node is not behind the session table, version %d", v)
+	}
+	var out []core.IOBuf
+	for {
+		b, err := r.pool.Alloc(core.BlockSize)
+		if err != nil {
+			break
+		}
+		out = append(out, b)
+	}
+	if ks := fetch(); len(ks) != 0 {
+		t.Errorf("without a buffer the fetch of a node behind is answered with kinds %#x", ks)
+	}
+	if ks := commit(); len(ks) != 0 {
+		t.Errorf("without a buffer a node behind is sent kinds %#x with a commit", ks)
+	}
+	for _, b := range out {
+		r.pool.Free(b)
+	}
+	if ks := fetch(); !slices.Equal(ks, []byte{KindSessions, KindTable}) {
+		t.Errorf("with buffers the fetch of a node behind is answered with kinds %#x", ks)
+	}
+	if ks := commit(); !slices.Equal(ks, []byte{KindSessions, KindDelta, KindTable}) {
+		t.Errorf("with buffers a node behind is sent kinds %#x with a commit", ks)
+	}
+}

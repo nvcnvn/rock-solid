@@ -15,9 +15,10 @@
 \* waits until no PG that named the disk can still take a copy read from it, so no copy is taken
 \* from a lost disk. A metadata restore may bring the volume back while it is swept: the nodes were
 \* stopped for it, but some disks' nodes may only have stood still, and come back holding the table
-\* and the metadata replicas of before. A placement group has a member that took the newer table, so
-\* what a disk that stood still orders by itself is dropped (SessionsFirst, and the epoch model's
-\* intervals). A restore brings back single files deleted since the export too, whose purger may have
+\* and the metadata replicas of before. A placement group has a member that took the newer table, and
+\* this model takes what a disk that stood still orders by itself for dropped (SessionsFirst, and the epoch
+\* model's intervals). The code drops it only if a member that lacks it answers its peering: with each of
+\* those away, peering completes it (#541, which this model does not show). A restore brings back single files deleted since the export too, whose purger may have
 \* stood still with its punches unanswered (Purges). Each rule the design states is a BOOLEAN constant: the ci configurations set
 \* every rule TRUE, and each negative configuration changes one.
 \*
@@ -62,7 +63,7 @@ CONSTANTS
 \* and holds no table yet orders no purger's punch either, which Go tests check.
 \* The control plane sends a node a placement table only behind a session table as new as its own
 \* (SessionsFirst), so a disk that stood still leads no placement group's new interval before it heard of
-\* the restore; what it orders in an old one is dropped. A negative configuration replaces it with Not.
+\* the restore; what it orders in an old one is taken for dropped, as above. A negative configuration replaces it with Not.
 Purges == FALSE
 Purging == TRUE
 DroppedRefused == TRUE

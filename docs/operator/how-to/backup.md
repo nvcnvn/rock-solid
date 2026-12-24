@@ -172,7 +172,8 @@ know them. New files and volumes get numbers never used before: the next volume'
 
 - **Every node and control-plane voter must run the version of the `rock-solid` you restore with, or a newer
   one.** Finish an upgrade first: a storage node of an older version serves clients from the metadata while it
-  is still empty. The command stops when it meets one.
+  is still empty, and if its machine was paused rather than stopped, it may free data of the restored files when it
+  resumes. The command stops when it meets one.
 - The control plane itself is not restored, and must be running.
 - A cluster can be restored 63 times; the command refuses the 64th before it changes anything.
 
