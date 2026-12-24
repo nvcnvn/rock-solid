@@ -23,10 +23,10 @@ type replicaPlants struct {
 	// tagged with an earlier interval whose members' disks are those of its current one;
 	// leftNeverSettles keeps the gated versions of a PG the table names this disk in no interval
 	// of, and settleLeftEarly drops them once the current interval leaves it out.
-	neverAsk         bool
-	memberNoAsk      bool
-	leftNeverSettles bool
-	settleLeftEarly  bool
+	pagePlants
+	neverAsk, memberNoAsk bool
+	leftNeverSettles      bool
+	settleLeftEarly       bool
 	// forgetLeftAtActivation has a table name no disk a PG left before its last activated interval, recovered or not.
 	forgetLeftAtActivation bool
 	sendEpoch              bool
