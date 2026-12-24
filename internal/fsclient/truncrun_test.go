@@ -86,6 +86,8 @@ type ghostWrite struct {
 	called, under core.Tick
 	synced        core.Tick
 	lost          bool
+	// direct says that it went out as several WRITEs at once, each committed by itself.
+	direct bool
 	// died is when its daemon crashed, 0 until then, and size the largest its file had from its call
 	// to that, or as a Txn the daemon had sent committed it later: no client committed its bytes past it.
 	died core.Tick
@@ -336,7 +338,7 @@ func (pr *runProc) truncNext() {
 			r.tg.writes[r.ids] = w
 			r.tg.byIno[pr.ino] = append(r.tg.byIno[pr.ino], w)
 			r.tape.Record(pr.ino, uint64(off+n), pr.d.k, "client %d on daemon %d: write %d bytes at %d of %s (inode %#x)", pr.client, pr.d.k, n, off, pr.name, pr.ino)
-			if r.ids%2 == 1 && !r.zeroOwed {
+			if w.direct = r.ids%2 == 1 && !r.zeroOwed; w.direct {
 				p.WriteSynced(off, words(r.ids, off, int(n)), sim.PageSize)
 			} else {
 				p.Write(off, words(r.ids, off, int(n)))
@@ -400,7 +402,8 @@ func (g *truncGhost) died(k int, at core.Tick) {
 // truncate that reaches past it may have looked at its gap before the byte landed. One called by
 // lateLand past the crash may have, unless it was committed before w's call, or its own daemon
 // crashed no later than w's. Nor is it stale under a later write that failed, whose range is no
-// gap, until #409: what the disk held there shows once the size covers it.
+// gap, until #409: what the disk held there shows once the size covers it, as one WRITE of a direct call
+// has it do over another that failed or is still out.
 func (r *fsRun) stale(w *ghostWrite, o uint64, called core.Tick) bool {
 	if w.died == 0 || called <= w.died || o < w.size {
 		return false
@@ -408,7 +411,7 @@ func (r *fsRun) stale(w *ghostWrite, o uint64, called core.Tick) bool {
 	ops := r.hist.Ops()
 	from, until := ops[w.op].Invoke, w.died+lateLand
 	if slices.ContainsFunc(r.tg.byIno[w.ino], func(x *ghostWrite) bool {
-		return x.off <= o && o < x.end && ops[x.op].Invoke > from && (x.lost || r.refusedUnder(x.daemon, x.ino, x.off, x.end, ops[x.op].Invoke, r.s.Time()))
+		return x.off <= o && o < x.end && ops[x.op].Invoke > from && (x.lost || x.direct && !(ops[x.op].Done && ops[x.op].Output[0] == 0) || r.refusedUnder(x.daemon, x.ino, x.off, x.end, ops[x.op].Invoke, r.s.Time()))
 	}) {
 		return false
 	}

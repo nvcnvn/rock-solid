@@ -96,8 +96,9 @@ line is linked; this page says what to expect.
   A node whose processes keep passing the lock among themselves can keep another node's waiter waiting.
   ([Locks](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/cache-coherence.md#locks))
 - **After an `O_DIRECT` write that fails, any part of it may be in the file, at its place.** This includes one
-  with `O_DSYNC`, whose part can also make the file longer and follow zeros where the rest was to go. What was
-  acknowledged before it stays, on every node.
+  with `O_DSYNC`, whose part can also make the file longer and follow zeros where the rest was to go, or, where
+  a node that crashed had written to that place and not synced it, those bytes. What was acknowledged before it
+  stays, on every node.
   ([Failed direct writes](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/failed-direct-writes.md#failed-direct-writes))
 - **A large `O_DIRECT` append cut by a daemon restart can land in the wrong place,** when the call is so
   large that Linux had not sent all of it yet (about 8 MiB). The next `fsync` fails with `EIO`; write the
