@@ -193,7 +193,7 @@ func (m *metaRep) finish(ctx *core.Context, acts []core.Action) []core.Action {
 		}
 	}
 	acts = m.sv.Free(ctx, m.s, &m.out, acts)
-	if m.r.purging {
+	if m.r.purges() {
 		if !m.r.truncating {
 			m.r.noteFreed(m.s)
 		}
