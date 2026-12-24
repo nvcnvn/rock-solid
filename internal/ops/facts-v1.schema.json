@@ -964,6 +964,14 @@
             "minimum": 0,
             "type": "integer"
           },
+          "start_idle_us": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "start_us": {
+            "minimum": 0,
+            "type": "integer"
+          },
           "state": {
             "type": "string",
             "x-rock-solid-name": false

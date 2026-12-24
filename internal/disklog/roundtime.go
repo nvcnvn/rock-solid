@@ -50,3 +50,12 @@ func (l *Log) Oldest(now core.Tick) core.Tick {
 	}
 	return now - min(at, now)
 }
+
+// FormatIdle is how long at now a format under way has waited since the last of its writes, trims and flushes completed, 0
+// once it is done. It counts from stood, the end of the loop's latest stop, if that is later.
+func (l *Log) FormatIdle(now, stood core.Tick) core.Tick {
+	if l.phase == formatDone {
+		return 0
+	}
+	return now - min(max(l.formatAt, stood), now)
+}

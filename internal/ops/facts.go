@@ -329,6 +329,9 @@ type Disk struct {
 	Error string `json:"error,omitempty" name:"no"`
 	// HeldUs is how long its node has waited for a device something else holds.
 	HeldUs core.Tick `json:"held_us,omitempty"`
+	// StartUs is how long a device in State recovering or formatting has been starting, and StartIdleUs how long the drive has left I/O of that start unanswered.
+	StartUs     core.Tick `json:"start_us,omitempty"`
+	StartIdleUs core.Tick `json:"start_idle_us,omitempty"`
 	// HeldData is, once its start failed, whether the device ever held rock-solid data: no for a
 	// blank device its format failed on, yes once its node read its superblock or log, else unknown.
 	HeldData string `json:"held_data,omitempty" name:"no"`
