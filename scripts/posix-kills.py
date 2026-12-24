@@ -430,7 +430,7 @@ def selftest():
         for away, lines, want in [
             ("short", good, 0), ("short", ["io_uring isn't supported by kernel"], 1),
             ("lapse", good + ["0/5: creat f1 x:0 17 0"], 1), ("short", good + ["0/5: mkdir d1 17"], 1), ("short", good + ["0/5: rename(NOREPLACE) f0 to d1/f2 2"], 1),
-            ("short", good + ["0/5: unlink f0 5"], 1), ("lapse", good + ["0/5: unlink f0 5", "0/6: unlink f0 2"], 0),
+            ("short", good + ["0/5: symlink d1/l2 2"], 1), ("short", good + ["0/5: unlink f0 5"], 1), ("lapse", good + ["0/5: unlink f0 5", "0/6: unlink f0 2"], 0),
             ("lapse", good + ["1/5: unlink f0 5", "0/6: unlink f0 2"], 1), ("short", good + ["0/5: write f0 [1,2] 28"], 1), ("lapse", good + ["0/5: creat f1 x:0 13 0"], 1),
             ("short", good[:-1], 1), ("lapse", good[:-1] + ["0/3: write f0 [1,2] 5"], 1), ("lapse", good + ["0/5: write f0 [1,2] 107"], 1),
         ]:
