@@ -19,8 +19,7 @@ type passSeen struct {
 func passRun(set sim.DiskSettings, acts []core.Action, busy, until core.Tick, hang bool) []passSeen {
 	s := sim.New(1, sim.Settings{PoolBytes: 1 << 20})
 	var got []passSeen
-	var n *sim.Node
-	n = s.AddNode(sim.DefaultClock, []sim.DiskSpec{{Blocks: 256, Settings: set}}, func(*sim.Node) {})
+	n := s.AddNode(sim.DefaultClock, []sim.DiskSpec{{Blocks: 256, Settings: set}}, func(*sim.Node) {})
 	n.Disk(0).Hang(hang)
 	s.Advance(10)
 	start := s.Time()
