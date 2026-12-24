@@ -318,7 +318,8 @@ func AppendPurge(dst []byte, p Purge) []byte {
 }
 
 // DecodePurge decodes a purge entry; ErrBadValue when b is none, frees nothing, or has a hole
-// that is empty or reaches past its range.
+// that is empty or reaches past its range. A settle that frees nothing decodes: releases before
+// #501's fix put them, and the purger, a truncate or an unlink then handles one as any other.
 func DecodePurge(b []byte) (Purge, error) {
 	settles := len(b)%2 == 1
 	if settles && b[len(b)-1] == purgeSettle {
@@ -337,7 +338,7 @@ func DecodePurge(b []byte) (Purge, error) {
 			return Purge{}, ErrBadValue
 		}
 	}
-	if p.empty() {
+	if p.empty() && !p.Settles {
 		return Purge{}, ErrBadValue
 	}
 	return p, nil
