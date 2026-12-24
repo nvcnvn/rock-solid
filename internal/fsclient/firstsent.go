@@ -87,6 +87,18 @@ func resentOrder(frame []byte) uint64 {
 	return 1<<64 - 1
 }
 
+// Resent counts the requests that wait for a session and that the kernel resent: right after a
+// daemon adopted the mount, those its predecessor read and never answered.
+func (g *Mount) Resent() int {
+	n := 0
+	for i := range g.waiting {
+		if resentOrder(g.waiting[i].frame) != 1<<64-1 {
+			n++
+		}
+	}
+	return n
+}
+
 // forgetSent drops each session none of whose requests is in hand, once the replies of a pass are
 // written: a crash before them has the kernel resend their requests. A lock request, which can
 // wait for hours, has no replay key to name one.
