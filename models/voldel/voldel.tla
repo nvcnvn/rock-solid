@@ -15,11 +15,11 @@
 \* waits until no PG that named the disk can still take a copy read from it, so no copy is taken
 \* from a lost disk. A metadata restore may bring the volume back while it is swept: the nodes were
 \* stopped for it, but some disks' nodes may only have stood still, and come back holding the table
-\* and the metadata replicas of before. A placement group has a member that took the newer table, and
-\* this model takes what a disk that stood still orders by itself for dropped (SessionsFirst, and the epoch
-\* model's intervals). The code drops it only if a member that lacks it answers its peering: with each of
-\* those away, peering completes it (#541, which this model does not show). A restore brings back single files deleted since the export too, whose purger may have
-\* stood still with its punches unanswered (Purges). Each rule the design states is a BOOLEAN constant: the ci configurations set
+\* and the metadata replicas of before. Some member of each placement group that was up did not stand
+\* still, so nobody is answered for what a disk that did orders in the interval of before: the group's next
+\* peering completes or drops it (Decide). A restore brings back single files deleted since the export
+\* too, whose purger may have stood still with its punches unanswered (Purges). Each rule the design
+\* states is a BOOLEAN constant, or an operator that a configuration replaces: the ci configurations set
 \* every rule TRUE, and each negative configuration changes one.
 \*
 \* Taken as one step, though the code takes several, and why that is safe or what checks it:
@@ -63,11 +63,20 @@ CONSTANTS
 \* and holds no table yet orders no purger's punch either, which Go tests check.
 \* The control plane sends a node a placement table only behind a session table as new as its own
 \* (SessionsFirst), so a disk that stood still leads no placement group's new interval before it heard of
-\* the restore; what it orders in an old one is taken for dropped, as above. A negative configuration replaces it with Not.
+\* the restore. A negative configuration replaces it with Not.
+\* In the interval of before it does order what comes, and that punch waits, logged, for the group's next
+\* peering. Every member logs a version before it is answered, so peering drops one that a member lacks; but
+\* with each such member away it completes it. So the primary that ordered a punch, once its table ended the
+\* purger or sweeper, answers peering as if it had not (EndedDropped): it knows that nobody was answered, as it
+\* ordered it in this run. One that restarted since does not know, and takes two nodes failing to matter.
+\* ci-restore-faults replaces OldOrders with Not, which leaves out what is ordered so, to stay within its
+\* budget; ci-restore-old has it under the same faults, on one chunk.
 Purges == FALSE
 Purging == TRUE
 DroppedRefused == TRUE
 SessionsFirst == TRUE
+EndedDropped == TRUE
+OldOrders == TRUE
 Not == FALSE
 
 VARIABLES
@@ -89,10 +98,12 @@ VARIABLES
     restores,
     old,            \* the disks whose store holds the table of before the last restore
     kept,           \* the chunks the last restore brought back holding data
-    purges          \* punches on their way from the purger of the group from before any restore
+    purges,         \* punches on their way from the purger of the group from before any restore
+    gated           \* punches ordered in an interval from before the restore and not decided: [c, v, by, on, purge],
+                    \* by the disk that ordered it in its present run, if any, on the disks that logged it
 
 vars == <<ver, live, nv, up, lost, record, swept, active, pending, found, msgs, wq, strays, rq, lates,
-          writes, punches, downs, crashes, losses, restores, old, kept, purges>>
+          writes, punches, downs, crashes, losses, restores, old, kept, purges, gated>>
 
 Init ==
     /\ ver = [d \in Disks |-> [c \in Chunks |-> 0]]
@@ -108,12 +119,12 @@ Init ==
     /\ msgs = {}
     /\ wq = {} /\ strays = {} /\ rq = {} /\ lates = 0
     /\ writes = 0 /\ punches = 0 /\ downs = 0 /\ crashes = 0 /\ losses = 0
-    /\ restores = 0 /\ old = {} /\ kept = {} /\ purges = {}
+    /\ restores = 0 /\ old = {} /\ kept = {} /\ purges = {} /\ gated = {}
 
 Counters == <<writes, punches, downs, crashes, losses>>
 Sweep == <<swept, active, pending, found>>
 Writes == <<wq, strays, rq, lates>>
-Restored == <<restores, old, kept, purges>>
+Restored == <<restores, old, kept, purges, gated>>
 
 \* The newest version of c on any disk, and whether it holds data.
 Newest(c) == CHOOSE d \in Disks : \A e \in Disks : ver[d][c] >= ver[e][c]
@@ -126,10 +137,14 @@ Store(d, c, v, data) ==
          /\ live' = [live EXCEPT ![d][c] = data]
     ELSE UNCHANGED <<ver, live>>
 
+\* Whether a punch of c waits for its placement group's next peering, before which no primary of a newer
+\* interval orders anything.
+Waits(c) == \E g \in gated : g.c = c
+
 \* A primary on up disk d orders a write of c above every version; it lands later.
 Write(d, c) ==
     /\ record = "live" \/ (~WritersStopped /\ record = "deleting")
-    /\ d \in up \ old /\ writes < MaxWrites
+    /\ d \in up \ old /\ writes < MaxWrites /\ ~Waits(c)
     /\ wq' = wq \cup {<<d, c, nv + 1>>}
     /\ nv' = nv + 1
     /\ writes' = writes + 1
@@ -190,10 +205,11 @@ Delete ==
     /\ \A d \in up \ old : Acked(d)
     /\ record' = "deleting"
     /\ kept' = {}
-    /\ UNCHANGED <<ver, live, nv, up, lost, Sweep, msgs, Writes, Counters, restores, old, purges>>
+    /\ UNCHANGED <<ver, live, nv, up, lost, Sweep, msgs, Writes, Counters, restores, old, purges, gated>>
 
 \* A metadata restore brings the volume back, under a new table. The nodes were stopped, so their
-\* sweepers are gone, but for those of still, which stood still and hold the table of before.
+\* sweepers are gone, but for those of still, which stood still and hold the table of before. A punch
+\* that a stopped node had logged is given up: the design says so.
 Restore(still) ==
     /\ record = "deleting" \/ (Purges /\ record = "live")
     /\ restores < MaxRestores
@@ -201,7 +217,8 @@ Restore(still) ==
     /\ restores' = restores + 1
     /\ old' = still
     /\ record' = IF RestoreEnds THEN "live" ELSE record
-    /\ kept' = {c \in Chunks : NewestLive(c)}
+    /\ gated' = {[g EXCEPT !.by = @ \cap still] : g \in gated}
+    /\ kept' = {c \in Chunks : NewestLive(c) /\ ~\E g \in gated' : g.c = c /\ g.by = {}}
     /\ swept' = {}
     /\ active' = active \cap still
     /\ pending' = [d \in Disks |-> IF d \in still THEN pending[d] ELSE {}]
@@ -213,7 +230,7 @@ Adopt(d) ==
     /\ old' = old \ {d}
     /\ active' = active \ {d}
     /\ pending' = [pending EXCEPT ![d] = {}]
-    /\ UNCHANGED <<ver, live, nv, up, lost, record, swept, found, msgs, Writes, Counters, restores, kept, purges>>
+    /\ UNCHANGED <<ver, live, nv, up, lost, record, swept, found, msgs, Writes, Counters, restores, kept, purges, gated>>
 
 \* The node of a disk that stood still led the metadata, and names the volume from its old replica.
 NameAgain ==
@@ -228,6 +245,7 @@ Down(d) ==
     /\ pending' = [pending EXCEPT ![d] = {}]
     /\ downs' = downs + 1
     /\ old' = old \ {d}
+    /\ gated' = {[g EXCEPT !.by = @ \ {d}] : g \in gated}
     /\ UNCHANGED <<ver, live, nv, lost, record, swept, found, msgs, Writes, writes, punches, crashes, losses, restores, kept, purges>>
 
 Up(d) ==
@@ -253,7 +271,8 @@ Lost(d) ==
        THEN /\ swept' = {} /\ active' = {} /\ pending' = [e \in Disks |-> {}]
        ELSE /\ active' = active \ {d} /\ pending' = [pending EXCEPT ![d] = {}]
             /\ UNCHANGED swept
-    /\ UNCHANGED <<nv, record, found, msgs, lates, Counters, Restored>>
+    /\ gated' = {[g EXCEPT !.by = @ \ {d}, !.on = @ \ {d}] : g \in {x \in gated : x.on # {d}}}
+    /\ UNCHANGED <<nv, record, found, msgs, lates, Counters, restores, old, kept, purges>>
 
 \* A pass scans the disk's index for the volume's live chunks.
 StartPass(d) ==
@@ -277,8 +296,35 @@ Punch(d, c) ==
             /\ UNCHANGED <<nv, msgs>>
     /\ UNCHANGED <<up, lost, record, swept, active, found, Writes, writes, downs, crashes, losses, Restored>>
 
-\* Disk p may order punches as a primary.
-Orders(p) == p \in up /\ (SessionsFirst => p \notin old)
+\* The primary on up disk p orders a punch of c above every version. In a newer interval it lands on the
+\* chunk. In one of before it waits, on p and those members that stood still too and logged it.
+Order(p, c, purge) ==
+    /\ p \in up /\ ~Waits(c) /\ (p \in old /\ SessionsFirst => OldOrders)
+    /\ nv' = nv + 1
+    /\ IF p \in old /\ SessionsFirst
+       THEN /\ \E also \in SUBSET ((up \cap old) \ {p}) :
+                gated' = gated \cup {[c |-> c, v |-> nv + 1, by |-> {p}, on |-> also \cup {p}, purge |-> purge]}
+            /\ UNCHANGED <<ver, live>>
+       ELSE /\ ver' = [ver EXCEPT ![p][c] = nv + 1]
+            /\ live' = [live EXCEPT ![p][c] = FALSE]
+            /\ UNCHANGED gated
+
+\* Whether the tables of now end whoever sent punch g: its purger's group is dropped, or the volume
+\* its sweeper swept is not listed.
+Ended(g) == IF g.purge THEN DroppedRefused ELSE SweepListed /\ record # "deleting"
+
+\* The placement group of punch g peers in a newer interval, among its up members that heard the restore
+\* and with at most one away, as a pool's min_live has it: those that logged the punch complete it if
+\* every one of them did and the one that ordered it does not disown it, else it is dropped.
+Decide(g) ==
+    LET in == up \ old
+    IN /\ in # {} /\ Cardinality(in) >= Cardinality(Disks \ lost) - 1
+       /\ gated' = gated \ {g}
+       /\ IF in \subseteq g.on /\ ~(EndedDropped /\ Ended(g) /\ g.by \cap in # {})
+          THEN /\ ver' = [d \in Disks |-> IF d \in in THEN [ver[d] EXCEPT ![g.c] = g.v] ELSE ver[d]]
+               /\ live' = [d \in Disks |-> IF d \in in THEN [live[d] EXCEPT ![g.c] = FALSE] ELSE live[d]]
+          ELSE UNCHANGED <<ver, live>>
+       /\ UNCHANGED <<nv, up, lost, record, Sweep, msgs, Writes, Counters, restores, old, kept, purges>>
 
 \* The primary, on up disk p, refuses a punch of a volume its table does not list.
 Refuse(p, c) ==
@@ -286,14 +332,12 @@ Refuse(p, c) ==
     /\ msgs' = msgs \ {c}
     /\ UNCHANGED <<ver, live, nv, up, lost, record, Sweep, Writes, Counters, Restored>>
 
-\* The primary, on up disk p, orders the punch above every version of c.
+\* The primary, on up disk p, takes a sweeper's punch of c.
 Arrive(p, c) ==
-    /\ c \in msgs /\ Orders(p) /\ (SweepListed => record # "live" \/ p \in old)
+    /\ c \in msgs /\ (SweepListed => record # "live" \/ p \in old)
     /\ msgs' = msgs \ {c}
-    /\ ver' = [ver EXCEPT ![p][c] = nv + 1]
-    /\ live' = [live EXCEPT ![p][c] = FALSE]
-    /\ nv' = nv + 1
-    /\ UNCHANGED <<up, lost, record, Sweep, Writes, Counters, Restored>>
+    /\ Order(p, c, FALSE)
+    /\ UNCHANGED <<up, lost, record, Sweep, Writes, Counters, restores, old, kept, purges>>
 
 \* The purger sends a punch, before the restore or, on a node that stood still through it, until that
 \* node hears the newer table.
@@ -302,18 +346,16 @@ Purge(c) ==
     /\ c \notin purges /\ punches < MaxPunches
     /\ purges' = purges \cup {c}
     /\ punches' = punches + 1
-    /\ UNCHANGED <<ver, live, nv, up, lost, record, Sweep, msgs, Writes, writes, downs, crashes, losses, restores, old, kept>>
+    /\ UNCHANGED <<ver, live, nv, up, lost, record, Sweep, msgs, Writes, writes, downs, crashes, losses, restores, old, kept, gated>>
 
 \* The primary, on up disk p, takes the purger's punch: it orders it, or refuses that of a group its
 \* table says a restore dropped.
 PurgeArrive(p, c) ==
-    /\ c \in purges /\ Orders(p)
+    /\ c \in purges /\ p \in up
     /\ purges' = purges \ {c}
     /\ IF restores > 0 /\ DroppedRefused /\ p \notin old
-       THEN UNCHANGED <<ver, live, nv>>
-       ELSE /\ ver' = [ver EXCEPT ![p][c] = nv + 1]
-            /\ live' = [live EXCEPT ![p][c] = FALSE]
-            /\ nv' = nv + 1
+       THEN UNCHANGED <<ver, live, nv, gated>>
+       ELSE Order(p, c, TRUE)
     /\ UNCHANGED <<up, lost, record, Sweep, msgs, Writes, Counters, restores, old, kept>>
 
 \* The primary fails with the punch unordered.
@@ -352,6 +394,7 @@ Next ==
     \/ \E w \in strays : LandStray(w[1], w[2], w[3])
     \/ \E c \in Chunks : Lose(c) \/ Purge(c)
     \/ \E d \in Disks, c \in Chunks : PurgeArrive(d, c)
+    \/ \E g \in gated : Decide(g)
     \/ \E d, e \in Disks, c \in Chunks : Sync(d, e, c) \/ Take(d, e, c)
     \/ \E r \in rq : CopyLand(r[1], r[2], r[3], r[4], r[5])
 
@@ -365,6 +408,7 @@ TypeOK ==
     /\ lost \subseteq Disks /\ up \cap lost = {}
     /\ \A d \in Disks : pending[d] \subseteq Chunks
     /\ old \subseteq up /\ kept \subseteq Chunks /\ purges \subseteq Chunks
+    /\ \A g \in gated : g.by \subseteq g.on /\ g.on # {} /\ g.on \subseteq Disks \ lost
 
 \* Once the record is gone, no chunk of the volume holds data in its newest version, so no
 \* recovery brings one back and every older copy is one recovery replaces.
