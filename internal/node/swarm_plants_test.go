@@ -25,6 +25,7 @@ var swarmPlants = []struct {
 	{"commits-on-own-log", eachReplica((*chunkstore.Replica).PlantCommitOnOwnLog), 4, 5, 25, invSwarmCalls},
 	{"recovers-nothing", eachReplica((*chunkstore.Replica).PlantNoRecovery), 4, 5, 25, invSwarmCalls},
 	{"activates-early", eachReplica((*chunkstore.Replica).PlantActivateEarly), 0, 24, 25, invSwarmDecided},
+	{"reads-stop-short", stopReadsShort, 0, 20, 25, invSwarmCalls},
 	{"forgets-locks", eachMount((*fsclient.Mount).PlantLocksDropped), 103, 1, 25, invSwarmCalls},
 }
 
@@ -34,6 +35,16 @@ func eachMount(plant func(*fsclient.Mount)) func(*swarmRun) {
 			if m.g != nil {
 				plant(m.g)
 			}
+		}
+	}
+}
+
+// stopReadsShort fails, while the jobs run, one in 20 of the READs of files that lost nothing whose read has bytes already, which no
+// process sees as an error.
+func stopReadsShort(w *swarmRun) {
+	for _, m := range w.mounts {
+		if n := 0; m.asked == nil {
+			m.failLaterReads(func() bool { n++; return w.started && !w.draining && n%20 == 0 })
 		}
 	}
 }
