@@ -141,7 +141,10 @@ type Control struct {
 	// grace is the failure detector's wait for disks it has not heard from, set when the lease's first detector starts.
 	grace chunkstore.Grace
 	// quiet are the nodes that spoke to this voter shortly before it led and not since.
-	quiet  []quietNode
+	quiet []quietNode
+	// cut is CtlHost's, and doubt what the failure detectors of this lease make of it.
+	cut    *cuts
+	doubt  chunkstore.Doubt
 	starts []SessionStart
 	raises []SessionEntry
 	// now is the time begin last took; marks are the operators' maintenance marks and holds, read

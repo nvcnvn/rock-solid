@@ -86,6 +86,7 @@ type Detector struct {
 	timerAt  core.Tick
 	grace    *Grace
 	raw      core.Tick
+	doubt    *Doubt
 	changes  uint64
 	slowKept []uint32
 	rep      Report
@@ -99,7 +100,7 @@ func (d *Detector) Undecoded() *Undecoded { return &d.undecoded }
 
 // NewDetector watches the disks of rec from start, the beginning of this leader's lease: a disk not heard from by start plus node_down_after is marked down then, and a disk rec has down stays down from when rec says, for the cause rec says. It numbers its probes above *probes, the last probe ID sent from its address, and keeps *probes the last it sent: a probe answer matches by ID alone, so a late one to an earlier detector's probe must name none of this one's.
 func NewDetector(rec *DiskRecord, start core.Tick, probes *uint64) *Detector {
-	d := &Detector{rec: rec, last: start, probes: probes}
+	d := &Detector{rec: rec, last: start, probes: probes, doubt: &Doubt{}}
 	d.sync(start)
 	return d
 }
@@ -125,20 +126,63 @@ func (d *Detector) Quiet(id uint32, heard lease.Time) {
 func (d *Detector) Spoke(id uint32, now core.Tick) {
 	if w := d.watch(id); w != nil && w.quiet && !w.known {
 		w.quiet, w.heard = false, now
+		d.doubt.spoke(id)
 	}
+}
+
+// DoubtMost is how long in all a leader in touch hears nothing of a disk before no cut of its own keeps the disk up: twice what
+// a live node may take to be heard after one.
+const DoubtMost = core.Tick(17_000_000)
+
+// Doubt is how a leader that was cut off itself, and so cannot tell who fell silent, waits before it takes silence for death.
+type Doubt struct {
+	// Until is the wait after the latest cut.
+	Until Grace
+	// touch is how long in all the leader was in touch, words what it was at each disk's last word.
+	touch core.Tick
+	words []core.Tick
+}
+
+// InTouch adds by, on the slower of the leader's clocks, to how long it was in touch.
+func (b *Doubt) InTouch(by core.Tick) { b.touch += by }
+
+func (b *Doubt) spoke(id uint32) { b.words[id-1] = b.touch }
+
+// silent is how long in all the leader was in touch and heard nothing of disk id.
+func (b *Doubt) silent(id uint32) core.Tick { return b.touch - b.words[id-1] }
+
+// Doubt marks no disk down for a silence of node_down_after within b.Until, or until the leader was in touch for DoubtMost in all
+// since its last word; a probe unanswered for member_timeout, which a live primary asked for, marks its disk all the same. b
+// outlives the detector, for the next one of the same lease.
+func (d *Detector) Doubt(b *Doubt) {
+	d.doubt = b
+	d.sync(d.last)
+}
+
+// Doubted reports whether disk id is up only as Doubt says so.
+func (d *Detector) Doubted(id uint32, now core.Tick) bool {
+	w := d.watch(id)
+	if w == nil || w.down || !w.known && !w.quiet || now >= d.doubt.Until.end(now, d.raw) {
+		return false
+	}
+	// A stop gives a silent disk a heartbeat more (wake), which is no word from it.
+	return now-min(w.heard, now) >= NodeDownAfter || d.doubt.silent(id) >= NodeDownAfter
+}
+
+// end is when g ends on the boot clock, as that reads now and the raw one raw.
+func (g Grace) end(now, raw core.Tick) core.Tick {
+	if raw < g.Raw {
+		return max(g.Boot, now+g.Raw-raw)
+	}
+	return g.Boot
 }
 
 // graceEnd is when, on the boot clock as it reads now, the grace ends: at once outside one.
 func (d *Detector) graceEnd(now core.Tick) core.Tick {
-	g := d.grace
-	if g == nil {
+	if d.grace == nil {
 		return 0
 	}
-	end := g.Boot
-	if d.raw < g.Raw {
-		end = max(end, now+g.Raw-d.raw)
-	}
-	return end
+	return d.grace.end(now, d.raw)
 }
 
 // View gives the detector the table and pool inputs its min_live rules read.
@@ -254,6 +298,9 @@ func (d *Detector) sync(now core.Tick) {
 		w.inherit(&d.rec.Disks()[len(d.disks)], now)
 		d.disks = append(d.disks, w)
 	}
+	for len(d.doubt.words) < len(d.disks) {
+		d.doubt.words = append(d.doubt.words, d.doubt.touch)
+	}
 }
 
 // watch is disk id's view, nil if the record does not know it or its log is gone.
@@ -340,6 +387,7 @@ func (d *Detector) report(now core.Tick, peer core.NodeID, rp *Report) {
 			continue
 		}
 		w.heard, w.addr, w.known = now, peer, true
+		d.doubt.spoke(id)
 		w.full = s.Full && !d.noFullFail
 		if s.Failed || s.Oldest >= MemberTimeoutAfter || w.full {
 			cause := DownStalled
@@ -470,7 +518,7 @@ func (d *Detector) shared(id uint32, w *watched) bool {
 
 // check marks down as silent every disk not heard from for node_down_after or whose probe went unanswered for member_timeout, and arms DetectTimer for the next such deadline.
 func (d *Detector) check(now core.Tick, out []core.Action) []core.Action {
-	next := core.Tick(0)
+	next, doubt := core.Tick(0), d.doubt.Until.end(now, d.raw)
 	soonest := func(t core.Tick) {
 		if next == 0 || t < next {
 			next = t
@@ -491,7 +539,10 @@ func (d *Detector) check(now core.Tick, out []core.Action) []core.Action {
 				soonest(w.probeAt + MemberTimeoutAfter)
 			}
 		}
-		due := w.heard + NodeDownAfter
+		due := max(w.heard+NodeDownAfter, doubt)
+		if d.doubt.silent(id) >= DoubtMost {
+			due = 0
+		}
 		switch {
 		case w.known:
 		case w.quiet:
@@ -499,7 +550,7 @@ func (d *Detector) check(now core.Tick, out []core.Action) []core.Action {
 		default:
 			due = max(due, d.graceEnd(now))
 		}
-		if now-w.heard >= NodeDownAfter && (w.known || now >= due) {
+		if now >= due {
 			w.normal = false
 			d.markDown(id, w, now, DownSilent)
 			w.silent = true
