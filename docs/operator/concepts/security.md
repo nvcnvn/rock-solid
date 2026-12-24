@@ -28,7 +28,7 @@ rock-solid trusts the network it runs on. Plan for that.
   admin ports.
 - **The daemons run as root** in privileged pods with `hostNetwork`: a storage node opens raw drives, and a
   client mounts through `/dev/fuse`. The CSI mounter also shares the host's PID namespace (`hostPID`), so
-  the daemon can read each caller's groups and capabilities, and which system call it waits in ([why](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/file-frontend-ops.md#kubernetes-integration-for-rwx)).
+  the daemon can read each caller's groups and capabilities, and which system call it waits in ([why](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/kubernetes.md#kubernetes-integration-for-rwx)).
 - **Support bundles are redacted:** names of hosts, volumes and pods are replaced by HMAC tokens under a
   key kept beside the bundle, never in it, so a bundle can go into a public issue.
 
