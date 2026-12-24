@@ -116,10 +116,12 @@ func TestAReadThatSkipsThePurgeEntryShowsCutBytes(t *testing.T) {
 }
 
 // A settle's purge cuts no write a node acknowledged, so a node goes on reading its own past the size while one is
-// pending. So it does while a chmod on another node is all that happened to the file.
+// pending, unless settleHides is planted. So it does while a chmod on another node is all that happened to the file.
 func TestANodeReadsItsOwnWriteWhileASettleIsPending(t *testing.T) {
-	for _, settles := range []bool{false, true} {
+	for _, c := range []struct{ settles, planted bool }{{false, false}, {true, false}, {true, true}} {
+		settles := c.settles
 		h, ino, fh := gapMount(t)
+		h.m.plant.settleHides = c.planted
 		h.ok(h.write(ino, fh, 4096, pattern(4096)))
 		other := otherNode(h)
 		if settles {
@@ -131,8 +133,8 @@ func TestANodeReadsItsOwnWriteWhileASettleIsPending(t *testing.T) {
 		} else {
 			askChmod(other, ino, 0)
 		}
-		if got := h.read(ino, h.open(ino).Fh, 4096, 4096); !bytes.Equal(got, pattern(4096)) {
-			t.Errorf("settling %v, the node reads %d bytes of the 4096 it wrote", settles, len(got))
+		if got := h.read(ino, h.open(ino).Fh, 4096, 4096); bytes.Equal(got, pattern(4096)) == c.planted {
+			t.Errorf("settling %v, planted %v: the node reads %d bytes of the 4096 it wrote", settles, c.planted, len(got))
 		}
 	}
 }
@@ -250,6 +252,149 @@ func TestAWriteSentAgainOverACutIsKeptAndShowsNoCutBytes(t *testing.T) {
 		copy(want[ownFrom:], pattern(ownEnd-ownFrom))
 		if got := a.read(ino, a.open(ino).Fh, 0, 12288); !bytes.Equal(got, want) {
 			t.Errorf("landed %v: node A reads %d bytes, not the cut file and the WRITE past it", landed, len(got))
+		}
+	}
+}
+
+// While another node keeps changing a file and a process here keeps asking its attributes, a READ past the stored size looks
+// at the purge entry once and goes to the disks.
+func TestAReadPastTheSizeEndsWhileAnotherNodeKeepsChangingTheFile(t *testing.T) {
+	h, ino, fh := gapMount(t)
+	h.ok(h.write(ino, fh, 4096, pattern(4096)))
+	a := otherNode(h)
+	askChmod(a, ino, 0)
+	fh = h.open(ino).Fh
+	h.held = true
+	u := h.send(fuseproto.Request{Opcode: fuseproto.OpRead, NodeID: ino, Fh: fh, Offset: 4096, Size: 4096})
+	looks := 0
+	for ; looks < 5 && len(h.chunks) == 0 && !h.replied(u); looks++ {
+		look := h.reads
+		h.reads = nil
+		askChmod(a, ino, uint64(looks%2))
+		h.send(fuseproto.Request{Opcode: fuseproto.OpGetattr, NodeID: ino})
+		for _, rd := range append(h.reads, look...) {
+			h.answerRead(rd)
+		}
+		h.reads = nil
+		h.serve()
+	}
+	if looks != 1 {
+		t.Errorf("the READ looked at the purge entry %d times before it went to the disks, want once", looks)
+	}
+}
+
+// Another node cuts the file while a READ looks at the purge entry, and this node takes the cut's attributes before it hears
+// that there was none. The next READ looks again and shows none of the cut bytes.
+func TestAReadAfterACutThatOvertookALookLooksAgain(t *testing.T) {
+	b := newMount(t, Config{})
+	ino, fh := b.create(meta.RootInode, "f")
+	a := otherNode(b)
+	a.appendClose(ino, 0, string(pattern(7760)))
+	b.ok(b.write(ino, b.open(ino).Fh, ownFrom, pattern(ownEnd-ownFrom)))
+	askChmod(a, ino, 0)
+	fh2 := b.open(ino).Fh
+	b.held = true
+	u := b.send(fuseproto.Request{Opcode: fuseproto.OpRead, NodeID: ino, Fh: fh2, Offset: 6968, Size: 4096})
+	if len(b.reads) != 1 {
+		t.Fatalf("the READ sent %d reads, want its look at the purge entry", len(b.reads))
+	}
+	look := b.reads[0]
+	b.reads = nil
+	none := b.scanNow(look)
+	b.held = false
+	a.resize(ino, cutTo)
+	b.sizeAnswered(ino)
+	b.m.ReadDone(&b.ctx, look.Token, none, &b.out)
+	b.serve()
+	b.ok(u)
+	b.wantNoCutBytes("after the cut", ino, fh, cutTo)
+}
+
+// Another node cuts the file and a process here, which found it cut, writes past its end while the purge is pending. The write is
+// answered only once the purge ran, and from then on its node reads it to its end, committed or not.
+func TestAWriteMadeAfterACutIsReadToItsEnd(t *testing.T) {
+	for _, writeBack := range []bool{false, true} {
+		for _, synced := range []bool{false, true} {
+			cfg := Config{}
+			if writeBack {
+				cfg = Config{Grants: granted(0, 1<<10), WriteBack: 1 << 20}
+			}
+			_, b, ino, _ := cutUnderAWrite(t, cfg, func(a, _ *mount, ino uint64) { a.resize(ino, cutTo) })
+			fh := b.open(ino).Fh
+			b.held = true
+			u := b.write(ino, fh, cutTo, pattern(3000))
+			for range 10 {
+				b.step()
+			}
+			if b.replied(u) {
+				t.Fatalf("writing back %v: a write past the cut was answered with the purge pending", writeBack)
+			}
+			polls := b.reads
+			b.reads, b.held = nil, false
+			b.purgeRuns(ino)
+			for _, rd := range polls {
+				b.answerRead(rd)
+			}
+			b.serve()
+			b.ok(u)
+			if synced {
+				b.ok(b.sync(fuseproto.OpFsync, ino, fh))
+			}
+			askChmod(otherNode(b), ino, 0)
+			if got := b.read(ino, b.open(ino).Fh, cutTo, 4096); !bytes.Equal(got, pattern(3000)) {
+				t.Errorf("writing back %v, synced %v: the node reads %d bytes of the 3000 it wrote after the cut", writeBack, synced, len(got))
+			}
+		}
+	}
+}
+
+// A READ looks at the purge entry, or fetches the attributes, and hears the answer once its session lease ran out: the session may
+// be fenced and the file, unlinked meanwhile, freed. The READ is held. It fails if the session was fenced, and gives the node's
+// own write to its end if it was not.
+func TestAReadWhoseLookIsAnsweredPastItsLeaseIsHeld(t *testing.T) {
+	for _, refetch := range []bool{false, true} {
+		for _, fenced := range []bool{false, true} {
+			h, ino, fh := gapMount(t)
+			h.ok(h.write(ino, fh, 4096, pattern(4096)))
+			a := otherNode(h)
+			a.ok(a.send(fuseproto.Request{Opcode: fuseproto.OpUnlink, NodeID: meta.RootInode, Name: []byte("f")}))
+			h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpGetattr, NodeID: ino}))
+			h.m.node(ino).refetch = refetch
+			h.held = true
+			u := h.send(fuseproto.Request{Opcode: fuseproto.OpRead, NodeID: ino, Fh: fh, Offset: 4096, Size: 4096})
+			if len(h.reads) != 1 {
+				t.Fatalf("refetching %v: the READ sent %d reads, want one", refetch, len(h.reads))
+			}
+			look := h.reads[0]
+			h.reads = nil
+			kvs := h.scanNow(look)
+			if fenced {
+				f, at := meta.FS{Volume: vol}, h.attr(ino)
+				if err := f.Free(ino, &at, nil); err != nil {
+					t.Fatal(err)
+				}
+				h.apply(&f.Txn)
+				kvs = h.scanNow(look)
+			}
+			h.m.left = 0
+			h.m.ReadDone(&h.ctx, look.Token, kvs, &h.out)
+			h.serve()
+			if h.replied(u) {
+				t.Fatalf("refetching %v, fenced %v: the READ was answered past the lease", refetch, fenced)
+			}
+			h.held = false
+			h.m.left = meta.SessionLease
+			if fenced {
+				h.m.cfg.Session++
+			}
+			h.m.Leased(&h.ctx, &h.out)
+			h.serve()
+			h.settle()
+			if fenced {
+				h.errno(u, EIO)
+			} else if got := h.ok(u); !bytes.Equal(got, pattern(4096)) {
+				t.Errorf("refetching %v: once the lease ran again the READ gives %d bytes of the 4096 the node wrote", refetch, len(got))
+			}
 		}
 	}
 }

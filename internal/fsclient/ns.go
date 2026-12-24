@@ -578,6 +578,9 @@ func (m *Machine) setattr(o *op, out *Output) {
 			n.written, n.others, n.lowered = min(n.written, s.Size), min(n.others, s.Size), m.seq
 			m.keep(n)
 		}
+		if s.Valid&fuseproto.AttrSize != 0 {
+			m.sizeStored(o, n)
+		}
 		if s.Valid&fuseproto.AttrSize != 0 && o.attr.Size == 0 && !m.mayBeUndoing(o) {
 			m.lossGone(ino)
 		}

@@ -156,8 +156,9 @@ type plants struct {
 	// wrote since too (neg-drain-late-ask). replyCuts goes by the purge entry the reply shows
 	// (neg-drain-reply-lost), and clockCtime gives a truncate the clock's ctime.
 	// readPastPurge reads the node's writes past the size with no look at the purge entry
-	// (neg-read-past-purge).
-	noCut, extendOverPurge, lateAskCuts, replyCuts, clockCtime, readPastPurge bool
+	// (neg-read-past-purge), and settleHides ends a read at the size beside a settle's entry too
+	// (neg-read-settle-hides).
+	noCut, extendOverPurge, lateAskCuts, replyCuts, clockCtime, readPastPurge, settleHides bool
 	// unsettled goes on over a gap that holds bytes (neg-extend-unsettled); lookOnce looks at what the
 	// node held alone (neg-look-held); lookUnread trusts its hole (neg-look-unread); markHeld answers
 	// a drain with the size it holds (neg-mark-held-size); settleCuts drops the claims
@@ -210,6 +211,8 @@ type plants struct {
 	// truncShownSkipped takes a truncate to the size of the node's own uncommitted writes for one
 	// that changes nothing.
 	truncShownSkipped bool
+	// truncKeepsClaim leaves the node its claim on the size its own truncate committed.
+	truncKeepsClaim bool
 	// freesFirst has a release free the key before it commits the file's writes, and settleFreesFirst
 	// the recall script's last daemon do so for the key its predecessor left.
 	freesFirst, settleFreesFirst bool

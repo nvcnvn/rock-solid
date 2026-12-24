@@ -284,10 +284,13 @@ Mark(n, i) == SetMax({0} \cup {x.b + 1 : x \in Claims(n, i)} \cup (IF MarkHeldSi
 
 \* A read of a node's own writes past the size reads the purge entry first, and while a truncate's is
 \* pending ends at the size: the drain to come cuts those writes, as an extension under the truncate's
-\* attributes waits. A settle cuts none. A negative configuration replaces ReadAsksPurge with ReadAsksNot.
+\* attributes waits. A settle cuts none, so the node goes on reading its writes beside one. A negative
+\* configuration replaces ReadAsksPurge with ReadAsksNot, or SettleHides with SettleHiding.
 ReadAsksPurge == TRUE
 ReadAsksNot == FALSE
-Served(n, i) == IF ReadAsksPurge /\ entry[i] # None /\ ~entry[i][3] THEN size[i] ELSE Mark(n, i)
+SettleHides == FALSE
+SettleHiding == TRUE
+Served(n, i) == IF ReadAsksPurge /\ entry[i] # None /\ (~entry[i][3] \/ SettleHides) THEN size[i] ELSE Mark(n, i)
 
 \* A write (st "raise") or a truncate up (st "up") past the size leaves a gap: the bytes between
 \* its start, or the new size, and the end of its node's writes past the size, acknowledged or sent,
@@ -1171,6 +1174,12 @@ OwnGapReadsZeros ==
     /\ \A w \in writes : w.st = "size" /\ Live(w.n) => \A b \in w.bad : b < Held(w.n, w.i)[1] \/ data[w.i][b] = 0
     /\ \A n \in Nodes, i \in Inodes : Live(n) /\ i \in opens[n] /\ Held(n, i) = Current(i) =>
           ~\E b \in Bytes : InRange(b, size[i], Served(n, i)) /\ ghost.cut[i][b] /\ data[i][b] = 1 /\ ~Hidden(i, b)
+
+\* A node reads its own acknowledged write to its end, though it has not committed it, if it sent it under the
+\* attributes of the file's last truncate or later ones: no truncate cut it. The drain's steps tell which.
+ReadsOwnWrites == DrainInSteps =>
+    \A w \in writes : w.st = "size" /\ Live(w.n) /\ ~gone[w.i] /\ w.made >= ghost.trunc[w.i] =>
+        w.b < size[w.i] \/ w.b < Served(w.n, w.i)
 
 \* A drain whose steps ended has drained every node with the file open of what it sent before the drain
 \* began, and heard each one's mark. A commit made since moves the version on, and leaves in flight

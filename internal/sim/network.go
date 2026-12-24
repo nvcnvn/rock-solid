@@ -172,8 +172,8 @@ type lateCopies struct {
 }
 
 // LateCopies has one in den of the messages marks picks reach their loop a second time, up to by after they were
-// sent and in no order with the rest, as when the loop reads an old connection after a newer one, or takes
-// up a request it held unread. A copy goes with the loop that was to read it.
+// sent, after the message itself and with later ones passing it, as when the loop reads an old connection after a newer
+// one, or takes up a request it held unread. A copy goes with the loop that was to read it.
 func (s *Scheduler) LateCopies(den uint64, by core.Tick, marks func(*core.Msg) bool) {
 	s.late = lateCopies{den, by, marks}
 }
@@ -311,12 +311,9 @@ func (s *Scheduler) expire(id uint32, end core.Tick) {
 	}
 }
 
-// head reports whether item i is the first message or PeerLost still on its way from its sender loop to its receiver loop, so each direction delivers in order; a late copy keeps none.
+// head reports whether item i is the first message or PeerLost still on its way from its sender loop to its receiver loop, so each direction delivers in order. A late copy holds up none, and waits for the message it copies, sent right before it.
 func (s *Scheduler) head(i int) bool {
 	it := &s.items[i]
-	if it.late {
-		return true
-	}
 	for j := range i {
 		o := &s.items[j]
 		if !o.late && (o.kind == ChooseDeliver || o.kind == ChoosePeerLost) && o.from == it.from && o.node == it.node && o.loop == it.loop {

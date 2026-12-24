@@ -221,6 +221,7 @@ purge/neg-look-unread	fsclient.lookUnread	TestALookCoversWhatTheAllocationGained
 purge/neg-mark-held-size	fsclient.markHeld	TestASettleIsNotSparedByAStaleLargerSize
 purge/neg-settle-cuts-claims	fsclient.settleCuts	TestASettlesDrainKeepsTheWritesPastTheSize
 purge/neg-read-past-purge	fsclient.readPastPurge	TestAReadThatSkipsThePurgeEntryShowsCutBytes
+purge/neg-read-settle-hides	fsclient.settleHides	TestANodeReadsItsOwnWriteWhileASettleIsPending
 purge/neg-drain-in-grace	meta.drainInGrace	TestAnOwnerInItsGracePeriodRunsNoSettle
 purge/neg-drain-any-answer	meta.anyDrainAnswer	TestALateDrainAnswerCountsForNoLaterDrain
 purge/neg-drain-forgets-waiter	meta.forgetsWaiter	TestADrainForgetsOnlyTheMountsThatClosedTheFile
@@ -295,6 +296,7 @@ recall/neg-sync-no-mtime-lock	fsclient.datasyncUnstamped	TestALockCarriesAnFdata
 recall/neg-sync-no-mtime-open	fsclient.datasyncUnstamped	TestAnotherNodeSeesAnFdatasyncedWrite
 recall/neg-timeout-answer	open	Cache modes under the seeded run
 recall/neg-truncate-cuts-append	open	Write-shared I/O
+recall/neg-truncate-keeps-claim	fsclient.truncKeepsClaim	TestANodeShowsALowerCutAfterItsOwnTruncate
 recall/neg-truncate-no-key	open	Write-shared I/O
 recall/neg-truncate-shown	fsclient.truncShownSkipped	TestATruncateToTheSizeShownSkippedIsLost
 recall/neg-writer-keeps-attrs	open	Recalls at the daemon
