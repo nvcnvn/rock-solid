@@ -6,7 +6,7 @@
 # session's lease of 20 s, where calls may fail with EIO. A round runs both, KILLS_SECONDS (60) of each, and
 # KILLS_ROUNDS (1) rounds make a run; with 0 only the late-* cases run, in a minute. A phase none of whose kills met a
 # call in flight, by the count of requests the kernel resent to the successors, or with too few kills, proves nothing
-# and fails.
+# and fails; one that is there for lost writes, with kills_lost set, fails instead when no kill lost one.
 # KILLS_STRACE=1 keeps, with a failed round of pgbench-kills, the time of each write and fsync of the server's
 # processes; a page's first 8 bytes are its LSN. KILLS_KEEP=1 keeps the logs of the rounds that pass too.
 
@@ -55,8 +55,10 @@ next_daemon() {
 	echo "$met" >>"$work/kills.met"
 }
 
-# kills_short tells whether the phase has fewer than $1 kills yet, or none that met a call in flight.
-kills_short() { [ "$(wc -l <"$work/kills.met")" -lt "$1" ] || ! grep -qv '^0 ' "$work/kills.met"; }
+# kills_that prints how many kills of the phase met a call in flight (1) or lost an open file's unsaved writes (2).
+kills_that() { awk -v c="$1" '$c > 0 {n++} END {print n + 0}' "$work/kills.met"; }
+# kills_short tells whether the phase has fewer than $1 kills yet, or none that did what the phase is there for.
+kills_short() { [ "$(wc -l <"$work/kills.met")" -lt "$1" ] || [ "$(kills_that $((${kills_lost:-0} + 1)))" = 0 ]; }
 
 # kill_loop kills the daemon of mount $1 again and again for $3 s, `short` or `lapse` as $2 says. A phase whose load
 # goes on until its kills end names the kills it needs as $4 and goes on for as long again while it is kills_short; the
@@ -78,15 +80,15 @@ kill_loop() {
 kills_begin() { rm -f "$work"/kills.{bad,met,probe} && touch "$work"/kills.{bad,met,probe}; }
 # kills_end records what the phase's kills did, as case $1:kills, which fails under $2 kills.
 kills_end() {
-	local all met
-	all=$(wc -l <"$work/kills.met") met=$(grep -cv '^0 ' "$work/kills.met" || true)
-	echo "   $1: $all kills adopted, $met met a call in flight, $(awk '{n += $1} END {print n + 0}' "$work/kills.met") calls resent; $(awk '$2 > 0 {n++} END {print n + 0}' "$work/kills.met") lost unsaved writes of an open file"
+	local all
+	all=$(wc -l <"$work/kills.met")
+	echo "   $1: $all kills adopted, $(kills_that 1) met a call in flight, $(awk '{n += $1} END {print n + 0}' "$work/kills.met") calls resent; $(kills_that 2) lost unsaved writes of an open file"
 	if [ -s "$work/kills.bad" ]; then
 		case_result "$1:kills" fail "$(paste -s -d';' "$work/kills.bad")"
 	elif [ "$all" -lt "$2" ]; then
 		case_result "$1:kills" fail "$all kills, too few to show anything: want $2"
-	elif [ "$met" = 0 ]; then
-		case_result "$1:kills" fail "no kill met a call in flight"
+	elif kills_short 0; then
+		case_result "$1:kills" fail "no kill $([ -n "${kills_lost:-}" ] && echo "lost a write" || echo "met a call in flight")"
 	else
 		case_result "$1:kills" pass
 	fi
@@ -349,7 +351,7 @@ pg_round() {
 	[ "$need" = 0 ] || kills_end "$key" "$need"
 	echo 3 | sudo tee /proc/sys/vm/drop_caches >/dev/null
 	pgmnt=$([ "$pgmnt" = "$work/kills-a" ] && echo "$work/kills-b" || echo "$work/kills-a")
-	counts="count: $key round $round, kills $(wc -l <"$work/kills.met"), that lost writes $(awk '$2 > 0 {n++} END {print n + 0}' "$work/kills.met"), rows gone before the server's kill $(awk '{print $NF}' "$work/pg-live.out")"
+	counts="count: $key round $round, kills $(wc -l <"$work/kills.met"), that lost writes $(kills_that 2), rows gone before the server's kill $(awk '{print $NF}' "$work/pg-live.out")"
 	pg_up || { echo "$counts, the recovery failed"; grep -v " DEBUG: " "$work/pg.log" | tail -40; case_result "$key:recovery" fail "PostgreSQL did not recover"; return 0; }
 	"$pgbin/psql" -h "$work/pg" -U rs -XAtq -F ' ' -v ON_ERROR_STOP=1 -f "$work/check.sql" postgres >"$work/pg-check.out" 2>"$work/pg-check.err" &&
 		python3 "$root/scripts/posix-kills.py" commits "$work/pg-check.out" "$work/seen" $((${KILLS_SECONDS:-60} * 15)) | tee "$work/pg-commits.out" || rc=$?
@@ -464,7 +466,7 @@ END
 	for ((round = 1; round <= ${KILLS_ROUNDS:-1}; round++)); do
 		pg_kept update server 0 sleep $((secs / 4)) &&
 			pg_kept update daemon-update "$few" kill_pg short "$secs" "$few" && pg_kept insert daemon-insert "$few" kill_pg short "$secs" "$few" &&
-			pg_kept update daemon-update "$few" kill_pg short "$secs" "$few" && pg_rate=100 pg_kept update daemon-apart "$few" kill_told short "$secs" "$few" &&
+			pg_kept update daemon-update "$few" kill_pg short "$secs" "$few" && kills_lost=1 pg_rate=100 pg_kept update daemon-apart "$few" kill_told short "$secs" "$few" &&
 			pg_kept update lapse 1 kill_pg lapse "$secs" 1 && pg_kept update both 1 kill_both || break
 	done
 }
