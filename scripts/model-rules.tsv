@@ -242,6 +242,7 @@ recall/neg-drain-late-ask	fsclient.lateAskCuts	TestPlantedTruncateBugsFailTheTru
 recall/neg-drain-no-drop	open	Recalls at the daemon
 recall/neg-evict-at-once	open	Cache modes under the seeded run
 recall/neg-fenced-commit-lands	meta.notRefused	TestAFencedSessionsTxnIsRefusedAtTheLeader
+recall/neg-gap-unsettled	fsclient.unsettled	TestADeadClientsBytesAreGoneBeforeAnySizeCoversThem
 recall/neg-grace-by-time	open	Cache modes under the seeded run
 recall/neg-grant-keeps-attrs	fsclient.lockKeepsAttrs	TestPlantedBugsFailTheMixedClientsRun
 recall/neg-grant-keeps-size	fsclient.lockKeepsSize	TestAReadUnderTheLockWithNoGetattrSeesThePreviousHoldersRelease
@@ -274,6 +275,7 @@ recall/neg-rereg-no-wrote	open	Cache modes under the seeded run
 recall/neg-reval-same-mtime	open	Recalls at the daemon
 recall/neg-set-times-unseen	fsclient.setBackUnseen	TestAMtimeSetBackUnseenLeavesAnOldPageUnderTheLock
 recall/neg-settle-drops-asked	fsclient.keyDropsAsked	TestASettleKeepsTheAnswerOfAnAttributeRequestInHand
+recall/neg-settle-unawaited	fsclient.extendOverPurge	TestADeadClientsBytesAreGoneBeforeAnySizeCoversThem
 recall/neg-sync-no-mtime	fsclient.datasyncUnstamped	TestAnotherNodeSeesAnFdatasyncedWrite
 recall/neg-sync-no-mtime-lock	fsclient.datasyncUnstamped	TestALockCarriesAnFdatasyncedWriteOfAHolderThatDied
 recall/neg-sync-no-mtime-open	fsclient.datasyncUnstamped	TestAnotherNodeSeesAnFdatasyncedWrite
