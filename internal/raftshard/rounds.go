@@ -34,11 +34,12 @@ type Rounds struct {
 	queued, owning, ownLast bool
 	dead                    []disklog.BlobRef
 	deleted                 bool
-	// told is the LSN of the oldest blob a restart needs that ReplayLSN last reported, 0 for none.
+	// told is the LSN from which on a restart needs the shard's blobs that ReplayLSN last reported, 0
+	// for none, and idle what Rewrite last found it to be with no blob left, whatever the shard writes later.
 	// runs is the replica's round whose snapshot's data is in its runs, 0 for none, until a later
 	// round of the replica's is durable: a restart on runs older than the snapshot drops it and
 	// needs the rounds its hard state freed, so ReplayLSN holds meanwhile.
-	told, runs uint64
+	told, idle, runs uint64
 	// share is the share of twice max_replay_bytes the disk's owner last mailed, 0 for none yet.
 	share uint64
 }
@@ -253,10 +254,15 @@ func (r *Rounds) FullDue(applied uint64) bool {
 // the shard has compacted to what that checkpoint recorded: an idle shard's hard state, or the base
 // of one that never had a hard state, in a round of Rounds' own, or a full rewrite of a shard whose oldest round holds an entry past its commit. A shard with a round of the
 // replica's queued or in flight, or blobs of its own, is left as it is. The shard's loop.Shard
-// marks the shard once HasReady.
+// marks the shard once HasReady. One with no blob left writes nothing: all it holds is in its runs, and
+// whatever it writes from now on lands past lsn, durable before the mail, so a restart needs nothing of
+// it up to there (ReplayLSN).
 func (r *Rounds) Rewrite(lsn uint64) {
 	if r.flush != 0 || r.out != 0 || r.owning || r.queued || r.hd.rw != nil || r.deleted {
 		return
+	}
+	if len(r.hd.refs) == 0 {
+		r.idle = lsn + 1
 	}
 	r.own, r.queued = r.hd.rewrite(lsn)
 }
@@ -273,13 +279,18 @@ func (r *Rounds) Replay(ref disklog.BlobRef, kind disklog.BlobKind, payload []by
 func (r *Rounds) Replayed() { r.dead = r.hd.recovered(r.dead) }
 
 // ReplayLSN reports, when it moved since the last call, the LSN a restart replays the shard after:
-// the one before its oldest blob a restart still needs. The shard tells the disk's owner, whose
-// checkpoints name it with that LSN.
+// the one before its oldest blob a restart still needs or, with none left, the one Rewrite was last
+// given, so that a shard that writes nothing does not hold the replay floor. The shard tells the disk's
+// owner, whose checkpoints name it with that LSN.
 func (r *Rounds) ReplayLSN() (uint64, bool) {
-	if r.runs != 0 || len(r.hd.refs) == 0 || r.hd.refs[0].LSN == r.told {
+	from := r.idle
+	if len(r.hd.refs) > 0 {
+		from = r.hd.refs[0].LSN
+	}
+	if r.runs != 0 || from <= r.told {
 		return 0, false
 	}
-	r.told = r.hd.refs[0].LSN
+	r.told = from
 	return r.told - 1, true
 }
 
