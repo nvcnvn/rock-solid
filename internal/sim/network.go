@@ -1,6 +1,8 @@
 package sim
 
 import (
+	"cmp"
+	"errors"
 	"fmt"
 	"slices"
 
@@ -295,9 +297,14 @@ func (s *Scheduler) arrived(id uint32) int {
 	return -1
 }
 
+// useRetry is how often a message that finds only room kept from it tries again and useWait how long it does, as the TCP
+// driver's holdRetry and holdLimit.
+const useRetry, useWait = core.Tick(10_000), core.PeerTimeout * 8 / 10
+
 // deliver copies the message's data out of the sender's buffer into one of the receiver's, from its
-// reserve for a recovery's image, and hands it over.
-func (s *Scheduler) deliver(it item) {
+// reserve for a recovery's image, and hands it over. One that finds only room kept from it goes back to its
+// place at among the items, to try again.
+func (s *Scheduler) deliver(it item, at int) {
 	s.now = max(s.now, it.at)
 	from, to := s.nodes[it.from.Node], s.nodes[it.node]
 	ev := core.Event{Kind: core.EvNetRecv, Peer: it.from, Msg: it.act.Msg}
@@ -315,7 +322,16 @@ func (s *Scheduler) deliver(it item) {
 		if it.reserve {
 			alloc = to.pool.AllocReserved
 		}
+		if s.set.Use != nil && !it.reserve {
+			use := s.set.Use(it.act.Msg.Inline())
+			alloc = func(n int) (core.IOBuf, error) { return to.pool.AllocFor(n, use) }
+		}
 		rb, err := alloc(len(data))
+		if full := (*core.PoolExhaustedError)(nil); errors.As(err, &full) && full.Kept && (it.held == 0 || s.now-it.held < useWait) {
+			it.held, it.at = cmp.Or(it.held, s.now), s.now+useRetry
+			s.items = slices.Insert(s.items, at, it)
+			return
+		}
 		if err != nil {
 			s.lose(&it)
 			s.breakConn(&s.conns[s.connIndex(it.conn)])

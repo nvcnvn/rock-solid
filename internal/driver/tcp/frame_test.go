@@ -36,6 +36,8 @@ func (p *flaky) Alloc(n int) (core.IOBuf, error) {
 	return p.Pool.Alloc(n)
 }
 
+func (p *flaky) AllocFor(n int, _ core.BufUse) (core.IOBuf, error) { return p.Alloc(n) }
+
 // decodeAll reads stream into a decoder at most piece bytes a read and returns its frames'
 // inline bytes and data, and its error. A flaky pool's refusal is retried, as a held connection is.
 func decodeAll(stream []byte, piece int, pool core.BufPool) ([][]byte, [][]byte, error) {

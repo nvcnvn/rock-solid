@@ -140,6 +140,16 @@ func (p *storageNode) pgFacts(i int, ctx *core.Context, pf *ops.PGFacts) bool {
 	return dm != nil && dm.dl.D != nil && dm.dl.D.PGFacts(ctx, pf)
 }
 
+// network is loop id's network driver's settings. On a device's loop, the one that takes in chunk writes, those leave some of its pool free.
+func (p *storageNode) network(id uint32, pool *loop.Pool, device bool) tcp.Config {
+	c := tcp.Config{Self: core.NodeID{Node: p.cfg.Node, Loop: id}, Seed: rand.Uint64(), Dial: p.dial}
+	if device {
+		pool.KeepFree(chunkstore.PoolKeeps(pool.Size()))
+		c.Use = chunkstore.MsgUse
+	}
+	return c
+}
+
 // add starts the next loop: the node's for a nil dm, else dm's on the device at path, each with
 // its kernel, its TCP driver and listener, and a device's with its ring.
 func (p *storageNode) add(dm *deviceMachine, path string) error {
@@ -165,7 +175,7 @@ func (p *storageNode) add(dm *deviceMachine, path string) error {
 	if nl.k, err = loop.NewEpoll(loop.VMClockPath); err != nil {
 		return err
 	}
-	td := tcp.New(tcp.Config{Self: core.NodeID{Node: p.cfg.Node, Loop: id}, Seed: rand.Uint64(), Dial: p.dial})
+	td := tcp.New(p.network(id, nl.pool, dm != nil))
 	var m loop.Machine = p.nm
 	var d loop.Driver = td
 	if dm == nil && p.cfg.Mount != 0 {

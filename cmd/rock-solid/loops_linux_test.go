@@ -3,10 +3,12 @@ package main
 import (
 	"testing"
 
+	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/chunkstore/storetest"
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
 	"github.com/nvcnvn/rock-solid/internal/lease"
+	"github.com/nvcnvn/rock-solid/internal/loop"
 	"github.com/nvcnvn/rock-solid/internal/node"
 	"github.com/nvcnvn/rock-solid/internal/sim"
 )
@@ -36,5 +38,31 @@ func TestADevicesRestartWaitCountsFromItsLoopsFirstEvent(t *testing.T) {
 	m.take(member, &node.Output{Member: true})
 	if end, want := m.dl.Cfg.Meta.Shard.Raft.Grantor.WaitEnd(lease.Now(member)), start+lease.DefaultConfig.Lease; end != want {
 		t.Errorf("the wait ends %d µs after the loop's first event, want %d", end-start, want-start)
+	}
+}
+
+// A device's loop keeps some of its pool from clients' writes, or reads find no buffer beside many, and less from members' copies, with room between
+// for the longest one, or loops full of writes wait for each other for good. The node's own loop takes no writes in.
+func TestADevicesLoopKeepsRoomFromWrites(t *testing.T) {
+	p := &storageNode{cfg: nodeConfig{Node: 2}}
+	pool, err := loop.NewPool(poolBytes, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer pool.Close()
+	if p.network(0, pool, false).Use != nil {
+		t.Error("the node's loop tells writes apart")
+	}
+	use := p.network(1, pool, true).Use
+	left := func(kind chunkstore.Kind) int {
+		u := use(chunkstore.AppendUpdate(nil, &chunkstore.Update{Kind: kind, ID: 1, Len: 1}))
+		for err := error(nil); err == nil; {
+			_, err = pool.AllocFor(core.BlockSize, u)
+		}
+		return pool.Available()
+	}
+	writes, copies := left(chunkstore.KindWrite), left(chunkstore.KindReplicaWrite)
+	if copies < core.ChunkSize || writes-copies < core.ChunkSize {
+		t.Errorf("clients' writes leave %d bytes free and members' copies %d, a chunk being %d", writes, copies, core.ChunkSize)
 	}
 }
