@@ -82,4 +82,6 @@ const (
 	FileResends
 	// FileUnanswered: step dirty, a Txn recorded as step ended with no answer that says whether it changed anything.
 	FileUnanswered
+	// FileUndone: size dirty, the kernel's truncate after a failed direct write taken, which leaves the node's uncommitted writes no size past size.
+	FileUndone
 )
