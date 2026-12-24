@@ -41,6 +41,9 @@
   lane.py fetch cloud/NAME      takes what a cloud session pushed there as lane NAME, without its CLOUD-REPORT.md, which goes to cloud-NAME.md in the
                                 state folder; the stage turns review once the report is there. Again: the commits that are new. Refused when
                                 both sides added some. On starting the session: lane.py set NAME cloud=cloud/NAME, so the table shows its pushes
+  lane.py reports               takes in every report of a cloud session that nobody took in, as cloudwait.sh asks every 90 s: its text goes to
+                                cloud-NAME.md, the lanes of its branch turn to review, and a line says so. Commits are left to fetch. One that starts
+                                with RUNNING is no report yet; one whose commits main or a lane's branch has already was taken in by hand
   lane.py publish LANE          pushes the lane's commits as a new branch cloud/base-LANE, after the private check, for a cloud session to start on
   lane.py restack LANE [LANE|gate/NAME|main]
                                 moves the lane's own commits onto what it stands on (fetch and restack record that), after that was rebased or
@@ -1211,11 +1214,28 @@ def away(lanes, procs):
                 yield c, f"{n} GitHub jobs wait over 10 min for it and no such runner is online"
 
 
+def reported(lanes, procs):
+    """A cloud branch holds a final report that nobody took in, by cloudwait.sh or fetch, or by hand with its commits."""
+    import lanecloud
+    left = lanecloud.untaken()
+    if left and not os.path.exists(lanecloud.TAKEN):
+        raise OSError(f"{len(left)} reports, and no record of what was taken in: run scripts/dev/cloudwait.sh")
+    for branch in left:
+        if not lanecloud.held(branch, lanes):
+            pushed_at = int(git("log", "-1", "--format=%ct", f"refs/remotes/origin/{branch}", "--"))
+            yield branch, f"reported, not taken in, pushed {ago(pushed_at)} ago: scripts/dev/cloudwait.sh takes it in, and has to run"
+
+
 def quiet(lanes, procs):
-    """A lane somebody works on shows no sign of life for an hour, or for 3 when a cloud session does, of which only its pushes are seen."""
-    trees = worktrees()
+    """A lane somebody works on shows no sign of life for an hour, or for 3 when a cloud session does, of which only its pushes are seen. A session that
+    reported since it was put on the lane has ended: `reported` tells of that, and here is nobody to ask until fetch made the lane."""
+    import lanecloud
+    trees, ended = worktrees(), lanecloud.final(lanecloud.blobs(sorted({l["cloud"] for l in lanes.values() if l["stage"] in WORKED and l.get("cloud")})))
     for n, l in lanes.items():
         if l["stage"] in WORKED:
+            said = ended.get(l.get("cloud"))
+            if not l.get("fetched") if l.get("reported") else said and said != l.get("before"):
+                continue
             seen = life(l, trees.get(l["branch"], ""), procs, lane_trees(lanes, trees))
             if time.time() - max(seen, l["since"]) > HOUR * (3 if in_cloud(l) else 1):
                 yield n, f"{l['stage']}, {l['cloud']} has not moved for {ago(seen or l['since'])}: read its cloud session, or set its stage" if in_cloud(l) \
@@ -1282,7 +1302,7 @@ def jobs(lanes, procs):
 
 def watch(dry):
     lanes, procs, found, unread = read()["lanes"], processes(), {}, {}
-    for case in hung, ledger, away, gates, quiet, requests, jobs, *opscheck.cases(ENV, dry):
+    for case in hung, ledger, away, gates, reported, quiet, requests, jobs, *opscheck.cases(ENV, dry):
         try:
             for who, text in case(lanes, procs, *[False] * (dry and case is gates)):
                 found[f"{case.__name__}\t{who}"] = text
@@ -1347,7 +1367,7 @@ def show_findings(t):
 
 def sign(l, seen):
     """sign returns a lane's last sign of life as the table shows it."""
-    return ago(seen) if not in_cloud(l) else f"push {ago(seen)}" if seen else "no push"
+    return (ago(seen) if seen else "-") if not in_cloud(l) else f"push {ago(seen)}" if seen else "no push"
 
 
 def stacks(lanes, runs):
@@ -1403,6 +1423,7 @@ def change(name, pairs):
                 l.pop("base", None)  # of the gate before, which ship chose
             if k == "cloud":
                 l.pop("reported", None)  # set again for a new session, too
+                l["before"] = git("rev-parse", "-q", "--verify", f"refs/remotes/origin/{v}:{REPORT}")  # not that session's
             l[k] = v
             if not v:
                 l.pop(k)
@@ -1457,7 +1478,7 @@ def main(a):
         plan_gates(len(a) == 2)
     elif a[0] == "lander" and len(a) == 2:
         lander(a[1])
-    elif a[0] in ("fetch", "publish", "restack"):
+    elif a[0] in ("fetch", "reports", "publish", "restack"):
         import lanecloud
         lanecloud.main(a)
     elif a in (["watch"], ["watch", "--dry"]):
@@ -1473,6 +1494,6 @@ if __name__ == "__main__":
         main(sys.argv[1:])
     finally:
         # session.sh names a lane's own session in WT_GUARD_OWNER; the coordinator has none.
-        if sys.argv[1:2] not in (["watch"], ["listen"]) and not ENV.get("cloud") and not os.environ.get("WT_GUARD_OWNER") and not opscheck.listening(STATE):
+        if sys.argv[1:2] not in (["watch"], ["listen"], ["reports"]) and not ENV.get("cloud") and not os.environ.get("WT_GUARD_OWNER") and not opscheck.listening(STATE):
             sys.stdout.flush()
             print("nobody listens to the watchdog: run lane.py listen in the background")

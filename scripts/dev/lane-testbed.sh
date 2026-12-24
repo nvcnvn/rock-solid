@@ -1,5 +1,5 @@
 #!/bin/bash
-# lane-testbed.sh: what lane-, batch- and lanecloud-selftest.sh source: a scratch checkout with an origin of its own, lane.py in it, and gh, ps, lsof,
+# lane-testbed.sh: what lane-, batch-, lanecloud- and cloudreport-selftest.sh source: a scratch checkout with an origin of its own, lane.py in it, and gh, ps, lsof,
 # osascript stubbed; shipping adds the stubs a ship runs. No request, push or message leaves the machine.
 here=$(cd "$(dirname "$0")" && pwd)
 T=$(cd "$(mktemp -d)" && pwd -P)
@@ -8,6 +8,7 @@ mkdir -p "$T/bin" "$T/state/runs" "$T/state/lanes" "$T/home/.claude/bin" "$T/hom
 export T HOME=$T/home RS_DEV_STATE=$T/state RS_DEV_HOSTS=$T/hosts GITHUB_REPOSITORY=o/r GIT_CONFIG_GLOBAL=/dev/null
 export GIT_AUTHOR_NAME=x GIT_AUTHOR_EMAIL=x@x GIT_COMMITTER_NAME=x GIT_COMMITTER_EMAIL=x@x
 : >"$T/hosts"
+: >"$T/state/runs/cloud-reports" # there is a record of reports taken in, and it is empty
 export RS_DEV_CLOUD= # the Mac's tools, on any machine
 export RS_DEV_MACHINES=$T/machines WT_GUARD_OWNER=x # a lane's session, which is not told that nobody listens
 printf 'rs-ci vm 10 18 rs-mac=1 -\nrs-test vm 6 14 - -\nbox server 8 20 - -\n' >"$T/machines"
@@ -102,4 +103,18 @@ chmod +x "$T/repo/scripts/land.sh"
 chmod +x "$HOME/.claude/bin/res" "$T/repo/scripts/dev/land-after.sh" "$T/repo/scripts/lint.sh"
 r add -A; r commit -qm "lint and lander"; r push -q origin main; r fetch -q origin
 echo 'box dev@shed.example' >"$T/hosts"
+}
+# cloudside: the cloud's machine, a second clone, c its git.
+cloudside() { git clone -q "$T/origin.git" "$T/cloud"; }
+c() { git -C "$T/cloud" "$@"; }
+# session NAME START: a cloud session on cloud/NAME. wrote FILE TEXT: its commit. reports [TEXT]: its last one. Each is pushed.
+session() { c fetch -q origin; c switch -q -c "cloud/$1" "$2"; }
+wrote() { mkdir -p "$(dirname "$T/cloud/$1")"; echo "$2" >"$T/cloud/$1"; c add -A; c commit -qm "$1: $2"; c push -q origin HEAD; }
+reports() { wrote CLOUD-REPORT.md "${1:-all done}"; }
+# aged LANE SECONDS: its stage was set that long ago.
+aged() { python3 - "$1" "$2" <<'P'
+import json, os, sys, time
+p = os.environ["T"] + "/state/lanes.json"
+t = json.load(open(p)); t["lanes"][sys.argv[1]]["since"] = time.time() - int(sys.argv[2]); json.dump(t, open(p, "w"))
+P
 }

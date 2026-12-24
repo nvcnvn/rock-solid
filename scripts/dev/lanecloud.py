@@ -1,11 +1,83 @@
 """lanecloud.py: lane.py's commands for work that moves between the Mac and cloud sessions, which share nothing with it but the branches on origin:
-fetch takes a session's cloud/<name> in as a lane, publish gives a session a lane to start on, restack moves a lane after the one under it changed.
+fetch takes a session's cloud/<name> in as a lane, reports takes in the reports nobody has read, publish gives a session a lane to start on, restack moves a lane after the one under it changed.
 A branch on origin is never forced or deleted: each publish that differs from the last has a name of its own."""
-import re, subprocess
+import contextlib, re, subprocess
 from collections import Counter
 
 import lane
 from lane import REPORT, ancestor, git, must, run, stop
+
+
+TAKEN = f"{lane.STATE}/runs/cloud-reports"  # "branch blob" a line, the branch without its cloud/: the reports taken in
+
+
+def git_cat(how, names):
+    return subprocess.run(["git", "cat-file", how], input="".join(f"{n}\n" for n in names).encode(), capture_output=True, cwd=lane.MAIN, timeout=60, check=True).stdout
+
+
+def blobs(branches):
+    """blobs returns {branch: blob} of the reports at the tips of cloud branches."""
+    lines = git_cat("--batch-check", [f"refs/remotes/origin/{b}:{REPORT}" for b in branches]).decode().splitlines()
+    return {b: l.split()[0] for b, l in zip(branches, lines) if l.split()[1:2] == ["blob"]}
+
+
+def final(reports):
+    """final returns those of {branch: blob} that do not start with RUNNING, which says only that the session works."""
+    return {b: o for b, o in reports.items() if not git_cat("--batch", [o]).split(b"\n", 1)[1].startswith(b"RUNNING")}
+
+
+def untaken():
+    """untaken returns {branch: blob} of the final reports nobody took in."""
+    branches = [b for b in must("for-each-ref", "--format=%(refname:lstrip=3)", "refs/remotes/origin/cloud").splitlines()
+                if b != "cloud/briefs" and not b.startswith("cloud/base-")]
+    seen = set()
+    with contextlib.suppress(FileNotFoundError), open(TAKEN) as f:
+        seen = set(f.read().splitlines())
+    return final({b: o for b, o in blobs(branches).items() if f"{b.removeprefix('cloud/')} {o}" not in seen})
+
+
+def held(branch, lanes):
+    """held says whether main or another lane's branch has every commit the session made, by id or by patch: its report was taken in by hand then. A
+    session that made none, as one that reviews, says something in its report alone."""
+    tip = lane.pushed(branch)
+    own = lane.patches([c for c in must("rev-list", "--no-merges", tip, "--not", "origin/main", "--remotes=origin/cloud/base-*", "--remotes=origin/gate/*").split()
+                   if lane.files_of([c]) - {REPORT}])
+    if not own:
+        return False
+    refs = {"origin/main"} | {f"refs/heads/{l['branch']}" for l in lanes.values() if l["stage"] not in lane.ENDED and branch not in (l["branch"], l.get("cloud"))}
+    for ref in refs:
+        if git("rev-parse", "-q", "--verify", ref) and not own & lane.patches([l[2:] for l in must("cherry", ref, tip, timeout=300).splitlines() if l[0] == "+"]):
+            return True
+    return False
+
+
+def take(branch, said):
+    """take saves the report of the commit said beside the table and records that it was taken in; it returns the file's name."""
+    report = branch.replace("/", "-") + ".md"
+    with open(f"{lane.STATE}/{report}", "w") as f:
+        f.write(must("show", f"{said}:{REPORT}") + "\n")
+    with open(TAKEN, "a") as f:
+        f.write(f"{branch.removeprefix('cloud/')} {must('rev-parse', f'{said}:{REPORT}')}\n")
+    return report
+
+
+def reports():
+    """reports takes in every final report nobody took in: its text, and the lanes of its branch turn to review. Their commits are fetch's to take,
+    or picked by hand. It says nothing when there is none."""
+    lane.fetch()
+    for branch in untaken():
+        lanes = lane.read()["lanes"]
+        by_hand, report = held(branch, lanes), take(branch, lane.pushed(branch))
+        if by_hand:
+            continue
+        said = must("log", "-1", "--diff-filter=AM", "--format=%H", f"refs/remotes/origin/{branch}", "--", REPORT)
+        more = must("rev-list", "--count", f"{said}..refs/remotes/origin/{branch}")
+        mine = [n for n, l in lanes.items() if l.get("cloud") == branch and l["stage"] in lane.WORKED]
+        for n in mine if more == "0" else []:
+            then = re.sub(r"^(read cloud-\S+, then )+|^its cloud session works$", "", lanes[n].get("next", "")) or "review"
+            lane.change(n, {"stage": "review", "next": f"read {report}, then {then}", "reported": True})
+        print(f"{branch} reported: {lane.STATE}/{report}; " + (f"lane {' and '.join(mine)}" if mine else "no lane has this branch")
+              + (f"; {more} commits after it, so its session may go on" if more != "0" else ""))
 
 
 def subjects(commits):
@@ -105,14 +177,11 @@ def fetch(branch):
                 run("git", "branch", "-D", local)
             stop(f"the new commits of {branch} do not go on {local}, which is as it was:\n{subjects(new)}\n{out}")
     said = must("log", "-1", "--diff-filter=AM", "--format=%H", f"{start}..{tip}", "--", REPORT)
-    done = said == tip
-    report = branch.replace("/", "-") + ".md"
+    done = said == tip and bool(final(blobs([branch])))
     pairs = {"branch": local, "cloud": branch, "fetched": {"at": tip, "from": start}, "reported": done}
     if on and on != "main":
         pairs["on"] = {"name": on, "at": start}
-    if said:
-        with open(f"{lane.STATE}/{report}", "w") as f:
-            f.write(must("show", f"{said}:{REPORT}") + "\n")
+    report = take(branch, said) if said else ""
     if new or not had:
         pairs |= {"stage": "review" if done else l["stage"] if l.get("stage") in ("building", "fixing") else "building",
                   "next": f"read {report}, then review" if done else "its cloud session works"}
@@ -187,6 +256,8 @@ def restack(name, to):
 def main(a):
     if a[0] == "fetch" and len(a) == 2 and re.fullmatch(r"cloud/(?!base-)[A-Za-z0-9._-]+", a[1]):
         fetch(a[1])
+    elif a == ["reports"]:
+        reports()
     elif a[0] == "publish" and len(a) == 2:
         publish(a[1])
     elif a[0] == "restack" and len(a) in (2, 3):

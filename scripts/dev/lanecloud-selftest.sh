@@ -4,12 +4,7 @@
 set -uo pipefail
 . "$(dirname "$0")/lane-testbed.sh"
 shipping
-git clone -q "$T/origin.git" "$T/cloud"
-c() { git -C "$T/cloud" "$@"; }
-# session NAME START: a cloud session on cloud/NAME. wrote FILE TEXT: its commit. reports [TEXT]: its last one. Each is pushed.
-session() { c fetch -q origin; c switch -q -c "cloud/$1" "$2"; }
-wrote() { mkdir -p "$(dirname "$T/cloud/$1")"; echo "$2" >"$T/cloud/$1"; c add -A; c commit -qm "$1: $2"; c push -q origin HEAD; }
-reports() { wrote CLOUD-REPORT.md "${1:-all done}"; }
+cloudside
 log() { r log --format=%s "$1" | tr '\n' '|'; }
 # stops NAME PATTERN ARGS...: the command stops with that reason, and no branch, on either side, nor the table changed.
 stops() {
@@ -21,12 +16,6 @@ stops() {
 }
 
 # A session that was started and has not pushed is in the table, and quiet only after 3 hours.
-aged() { python3 - "$1" "$2" <<'P'
-import json, os, sys, time
-p = os.environ["T"] + "/state/lanes.json"
-t = json.load(open(p)); t["lanes"][sys.argv[1]]["since"] = time.time() - int(sys.argv[2]); json.dump(t, open(p, "w"))
-P
-}
 lane set disks cloud=elsewhere; has "a cloud branch by another name" '^lane.py: the table'
 lane set disks stage=building cloud=cloud/disks; lane; has "before its first push" '^disks +building +0m +no push +none '
 stops "fetch before its first push" 'origin has no cloud/disks' fetch cloud/disks

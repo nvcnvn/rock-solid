@@ -11,6 +11,7 @@ your own worktree, whose committed HEAD they check.
 | `round.sh` | the random seeds of a change, which the gate does not run: every seeded test it reaches over a fresh range, those of the packages it touches for 10 minutes each, past every failure, each failing seed judged at main's tip; what it found runs first next time; `--dry` prints the plan |
 | `boxrun.sh` | one heavy command on the first Linux machine with room: the Mac's VMs, the laptop, the server, GitHub's hosted runners; while none has room it asks each again every 10 s |
 | `tryrun.sh`, `deeprun.sh` (`ghrun.sh`) | a wide seed or test run, or a deep TLC configuration, on GitHub's runners |
+| `cloudwait.sh`, `cloudbrief.sh` | from and to cloud sessions: waits for the next report and takes it into the table; puts a brief, or a note for a session at work, on `cloud/briefs` |
 | `testsum.sh` | what a log's run really ran, so a green run that ran nothing shows |
 | `land-after.sh` | lands a gated branch once the branch under it has landed; cancels its runs once that one failed or was cancelled for good |
 | `../land.sh --tidy` (`../tidy.sh`) | lands a branch of pages of text alone without a gate, once `../lint.sh --full` passed on it; `tidy.sh` says which files those are |
@@ -63,7 +64,7 @@ goes to a hosted runner once there was no room for 30 s.
 | `selftest.sh` | whole | leaves out `batch-selftest.sh` where git is older than 2.45, and says so |
 | `cloud-setup.sh`, `cloud-push.sh` | setup refuses; the push takes a `cloud/` branch anywhere, but `cloud/base-*` and `cloud/briefs` | whole |
 | `../lint.sh` | whole | says `skipping the vulnerability check` in the middle of its log and passes where the environment's network does not allow `vuln.go.dev`; the gate runs it |
-| `../land.sh`, `land-after.sh`, `loops.sh`, `preempt-loop.sh`, `preempt.py`, `night-dispatch.sh`, `install.py`, `health.py`, `waits.py`, `opscheck.py`, `rs-ci.sh`, `rs-test.sh`, `../mac-runners.sh` | the coordinator's | refuse, and do nothing |
+| `../land.sh`, `land-after.sh`, `cloudwait.sh`, `cloudbrief.sh`, `loops.sh`, `preempt-loop.sh`, `preempt.py`, `night-dispatch.sh`, `install.py`, `health.py`, `waits.py`, `opscheck.py`, `rs-ci.sh`, `rs-test.sh`, `../mac-runners.sh` | the coordinator's | refuse, and do nothing |
 
 **Hosted runners.** One cloud machine has at most 3 hosted jobs queued or running, however many of its scripts ask, and starts none while a gate has a
 job queued for hosted. It goes by what GitHub's API shows, as the Mac's line of waiting runs (`runs/try-line/`) is a file there. It never cancels the seed
@@ -98,6 +99,7 @@ scripts/dev/lane.py ship bug12 --reviewed 4f2a91c              # one lane to the
 scripts/dev/lane.py batch b1221a bug12:4f2a91c ui30:9c01d2e   # several reviewed lanes through one gate by hand; --dry shows the plan
 scripts/dev/lane.py batch-drop b1221a ui30                     # after the batch failed in ui30's package: b1221a-2 without it
 scripts/dev/lane.py fetch cloud/disks                          # what a cloud session pushed there, as lane disks; again for its new commits
+scripts/dev/lane.py reports                                    # takes in the reports that cloud sessions pushed since, as cloudwait.sh does
 scripts/dev/lane.py publish bug12                              # bug12 as cloud/base-bug12, for a cloud session to start on
 scripts/dev/lane.py restack ui30                               # ui30 onto what it stands on, after that was rebased or changed
 scripts/dev/lane.py lander bug12                               # its lander again, after one that died
@@ -159,7 +161,7 @@ drop the one that fails.
 
 `night-dispatch.sh` runs `lane.py watch` every 10 minutes. It reports and never stops, cancels or restarts anything: a command under one of
 these scripts that should take seconds and still runs after 10 minutes, or such an ssh that `boxrun.sh` did not start; a request that waits over 10 minutes though it fits, on the Mac or
-the server; a runner that waiting runs name and that is gone; a lane with no sign of life for an hour, or a cloud session's with no push for 3; a gate that failed (with its cause, by `gatecause.py`), lost its lander, or has not landed hours after it was sent; a gate's run that GitHub
+the server; a runner that waiting runs name and that is gone; a cloud session's report that nobody took in, at once; a lane with no sign of life for an hour, or a cloud session's with no push for 3 and no report; a gate that failed (with its cause, by `gatecause.py`), lost its lander, or has not landed hours after it was sent; a gate's run that GitHub
 left queued with no job for 30 minutes, with the command that starts another, whose pass `land.sh` then counts; under
 1,000 GitHub requests left, or no answer from GitHub in 3 minutes; a launchd job that is not loaded or makes no pass; advice of
 `ci-supply.py` that stands for 30 minutes; a machine that has not answered for a day, refuses our logins on two passes, or answers and got no boxrun for a day while runs
@@ -179,7 +181,7 @@ against the real setup, and reports at most 5 findings without fixing one. `work
 ## Lanes in the cloud
 
 Only branches on origin pass between a cloud session and the Mac. The coordinator starts one with a brief as its prompt, since no script
-can, and puts it in the table: `lane.py set disks stage=building cloud=cloud/disks`. LIFE then says when that
+can (`cloudbrief.sh NAME FILE` puts a long one on `cloud/briefs`, where the prompt sends it), and puts it in the table: `lane.py set disks stage=building cloud=cloud/disks`. LIFE then says when that
 branch last moved (`push 40m`), as fetched every 10 minutes by the watchdog, until the session's report was fetched; the same `set` again
 says that a new session works on the lane.
 
@@ -188,6 +190,12 @@ lane, its text goes to `cloud-disks.md` in the state folder, and its presence tu
 `ready`, `plan`, `ship` and `batch`, which refuse one that took the report in by hand. A report with commits after it is saved too, but the stage stays. Another fetch adds the commits that are new, also on a lane that was rebased since. When the Mac added
 commits too, it takes none and lists both sides: pick the cloud's by hand and fetch again, or let the next session start from
 `publish`. It refuses a branch that was rewritten, or holds a merge.
+
+A session that ends says so in its report alone, so the coordinator keeps `cloudwait.sh` running in the background: it ends with the next report on any
+`cloud/` branch, whose text is then `cloud-<name>.md` in the state folder and whose lanes are in `review`, and is run again. The commits stay on origin until `fetch`, or
+a pick by hand, takes them. A report that starts with `RUNNING` is a sign of life and no more. `runs/cloud-reports` there names the reports taken in, a branch and its
+report's blob a line; one whose commits, rebased or not, are all on main or in another lane's branch counts as taken in by hand, but a review, which has no commit of its
+own, never does.
 
 Work stacks both ways. `publish` pushes a Mac lane, after the private check, as a branch that never moves: a lane that changed gets
 `cloud/base-bug12-2`. A session starts there, on `gate/<name>` or on main, not on another session's branch, which moves and holds a report. Where
@@ -215,7 +223,8 @@ the machine. Add commits, no merge and no rebase of what was pushed. A pushed me
 comment; no workflow started but by tryrun.sh, boxrun.sh and deeprun.sh <or: none at all>. Use none of the account's connectors. Keep the session busy until
 you are done: the machine is paused while it is idle.
 AT THE END: commit messages in plain words: what was missing, what is there now, what came out. Then CLOUD-REPORT.md as a last commit of its
-own: what was done, checks run with their times, what was not checked, what the machine lacked, what you waited for. Your last message: the
+own: what was done, checks run with their times, what was not checked, what the machine lacked, what you waited for. A report pushed before the end starts with
+the word RUNNING. Your last message: the
 same in under 20 lines, with the branch's tip. No tokens, keys, host names or e-mail addresses in either.
 ```
 

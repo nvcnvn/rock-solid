@@ -36,7 +36,7 @@ dev_refuse() {
 	exit 2
 }
 case $dev_cloud:$(basename -- "$0") in
-1:land-after.sh | 1:loops.sh | 1:preempt-loop.sh | 1:night-dispatch.sh | 1:rs-ci.sh | 1:rs-test.sh | 1:mac-runners.sh) dev_refuse "$(basename -- "$0")" ;;
+1:land-after.sh | 1:loops.sh | 1:preempt-loop.sh | 1:night-dispatch.sh | 1:rs-ci.sh | 1:rs-test.sh | 1:mac-runners.sh | 1:cloudwait.sh | 1:cloudbrief.sh) dev_refuse "$(basename -- "$0")" ;;
 esac
 dev_main=$(dirname "$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --path-format=absolute --git-common-dir)")
 dev_state=${RS_DEV_STATE:-$HOME/.claude/projects/$(tr /. -- <<<"$dev_main")/handoff}
