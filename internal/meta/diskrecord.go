@@ -70,6 +70,7 @@ func (c *Control) detect(now core.Tick) {
 		}
 	}
 	c.det.Await(&c.grace)
+	c.det.Doubt(&c.doubt)
 	for _, n := range c.quiet {
 		n.last.Boot = max(n.last.Boot, now-min(now, chunkstore.NodeDownAfter-chunkstore.RetryAfter))
 		c.eachDiskOf(n.id, func(id uint32) { c.det.Quiet(id, n.last) })
@@ -109,40 +110,6 @@ func (c *Control) spoke(now core.Tick, node uint32) {
 type quietNode struct {
 	id   uint32
 	last lease.Time
-}
-
-// quietNodes are the nodes that spoke to this voter within MoveAfter, a failover's budget, on both its clocks. Every live
-// node reports to every voter, so one that died with the old leader needs no grace: it counts as silent from its last
-// report, or from the end of this loop's latest stop, with a heartbeat left at least. One silent here for longer may have
-// spoken to the old leader until it died, over a link this voter lacks, and keeps the grace, as does one not heard since the
-// voter was last cut off itself.
-func (h *CtlHost) quietNodes(ctx *core.Context) []quietNode {
-	h.hearing(ctx)
-	var quiet []quietNode
-	age := min(ctx.Now-ctx.Stood, chunkstore.NodeDownAfter-chunkstore.RetryAfter)
-	for _, n := range h.nodes {
-		if n.heard > h.cut && ctx.Now < n.heard+MoveAfter && ctx.Raw < n.raw+MoveAfter {
-			quiet = append(quiet, quietNode{n.at.Node, lease.Time{Boot: max(n.heard, ctx.Now-min(age, ctx.Now)), Raw: max(n.raw, ctx.Raw-min(age, ctx.Raw))}})
-		}
-	}
-	return quiet
-}
-
-// hearing sets cut to now unless more than half of the nodes with disks that spoke within MoveAfter did so within two
-// heartbeats: the voter is cut off itself then, or was until now, and which node fell silent it cannot tell.
-func (h *CtlHost) hearing(ctx *core.Context) {
-	near, all := 0, 0
-	for _, n := range h.nodes {
-		if age := ctx.Now - n.heard; len(n.loops) > 0 && age < MoveAfter {
-			all++
-			if age < 2*chunkstore.RetryAfter {
-				near++
-			}
-		}
-	}
-	if 2*near <= all {
-		h.cut = ctx.Now
-	}
 }
 
 // liveRecord is the record with each disk's mark from the detector.

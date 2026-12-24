@@ -7,6 +7,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/lease"
 	"github.com/nvcnvn/rock-solid/internal/meta"
 	"github.com/nvcnvn/rock-solid/internal/sim"
+	"github.com/nvcnvn/rock-solid/internal/sim/clock"
 	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
 
@@ -135,19 +136,38 @@ func (c *costRun) anyDown() bool {
 // failAfter is how long a broken connection of a run takes to fail at most.
 var failAfter = sim.DefaultSettings().FailAfter
 
-// The whole network stops for 3 to 7 s, as a switch that fails over does, and connections take up to 6 s to fail, so the live
-// nodes reach a new leader seconds apart. It marks none of their disks down, though the old
-// one may have. With no write out, no primary reports a member.
-func TestAStopOfTheWholeNetworkHasANewLeaderMarkNoLiveDiskDown(t *testing.T) {
-	threeMachines(t)
+// slowFailures has connections take up to 6 s to fail, so nodes cut off from a voter reach it again seconds apart.
+func slowFailures(t *testing.T) {
 	was := failAfter
 	failAfter = 6 * Interval
 	t.Cleanup(func() { failAfter = was })
+}
+
+// noLiveDiskDown runs c with no write out, so no primary reports a member, through fault and 25 s more, and fails if a leader, the
+// old one or a new one, marked a disk down: every node lives.
+func (c *costRun) noLiveDiskDown(seed uint64, fault func()) {
+	c.quiet = true
+	c.run(costLead)
+	term, downs := c.row.leaders, c.row.downs
+	fault()
+	c.run(25 * Interval)
+	c.r.t.Logf("seed %d: new leader %v", seed, c.row.leaders != term)
+	if n := c.row.downs - downs; n != 0 {
+		c.r.t.Errorf("seed %d: %d live disks marked down, with a new leader %v", seed, n, c.row.leaders != term)
+	}
+	if c.anyDown() {
+		c.r.t.Errorf("seed %d: a disk is still down 25 s later", seed)
+	}
+}
+
+// The whole network stops for 3 to 7 s, as a switch that fails over does, and no live disk is marked down, whether the leader
+// keeps the lead or another voter takes it.
+func TestAStopOfTheWholeNetworkMarksNoLiveDiskDown(t *testing.T) {
+	threeMachines(t)
+	slowFailures(t)
 	t.Run("run", func(t *testing.T) {
 		seeds.Run(t, 0, 12, func(seed uint64) {
 			c := newCostRun(t, seed)
-			c.quiet = true
-			c.run(costLead)
 			links := func(f func(a, b uint32)) {
 				for a := uint32(firstVoter); a <= c.at.Node; a++ {
 					for b := a + 1; b <= c.at.Node; b++ {
@@ -155,22 +175,27 @@ func TestAStopOfTheWholeNetworkHasANewLeaderMarkNoLiveDiskDown(t *testing.T) {
 					}
 				}
 			}
-			terms, led, downs := c.row.leaders, false, 0
-			links(func(a, b uint32) { c.r.s.Partition(a, b, false) })
-			c.run(core.Tick(3+seed%5) * Interval)
-			links(c.r.s.Heal)
-			for range 250 {
-				c.run(Interval / 10)
-				if !led && c.row.leaders != terms {
-					led, downs = true, c.row.downs
-				}
-			}
-			if n := c.row.downs - downs; led && n != 0 {
-				t.Errorf("seed %d: the new leader marked %d live disks down", seed, n)
-			}
-			if c.anyDown() {
-				t.Errorf("seed %d: a disk is still down 25 s after the network is back", seed)
-			}
+			c.noLiveDiskDown(seed, func() {
+				links(func(a, b uint32) { c.r.s.Partition(a, b, false) })
+				c.run(core.Tick(3+seed%5) * Interval)
+				links(c.r.s.Heal)
+			})
+		})
+	})
+}
+
+// The leader's own loop stands still for 2 to 5 s and loses its connections, as a VM that is moved to another host does, its
+// clocks running on, frozen with a Resumed after, or its machine suspended.
+func TestALeaderThatStoodStillMarksNoLiveDiskDown(t *testing.T) {
+	threeMachines(t)
+	slowFailures(t)
+	t.Run("run", func(t *testing.T) {
+		seeds.Run(t, 0, 12, func(seed uint64) {
+			c := newCostRun(t, seed)
+			c.noLiveDiskDown(seed, func() {
+				stop := [...]clock.Stop{clock.PauseCounted, clock.Restore, clock.Suspend}[seed/4%3]
+				c.r.s.Pause(uint32(c.r.leader())+firstVoter, stop, core.Tick(2+seed%4)*Interval, true)
+			})
 		})
 	})
 }

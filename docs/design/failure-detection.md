@@ -6,7 +6,7 @@ Only the control plane changes membership, and its leader runs the failure detec
 
 ## Heartbeats
 
-Each disk's owner loop heartbeats every second, naming its disk by log ID, so one rule covers a crashed node and a stopped loop: a disk not heard from for `node_down_after` (default 5 s) is marked down, and up again at its next heartbeat that shows nothing wrong. A crash so pauses its PGs' writes for up to `node_down_after`, less when a primary's probe goes unanswered (below). Beside heartbeats, each node reports its release, whether it runs `-role meta`, its table epoch, the disks it opened by device and log ID, the devices it left failed at start, and its replicas [halted](metastore.md#metadata-layer-metastore) at an undecodable entry. Each storage node sends its report to every voter, and only the leader acts on it: a voter that does not lead notes when it last heard the node, for when it leads, and answers with the leader it knows. For each voter that does not lead that costs one connection, one report and one answer a second per storage node: with 100 storage nodes and three voters, 200 connections and 400 small messages a second more than reporting to the leader alone. The answer moves a node that follows this voter to the leader; the voter cannot tell which nodes do, so it answers all. A client, which has no disk to mark, reports to the voter it follows only, and to every voter once that one has sent it no membership for two heartbeats, so that a dead leader's successor takes it over at once. The leader keeps the reports in memory only, since a new leader hears every node within a second, and returns the failed devices, with each device whose log the record refuses, from `Control.FailedDevices`. Until it hears a node's report it drops that node's heartbeats, so no disk is marked up on an unknown release. A node's disks under `-role meta` stay in their pools as draining, so their members move off through balance moves, rather than leaving in one table as a lost disk's do, since the disk may hold a PG's only live copy. When an event comes more than two heartbeats after the detector's last, which only a stop of its own node causes, or on `Resumed`, every disk gets one more heartbeat before it counts as silent.
+Each disk's owner loop heartbeats every second, naming its disk by log ID, so one rule covers a crashed node and a stopped loop: a disk not heard from for `node_down_after` (default 5 s) is marked down, unless the leader [was cut off itself](#a-leader-that-was-cut-off-itself), and up again at its next heartbeat that shows nothing wrong. A crash so pauses its PGs' writes for up to `node_down_after`, less when a primary's probe goes unanswered (below). Beside heartbeats, each node reports its release, whether it runs `-role meta`, its table epoch, the disks it opened by device and log ID, the devices it left failed at start, and its replicas [halted](metastore.md#metadata-layer-metastore) at an undecodable entry. Each storage node sends its report to every voter, and only the leader acts on it: a voter that does not lead notes when it last heard the node, for when it leads, and answers with the leader it knows. For each voter that does not lead that costs one connection, one report and one answer a second per storage node: with 100 storage nodes and three voters, 200 connections and 400 small messages a second more than reporting to the leader alone. The answer moves a node that follows this voter to the leader; the voter cannot tell which nodes do, so it answers all. A client, which has no disk to mark, reports to the voter it follows only, and to every voter once that one has sent it no membership for two heartbeats, so that a dead leader's successor takes it over at once. The leader keeps the reports in memory only, since a new leader hears every node within a second, and returns the failed devices, with each device whose log the record refuses, from `Control.FailedDevices`. Until it hears a node's report it drops that node's heartbeats, so no disk is marked up on an unknown release. A node's disks under `-role meta` stay in their pools as draining, so their members move off through balance moves, rather than leaving in one table as a lost disk's do, since the disk may hold a PG's only live copy. When an event comes more than two heartbeats after the detector's last, which only a stop of its own node causes, or on `Resumed`, every disk gets one more heartbeat before it counts as silent.
 
 ## How long a write waits
 
@@ -23,11 +23,9 @@ What a write waits for when a machine dies, from its death to the new table; the
 
 **After a failover.** A new leader counts each disk's silence from its first event under its lease, except that a node which spoke to it until it fell silent within the failover is silent since then:
 
-- **A node that died with the old leader.** Its disks are marked down once both the new leader's clocks show `node_down_after` since the node's last report, and at the soonest one heartbeat after the lease began. A voter that was itself stopped counts from the end of the stop, and a node silent on either clock for longer than `MoveAfter` (7.5 s) before the lease gets no such count: the old leader may have heard it until it died, over a link the new one lacks.
-- **Any other disk it has not heard from** counts as silent only from `MoveAfter` and a heartbeat past the lease's first event, once both clocks show that: a node this voter never heard, one that ran a build which reports to one voter only, one it did not hear since it was last cut off itself, or a disk whose node speaks while its own heartbeats still go to the old leader. Such a node may be waiting `MoveAfter` at the old leader, if that fell silent with its connections open ([The control-plane host](metastore-sharding.md#metastore-sharding-and-hosts)); counted from the lease, the new leader would mark that live node's disks down and start new intervals of all their PGs. The node leaves on the faster of its two clocks and the leader waits on the slower, so the 5 s of `node_down_after` after the node leaves need cover only its redirect, a heartbeat and the clocks' calibration error.
+- **A node that died with the old leader.** Its disks are marked down once both the new leader's clocks show `node_down_after` since the node's last report, and at the soonest one heartbeat after the lease began. A voter that was itself stopped for less than two heartbeats counts from the end of the stop, and a node silent on either clock for longer than `MoveAfter` (7.5 s) before the lease gets no such count: the old leader may have heard it until it died, over a link the new one lacks.
+- **Any other disk it has not heard from** counts as silent only from `MoveAfter` and a heartbeat past the lease's first event, once both clocks show that: a node this voter never heard, one that ran a build which reports to one voter only, one it did not hear since it was last [cut off itself](#a-leader-that-was-cut-off-itself), or a disk whose node speaks while its own heartbeats still go to the old leader. Such a node may be waiting `MoveAfter` at the old leader, if that fell silent with its connections open ([The control-plane host](metastore-sharding.md#metastore-sharding-and-hosts)); counted from the lease, the new leader would mark that live node's disks down and start new intervals of all their PGs. The node leaves on the faster of its two clocks and the leader waits on the slower, so the 5 s of `node_down_after` after the node leaves need cover only its redirect, a heartbeat and the clocks' calibration error.
 - **A primary's `member_timeout` report** naming a disk not heard from marks it down at once meanwhile, since no probe can reach it and a live node waiting on the old leader still answers its PGs' primaries.
-
-A voter takes itself as cut off whenever no more than half of the nodes with disks that spoke to it within `MoveAfter` did so within two heartbeats. After a stop of the whole network, as when a switch fails over, live nodes reach the new leader seconds apart, and it must not take those still missing as dead. With only two storage nodes the one that dies is half of them, so its disks keep the full wait, and a pool with `min_live` 1 waits 16 to 20 s for its writes in case (d); one with the default `min_live` of 2 takes none until the machine is back, however soon the mark comes. Rejected for that case: counting half as enough, since the voter beside the live node always hears that one and cannot tell a dead peer from a cut network.
 
 Every detector of the lease keeps these counts, a restart after an error answer too: a commit answered with an error restarts the detector from the state read back, as a new leader's starts. A live node can still be marked down wrongly if its link to the new leader alone was cut in the last seconds before the lease; it is up again at its first heartbeat once the cut heals.
 
@@ -38,6 +36,43 @@ Rejected:
 - The new leader asking every node: a voter knows no node's address, only the connections nodes open.
 - The leader replicating when it last heard each node: a log write every second for what the nodes can tell every voter.
 - A `MoveAfter` below `node_down_after`, which a node's moves, each a second apart, would still overrun.
+
+## A leader that was cut off itself
+
+When a switch fails over, every link stops for some seconds and live nodes reach the leader again seconds apart. A leader that took their silence for their death would start a new interval of every PG for nothing, and a pool can stop taking writes until its disks are up again. So each voter, whether it leads or may lead next, notes when it was last *cut off itself* (`CtlHost.hearing`), by one rule. It was while
+
+- no majority of the control-plane voters, itself included, was in touch with it: each voter sends every other a lease frame each second, and one silent for two heartbeats is out of touch. A lone voter is its own majority, so only the other two tell it anything; or
+- it heard fewer than half of the storage nodes that spoke to it within `node_down_after` in the last two heartbeats; or
+- its own loop stood still for two heartbeats, or was told it was resumed, which can cost it its connections, as when a VM is moved to another host.
+
+What follows from it:
+
+- **A leader that stays, or a new one**, marks no disk down for its silence until both its clocks show 8.5 s since the latest cut: `MoveAfter`, which a live node may wait at a connection that died in the cut, and a heartbeat.
+- **A cut that comes back** starts those 8.5 s again, so the leader also counts how long in all it was in touch since it last heard of a disk. At 17 s (`DoubtMost`), twice what a live node may take, the disk goes down whatever the latest cut says. The count is per disk and lasts for the lease; a word from the disk, or a new leader, starts it again. It grows between any two cuts, however close, so a leader that stands still for 2 s of each 3 s still gets there, in 54 s. Each stretch counts by the slower of the leader's two clocks, since the leader is the one that waits ([Lease time](epochs.md#lease-time)): a fast clock must not cut short what a live node may take, and a slow one makes it 22 s at most.
+- **A voter that takes over** claims nobody silent whom it did not hear since the cut; those get the wait of "any other disk" above.
+- **A primary's `member_timeout` report** still marks a member down once the leader's probe goes unanswered: a live primary waits on it, so writes to a PG whose primary lives wait no longer than ever. It can mark a live disk down in the seconds after a cut, which its next heartbeat undoes.
+
+What it costs is time when more than half of the storage nodes die at once:
+
+| What died, the leader, old or new, in touch with a majority | Until the last dead disk is down |
+| --- | --- |
+| Up to half of the storage nodes, such as one of two or a rack of two, whether or not the old leader died too | About 6 s at most, sooner where a live primary reports it |
+| More than half | About 13.5 s, 16.4 at most over 40 seeds, whose clocks a time daemon slews: 5 s until the dead no longer count among the nodes heard lately, then the 8.5 s |
+| A node, just as the leader was cut off or stood still | 8.5 s from the end of that |
+| A node, while the leader is cut off or stands still for 2 s of each 6 to 10 s | 19 to 27 s; 3 to 5 s where a live primary reports it |
+
+With more than half dead, most PGs are below `min_live` and take no writes however soon the mark comes. The exception is a PG that lost only its primary: with three of five nodes dead and three copies it still has `min_live` members, and its writes wait about 13 s, 15 at most, where they would wait 4 to 5. That trade is taken: the leader can't tell those deaths from its own cut, and a wrong guess there marks most of the cluster's live disks down at once.
+
+**What it can't see.** A leader whose machine stops with every clock frozen and is not told that it was resumed, as a paused QEMU guest is, does not know that it stood still. If the stop cost it its connections it can mark a live disk down, which that disk's next heartbeat undoes: 3 of 140 simulated stops of 2 to 8 s did.
+
+Rejected:
+
+- Fewer than half or half as cut off, without asking the voters: one dead machine of two is half, on the smallest clusters a common failure, and its disks waited 16 to 20 s when it led the control plane too. The voters tell the two apart: a voter that kept its majority was not cut off.
+- The voters alone: a leader whose links to the storage nodes stop, while those to the voters run over another switch, would mark every disk down.
+- The leader's lease in place of the voters' last words: it outlives a cut of 3 s, while the nodes take longer than 5 s to be back.
+- The wait after the latest cut alone: a leader cut off for 2 s of each 8 never marked a dead disk down, and writes to the PGs it was the primary of waited as long as that lasted.
+- A limit on the time since the disk's last word, cuts included: a long cut would use it up, and the leader would mark every live disk down as the cut ends.
+- Waiting 5 s after the cut: in 100 simulated stops of the whole network, 3 to 7 s long, 10 live disks were still marked down, where 8.5 s left none in 400.
 
 ## What a new leader knows
 
@@ -79,12 +114,12 @@ How the record carries it:
 ## Map
 
 - **Spec:** none checks these rules: in `models/epoch/epoch.tla` the leader marks disks down and up at will.
-- **Code:** `internal/chunkstore/detector.go` and, for flickers and what the record keeps, `flicker.go`; the disk record and the nodes a new leader takes as silent (`quietNodes`) in `internal/meta/diskrecord.go`.
+- **Code:** `internal/chunkstore/detector.go` and, for flickers and what the record keeps, `flicker.go`; the disk record in `internal/meta/diskrecord.go`; when a voter was cut off itself (`hearing`), how long it was in touch and the nodes a new leader takes as silent (`quietNodes`) in `internal/meta/cutoff.go`.
 - **Settings:**
 
 | Setting or constant | Default | What it sets |
 | --- | --- | --- |
-| `node_down_after`, `MoveAfter` | 5 s, 7.5 s | Silence before a down mark; how long a new leader waits for a disk whose node it never heard |
+| `node_down_after`, `MoveAfter` | 5 s, 7.5 s | Silence before a down mark; how long a new leader waits for a disk whose node it never heard, and, with a heartbeat more, any leader after it was cut off itself |
 | `member_timeout` | 1 s | A member's wait before a probe; a disk's stall |
 | `slow_disk_factor`, `slow_disk_window` | 10×, 1 minute | Fail-slow bar and duration; a failed disk's rejoin |
 | `flap_count`, `flap_window` | 5, 10 minutes | Flap damping |
