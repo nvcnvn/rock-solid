@@ -72,7 +72,7 @@ func (m *Machine) attrsAnswered(o *op, ino uint64) {
 
 // sent records step, a Txn of o's that o.traced names until it is settled: answered, or refused.
 func (m *Machine) sent(o *op, step trace.FileStep, ino, v, w uint64) {
-	o.traced, o.tracedAs, o.under = ino, step, m.cfg.Session
+	o.traced, o.tracedAs, o.under, o.twice = ino, step, m.cfg.Session, false
 	m.record(o, step, ino, v, w)
 }
 
@@ -93,8 +93,15 @@ func (m *Machine) unopened(o *op) {
 	}
 }
 
-// refused records that o's Txn, if one of those sent names, changed nothing.
-func (m *Machine) refused(o *op) { m.unanswered(o, trace.FileRefused) }
+// refused records that o's Txn, if one of those sent names, failed a check: it changed nothing, unless a
+// copy sent before it did.
+func (m *Machine) refused(o *op) {
+	if o.twice {
+		m.unanswered(o, trace.FileUnanswered)
+		return
+	}
+	m.unanswered(o, trace.FileRefused)
+}
 
 // unanswered records step, FileRefused or FileUnanswered, of o's Txn, if one of those sent names.
 func (m *Machine) unanswered(o *op, step trace.FileStep) {
