@@ -15,7 +15,7 @@ docs/glossary.md 84381
 internal/chunkstore/store.go 2348
 internal/chunkstore/replica.go 1526
 internal/disklog/groupcommit.go 1886
-internal/disklog/recovery.go 1044
+internal/disklog/recovery.go 1043
 internal/loop/looptest/node_metas_test.go 1297
 internal/meta/ctlhost_test.go 1301
 internal/chunkstore/index.go 1094

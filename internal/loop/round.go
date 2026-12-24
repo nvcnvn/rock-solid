@@ -254,9 +254,9 @@ type shard struct {
 // AttachLog makes l the owner of log, a formatted or recovered log of configuration cfg on its
 // disk ring whose IO IDs run from firstIO up to endIO, which loops of IDs 0 to loops-1 hand records
 // to; log is nil while the disk recovers, until Serve. The log gets the disk completions of its IO IDs and the trim
-// timer; the loop's machine gets the rest, and every completion while there is no log. It runs
-// before the loops start. The logs of a loop share the trim timer, and every log takes each firing
-// and arms it again, so a log's paced TRIM may wait for the time another log armed it to.
+// timer; the loop's machine gets the rest, and while there is no log every completion and the trim timer too, which
+// recovery waits on to read a bad block again. It runs before the loops start. The logs of a loop share the trim timer,
+// and every log takes each firing and arms it again, so a log's paced TRIM may wait for the time another log armed it to.
 func (l *Loop) AttachLog(log *disklog.Log, cfg disklog.Config, firstIO, endIO core.IOID, loops int) *Log {
 	for _, o := range l.logs {
 		if firstIO < o.ios[1] && o.ios[0] < endIO {
