@@ -96,10 +96,23 @@ func TestAMountNotAdoptedLeavesTheNodeAFreshSession(t *testing.T) {
 	}
 }
 
-// The adoption's log line counts each file with lost writes once, however many handles it has open.
+// The adoption's log line counts each file with lost writes once, however many handles it has open, and not
+// again at the next restart, whose predecessor lost nothing: its handles stay Lost until their own fsync.
 func TestAdoptedLossesCountsAFileOnce(t *testing.T) {
-	if n := adoptedLosses([]fsclient.Handle{{Fh: 1, Ino: 5, Lost: true}, {Fh: 2, Ino: 5, Lost: true}, {Fh: 3, Ino: 6, Lost: true}, {Fh: 4, Ino: 7, Wrote: true}}); n != 2 {
-		t.Fatalf("%d files lost writes, want 2", n)
+	handles := []fsclient.Handle{{Fh: 1, Ino: 5, Lost: true}, {Fh: 2, Ino: 5, Lost: true}, {Fh: 3, Ino: 6, Lost: true}, {Fh: 4, Ino: 7, Wrote: true}}
+	for _, c := range []struct {
+		what       string
+		unreported []fsclient.Unreported
+		want       int
+	}{
+		{"the crash that lost them", nil, 2},
+		{"a later one, no fsync yet", []fsclient.Unreported{{Ino: 5}, {Ino: 6}}, 0},
+		{"a later one, an fsync through another handle told of file 5's", []fsclient.Unreported{{Ino: 5, Fh: fsclient.Told}}, 1},
+		{"file 5's old loss is one handle's to report, and it lost writes again", []fsclient.Unreported{{Ino: 5, Fh: 2}}, 2},
+	} {
+		if n := adoptedLosses(handles, c.unreported); n != c.want {
+			t.Errorf("%s: %d files lost writes, want %d", c.what, n, c.want)
+		}
 	}
 }
 

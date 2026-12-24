@@ -34,17 +34,27 @@ func (m *mount) adopt(ctx *core.Context, p *node.Process) {
 		p.Stop(fmt.Errorf("mount %s: not adopted, left to the holder: %w", m.path, err))
 		return
 	}
-	log.Printf("volume %d adopted at %s, session %d incarnation %d, %d requests resent, %d open files with writes lost", m.Volume(), m.path, p.Cfg.Resume, p.Cfg.Incarnation, m.Resent(), lost)
+	log.Printf("volume %d adopted at %s, session %d incarnation %d, resent requests: %d, open files whose writes the crash lost: %d", m.Volume(), m.path, p.Cfg.Resume, p.Cfg.Incarnation, m.Resent(), lost)
+	if lost > 0 {
+		log.Printf("mount %s: reads of a file whose writes the crash lost fail until an fsync has reported it; rock-solid explain mount names each file a read failed of, and the command that ends it", m.path)
+	}
 	if m.NodeLocalLocks() {
 		log.Printf("mount %s: negotiated without cluster locks, so its locks exclude nothing beyond this node until it is mounted again", m.path)
 	}
 }
 
-// adoptedLosses counts the files of the handles whose acknowledged writes the predecessor lost.
-func adoptedLosses(handles []fsclient.Handle) int {
-	files := map[uint64]bool{}
+// adoptedLosses counts the open files whose acknowledged writes the predecessor lost by its own death. One whose
+// handles are Lost since an earlier loss, still in unreported, is left out, so a file that lost writes again
+// before an fsync reported the first is not counted either: the state does not tell the two apart.
+func adoptedLosses(handles []fsclient.Handle, unreported []fsclient.Unreported) int {
+	old, files := map[uint64]bool{}, map[uint64]bool{}
+	for _, u := range unreported {
+		if u.Fh == 0 || u.Fh == fsclient.Told {
+			old[u.Ino] = true
+		}
+	}
 	for _, h := range handles {
-		if h.Lost {
+		if h.Lost && !old[h.Ino] {
 			files[h.Ino] = true
 		}
 	}
@@ -76,7 +86,7 @@ func (m *mount) adoptFds(ctx *core.Context, p *node.Process, fds []int) (lost in
 	}
 	m.drv.l.Own(c)
 	m.drv.c, m.drv.on = c, true
-	return adoptedLosses(st.Handles), nil
+	return adoptedLosses(st.Handles, st.Unreported), nil
 }
 
 // readState is the state the memfd fd holds for the mount to adopt. A newest copy of a later

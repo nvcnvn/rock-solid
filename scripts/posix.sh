@@ -28,7 +28,7 @@
 # every commit seen must be there on the other node. KILLS_ROUNDS and KILLS_SECONDS set their size; pgbench-kills
 # needs postgresql.
 # The watchdog ends a run past RS_POSIX_MINUTES: by default 40, plus 110 for `sqlite` (about 20 on
-# the box), 320 for `sqlitefull`, which runs for hours, 180 for `xfstests-quick` and 10 a round for the kills suites.
+# the box), 320 for `sqlitefull`, which runs for hours, 180 for `xfstests-quick` and 13 a round for the kills suites.
 #
 # A failure the run accepts is listed in `expected` below with why: the pjdfstest cases pjdfstest
 # itself marks `# TODO` on Linux, whose result the kernel decides, `eof`, an open question, and
@@ -251,7 +251,7 @@ minutes=40
 case " $suites " in *" sqlite "*) minutes=$((minutes + 110)) ;; esac
 case " $suites " in *" sqlitefull "*) minutes=$((minutes + 320)) ;; esac
 case " $suites " in *" xfstests-quick "*) minutes=$((minutes + 180)) ;; esac
-case " $suites " in *-kills*) minutes=$((minutes + 10 * ${KILLS_ROUNDS:-1} * ${KILLS_SECONDS:-60} / 60)) ;; esac
+case " $suites " in *-kills*) minutes=$((minutes + 13 * ${KILLS_ROUNDS:-1} * ${KILLS_SECONDS:-60} / 60)) ;; esac
 minutes=${RS_POSIX_MINUTES:-$minutes}
 (sleep $((minutes * 60)) >/dev/null 2>&1 && echo "posix.sh: still running after $minutes minutes" && keep && abort && kill -TERM $$) &
 watchdog=$!
@@ -342,7 +342,11 @@ case_result() {
 	local listed= e
 	for e in "${expected[@]}"; do [[ $1 != ${e%% *} ]] || listed=$e; done
 	case $2${listed:+1} in
-	fail) failed+=("$1${3:+ ($3)}") ;;
+	fail)
+		failed+=("$1${3:+ ($3)}")
+		# At once too: a run cut off before its end lists no failure, and a rerun would hide a loss (scripts/rerun.sh).
+		[[ $1 != *-kills:* ]] || echo "failed: $1${3:+ ($3)}"
+		;;
 	pass1) [[ ${listed#* } == "may pass"* ]] && echo "passed, listed as $listed" || failed+=("$1 (listed as expected to fail, passed)") ;;
 	fail1) echo "expected failure: $listed${3:+ ($3)}" ;;
 	esac

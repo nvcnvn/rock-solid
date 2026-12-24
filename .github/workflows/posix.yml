@@ -87,7 +87,8 @@ jobs:
           name: posix-kept
           path: ${{ runner.temp }}/posix/kept.*
 
-  # Daemons, and PostgreSQL, killed under load: one round where a push needs it, eight a night, on a new seed.
+  # Daemons, and PostgreSQL, killed under load: one round where a push needs it, eight a night, on a new seed. A run in
+  # which a suite lost data is never rerun, and its commit does not land (scripts/rerun.sh).
   kills:
     if: inputs.jobs != 'parity'
     concurrency:
@@ -118,6 +119,8 @@ jobs:
       # The suite must fail on a build with its bug planted.
       - if: github.event_name == 'schedule'
         run: scripts/posix-kills-selftest.sh ${{ matrix.suite }}
+        env:
+          RS_POSIX_BASE: ${{ runner.temp }}/posix
       - if: failure()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
