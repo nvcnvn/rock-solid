@@ -44,6 +44,8 @@
 \* - The machine's crash and the holder's death take the memory with the daemon: as today.
 \* - After a refused flush the daemon drops the claim on the size. The code keeps it while a writer has the
 \*   file open, for a commit that shows zeros; the loss is told either way.
+\* - No write syncs. One that does is answered once its commit is, so the entry never counts it: a crash before
+\*   that leaves it to the kernel, which sends it again (TestASyncedWriteNobodyWasAnsweredForIsNoKeptLoss).
 \* - No direct write fails. The kernel undoes one by a truncate to the size it holds, and the daemon lowers the
 \*   end it owes by what that call wrote, before it answers; the entry holds how far it moved the last append
 \*   past the kernel's offset, or a successor would take that append for the failed call's
