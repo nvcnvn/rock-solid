@@ -301,6 +301,9 @@ func (r *fsRun) excused(pr *runProc, op sim.Op, errno int32) bool {
 	if errno == int32(ENOSPC) && kind != sim.FileWrite && kind != sim.FileAppend && kind != sim.FileOpen && within(r.refusedAt[k][pr.ino], since, op.Complete) {
 		return true
 	}
+	if errno == int32(EIO) && syncs && r.kept && within(r.refusedAt[k][pr.ino], since, op.Complete) && within(r.adopt.resumed[k], since, op.Complete) {
+		return true // A successor knows that a handle has a loss to report, not its errno.
+	}
 	if errno == int32(ENOSPC) && kind == sim.FileWrite && r.sizing && r.roomLeft(k, op.Invoke, op.Complete) < op.Input[2] {
 		return true
 	}
@@ -426,7 +429,7 @@ func (r *fsRun) ownWrites() error {
 			for _, w := range writes[k] {
 				if w.ino != ino || w.off > off || off+got > w.end || op.Invoke <= w.complete ||
 					r.readFaulted(k, w.invoke, op.Complete) || within(r.takes[k], w.invoke, op.Complete) || within(r.refusedAt[k][ino], w.invoke, op.Complete) ||
-					r.writeBack && (within(r.aborts[k], w.invoke, op.Complete) || within(r.adopt.resumed[k], w.invoke, op.Complete)) ||
+					r.writeBack && (within(r.aborts[k], w.invoke, op.Complete) || within(r.adopt.lossy[k], w.invoke, op.Complete)) ||
 					least >= w.id && r.crashLost(k, w.ino, zero, w.invoke, op.Complete) {
 					continue
 				}
@@ -568,9 +571,9 @@ func (r *fsRun) reopened(ops []sim.Op) ([]sim.Op, []int) {
 }
 
 // faulted reports whether a fault that may fail a system call was injected on client node k from
-// invoke to complete.
+// invoke to complete: an adoption that resumed its session is one if it lost what was buffered.
 func (r *fsRun) faulted(k int, invoke, complete core.Tick) bool {
-	return within(r.faultAt[k], invoke, complete) || within(r.adopt.resumed[k], invoke, complete)
+	return within(r.faultAt[k], invoke, complete) || within(r.adopt.lossy[k], invoke, complete)
 }
 
 // readFaulted is faulted less the adoptions that resumed their session: a read through a handle

@@ -453,21 +453,26 @@ func (r *fsRun) refuse(ctx *core.Context, ev *core.Event) (core.Action, bool) {
 		return core.Action{}, false
 	}
 	ino, now := uint64(u.Chunk.Inode), r.s.Time()
-	if m := r.ds[k].g.m; m != nil && m.nodes[ino] != nil && m.nodes[ino].busy != nil && m.nodes[ino].busy.flush {
+	counts := !r.kept || r.ds[k].refusedFlush(u.ID, ino)
+	if m := r.ds[k].g.m; counts && m != nil && m.nodes[ino] != nil && m.nodes[ino].busy != nil && m.nodes[ino].busy.flush {
 		// Not a write of a mount that ended since, which owes the one after it nothing.
 		r.lostAgain(k, ino)
 	}
 	if r.refusedAt[k] == nil {
 		r.refusedAt[k] = map[uint64][]core.Tick{}
 	}
-	r.refusedAt[k][ino] = append(r.refusedAt[k][ino], now)
+	if counts {
+		r.refusedAt[k][ino] = append(r.refusedAt[k][ino], now)
+	}
 	if r.refusedRange[k] == nil {
 		r.refusedRange[k] = map[uint64][][2]uint64{}
 	}
 	from := uint64(u.Chunk.Index)*core.ChunkSize + uint64(u.Off)
-	r.refusedRange[k][ino] = append(r.refusedRange[k][ino], [2]uint64{from, from + uint64(u.Len)})
+	if counts {
+		r.refusedRange[k][ino] = append(r.refusedRange[k][ino], [2]uint64{from, from + uint64(u.Len)})
+	}
 	for _, q := range r.ds[k].procs {
-		if q.ino == ino && q.owed == 0 {
+		if counts && q.ino == ino && q.owed == 0 {
 			q.owed = now
 		}
 	}

@@ -434,7 +434,7 @@ func (r *fsRun) checkRead(pr *runProc, off uint64) {
 			return
 		}
 		wo := r.hist.Ops()[w.op]
-		if r.stale(w, o, r.hist.Ops()[pr.op].Invoke) {
+		if !(r.kept && w.daemon == pr.d.k) && r.stale(w, o, r.hist.Ops()[pr.op].Invoke) { // An adopted mount's kernel keeps the pages.
 			r.tg.err = r.inodeErrorf(ino, "client %d read at %d of inode %#x the word of write %d, whose daemon crashed at %d with the size at most %d", pr.client, o, ino, v>>32, w.died, w.size)
 			return
 		}

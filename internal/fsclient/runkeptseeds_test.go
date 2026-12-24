@@ -1,0 +1,127 @@
+package fsclient
+
+import (
+	"slices"
+	"testing"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
+)
+
+// keptPlain, keptMixed and keptTrunc are the mounts' run, the mixed clients' and the truncate run whose daemons keep their
+// buffers, each daemon's crash adopted.
+func keptPlain(t testing.TB, seed uint64, p plants) *fsRun { return keeping(newFSRun(t, seed, p)) }
+
+func keptMixed(t testing.TB, seed uint64, p plants) *fsRun {
+	r := keeping(newMixRun(t, seed, p))
+	r.lapsing = seed%2 == 1
+	return r
+}
+
+func keptTrunc(t testing.TB, seed uint64, p plants) *fsRun { return keeping(newTruncRun(t, seed, p)) }
+
+func keeping(r *fsRun) *fsRun {
+	r.adopting, r.writeBack, r.kept = true, true, true
+	return r
+}
+
+// keptSeen adds up what kept runs reached.
+type keptSeen struct{ bytes, sizes, unkept, olders, burnt, stores int }
+
+func (k *keptSeen) add(r *fsRun) {
+	k.bytes, k.sizes, k.unkept = k.bytes+r.tookBytes, k.sizes+r.tookSizes, k.unkept+r.unkeptLost
+	k.olders, k.burnt, k.stores = k.olders+r.olders, k.burnt+r.burnt, k.stores+r.burntStores
+}
+
+// The mounts' adoption run whose daemons keep their buffers keeps its invariants, though an adoption that takes them excuses nothing: no
+// call fails for it, and every read finds what was written before. Crashes fall in the middle of a pass, before or after a
+// store to the area, a state write, a reply or a send; a second one often comes as the successor starts; and one adoption in
+// ten is by a daemon of the release before. Over its seeds successors take entries with bytes and with a size alone.
+func TestTheMountsAdoptionRunKeepsItsInvariantsWithKeptBuffers(t *testing.T) {
+	var seen keptSeen
+	seeds.Run(t, 1, 5, func(seed uint64) {
+		r := keptPlain(t, seed, plants{})
+		if err := r.run(); err != nil {
+			t.Fatalf("seed %d: %v", seed, err)
+		}
+		seen.add(r)
+	})
+	t.Logf("%+v", seen)
+	if seeds.Default() && (seen.bytes < 10 || seen.sizes < 5 || seen.olders < 5 || seen.stores < 20 || seen.burnt < seen.stores+10) {
+		t.Fatalf("the seeds reached too little: %+v", seen)
+	}
+}
+
+// The mixed clients' run whose daemons keep their buffers keeps its invariants: each append under the lock is in the log once, though the
+// kernel sends it again to a successor, and each increment let go of is the next holder's.
+func TestTheMixedClientsRunKeepsItsInvariantsWithKeptBuffers(t *testing.T) {
+	var seen keptSeen
+	appended := 0
+	seeds.Run(t, 1, 4, func(seed uint64) {
+		r := keptMixed(t, seed, plants{})
+		if err := r.run(); err != nil {
+			t.Fatalf("seed %d: %v", seed, err)
+		}
+		seen.add(r)
+		appended += r.mix.appended
+	})
+	t.Logf("%+v, %d log reads", seen, appended)
+	if seeds.Default() && (seen.bytes < 20 || seen.stores < 20 || appended < 100) {
+		t.Fatalf("the seeds reached too little: %+v, %d log reads", seen, appended)
+	}
+}
+
+// The truncate run whose daemons keep their buffers keeps its invariants: no kept write brings back a byte or a size another node's
+// truncate cut while no daemon ran.
+func TestTheTruncateRunKeepsItsInvariantsWithKeptBuffers(t *testing.T) {
+	var seen keptSeen
+	seeds.Run(t, 1, 4, func(seed uint64) {
+		r := keptTrunc(t, seed, plants{})
+		if err := r.run(); err != nil {
+			t.Fatalf("seed %d: %v", seed, err)
+		}
+		seen.add(r)
+	})
+	t.Logf("%+v", seen)
+	if seeds.Default() && (seen.bytes < 20 || seen.stores < 20) {
+		t.Fatalf("the seeds reached too little: %+v", seen)
+	}
+}
+
+// A refused flush loses writes only if the daemon lived to take the refusal: state in, a flush a device refused at 30 and the daemon's crash; state
+// out, if its successor finds the bytes in their entry and no state tells of the loss, no refusal, for the successor sends them again; and one if a
+// state told of it, or the entry is gone, as whoever cleared it had to tell.
+func TestARefusalNoDaemonLivedToTakeLosesNothing(t *testing.T) {
+	const ino = 5
+	for _, c := range []struct {
+		name              string
+		told, held, loses bool
+	}{
+		{"not taken", false, true, false},
+		{"told", true, true, true},
+		{"told, its entry gone", true, false, true},
+		{"its entry gone untold", false, false, true},
+	} {
+		r := keptPlain(t, 1, plants{})
+		d := r.ds[0]
+		pr := &runProc{ino: ino, owed: 30}
+		d.procs = []*runProc{pr}
+		d.live, d.stSession = 1, 1
+		d.refusals = []refusal{{id: 9, ino: ino, at: 30, told: c.told}}
+		r.refusedAt[0] = map[uint64][]core.Tick{ino: {10, 30}}
+		r.refusedRange[0] = map[uint64][][2]uint64{ino: {{0, 8}, {8, 16}}}
+		r.adopt.lossAt[0] = map[uint64][]core.Tick{ino: {10, 30}}
+		es := []Entry{{Index: 1, Ino: ino, Buf: core.IOBuf{Gen: 1}, Hi: 8}}
+		if !c.held {
+			es = nil
+		}
+		r.withdraw(d, es)
+		want := []core.Tick{10}
+		if c.loses {
+			want = append(want, 30)
+		}
+		if got := r.refusedAt[0][ino]; !slices.Equal(got, want) || !slices.Equal(r.adopt.lossAt[0][ino], want) || len(r.refusedRange[0][ino]) != len(want) || (pr.owed != 0) != c.loses {
+			t.Errorf("%s: the run counts refusals at %v and losses at %v, want %v; its process is owed %d", c.name, got, r.adopt.lossAt[0][ino], want, pr.owed)
+		}
+	}
+}
