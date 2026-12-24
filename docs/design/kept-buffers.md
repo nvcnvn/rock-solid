@@ -61,6 +61,7 @@ The state memfd is sparse, and its two state slots end at 2 GiB. Behind them lie
 | The inode, the buffer's place and size, the range of the file it holds | What to flush, and where the next write joins |
 | The end of the file's writes no commit carried | The size to commit, also when the bytes are flushed already or were written through |
 | The `ctime` the furthest write was made under | A truncate's drain cuts the claims of writes from before it, and only those |
+| How far past the kernel's offset the last append under a lock was placed | The kernel undoes a [failed direct write](failed-direct-writes.md#failed-direct-writes) by a truncate to the size it holds, which knows nothing of that; without it the successor would take an answered append for the failed call's |
 | The request number and the place of the last append the daemon placed | A resent append [takes its place again](#an-append-sent-again) |
 
 Two things a running daemon knows are not in it, as a successor does without. The `mtime` it commits is the time of the `fsync` or `close` that commits. And once the disks refuse a successor's flush, the file shows the committed size, where a live daemon shows the end of the writes that landed; the loss is told either way.
