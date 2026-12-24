@@ -872,6 +872,8 @@ func FuzzDecodeFSValues(f *testing.F) {
 	f.Add(AppendAttr(nil, &sparse))
 	f.Add(AppendPurge(nil, Purge{Start: 5000, End: 9, HoleLo: 2, HoleHi: 7}))
 	f.Add(AppendPurge(nil, Purge{Start: 5000, End: 9, HoleLo: 2, HoleHi: 7, Settles: true}))
+	f.Add(AppendPurge(nil, Purge{Settles: true}))
+	f.Add(AppendPurge(nil, Purge{}))
 	f.Fuzz(func(t *testing.T, v []byte) {
 		var a Attr
 		if DecodeAttr(v, &a) == nil && !bytes.Equal(AppendAttr(nil, &a), v) {
@@ -883,7 +885,7 @@ func FuzzDecodeFSValues(f *testing.F) {
 		if p, err := DecodeParent(v); err == nil && !bytes.Equal(be(p), v) {
 			t.Fatal("parent")
 		}
-		if p, err := DecodePurge(v); err == nil && (!bytes.Equal(AppendPurge(nil, p), v) || p.empty()) {
+		if p, err := DecodePurge(v); err == nil && (!bytes.Equal(AppendPurge(nil, p), v) || p.empty() && !p.Settles) {
 			t.Fatal("purge")
 		}
 	})
