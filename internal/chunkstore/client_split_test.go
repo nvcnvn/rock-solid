@@ -127,11 +127,21 @@ func (m *mountClient) finish(ch core.ChunkID) {
 	}
 }
 
-// reads reports the first of chunks that does not read as its last write, none of it under way.
+// reads reports the first of chunks that does not read as its last write, none of it under way. It asks again when refused, as a
+// client does: a primary refuses while it lacks a member's lease, as just after another disk was marked down.
 func (m *mountClient) reads(chunks ...core.ChunkID) error {
 	for _, ch := range chunks {
 		pg := core.PGID{Pool: testPool, Index: core.PGIndexOf(ch.Hash(), uint32(len(m.c.table.Pools[0].PGs)))}
-		if got := m.c.readNow(pg, ch, 0, 1)[0]; got != m.fill[ch] {
+		id := m.c.read(pg, ch, 0, 1, m.c.primary(pg))
+		m.c.until(id)
+		for end := m.c.s.Time() + 30*sec; m.c.reply(id).Status == StatusRefused && m.c.s.Time() < end; m.c.until(id) {
+			m.c.runFor(ClientRetryAfter)
+			id = m.c.read(pg, ch, 0, 1, m.c.primary(pg))
+		}
+		if rp := m.c.reply(id); rp.Status != StatusOK {
+			return fmt.Errorf("%v read after its last write completed: answered %+v", ch, rp)
+		}
+		if got := m.c.cl.data[id][0]; got != m.fill[ch] {
 			return fmt.Errorf("%v reads %d, its last write, completed, was %d", ch, got, m.fill[ch])
 		}
 	}
