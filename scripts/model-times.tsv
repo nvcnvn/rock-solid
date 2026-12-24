@@ -373,6 +373,7 @@ purge/ci-orphan.cfg	4
 purge/ci-own-gap-cut.cfg	98
 purge/ci-runs.cfg	204
 purge/ci-settle-cut.cfg	312
+purge/ci-settle-empty.cfg	60
 purge/ci-settle-files.cfg	126
 purge/ci-settle-owner.cfg	82
 purge/ci-settle-primary.cfg	35
@@ -414,6 +415,7 @@ purge/neg-raise-after-write.cfg	2
 purge/neg-release-on-commit.cfg	1
 purge/neg-read-past-purge.cfg	2
 purge/neg-settle-cuts-claims.cfg	3
+purge/neg-settle-empty.cfg	5
 purge/neg-settle-ignores-marks.cfg	12
 purge/neg-skip-impatient.cfg	4
 purge/neg-skip-none.cfg	2
