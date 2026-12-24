@@ -227,3 +227,36 @@ func TestACrashedClientsWordIsStaleOnlyPastItsCommitAndToLaterReads(t *testing.T
 		}
 	}
 }
+
+// A synced write goes out as several WRITEs, and one that lands commits the size over another of the call that failed or
+// is still out, whose range then shows what a dead client left there (#409). The truncate run excuses that range alone, and
+// only while the later write has not succeeded.
+func TestADeadClientsBytesAreExcusedUnderASyncedWriteThatDidNotSucceed(t *testing.T) {
+	const ino, off, end = 0xc3, 3592, 10456
+	for _, c := range []struct {
+		name       string
+		done, sync bool
+		errno      int32
+		at         uint64
+		stale      bool
+	}{
+		{"failed", true, true, int32(EIO), 6304, false},
+		{"unanswered", false, true, 0, 6304, false},
+		{"succeeded", true, true, 0, 6304, true},
+		{"failed, past its range", true, true, int32(EIO), 9400, true},
+		{"failed, not synced", true, false, int32(EIO), 6304, true},
+	} {
+		r := &fsRun{s: sim.New(1, sim.DefaultSettings())}
+		r.hist = sim.NewHistory(r.s, 2)
+		dead := &ghostWrite{op: r.hist.Invoke(0, [sim.OpWords]uint64{sim.FileWrite | ino<<8, off, end - off}), ino: ino, off: off, end: end, died: 50}
+		r.s.Advance(50 + 2*lateLand)
+		later := &ghostWrite{op: r.hist.Invoke(1, [sim.OpWords]uint64{sim.FileWrite | ino<<8, 2408, 6984}), daemon: 1, ino: ino, off: 2408, end: 9392, direct: c.sync}
+		if c.done {
+			r.hist.Complete(later.op, [sim.OpWords]uint64{uint64(c.errno)})
+		}
+		r.tg.byIno = map[uint64][]*ghostWrite{ino: {dead, later}}
+		if got := r.stale(dead, c.at, r.s.Time()+10); got != c.stale {
+			t.Errorf("%s: the dead client's bytes at %d fail the run %v, want %v", c.name, c.at, got, c.stale)
+		}
+	}
+}
