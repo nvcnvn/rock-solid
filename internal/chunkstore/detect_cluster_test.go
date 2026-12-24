@@ -604,12 +604,14 @@ func TestAMemberDeadAcrossAFailoverIsMarkedDownOnItsPrimarysReport(t *testing.T)
 	_, e := d.table.entry(pg0)
 	member := e.Members[1].Disk
 	d.faulty[member] = true
+	d.s.CrashFor(uint32(d.node(member)), 60*sec)
+	// A heartbeat still on its way would have the new leader know the disk, and probe it first.
+	d.run(sec / 100)
 	now := d.s.Node(d.auth.Node).Context().Now
 	*d.det = *NewDetector(&d.a.rec, now, new(uint64))
 	d.det.View(&d.table, d.a.pools())
 	d.det.Await(&Grace{Boot: now + 13*sec})
 	d.changes = 0
-	d.s.CrashFor(uint32(d.node(member)), 60*sec)
 	from := d.s.Time()
 	d.write(pg0, chunkIn(pg0, 4, 0), 0, fill(core.BlockSize, 7))
 	d.run(4 * sec)

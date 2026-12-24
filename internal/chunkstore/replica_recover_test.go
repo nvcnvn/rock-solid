@@ -587,9 +587,9 @@ func TestARecoveryAckCarriesAFreshFill(t *testing.T) {
 	c.settle()
 	c.reps[0].plant.noRecovery = false
 	m := c.node(3)
-	for i := 0; c.listed(m, ch).ListedIn != 0; i++ {
+	for i := 0; c.listed(m, ch).ListedIn != 0 || len(c.reps[0].recs) > 0; i++ {
 		if i == 300 {
-			t.Fatalf("disk 3 holds %+v", c.listed(m, ch))
+			t.Fatalf("disk 3 holds %+v, %d copies under way", c.listed(m, ch), len(c.reps[0].recs))
 		}
 		c.call(m, func(ctx *core.Context, r *Replica, out *ReplicaOutput) { r.liveAt = 0; r.fill(ctx) })
 		c.runFor(fillEvery / 10)

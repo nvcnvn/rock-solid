@@ -265,7 +265,7 @@ type Replica struct {
 	leaseID         uint64
 	leaseAt, beatAt core.Tick
 	// answers is the peering requests this disk has yet to answer as a member, peerAt when PeerTimer is armed for, seen the table epoch each holder last reported, persists the missing lists its store persists, drops the chunks it drops for give-ups; peerID numbers peering's requests, persists and drops.
-	answers  []peerAsk
+	pager    pager
 	peerAt   core.Tick
 	seen     []seenEpoch
 	persists []persistReq
@@ -273,7 +273,7 @@ type Replica struct {
 	peerID   uint64
 	// run names the store's run in its answers to peering, one more as it rebuilds its index, and joined is the newest interval of each PG whose list it persisted in it, by PG.
 	run        uint64
-	joined     []pgInterval
+	joined     []joined
 	peerDisks  []uint32
 	peerChunks []ChunkPeer
 	peerImages []ChunkVersion
@@ -421,10 +421,10 @@ type replicaPlants struct {
 	// tagged with an earlier interval whose members' disks are those of its current one;
 	// leftNeverSettles keeps the gated versions of a PG the table names this disk in no interval
 	// of, and settleLeftEarly drops them once the current interval leaves it out.
-	neverAsk         bool
-	memberNoAsk      bool
-	leftNeverSettles bool
-	settleLeftEarly  bool
+	pagePlants
+	neverAsk, memberNoAsk bool
+	leftNeverSettles      bool
+	settleLeftEarly       bool
 	// forgetLeftAtActivation has a table name no disk a PG left before its last activated interval, recovered or not.
 	forgetLeftAtActivation bool
 	sendEpoch              bool
@@ -536,7 +536,7 @@ func NewReplica(cfg ReplicaConfig, st *Store) *Replica {
 	}
 	lc.Resume = max(lc.Resume, lease.DefaultConfig.Resume)
 	base := cfg.Seed % (1 << 23) << 32
-	r := &Replica{cfg: cfg, st: st, lcfg: lc, rng: core.NewRand(cfg.Seed), holder: cfg.Holder, grantor: cfg.Grantor, nextID: base, leaseID: base, peerID: base, run: max(cfg.Seed, 1)}
+	r := &Replica{cfg: cfg, st: st, lcfg: lc, rng: core.NewRand(cfg.Seed), holder: cfg.Holder, grantor: cfg.Grantor, nextID: base, leaseID: base, peerID: base, run: max(cfg.Seed, 1), pager: pager{peerSizes: defaultPeerSizes}}
 	if r.holder == nil {
 		r.holder = lease.NewHolder(lc)
 	}
@@ -558,7 +558,7 @@ func (r *Replica) SetAddr(disk uint32, addr core.NodeID) {
 		r.addrs = append(r.addrs, make([]core.NodeID, int(disk)+1-len(r.addrs))...)
 		r.known = append(r.known, make([]bool, int(disk)+1-len(r.known))...)
 	}
-	r.addrs[disk], r.known[disk] = addr, true
+	r.addrs[disk], r.known[disk], r.pager.due = addr, true, true
 	r.noteGrantors()
 }
 
@@ -709,7 +709,7 @@ func (r *Replica) adopt(ctx *core.Context, t Table, out *ReplicaOutput) {
 	r.noteGrantors()
 	r.tellMembers(ctx, out)
 	r.demote(ctx, out)
-	r.leftDue = true
+	r.leftDue, r.pager.due = true, true
 	if first && r.st.Sessions().Next == 0 {
 		r.askSessions(out)
 	}
@@ -804,7 +804,7 @@ func (r *Replica) Activate(ctx *core.Context, pg core.PGID, interval uint32, out
 	if r.unsettled = r.Unsettled(pg, r.unsettled[:0]); len(r.unsettled) > 0 {
 		return ErrUnresolved
 	}
-	r.leads[i].active, r.leads[i].serving, r.leads[i].peer = true, true, nil
+	r.leads[i].active, r.leads[i].serving, r.leads[i].peer, r.pager.due = true, true, nil, true
 	out.note(trace.OutActivate, pgField(pg), uint64(interval), 0, 0, 0)
 	held := r.leads[i].held
 	r.leads[i].held = nil
