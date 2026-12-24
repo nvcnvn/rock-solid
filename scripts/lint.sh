@@ -111,7 +111,7 @@ script_test model-gate-test.sh 'scripts/model-gate*' scripts/model-rules.tsv
 script_test fault-cost-test.sh 'scripts/fault-cost*' docs/operator/reference/config.md
 script_test sizes-test.sh 'scripts/sizes*'
 script_test dep-paths-test.sh 'scripts/dep-paths*'
-script_test private-check-test.sh 'scripts/private-check*'
+script_test private-check-test.sh 'scripts/private-check*' scripts/pre-push.sh
 script_test dev/selftest.sh 'scripts/dev/*' scripts/mac-runners.sh
 script_test sqlite-test.sh 'scripts/sqlite*'
 script_test home-cluster-test.sh 'scripts/home-cluster*'

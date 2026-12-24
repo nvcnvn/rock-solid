@@ -6,7 +6,7 @@
 #                                     uncommitted and untracked files; with a commit, those up to it in place of HEAD, and no file
 # It refuses private keys and access tokens by their shape everywhere, and, where the private file of scripts/dev exists
 # (~/.config/rock-solid/dev-hosts, or RS_DEV_HOSTS; scripts/dev/README.md has its format), gmail addresses and home paths, that
-# file's hosts, key names and `private` words, this machine's name and its user's. A cloud session's machine never has that file: there it
+# file's hosts, an address's first three numbers too, key names and `private` words, this machine's name and its user's. A cloud session's machine never has that file: there it
 # refuses gmail addresses and the home paths of the repository's owner beside the keys. A link to a message on
 # lore.kernel.org passes, as does a gmail address a Reported-by: or such credits, and the user's name as the owner in the
 # repository's public names (owner/repo, owner.github.io, owner/charts) or as a commit's author. A finding names the place and
@@ -30,7 +30,9 @@ cloud=${RS_DEV_CLOUD-$([ "${CLAUDE_CODE_REMOTE:-}" != true ] || echo 1)} # as sc
 	echo "private-check: no private file (scripts/dev/README.md): looked only for keys and tokens${cloud:+, gmail addresses and home paths}, not for hosts or names" >&2
 
 # One "place<TAB>line" a line. awk may end a line at a NUL, and text in two-byte characters holds one beside each.
-added() { tr -d '\0' | at=$1 awk 'BEGIN { at = ENVIRON["at"] }
+# A line of a commit's ID alone, as diff-tree gives one before each diff, says where the lines after it are.
+added() { tr -d '\0' | at=${1:-} awk 'BEGIN { at = ENVIRON["at"] }
+	/^[0-9a-f]+$/ { at = substr($0, 1, 9); next }
 	/^diff --/ { head = 1; name = $0; next }
 	head && /^new file mode/ { print at " a file name\t" name; next }
 	head && /^\+\+\+ / { f = substr($0, 5); sub(/^b\//, "", f); if (f != "/dev/null") print at " a file name\t" f; next }
@@ -40,13 +42,13 @@ added() { tr -d '\0' | at=$1 awk 'BEGIN { at = ENVIRON["at"] }
 diffs="--text --no-ext-diff --no-textconv --no-color --no-renames -U0"
 {
 	if [ -n "$base" ]; then
-		commits=$(git rev-list "$base..$tip")
-		for c in $commits; do
-			git log -1 --format='%an%n%cn%n%ae%n%ce%n%B' "$c" | tr -d '\0' |
-				awk -v at="${c:0:9}" '{ print at (NR < 3 ? " a name" : NR < 5 ? " e-mail" : " message") "\t" $0 }'
-			# shellcheck disable=SC2086
-			git diff-tree --cc --root --no-commit-id $diffs "$c" | added "${c:0:9}"
-		done
+		# One process for all commits, not some for each: a push waits for this.
+		git rev-list "$base..$tip" >"$tmp/commits"
+		# With no commit on its input git log reads HEAD.
+		[ ! -s "$tmp/commits" ] || git log --no-walk=unsorted --stdin --format='%x01%h%n%an%n%cn%n%ae%n%ce%n%B' <"$tmp/commits" | tr -d '\0' |
+			awk '/^\001/ { at = substr($0, 2, 9); n = 0; next } { n++; print at (n < 3 ? " a name" : n < 5 ? " e-mail" : " message") "\t" $0 }'
+		# shellcheck disable=SC2086
+		git diff-tree --stdin --cc --root $diffs <"$tmp/commits" | added
 	fi
 	if [ $# -lt 2 ]; then
 		# shellcheck disable=SC2086
@@ -66,7 +68,8 @@ if [ -r "$hosts" ]; then
 	awk '/^[ \t]*(#|$)/ { next }
 		$1 == "private" { for (i = 2; i <= NF; i++) print "a private word\t" $i; next }
 		$1 == "key" { n = split($2, p, "/"); print "the key'\''s name\t" p[n]; next }
-		{ sub(/^.*@/, "", $2); print "the host of " $1 "\t" $2 }' "$hosts" >"$tmp/values"
+		{ sub(/^.*@/, "", $2); print "the host of " $1 "\t" $2 }
+		$2 ~ /^[0-9]+(\.[0-9]+){3}$/ { sub(/\.[0-9]+$/, "", $2); print "part of the host of " $1 "\t" $2 }' "$hosts" >"$tmp/values"
 	printf "this machine's name\t%s\n" "$(hostname -s)" >>"$tmp/values"
 	printf "this machine's user\t%s\n" "$(id -un)" >>"$tmp/values"
 fi

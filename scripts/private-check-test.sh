@@ -38,6 +38,7 @@ for ok in 'import "github.com/jdoe/widget/internal/x"' 'https://jdoe.github.io/w
 	commit "$ok"; expect "$ok" ""
 done
 commit 'ssh 203.0.113.7'; expect "a host" ' f: the host of box$'
+commit x 'a change' dev@203.0.113new.tar; expect "part of a host, in a file name" ' a file name: part of the host of box$'
 commit 'key=~/.ssh/WIDGET_key'; expect "a key name, in other case" "the key's name"
 commit 'by Farmhand'; expect "a private word" 'a private word'
 commit '/Users/jdoe/widget'; expect "a home path" 'a home path'
@@ -90,4 +91,25 @@ git reset -q --hard "$base"; git clean -qfd; commit 'by farmhand'; held=$(git re
 ! "$check" "$base" "$held" >"$t/out" 2>&1 && grep -q ' f: a private word' "$t/out" || { echo "private-check-test: a value in a commit HEAD does not hold passed" >&2; exit 1; }
 commit x; clean=$(git rev-parse HEAD); commit 'by farmhand'; echo farmhand >new
 "$check" "$base" "$clean" >"$t/out" 2>&1 || { echo "private-check-test: a clean commit is refused for what is beside it:" >&2; cat "$t/out" >&2; exit 1; }
+# pre-push.sh, as the hook of a worktree beside the main checkout, which holds the scripts.
+git reset -q --hard "$base"; git clean -qfd; mkdir scripts; cp "$check" "${check%/*}/pre-push.sh" scripts; scripts/pre-push.sh --install
+git init -q --bare "$t/origin"; git remote add origin "$t/origin"; git push -q origin "$base:refs/heads/main" 2>"$t/out" && {
+	echo "private-check-test: a first push of commits with a value passed the hook" >&2; exit 1; }
+git --git-dir="$t/origin" fetch -q "$t/r" "$base:refs/heads/main"; git fetch -q origin; git worktree add -q "$t/w" "$base"; cd "$t/w"
+# push WANT NAME REFSPEC...: whether a plain git push goes through, and the remote's branches as it leaves them.
+push() {
+	local want=$1 name=$2 rc=0 had; shift 2
+	had=$(git ls-remote origin)
+	git push -q origin "$@" >"$t/out" 2>&1 || rc=$?
+	if [ "$want" = goes ]; then [ $rc = 0 ]; else [ $rc != 0 ] && grep -q 'nothing pushed' "$t/out" && [ "$had" = "$(git ls-remote origin)" ]; fi ||
+		{ echo "private-check-test: a push of $name: exit $rc, want it $want:" >&2; cat "$t/out" >&2; exit 1; }
+}
+commit x; push goes "a clean branch" HEAD:refs/heads/a
+commit 'by farmhand'; git rm -q f; git commit -qm 'remove it'; push refused "a value a later commit removed" HEAD:refs/heads/a
+push refused "it as a new branch" HEAD:refs/heads/b
+push refused "a clean branch beside one with a value" HEAD~2:refs/heads/c HEAD:refs/heads/d
+git tag -am x v1; push refused "a tag of it" v1
+git reset -q --hard HEAD~2; commit y; push goes "one more commit" HEAD:refs/heads/a
+push goes "a deletion" :refs/heads/a
+rm "$t/r/scripts/pre-push.sh"; ! git push -q origin HEAD:refs/heads/e 2>/dev/null || { echo "private-check-test: with the check gone a push goes through" >&2; exit 1; }
 echo "private-check-test: ok"

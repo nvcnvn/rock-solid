@@ -234,6 +234,9 @@ lap2     sam@sams-other-laptop.local
 private  sams-laptop example-corp.test
 ```
 
+`scripts/pre-push.sh --install`, once in a clone, makes every `git push` from it and its worktrees run that check first, over the commits
+it would publish, by whichever session or by hand.
+
 Without the file, or a line of it, a script says what is missing and works with what needs no host: the Mac's VMs and GitHub's
 runners.
 
