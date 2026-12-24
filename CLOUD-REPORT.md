@@ -54,5 +54,5 @@ Fresh seeds from **472256323**, drawn here. Up to four processes side by side, o
 
 ## Left
 
-Nothing of the brief. `docs/design/modularity.md` is about 200 bytes under its size limit, so another branch that adds to it may fail lint once joined. The brief names no other branch;
+Nothing of the brief. `docs/design/modularity.md` is about 300 bytes under its size limit, so another branch that adds to it may fail lint once joined. The brief names no other branch;
 the base's bound on what a link carries needed no change.
