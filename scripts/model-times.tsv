@@ -91,6 +91,7 @@ epoch/ci-late-ask-w2-r2.cfg	783
 epoch/ci-late-ask-w2-r3.cfg	552
 epoch/ci-leases.cfg	763
 epoch/ci-lone-clean.cfg	67
+epoch/ci-lost-stays.cfg	23
 epoch/ci-lost.cfg	74
 epoch/ci-lost-fill-source.cfg	123
 epoch/ci-lost-image.cfg	191
@@ -238,6 +239,7 @@ epoch/neg-give-up-candidate.cfg	3
 epoch/neg-give-up-found.cfg	1
 epoch/neg-give-up-not-stopped.cfg	5
 epoch/neg-lost-not-stopped.cfg	64
+epoch/neg-lost-record-returns.cfg	13
 epoch/neg-proof-ignored.cfg	18
 epoch/neg-revert-non-whole.cfg	51
 epoch/neg-give-way-unclean.cfg	4

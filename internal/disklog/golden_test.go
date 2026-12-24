@@ -49,6 +49,7 @@ func goldenImages(t testing.TB) map[string][]byte {
 		t.Fatal(err)
 	}
 	images := map[string][]byte{"superblock": sb, "record_header": goldenRecord(t).image[:core.BlockSize], "record_header_slot": goldenSlotRecord(t).image[:2*core.BlockSize], "record_copy": goldenCopyRecord(t).image[:core.BlockSize], "record_peering": goldenPeeringRecord(t).image[:core.BlockSize]}
+	images["dead_header"] = deadHeader(nil, Place{LogID: 0x0123456789abcdef, Seq: 9, Offset: 1}, 10)
 	input, output := BlobRef{Segment: 4, Block: 2, LSN: 78, Entry: 3}, BlobRef{Segment: 6, Block: 1, LSN: 91}
 	images["manifest_snapshot"] = AppendManifest(nil, &Manifest{BaseLSN: 77, NextSeq: 9,
 		Indexes:  []ManifestIndex{{Owner: 1, ReplayLSN: 70, Replica: Replica{Group: 10, ID: 2}, Runs: []BlobRef{input, output}, Bounds: []MergeBound{{Run: input, Key: []byte("bound"), Dead: 2}}}},
@@ -67,7 +68,7 @@ func goldenImages(t testing.TB) map[string][]byte {
 func TestGoldenBytes(t *testing.T) {
 	golden := readGolden(t)
 	images := goldenImages(t)
-	for _, name := range []string{"superblock", "segment_header", "segment_header_clean", "segment_header_slot", "segment_header_meta", "segment_header_merge", "record_header", "record_header_slot", "record_copy", "record_peering", "manifest_snapshot", "manifest_edit"} {
+	for _, name := range []string{"superblock", "segment_header", "segment_header_clean", "segment_header_slot", "segment_header_meta", "segment_header_merge", "record_header", "record_header_slot", "record_copy", "record_peering", "dead_header", "manifest_snapshot", "manifest_edit"} {
 		t.Run(name, func(t *testing.T) {
 			want, ok := golden[name]
 			if !ok {

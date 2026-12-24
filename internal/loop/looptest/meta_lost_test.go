@@ -154,6 +154,26 @@ func TestABadBlobBlockUnderARoundAndChunkWritesHaltsTheReplicaAndLosesThePGs(t *
 		sh.propose(1, 4, 600)
 		sh.check(1)
 	}
+	for n := 0; sh.r.S.LostLSN() != 0; n++ {
+		if n == 20 {
+			t.Fatal("the index's replay never passed the lost record")
+		}
+		for i := range 6 {
+			sh.r.S.RemoteFull()
+			sh.r.OK(sh.r.Write(c, uint32(i)*core.BlockSize, bytes.Repeat([]byte{byte(n)}, core.BlockSize), 1))
+			sh.propose(1, 4, 600)
+		}
+		sh.on = both
+		sh.r.Restart()
+		sh.on = []int{1}
+		sh.tick()
+	}
+	if s := sh.reps[0].a.Shard(); s == nil || s.HaltCause() != meta.HaltLostLog {
+		t.Fatalf("replica 0 no longer finds its round at LSN %d lost: %v", rec.lsn, sh.reps[0].a.Err())
+	}
+	if at := sh.r.S.Overwritten(); len(at) != 0 {
+		t.Fatalf("a start wrote over %+v, a record the index holds", at)
+	}
 }
 
 // raftRecord is a record on the disk holding Raft rounds: its LSN, the replicas whose rounds it
