@@ -6,6 +6,7 @@ import (
 	"slices"
 	"testing"
 
+	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
@@ -265,5 +266,52 @@ func TestAnEntryLeftAsItsGroupAnswersIsTriedAgainAtOnce(t *testing.T) {
 	r.turns(20, 1000)
 	if e, ok := r.entry(file); ok {
 		t.Errorf("20 ms after its chunk's group answered the entry is %+v", e)
+	}
+}
+
+// Files deleted all the while, each with an entry between two of the run the purger is at, fail the check of the run's
+// removal every time. The run's own entries go all the same.
+func TestEntriesAddedInsideEveryRunHoldNoneUpForGood(t *testing.T) {
+	const first, last = leftSlot | 1, leftSlot | 5000
+	r := newLeftRig(t, func(PurgePunch) bool { return false }, map[uint64]Purge{first: {End: 1}, last: {End: 1}})
+	pending := func(ino uint64) bool { _, ok := r.entry(ino); return ok }
+	turns, added := 0, uint64(0)
+	for ; turns < 200 && (pending(first) || pending(last)); turns++ {
+		if i := slices.IndexFunc(r.sv.purgers, func(p purger) bool { return len(p.run) > 1 }); i >= 0 {
+			added++
+			between := purgeInode(r.sv.purgers[i].run[1].key) - added
+			r.txn(r.l, Txn{Ops: []Op{Put(leftEntry(between), AppendPurge(nil, Purge{End: 1}))}}, 100+added)
+			r.settle()
+		}
+		r.turns(1, 1000)
+	}
+	t.Logf("%d turns, %d entries added", turns, added)
+	if turns == 200 {
+		t.Errorf("after %d turns entry %#x is pending %v and %#x %v", turns, first, pending(first), last, pending(last))
+	}
+}
+
+// A run that ends before an entry, as the last run's removal failed its check, asks nothing of that entry's file: its
+// mounts, which answered its drain, are asked no more before its turn.
+func TestARunCutShortAsksForNoDrainAnew(t *testing.T) {
+	o := newOwner(t, regPlants{})
+	o.table(chunkstore.SessionTable{Version: 1, Acked: 1, Next: 2, Live: []uint64{1}, Nodes: []uint32{3}})
+	o.reg(RegOpen, 1)
+	entry := func(ino uint64) *Key {
+		return &Key{Space: SpaceFS, Volume: 1, Inode: ino >> SeqBits << SeqBits, Tag: SlotPurge, ID: ino}
+	}
+	put := func(ino, id uint64) {
+		o.c.txn(o.l, Txn{Ops: []Op{Put(mustKey(entry(ino)), AppendPurge(nil, Purge{End: 1}))}}, id)
+		o.c.settle()
+	}
+	put(regFile, 3)
+	o.purge()
+	o.reg(RegDrained, 1)
+	put(regFile-1, 4)
+	begun := o.sv.reg.lastDrain
+	o.sv.purgers[0].most = 1
+	o.run()
+	if o.has(entry(regFile)) || o.has(entry(regFile-1)) || o.sv.reg.lastDrain != begun {
+		t.Errorf("the entries are pending %v and %v after %d more drains", o.has(entry(regFile-1)), o.has(entry(regFile)), o.sv.reg.lastDrain-begun)
 	}
 }
