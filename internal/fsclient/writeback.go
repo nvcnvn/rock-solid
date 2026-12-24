@@ -104,12 +104,9 @@ func (m *Machine) count(o *op, n *node) {
 		n.wb.landed = max(n.wb.landed, end)
 	}
 	n.raised = min(n.raised, n.written)
-	if end >= n.written {
-		n.written, n.wctime = end, o.wctime
-	}
-	if !m.mustSync(o) || m.plant.syncOwed {
-		n.acked = max(n.acked, end)
-	}
+	answered := !m.mustSync(o) || m.plant.syncOwed
+	n.add(end, o.wctime, answered)
+	n.since.add(end, o.wctime, answered)
 	n.wrote, n.heard, n.lastWrite, n.writes = true, false, max(n.lastWrite, o.now), n.writes+1
 	m.changed = m.changed || !owed || !was && uncommitted(n)
 	step := trace.FileWrote
