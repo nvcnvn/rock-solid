@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
+	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/sim"
 )
 
@@ -35,4 +36,40 @@ func TestAFileReadUnderASessionFencedInItsLeaseKeepsItsBytes(t *testing.T) {
 		t.Errorf("node B, serving under its lease, read %d bytes that are not the %d node A closed", len(p.Data), len(want))
 	}
 	r.until("the purge", func() bool { return !r.purging(f.ino) })
+}
+
+// Node B's daemon takes a new session, and no table shows the old one gone yet, so it holds four
+// opens; its lease runs out with nothing to wake it; the table comes. The opens end within a
+// heartbeat of the lease, as a node's timers renew it.
+func TestAnIdleDaemonAnswersWhatItHeldOnceItsLeaseRanOut(t *testing.T) {
+	r := stuckRunOf(newFSRun(t, 920000, plants{}), false)
+	d := r.ds[nodeB]
+	r.version++
+	r.tableAt = r.s.Time() + 2*runLease
+	r.take(d)
+	var ps []*sim.Process
+	for i := range 4 {
+		ps = append(ps, r.start(nodeB, i, func(p *sim.Process) { p.Open(r.files[i%2].name, 0) }))
+	}
+	held := func() (n int) {
+		for _, p := range ps {
+			if p.Busy() {
+				n++
+			}
+		}
+		return n
+	}
+	r.later(2*runLease - core.Tick(1))
+	if held() != len(ps) {
+		t.Fatalf("%d opens wait for the table, want %d", held(), len(ps))
+	}
+	r.later(daemonLease.Heartbeat + liveWait)
+	if n := held(); n != 0 {
+		t.Errorf("%d opens still wait %d after the table came", n, daemonLease.Heartbeat+liveWait)
+	}
+	for _, p := range ps {
+		if !p.Busy() && p.Errno != 0 {
+			t.Errorf("an open failed with errno %d", p.Errno)
+		}
+	}
 }
