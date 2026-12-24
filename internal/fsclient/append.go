@@ -133,6 +133,9 @@ func (g *Mount) Appends(dst []Append) []Append {
 // Appends appends to dst the machine's (Mount.Appends).
 func (m *Machine) Appends(dst []Append) []Append {
 	for _, a := range m.appends {
+		if m.plant.appendForgotten && a.saved && !m.inHand(&a) {
+			continue
+		}
 		dst = append(dst, a.Append)
 	}
 	return dst
