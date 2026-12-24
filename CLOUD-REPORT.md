@@ -64,4 +64,4 @@ node looked, here they landed before and the settle spared them. Worth a look by
 
 Two notes found. 09:05: conformance ran on cloud/base-stack-e, as it asks; the others stayed where they were, after I read that e changes only what
 traces record. 10:15 (base-stack-g): came after the rounds were over. `TestTheMountsRunKeepsItsInvariantsMovingDirectoriesAcrossEachOther` did not hit the
-false alarm it names. On g I ran only lint and the truncate run.
+false alarm it names. On g I ran lint, the truncate run with its ten seeds, and the purge check with its fix, nothing else.
