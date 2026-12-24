@@ -1,0 +1,1 @@
+RUNNING: part 1 (#541, c68826a66 and ab722cb44) has no blocking finding: no way found to free a restored chunk, and none to refuse a live purger for good. Its seeded runs and the voldel configurations are still going; parts 2 to 4 follow.
