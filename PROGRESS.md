@@ -15,6 +15,10 @@ Machine: 4 CPUs, 15 GB, Linux 6.18, PostgreSQL 16 (apt.postgresql.org has no 18 
 | posix-kills-selftest.sh fsstress-kills | PASSED | 336 s | | caught by short:calls |
 | fsstress-kills, no plant | FAILED: walk and tree of both phases | 303 s | | 10 files that lost writes read EIO; nothing else differs |
 | fsstress-kills ended by TERM after 25 s | exit 130 after 7 s | | | no mount, process or run directory left |
+| fsstress-kills, files synced on their mount before the walk | PASSED | 308 s | | so that is the fix |
+| the same, one truncate in 4 answered and not done | PASSED, a miss | 203 s | | 333 lost truncates |
+| the same, one rename in 4 answered and not done | FAILED, as it should (calls) | 218 s | | 371 lost renames |
+| late cases, loss count corrected | PASSED | about 50 s | 6 of 6 pass | the line says 1, 1, 0, 1, 1, 1, 1 |
 
 Found so far:
 - BLOCKING (run): late-read and late-read-open cannot pass. The product prints `sync -d {}` since 58beea26d; scripts/posix-kills.py:278 looks for `sync {}`.
