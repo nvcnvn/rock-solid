@@ -34,7 +34,7 @@ type foundHeader struct {
 // take puts the next record in LSN order into the chain, or past its end.
 func (r *Recovery) take(ctx *core.Context, d *DecodedRecord, seg, block uint32, merge, torn bool, out *Output) {
 	lsn := d.Record.LSN
-	if lsn > r.expected && !torn && !r.gapped && r.vouched(r.expected) && r.fillHoles(r.expected, lsn) {
+	if lsn > r.expected && !r.gapped && r.vouched(r.expected) && r.fillHoles(r.expected, lsn) {
 		r.lose(r.expected, lsn)
 		r.expected = lsn
 	}
@@ -509,8 +509,10 @@ func (r *Recovery) markProof(l uint64) bool {
 		return false
 	}
 	f := &r.found[i]
+	if f.mark == nil {
+		r.doubted = append(r.doubted, f.ents...)
+	}
 	f.mark = f.proof
-	r.doubted = append(r.doubted, f.ents...)
 	return true
 }
 
