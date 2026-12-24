@@ -69,7 +69,9 @@ The files in reading order, each with its sections:
 - [Sessions and fencing](sessions.md)
   - Happy paths · Promises · The control plane owns every session · Counting the lease · How a session ends · Why it is safe, and how long it takes · Failure classes · Map
 - [Failed direct writes](failed-direct-writes.md): Who sent it · What the kernel's truncate cuts · A caller that can't be told · Rejected
-- [Lost writes](lost-writes.md): who is told of an acknowledged write the mount lost, what reads return, and the file's size
+- [Lost writes](lost-writes.md): who is told of an acknowledged write the mount lost, what reads return, the file's size, and what the rules leave open
+- [What a crash keeps](kept-buffers.md): write-back buffers that outlive the daemon in the holder's memory
+  - The rule · Promises · The memory · An append sent again · A daemon that dies on what a buffer holds · What it costs · Decisions · Failure classes · Map
 - [Kubernetes, restarts and costs of the file frontend](file-frontend-ops.md)
   - [Kubernetes integration for RWX](file-frontend-ops.md#kubernetes-integration-for-rwx)
   - [Daemon restart and upgrade](file-frontend-ops.md#daemon-restart-and-upgrade)
