@@ -1,0 +1,39 @@
+Linux 6.18.44-fc-v5705, go1.27.5, linux/amd64, 4 CPUs, Intel(R) Xeon(R) Processor @ 2.10GHz, 2026-12-23
+C0   first touch of a 32 MiB shared mapping: 14.0 ms, 1.71 µs a page
+C1    4 KiB  copy, private memory (today)       median      187 ns  (183 to 190)
+C2    4 KiB  copy, shared mapping               median      187 ns  (184 to 193)
+C3    4 KiB  C2 and an entry                    median      190 ns  (188 to 200)
+C4    4 KiB  C3 and a checksum of the bytes     median      253 ns  (251 to 256)
+C5    4 KiB  C2 and the whole state rewritten   median      676 ns  (667 to 712)
+C6    4 KiB  C3, the bytes by pwrite            median      505 ns  (494 to 513)
+C7    4 KiB  an entry alone                     median       23 ns  (22 to 24)
+C1  128 KiB  copy, private memory (today)       median     6100 ns  (6041 to 6416)
+C2  128 KiB  copy, shared mapping               median     6138 ns  (6002 to 6296)
+C3  128 KiB  C2 and an entry                    median     5948 ns  (5875 to 6014)
+C4  128 KiB  C3 and a checksum of the bytes     median    12069 ns  (11953 to 12937)
+C5  128 KiB  C2 and the whole state rewritten   median     6457 ns  (6383 to 6663)
+C6  128 KiB  C3, the bytes by pwrite            median     9431 ns  (9080 to 10073)
+C7  128 KiB  an entry alone                     median       23 ns  (23 to 24)
+K1  1500 kills, 2 threads, 507937 answered writes: 0 answered write lost, 0 entry before its bytes, 1025 copy half done, 17 entry copy half written, 0 other; lock held 1500, free after 1500
+[OK ] K1 bytes, entry, answer: want no answered write lost, no entry before its bytes, the lock held until the kill
+K2  500 kills, 2 threads, 171709 answered writes: 0 answered write lost, 377 entry before its bytes, 375 copy half done, 8 entry copy half written, 0 other; lock held 500, free after 500
+[OK ] K2 planted, entry before bytes: want it found
+
+Linux 7.0.0-48-generic, go1.27.5, linux/arm64, 10 CPUs, a VM, 2026-12-23: the medians and counts of a second run
+C0   first touch of a 32 MiB shared mapping: 5.1 ms
+C1    4 KiB  copy, private memory (today)       median      105 ns
+C2    4 KiB  copy, shared mapping               median      104 ns
+C3    4 KiB  C2 and an entry                    median      125 ns
+C4    4 KiB  C3 and a checksum of the bytes     median      528 ns
+C5    4 KiB  C2 and the whole state rewritten   median     1130 ns
+C6    4 KiB  C3, the bytes by pwrite            median      512 ns
+C7    4 KiB  an entry alone                     median       12 ns
+C1  128 KiB  copy, private memory (today)       median     1668 ns
+C2  128 KiB  copy, shared mapping               median     1668 ns
+C3  128 KiB  C2 and an entry                    median     1720 ns
+C4  128 KiB  C3 and a checksum of the bytes     median    15283 ns
+C5  128 KiB  C2 and the whole state rewritten   median     3046 ns
+C6  128 KiB  C3, the bytes by pwrite            median     8155 ns
+C7  128 KiB  an entry alone                     median       12 ns
+K1  1500 kills, 661336 answered writes: 0 answered write lost, 0 entry before its bytes, 810 copy half done, 2 entry copy half written; lock held 1500
+K2  500 kills, planted, entry before bytes: 276 entry before its bytes
