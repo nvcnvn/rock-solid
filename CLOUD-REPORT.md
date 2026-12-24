@@ -1,7 +1,7 @@
 # Checks of cloud/base-lostrecord: giving up a lost log record (#419, #405)
 
-**PASSED for every check that ran to its end; the review found one BLOCKING bug.** No check failed. Not every check ran: 43 of 51
-TLC configurations and 47 of 65 seeded tests finished in the time given; the tables name the rest.
+**PASSED for every check that ran to its end; the review found one BLOCKING bug.** No check failed. Not every check ran: 51 of 51
+TLC configurations and 47 of 65 seeded tests finished; the table names the seeded tests that did not run.
 
 | Commit | Verdict | Why |
 |---|---|---|
@@ -18,7 +18,7 @@ TLC configurations and 47 of 65 seeded tests finished in the time given; the tab
 | 2. `internal/chunkstore`, whole | passed: its 1,139 tests, of which 8 skip themselves, in four processes of a quarter each (see below) |
 | 2. `internal/disklog`, `node`, `meta`, `ops`, `loop` and below, `cmd/rock-solid`, whole | passed |
 | 2. importers: `chunkstore/storetest`, `csi`, `driver/tcp`, `driver/uring`, `frontend/fuse`, `fsclient`, `lsm`, `raftshard`, `sim/metamorphic`, `tools/recalldata` | passed |
-| 3. TLC | 43 of 51 finished, all as expected; the rest not run |
+| 3. TLC | all 51 of 51 configurations finished, each as expected |
 | 4. conformance, every scripted trace (`^TestConformSc`) | passed |
 | 4. conformance, seeds 0 to 4 of `TestPeeringKeepsAcknowledgedWritesAcrossPrimaries` | passed |
 | 4. conformance plants: the 8 scripted epoch ones, `lostHoldsZero` among them, and the voter, lease, recall and purge ones | passed |
@@ -158,8 +158,12 @@ These planted bugs pass every test I ran on them:
 | `ci-giveup-lost-blocks` | ok: depth 36, 381117 distinct states, 495s |
 | `ci-giveup-lost` | ok: depth 36, 381117 distinct states, 379s |
 | `ci-giveup-removed-in2` | ok: depth 30, 1334398 distinct states, 1094s |
+| `ci-giveup-removed-later` | ok: depth 29, 396574 distinct states, 162s |
 | `ci-giveup-removed` | ok: depth 29, 596339 distinct states, 468s |
 | `ci-giveup-restart-before` | ok: depth 36, 234063 distinct states, 284s |
+| `ci-giveup-two-chunks-later` | ok: depth 26, 146131 distinct states, 81s |
+| `ci-giveup-two-chunks-other-first` | ok: depth 30, 593318 distinct states, 406s |
+| `ci-giveup-two-chunks` | ok: depth 30, 593318 distinct states, 431s |
 | `ci-giveup-window` | ok: depth 32, 262373 distinct states, 430s |
 | `ci-lost-dropped-listed` | ok: depth 22, 146021 distinct states, 202s |
 | `neg-give-up-keeps-activated` | ok: violates GiveUpKeepsHeld, 13s |
@@ -167,8 +171,11 @@ These planted bugs pass every test I ran on them:
 | `neg-give-up-wipes-lost` | ok: violates GiveUpKeepsHeld, 23s |
 | `neg-lost-dropped-returns` | ok: violates ReadsAcked, 111s |
 | `neg-skip-past-found` | ok: violates NothingCommittedDropped, 361s |
+| `ci-giveup-restart-back` | ok: depth 41, 1229182 distinct states, 619s |
+| `ci-lost-image-in1` | ok: depth 35, 289477 distinct states, 161s |
+| `ci-lost-image` | ok: depth 37, 261552 distinct states, 158s |
+| `ci-lost-image-upto1` | ok: depth 36, 376386 distinct states, 212s |
 
-Not run, for lack of time (8): `ci-giveup-removed-later`, `ci-giveup-two-chunks-later`, `ci-giveup-two-chunks-other-first`, `ci-giveup-two-chunks`, `ci-giveup-restart-back`, `ci-lost-image-in1`, `ci-lost-image`, `ci-lost-image-upto1`.
 
 ## Seeded tests, each at its own count in `scripts/seeds.sh`
 
