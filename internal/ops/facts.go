@@ -302,7 +302,7 @@ type Map struct {
 // oldest merge step or cleaner job out with a worker, 0 for none. ReadPerSec and WrittenPerSec are
 // the bytes a second its store's reads and writes asked for over the last minute.
 // HeaderCache is the record headers its store keeps, 0 when the cache is off, as when its pool
-// could not hold it.
+// could not hold it. SweepLeft is the chunk of a deleted volume it could not free for the longest, nil for none.
 type Disk struct {
 	Loop   uint32 `json:"loop"`
 	Path   string `json:"path" name:"yes"`
@@ -349,6 +349,7 @@ type Disk struct {
 	Segments       Segments    `json:"segments"`
 	Writes         LogWrites   `json:"log_writes"`
 	Admission      Admission   `json:"admission,omitzero"`
+	SweepLeft      *SweepLeft  `json:"sweep_left,omitempty"`
 }
 
 // DiskHealth is what the failing predicate and the wear forecast read of a disk: its NVMe critical

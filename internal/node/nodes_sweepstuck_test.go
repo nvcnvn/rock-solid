@@ -7,6 +7,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/ops"
 )
 
 // twoDisksDownSweep deletes volume 1, whose chunks have three copies on four disks, and takes a disk of node 5 and
@@ -72,10 +73,19 @@ func twoDisksDownSweep(t *testing.T, seed uint64, p purgePlants) (left int, err 
 	r.hold = func(dm *devMachine, _ *core.Action) bool { return dm == silent }
 	r.until(away/3, func() bool { return false })
 	r.s.Reboot(r.ns[2].id)
-	r.until(back-Interval-r.s.Time(), func() bool { return held(healthy) == 0 })
+	named := func() (l *ops.SweepLeft, ok bool) {
+		if d := r.ns[2].dms[0].dl.D; d != nil {
+			l = d.sweepLeft(r.s.Node(r.ns[2].id).Context().Now)
+		}
+		return l, l != nil && l.ForUs >= 10*Interval && slices.Contains(stuck, core.ChunkID{Volume: 1, Inode: core.InodeID(l.Inode), Index: l.Chunk})
+	}
+	r.until(back-Interval-r.s.Time(), func() bool { _, ok := named(); return ok && held(healthy) == 0 })
 	left = held(healthy)
 	if n := held(stuck); n != len(stuck) || r.recordGone() {
 		return left, fmt.Errorf("at %d %d of %d chunks of the stopped groups are held, the volume's record gone: %v", r.s.Time(), n, len(stuck), r.recordGone())
+	}
+	if l, ok := named(); !p.waitsAlways && !ok {
+		return left, fmt.Errorf("the facts name %+v as the chunk that waits", l)
 	}
 	t.Logf("%d chunks of stopped groups, %d of others, %d left", len(stuck), len(healthy), left)
 	r.hold = nil

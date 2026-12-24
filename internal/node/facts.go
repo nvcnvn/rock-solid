@@ -150,6 +150,7 @@ func (d *Device) Facts(ctx *core.Context, f *ops.Facts) {
 		}
 	}
 	if r := d.rep; r != nil {
+		k.SweepLeft = d.sweepLeft(ctx.Now)
 		f.Dropped = ops.AppendDropped(f.Dropped, d.cfg.Loop, r.Undecoded())
 		k.Disk, k.Fill, k.Run, k.LogFill.LimitBlocks = r.Disk(), r.Fill(), r.Run(), r.LimitBlocks()
 		for _, l := range r.Reported().Latencies {
