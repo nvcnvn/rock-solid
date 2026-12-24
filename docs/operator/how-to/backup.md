@@ -55,6 +55,7 @@ deleted, until the last storage node stops.
     ```
 
     Power off a node you cannot reach: left running, it goes on freeing data whose every copy is on such nodes.
+    A paused or suspended virtual machine is not stopped: power it off, and start it fresh in step 6 rather than resume it.
 
 2. Stop every workload that mounts a volume, then every mounter:
 
@@ -191,7 +192,7 @@ It can also miss:
 - a file cut shorter since the export, or with a hole punched in it, where less than a whole 4 MiB chunk was freed;
 - a file written over since the export, which reads its newer bytes. One emptied and written again shorter reads its newer
   bytes, then zeros up to its old size;
-- chunks whose freeing was on its way when the node stopped. At most 16 chunks a disk for each deleted volume may still go
+- chunks whose freeing was on its way when the node stopped. At most 16 chunks a disk for each deleted file or volume may still go
   after that. If some placement groups had stopped answering before you stopped the nodes, 16 more for each of them, again
   for each disk and volume.
 
