@@ -61,13 +61,18 @@ func (m *Machine) buffer(o *op, n *node, data []byte) bool {
 		return false
 	}
 	m.listFirst(o)
-	copy(m.buffers().Bytes(w.buf)[off-w.at:], data)
+	if !m.plant.entryFirst {
+		copy(m.buffers().Bytes(w.buf)[off-w.at:], data)
+	}
 	if w.charged == 0 {
 		w.landed, m.changed = n.written, true
 	}
 	w.base, w.kept, w.hi, w.charged = base, base, hi, w.charged+add
 	o.wctime = n.attr.Ctime
 	m.count(o, n)
+	if m.plant.entryFirst {
+		copy(m.buffers().Bytes(w.buf)[off-w.at:], data)
+	}
 	return true
 }
 
@@ -145,6 +150,10 @@ func (m *Machine) flush(o *op, n *node, out *Output) bool {
 	m.chunks(o, ChunkCall{Off: w.base, Data: m.buffers().Bytes(w.buf)[w.base-w.at : w.hi-w.at], Granted: true}, out)
 	o.flush, o.flushed = true, w.charged
 	w.base, w.charged = w.hi, 0
+	if m.plant.clearedAtSend {
+		w.kept = w.hi
+		m.keep(n)
+	}
 	return false
 }
 
@@ -162,7 +171,9 @@ func (m *Machine) flushDone(o *op, n *node, out *Output) {
 			lower(n, m.dataIno(o), landed, out)
 		}
 		m.tellLoss(o, e)
-		m.tellNow()
+		if !m.plant.clearedUntold {
+			m.tellNow()
+		}
 	}
 	m.unbuffer(n)
 	m.note(o, trace.FileFlushed, m.dataIno(o), 0)
