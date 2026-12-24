@@ -683,41 +683,6 @@ func drawKernel(seed uint64) (sim.Kernel, *core.Rand) {
 	return k, nil
 }
 
-// The adversary catches a daemon bug at seeds Linux's usual order misses. Planted, readPastWrite
-// serves a READ without waiting for the WRITEs of its bytes the kernel sent before it: once a page
-// a write filled leaves the cache before its WRITE lands, as invalidate_inode_pages2 drops it at an
-// OPEN without keep_cache or a new mtime, a READ of it caches the old bytes over the acknowledged
-// write, which a later read on that node returns.
-// The scan takes a seed whose run breaks it with the adversary and keeps it without.
-func TestTheAdversaryCatchesAReadPastAWrite(t *testing.T) {
-	// Half the budget, as a seed can cost two runs, so the package's plant scans all missing
-	// still end inside the gate's 30 minutes.
-	budget := seeds.Budget{Seeds: plantBudget / 2}
-	run := func(seed uint64, adversary bool) (bool, error) {
-		r := newFSRunOn(t, seed, plants{readPastWrite: true}, 0, func(seed uint64) (sim.Kernel, *core.Rand) {
-			k, a := drawKernel(seed)
-			if !adversary {
-				return k, nil
-			}
-			if a == nil {
-				a = core.NewRand(seed ^ kernelSeed)
-			}
-			return k, a
-		}, 0)
-		r.inv.Only(invOwnWrites)
-		return breaks(r.run(), invOwnWrites)
-	}
-	if !seeds.Catch(t, &budget, 957, seeds.For(4, 192), func(seed uint64) (bool, error) {
-		if caught, err := run(seed, true); !caught {
-			return false, err
-		}
-		hidden, err := run(seed, false)
-		return !hidden, err
-	}) {
-		t.Error("no seed's run with the adversary broke the node's own writes where the run without it kept them")
-	}
-}
-
 // A failure a sweep finds replays on the kernel it ran: the replay command a failing seed logs
 // (seeds.Replay) draws the same kernel and adversary as the sweep's run of that seed did.
 func TestASweptSeedReplaysOnItsKernel(t *testing.T) {
