@@ -168,6 +168,20 @@ func TestAWriteThatFailsBesideAnotherIsNotTakenForIt(t *testing.T) {
 	}
 }
 
+// Nor does the failure beside it make the landed one a write that never ended, whose byte a later settle names: it keeps its
+// own last byte, whichever of the two ended first.
+func TestAWriteThatLandsBesideAFailedOneKeepsItsByteAtALaterSettle(t *testing.T) {
+	settles := step(4, 9, trace.FileSettles)
+	settles.Fields[3], settles.Fields[4] = 8192, 100<<1|1
+	for _, first := range []trace.FileStep{trace.FileUnwritten, trace.FileWrote} {
+		d := lines(t, rec(0, 4, trace.PurgeSize, 0, 1, 0), step(4, 7, trace.FileOpening), step(4, 7, trace.FileOpened),
+			writeStep(trace.FileSent, 0, 4096), writeStep(trace.FileSent, 4096, 8192), writeStep(first, 4096, 8192), writeStep(trace.FileWrote, 0, 4096), settles)
+		if want := `[k |-> "sent", n |-> "s7", i |-> 1, b |-> 1]`; !strings.Contains(d, want) {
+			t.Errorf("the write beside it ended by step %d: no %q in\n%s", first, want, d)
+		}
+	}
+}
+
 // A write over two chunks whose last one the write beside it raised is two of the spec's: the Txn of its own raise names
 // its last byte in the first chunk, and both have a line where it is sent or lands, and where it fails.
 func TestAWriteThroughAChunkItRaisedIsOneThereToo(t *testing.T) {
