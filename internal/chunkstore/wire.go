@@ -3,6 +3,7 @@ package chunkstore
 import (
 	"encoding/binary"
 	"errors"
+	"slices"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
@@ -233,7 +234,7 @@ const MaxDiskPools = 256
 // MaxReportUnfound is the most unfound chunks a primary names in a report of a PG; an operator's give-up records those named, and another gives up the rest.
 const MaxReportUnfound = 64
 
-// LeadState is what a primary reports of a PG it leads: its pool's pg_count, since a split renumbers the pool's PGs, its interval, whether it leads it active and, when active, how many chunks its last peering left unfound, the first MaxReportUnfound of them in ascending order, and the copies its members still lack, which recovery counts down, with Short's bit p set for the member at place p of the interval's members while it lacks any.
+// LeadState is what a primary reports of a PG it leads: its pool's pg_count, since a split renumbers the pool's PGs, its interval, whether it leads it active and, when active, how many chunks its last peering left unfound, the first MaxReportUnfound of them in ascending order, and the copies its members still lack, which recovery counts down, with Short's bit p set for the member at place p of the interval's members while it lacks any. While its peering has not decided, Lost is the disks that answered it as lost, in ascending order (Peering.Lost).
 type LeadState struct {
 	PG       core.PGID
 	PGCount  uint32
@@ -243,6 +244,7 @@ type LeadState struct {
 	Lacking  uint32
 	Short    uint8
 	Chunks   []core.ChunkID
+	Lost     []uint32
 }
 
 // Report is a node's heartbeat to the authority: the PGs whose primary activated, the PGs whose activated primary has recovered every member but a leaving one, member latencies, its disks and the PGs it leads.
@@ -616,7 +618,7 @@ const (
 	latencySize   = 12
 	diskStateSize = 29
 	poolLiveSize  = 12
-	leadStateSize = 30
+	leadStateSize = 34
 	chunkVerSize  = core.ChunkIDSize + 8
 	chunkPeerSize = core.ChunkIDSize + 8 + 8 + 1 + 8 + 8
 )
@@ -649,6 +651,10 @@ func AppendReport(dst []byte, rp *Report) []byte {
 		dst = le.AppendUint32(append(le.AppendUint32(le.AppendUint32(appendBool(dst, l.Active), l.Unfound), l.Lacking), l.Short), uint32(len(l.Chunks)))
 		for _, c := range l.Chunks {
 			dst = c.AppendTo(dst)
+		}
+		dst = le.AppendUint32(dst, uint32(len(l.Lost)))
+		for _, d := range l.Lost {
+			dst = le.AppendUint32(dst, d)
 		}
 	}
 	return dst
@@ -705,6 +711,12 @@ func DecodeReport(b []byte, data int, rp *Report) error {
 				r.bad = true
 			}
 			l.Chunks = append(l.Chunks, c)
+		}
+		for n := r.count(4); n > 0; n-- {
+			l.Lost = append(l.Lost, r.u32())
+		}
+		if l.Active && len(l.Lost) > 0 || !slices.IsSorted(l.Lost) {
+			r.bad = true
 		}
 		rp.Leads = append(rp.Leads, l)
 	}

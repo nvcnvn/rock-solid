@@ -418,6 +418,14 @@ func TestAGiveUpIsAnsweredWithWhatItDropped(t *testing.T) {
 	}
 	lost := []core.ChunkID{{Volume: 1, Index: 4}, {Volume: 1, Index: 12}}
 	var m core.Msg
+	if err := chunkstore.Attach(nil, &m, chunkstore.AppendReport(nil, &chunkstore.Report{ID: 3, Leads: []chunkstore.LeadState{{PG: pg, PGCount: uint32(len(r.h.Control().Table().Pools[0].PGs)), Interval: k, Lost: []uint32{1}}}}), core.NoBuf); err != nil {
+		t.Fatal(err)
+	}
+	r.recv(core.NodeID{Node: 2, Loop: 1}, m)
+	r.admin(11, Admin{Op: AdminPG, Pool: 1, PG: 3})
+	if got := r.answers(); len(got[11]) != 1 || !slices.Equal(got[11][0].GiveUp.Hear, []uint32{1}) || got[11][0].Unfound != 0 {
+		t.Fatalf("a read of PG 1.3, whose disk 1 answered as lost, answered %+v", got)
+	}
 	if err := chunkstore.Attach(nil, &m, chunkstore.AppendReport(nil, &chunkstore.Report{ID: 1, Leads: []chunkstore.LeadState{{PG: pg, PGCount: uint32(len(r.h.Control().Table().Pools[0].PGs)), Interval: k, Active: true, Unfound: 2, Chunks: lost}}}), core.NoBuf); err != nil {
 		t.Fatal(err)
 	}

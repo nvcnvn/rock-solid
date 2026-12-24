@@ -431,7 +431,7 @@ func (w *Watcher) Hear(t *Table, ls []LeadState) {
 			if x := &w.pgs[i]; !x.heard || x.lead.PGCount != l.PGCount || l.Interval >= x.lead.Interval {
 				cs := append(x.lead.Chunks[:0], l.Chunks...)
 				x.lead, x.heard = l, true
-				x.lead.Chunks = cs
+				x.lead.Chunks, x.lead.Lost = cs, slices.Clone(l.Lost)
 			}
 		}
 	}
