@@ -298,8 +298,9 @@ func (h *CtlHost) Control() *Control { return h.ctl }
 // OnEvent takes a message, a timer, a disk completion, a lost peer or a resume. A host that
 // stopped, or replays its log, drops every message.
 func (h *CtlHost) OnEvent(ctx *core.Context, ev *core.Event, out *CtlHostOutput) {
+	trim := ev.Kind == core.EvTimer && ev.Timer == disklog.TrimTimer
 	switch {
-	case h.err != nil || h.shard == nil && ev.Kind != core.EvDiskDone:
+	case h.err != nil || h.shard == nil && ev.Kind != core.EvDiskDone && (!trim || h.rec == nil):
 		if ev.Kind == core.EvNetRecv {
 			free(ctx, &ev.Msg)
 		}
@@ -307,9 +308,9 @@ func (h *CtlHost) OnEvent(ctx *core.Context, ev *core.Event, out *CtlHostOutput)
 	case h.deletion.Deleted && ev.Kind == core.EvNetRecv:
 		h.deletedRecv(ctx, ev, out)
 		free(ctx, &ev.Msg)
-	case ev.Kind == core.EvDiskDone && h.rec != nil:
+	case (ev.Kind == core.EvDiskDone || trim) && h.rec != nil:
 		h.rec.OnEvent(ctx, ev, &h.lout)
-	case ev.Kind == core.EvDiskDone || ev.Kind == core.EvTimer && ev.Timer == disklog.TrimTimer:
+	case ev.Kind == core.EvDiskDone || trim:
 		h.disk.Log.OnEvent(ctx, ev, &h.lout)
 	case ev.Kind == core.EvNetRecv && ev.Msg.Group():
 		h.recvGroup(ctx, ev, out)
@@ -866,11 +867,11 @@ func (h *CtlHost) logEvents(ctx *core.Context, out *CtlHostOutput) {
 			}
 			h.replayed = true
 			err = h.disk.Replayed(&ev)
+		case disklog.LostFound:
+			err = &disklog.CorruptError{LSN: ev.LSN}
 		case disklog.Recovered:
 			var log *disklog.Log
-			if lsn := h.rec.Lost(); lsn != 0 {
-				err = &disklog.CorruptError{LSN: lsn}
-			} else if log, err = h.rec.Log(ctx); err == nil && uint64(h.cfg.Tree.MaxPiece) > log.MaxBlobBytes() {
+			if log, err = h.rec.Log(ctx); err == nil && uint64(h.cfg.Tree.MaxPiece) > log.MaxBlobBytes() {
 				err = lsm.ErrBadConfig
 			} else if err == nil {
 				if lsn := h.rec.Headerless(); lsn != 0 {
