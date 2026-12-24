@@ -751,7 +751,9 @@ func (m *Machine) ReadFailed(ctx *core.Context, token uint64, out *Output) {
 func (m *Machine) failed(o *op, out *Output) {
 	if o.req.Opcode == opDrain {
 		m.note(o, trace.FileRefused, o.req.NodeID, uint64(trace.FileDrain))
-		m.node(o.req.NodeID).draining = false
+		n := m.node(o.req.NodeID)
+		n.draining = false
+		m.keep(n)
 		m.end(o, out)
 		return
 	}
