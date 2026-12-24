@@ -180,3 +180,24 @@ func TestASyncedWriteThatReportsALossIsAFailedDirectWrite(t *testing.T) {
 		t.Errorf("the truncate answered %d and left %d bytes, want EIO and 8", errno, size)
 	}
 }
+
+// A cut of the file to no bytes ends a loss, also for a handle still to be told: the error it then takes, at
+// the close of a copy of its descriptor or at a synced WRITE through a direct handle, leaves no other to its
+// next fsync, and its reads work.
+func TestALossTheFileWasCutOfIsToldOnce(t *testing.T) {
+	for _, write := range []bool{false, true} {
+		h, ino, fh := losing(t)
+		h.crash()
+		h.m.handles[fh].direct = write
+		h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrSize}}))
+		if write {
+			h.errno(h.syncedAt(ino, fh, 0, []byte("anew"), 0), EIO)
+		} else {
+			h.errno(h.sync(fuseproto.OpFlush, ino, fh), EIO)
+		}
+		if e := h.readErrno(ino, fh); e != 0 {
+			t.Errorf("told by a WRITE %t: a read then answered errno %d", write, e)
+		}
+		h.ok(h.sync(fuseproto.OpFsync, ino, fh))
+	}
+}
