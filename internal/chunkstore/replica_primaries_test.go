@@ -65,6 +65,8 @@ type authority struct {
 	sizes     map[uint32]OpenedLog
 	// others, when set, is the PGs of a second pool the stand-in places on the same disks.
 	others uint32
+	// heardAt is when the heartbeat naming the log of the disk formatted last reaches the control plane, 0 once a table counts it.
+	heardAt core.Tick
 }
 
 // unheard loses the asks made since the last table on their way to the leader; a replica asks again every RetryAfter.
@@ -534,6 +536,7 @@ func (r *primaryRun) formatted(n int) uint32 {
 	if err != nil {
 		panic(err)
 	}
+	r.a.heardAt = c.s.Time() + RetryAfter
 	r.tainted[id] = true
 	return id
 }
@@ -667,12 +670,12 @@ func (r *primaryRun) recover() {
 	}
 }
 
-// settled steps the cluster, the authority answering asks and recording activations, until every led PG is active with no ask of its primary unanswered and nothing but periodic timers is pending.
+// settled steps the cluster, the authority answering asks and recording activations, until every led PG is active with no ask of its primary unanswered, a table counts each disk formatted again, and nothing but periodic timers is pending.
 func (r *primaryRun) settled() {
 	c := r.c
 	for range 1_000_000 {
 		r.tend()
-		if c.active() && c.quiet() && !c.askOpen() {
+		if c.active() && c.quiet() && !c.askOpen() && r.a.heardAt == 0 {
 			return
 		}
 		if !c.step() {
@@ -712,7 +715,7 @@ func (r *primaryRun) readEach(x *chunkHist) {
 func (r *primaryRun) tend() {
 	c := r.c
 	r.rot.replaceFailed()
-	if r.failFull() || len(c.asks) > r.a.seen || len(c.activations) > r.a.acts || r.a.due() {
+	if r.failFull() || len(c.asks) > r.a.seen || len(c.activations) > r.a.acts || r.a.due() || r.a.heardAt != 0 && c.s.Time() >= r.a.heardAt {
 		r.publish()
 	}
 }
