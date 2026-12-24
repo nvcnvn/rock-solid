@@ -14,4 +14,6 @@ type Plants struct {
 	DoubtInMemory bool
 	// HeaderRotUnseen has recovery read a record header whose magic, version, length, place or LSN rotted as a torn round's.
 	HeaderRotUnseen bool
+	// LostReturns has recovery leave a lost record's place as it is, so a later start that reads it well replays it.
+	LostReturns bool
 }

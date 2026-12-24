@@ -62,22 +62,25 @@ type DeviceConfig struct {
 type DeviceOutput struct {
 	Actions []core.Action
 	Opened  *meta.OpenedDisk
-	// Headerless is, with Opened, the store's (chunkstore.Store.Headerless).
-	Headerless uint64
-	Failed     bool
-	Ask        uint64
-	Fetch      bool
-	Held       uint64
-	Epoch      uint64
-	Reported   bool
-	Metas      []meta.ReplicaReport
-	Halts      []meta.Halt
-	Deleting   []chunkstore.DeletingVolume
-	Evicts     []uint64
-	Unacked    []chunkstore.DeletingVolume
-	Acks       bool
-	Swept      []meta.SweptVolume
-	Sweeps     bool
+	// Headerless and Overwritten are, with Opened, the store's (chunkstore.Store).
+	Headerless  uint64
+	Overwritten []disklog.LostAt
+	// Rereading is, once a start, the first log block the store waits to read again (chunkstore.Store.Rereading).
+	Rereading core.LBA
+	Failed    bool
+	Ask       uint64
+	Fetch     bool
+	Held      uint64
+	Epoch     uint64
+	Reported  bool
+	Metas     []meta.ReplicaReport
+	Halts     []meta.Halt
+	Deleting  []chunkstore.DeletingVolume
+	Evicts    []uint64
+	Unacked   []chunkstore.DeletingVolume
+	Acks      bool
+	Swept     []meta.SweptVolume
+	Sweeps    bool
 	// Trace is the records of the replica's output, for the loop's recorder.
 	Trace []trace.Record
 }
@@ -96,7 +99,7 @@ func (o *DeviceOutput) Clone() (DeviceOutput, bool) {
 		c.Opened = &d
 	}
 	c.Metas, c.Halts, c.Deleting, c.Unacked, c.Swept, c.Evicts = slices.Clone(o.Metas), slices.Clone(o.Halts), slices.Clone(o.Deleting), slices.Clone(o.Unacked), slices.Clone(o.Swept), slices.Clone(o.Evicts)
-	return c, c.Opened != nil || c.Failed || c.Ask != 0 || c.Fetch || c.Held != 0 || c.Acks || c.Sweeps || c.Epoch != 0 || c.Reported || len(c.Evicts) != 0
+	return c, c.Opened != nil || c.Failed || c.Ask != 0 || c.Fetch || c.Held != 0 || c.Acks || c.Sweeps || c.Epoch != 0 || c.Reported || c.Rereading != 0 || len(c.Evicts) != 0
 }
 
 type devicePhase uint8
@@ -135,6 +138,7 @@ type Device struct {
 	log      uint64
 	// restarted is set when the store was opened rather than formatted.
 	restarted bool
+	reread    bool
 	// held and epoch are the session version and placement epoch last output, unacked the deleting
 	// volumes the store did not acknowledge, and unack the scratch they are found in.
 	held, epoch    uint64
@@ -499,6 +503,9 @@ func (d *Device) settle(ctx *core.Context, err error, out *DeviceOutput) {
 	if err == nil && d.st != nil {
 		err = d.st.Err()
 		if err == nil && !d.st.Serving() {
+			if l := d.st.Rereading(); l != 0 && !d.reread {
+				d.reread, out.Rereading = true, l
+			}
 			d.flush(out)
 			return
 		}
@@ -520,7 +527,7 @@ func (d *Device) settle(ctx *core.Context, err error, out *DeviceOutput) {
 		blocks := d.st.Log().Superblock().DiskBlocks()
 		d.opened = meta.OpenedDisk{Device: d.cfg.Device, Log: d.log, Blocks: blocks,
 			Reserve: blocks - d.st.Room(), Class: d.cfg.Class, Loop: d.cfg.Loop}
-		out.Opened, out.Headerless = &d.opened, d.st.Headerless()
+		out.Opened, out.Headerless, out.Overwritten = &d.opened, d.st.Headerless(), d.st.Overwritten()
 		d.restarted = d.phase == recovering
 		d.phase = opened
 	case d.phase == recovering || d.phase == formatting:
