@@ -84,6 +84,12 @@ func (d *Device) Facts(ctx *core.Context, f *ops.Facts) {
 			}
 		}
 		k.OldestIOUs = d.st.Oldest(ctx.Now, ctx.Stood)
+		switch d.phase {
+		case recovering:
+			k.StartUs, k.StartIdleUs = ctx.Now-min(d.start.Boot, ctx.Now), k.OldestIOUs
+		case formatting:
+			k.StartUs, k.StartIdleUs = ctx.Now-min(d.start.Boot, ctx.Now), d.st.Log().FormatIdle(ctx.Now, ctx.Stood)
+		}
 		if err := d.st.Err(); err != nil {
 			k.Error = err.Error()
 		}

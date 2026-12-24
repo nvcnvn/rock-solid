@@ -1271,8 +1271,8 @@ func (l *Log) formatDone(ctx *core.Context, io core.IOID, derr core.DiskError, o
 		if l.formatNext < l.sb.SegmentCount {
 			l.trimNextSegment(out)
 		}
-		if l.formatLeft--; l.formatLeft == 0 {
-			l.phase, l.formatSync, l.formatAt = formatFlush, l.io(), l.now
+		if l.formatLeft, l.formatAt = l.formatLeft-1, l.now; l.formatLeft == 0 {
+			l.phase, l.formatSync = formatFlush, l.io()
 			out.Actions = append(out.Actions, core.Action{Kind: core.ActDiskFsync, IO: l.formatSync})
 		}
 		return

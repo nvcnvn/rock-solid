@@ -194,7 +194,7 @@ func (g Geometry) firstTrimmed() uint32 {
 // startTrims sends format's first trims, or, on a disk no larger than StartBytes, which has none, the superblock.
 func (l *Log) startTrims(out *Output) {
 	first := l.sb.firstTrimmed()
-	l.phase, l.formatIO, l.formatLeft, l.formatNext = formatTrim, l.nextIO, l.sb.SegmentCount-first, first
+	l.phase, l.formatIO, l.formatLeft, l.formatNext, l.formatAt = formatTrim, l.nextIO, l.sb.SegmentCount-first, first, l.now
 	for range min(formatTrims, l.formatLeft) {
 		l.trimNextSegment(out)
 	}

@@ -139,3 +139,44 @@ func TestADriveThatFailsDuringItsFormatIsNeverOpened(t *testing.T) {
 		}
 	}
 }
+
+// A new drive answers none of its format's I/O any more, from any of its actions on, a trim or a flush included, or an old one
+// its recovery's: its node's facts say since when, however long the format or the recovery took before, and count again from
+// the next I/O the drive answers.
+func TestFactsSayHowLongAStartingDriveAnswersNothing(t *testing.T) {
+	const step, hung, few = core.Tick(1_000_000), core.Tick(600_000_000), 4 // a few reads of the recovery that found the drive blank are answered in between
+	used := sim.NewDisk(devBlocks)
+	first := formatRun(t, used, false, 1)
+	first.settle()
+	first.pagesBack()
+	for _, state := range []string{"formatting", "recovering"} {
+		disk := sim.NewDisk(devBlocks)
+		if state == "recovering" {
+			disk = used
+		}
+		r, looks := formatRun(t, disk, false, 2), 0
+		began := r.ctx.Now
+		for r.opened == nil {
+			r.ctx.Now += step
+			if k := diskFacts(r); k.State == state {
+				looks++
+				if k.StartUs != r.ctx.Now-began || state == "formatting" && k.StartIdleUs > few*step {
+					t.Fatalf("%s for %d us, its last I/O answered %d ago: facts say %d, unanswered for %d", state, r.ctx.Now-began, step, k.StartUs, k.StartIdleUs)
+				}
+				before := k.StartIdleUs
+				r.ctx.Now += hung
+				if k = diskFacts(r); k.StartIdleUs != before+hung {
+					t.Fatalf("%s, %d actions out, the drive silent for %d us: facts say %d", state, len(r.work), before+hung, k.StartIdleUs)
+				}
+				r.ctx.Now -= hung
+			}
+			if !r.step() {
+				t.Fatalf("%s ended with the drive not opened", state)
+			}
+		}
+		if k := diskFacts(r); looks == 0 || k.StartUs != 0 || k.StartIdleUs != 0 {
+			t.Errorf("%d looks found the drive %s, and once opened it says %d, %d", looks, state, k.StartUs, k.StartIdleUs)
+		}
+		r.pagesBack()
+	}
+}
