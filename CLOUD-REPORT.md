@@ -29,7 +29,7 @@ release closes the open it registered. A fix would let go of the lock while it i
 
 # The two truncate shapes
 
-Both are refused on cloud/base-wait14 (8eff800d9) and on cloud/growpast-wait14 (07cac7792), each at its last line, so no test was added. growpast's reports and commits are about a settle and a refused truncate and name neither shape. The code is right in both; the check lacks two steps:
+Both are refused on cloud/base-wait14 (8eff800dc) and on cloud/growpast-wait14 (07cac779c), each at its last line, so no test was added. growpast's reports and commits are about a settle and a refused truncate and name neither shape. The code is right in both; the check lacks two steps:
 
 - **Same size** (node 2 has uncommitted writes past the size node 1's truncate just set, and truncates to that size). `TruncateLands` takes a cut only for `a.s < size`; for `a.s = size` it wants the writes committed first, which the pending purge forbids. With `s <= size` in `TruncateTo` and
   `a.s <= size /\ a.s < a.c` in `TruncateLands` the trace passes (run, on that script alone; no model run was made of it).
@@ -40,7 +40,7 @@ Once those steps are in, `TestReviewTruncatesTheRecallTraceCheckHasNoStepFor` ca
 
 # Where it meets other branches
 
-base-wait14 stands on the old base-client8. Its 40 commits after that rebase onto this branch with one conflict (run), in `commitLost` (`internal/fsclient/losses.go`), at 455a5b1a2. Its order with this rule:
+base-wait14 stands on the old base-client8. Its 40 commits after that rebase onto this branch with one conflict (run), in `commitLost` (`internal/fsclient/losses.go`), at 455a5b1a0. Its order with this rule:
 
 ```go
 	n := m.nodes[o.req.NodeID]
@@ -60,7 +60,7 @@ With that the tests of losses, buffers and this change pass there (run). When th
 
 # Checks
 
-On the code of this tip (03161dc88; only this report comes after it), 4 CPUs, 3 or 4 at once. First fresh seed: 731905497 for the traces, 731915497 for the runs.
+On the code of this tip (03161dc84; only this report comes after it), 4 CPUs, 3 or 4 at once. First fresh seed: 731905497 for the traces, 731915497 for the runs.
 
 | Check | Result |
 | --- | --- |
