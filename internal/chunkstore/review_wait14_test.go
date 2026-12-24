@@ -403,3 +403,53 @@ func TestReviewAFencedMountKeepsWhatItKnewOfTheMadeCount(t *testing.T) {
 		t.Fatalf("%d of %d writes to a healthy PG completed beside one that waits, after a session change", n, RequestWindow+100)
 	}
 }
+
+// Two pools that split before the client's first table: a write that waits in one holds up no write of the other. With
+// sameMade no longer comparing pools it fails, and no test of the change does.
+func TestReviewAWriteThatWaitsHoldsUpNoOtherPool(t *testing.T) {
+	tbl := stopped()
+	other := cloneTable(rtable(2, 2)).Pools[0]
+	other.ID = testPool + 1
+	tbl.Pools = append(tbl.Pools, other)
+	tbl.Pools[0].Split, tbl.Pools[1].Split = tbl.Epoch, tbl.Epoch
+	h := newTClient(t, tbl)
+	h.write(1, offIn(0), []byte("stuck"))
+	f := testFile
+	f.Pool = other.ID
+	for i := range RequestWindow + 100 {
+		if err := h.c.Write(&h.ctx, uint64(i+2), f, 0, []byte("x"), false, &h.out); err != nil {
+			t.Fatal(err)
+		}
+		h.take()
+		h.ok()
+	}
+	if n := len(h.done); n != RequestWindow+100 {
+		t.Fatalf("%d of %d writes to another pool completed", n, RequestWindow+100)
+	}
+}
+
+// The window's edge: with ID 1 waiting, a write of its PG takes ID RequestWindow+1, the last a primary takes with oldest 1,
+// and the next one waits. All land once the PG serves.
+func TestReviewTheWindowsEdge(t *testing.T) {
+	h := newTClient(t, stopped())
+	h.ids = newIDRules(h.ctx.Pool, 2)
+	h.write(1, offIn(0), []byte("stuck"))
+	for i := range RequestWindow - 1 {
+		h.write(uint64(i+2), offIn(1), []byte("x"))
+		h.ok()
+	}
+	h.write(RequestWindow+1, offIn(0), []byte("last in"))
+	h.write(RequestWindow+2, offIn(0), []byte("first out"))
+	if len(h.c.writes) != 2 || len(h.c.queued) != 1 {
+		t.Fatalf("%d writes with an ID and %d without, want 2 and 1", len(h.c.writes), len(h.c.queued))
+	}
+	tbl := rtable(2, 2)
+	tbl.Epoch++
+	h.c.SetTable(&h.ctx, tbl, &h.out)
+	h.take()
+	for h.c.Pending() > 0 && h.ids.err == nil && h.ok() > 0 {
+	}
+	if h.ids.err != nil || h.c.Pending() > 0 {
+		t.Fatalf("%v, %d pending", h.ids.err, h.c.Pending())
+	}
+}
