@@ -7,6 +7,8 @@
 #                                       ones over COUNT seeds from FIRST (default 0): by default 10 of
 #                                       the epoch model's, 50 of the voter model's,
 #                                       10 of each of the recall and purge models' runs
+#                                       SEED=n runs seed n alone as in a range from 0, the nightly's:
+#                                       one that starts past 0, as FIRST=n does, draws another simulated kernel
 #   scripts/conform.sh file.trace ...   those traces alone
 #   scripts/conform.sh plants           traces can fail: on each of COUNT seeds (default 10) from FIRST
 #                                       (default 0) whose unplanted trace passes, each plant of PLANTS
@@ -732,15 +734,17 @@ if [ "${1:-}" = plants ]; then
 fi
 
 if [ $# -eq 0 ]; then
+	seed=(${SEED:+-seed "$SEED"})
+	[ -z "${SEED:-}" ] || FIRST=0
 	rm -f "$tmp"/traces/*
 	CONFORM_DIR=$tmp/traces GOMEMLIMIT=4GiB go test -timeout 60m -run "${RUN:-TestConform}" ./internal/chunkstore \
-		-seeds.first "${FIRST:-0}" -seeds "${COUNT:-10}"
+		-seeds.first "${FIRST:-0}" -seeds "${COUNT:-10}" ${seed[@]+"${seed[@]}"}
 	CONFORM_DIR=$tmp/traces GOMEMLIMIT=4GiB go test -timeout 60m -run "${RUN:-TestConform}" ./internal/raftshard \
-		-seeds.first "${FIRST:-0}" -seeds "${COUNT:-50}"
-	CONFORM_DIR=$tmp/traces go test -run "${RUN:-TestConform}" ./internal/lease -seeds.first "${FIRST:-0}" -seeds "${COUNT:-10}"
-	CONFORM_DIR=$tmp/traces go test -run "${RUN:-TestConform}" ./internal/meta -seeds.first "${FIRST:-0}" -seeds "${COUNT:-10}"
+		-seeds.first "${FIRST:-0}" -seeds "${COUNT:-50}" ${seed[@]+"${seed[@]}"}
+	CONFORM_DIR=$tmp/traces go test -run "${RUN:-TestConform}" ./internal/lease -seeds.first "${FIRST:-0}" -seeds "${COUNT:-10}" ${seed[@]+"${seed[@]}"}
+	CONFORM_DIR=$tmp/traces go test -run "${RUN:-TestConform}" ./internal/meta -seeds.first "${FIRST:-0}" -seeds "${COUNT:-10}" ${seed[@]+"${seed[@]}"}
 	CONFORM_DIR=$tmp/traces GOMEMLIMIT=4GiB go test -timeout 60m -run "${RUN:-TestConform}" ./internal/fsclient \
-		-seeds.first "${FIRST:-0}" -seeds "${COUNT:-10}"
+		-seeds.first "${FIRST:-0}" -seeds "${COUNT:-10}" ${seed[@]+"${seed[@]}"}
 	set -- "$tmp"/traces/*.trace
 fi
 go build -o "$tmp/tracedata" ./tools/tracedata
