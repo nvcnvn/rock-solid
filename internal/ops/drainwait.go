@@ -56,17 +56,27 @@ func (v *view) refused(session uint64) string {
 // before it starts and, while it holds none, how long it has been up without, the purge entries its last scan
 // found in the slots it read up to the one that gave a run (not the whole list), and how long it has gone without finding none, recording progress or removing a run while some are;
 // and its last whole pass over the slots with any key, which every entry waits for its turn in: the slots it read and how long it took, 0 before one ended;
-// and the oldest drain an entry still waits for, and the entry left longest for a chunk that can't be freed yet, each nil for none.
+// and the oldest drain an entry still waits for, and the entry left longest for a chunk that can't be freed yet, and the one found longest that can't be read, each nil for none.
 type PurgeFacts struct {
-	Running   bool       `json:"running"`
-	HasTable  bool       `json:"has_table"`
-	NoTableUs core.Tick  `json:"no_table_us"`
-	Pending   uint32     `json:"pending"`
-	StalledUs core.Tick  `json:"stalled_us"`
-	PassSlots uint32     `json:"pass_slots"`
-	PassUs    core.Tick  `json:"pass_us"`
-	Drain     *DrainWait `json:"drain,omitempty"`
-	Left      *PurgeLeft `json:"left,omitempty"`
+	Running   bool         `json:"running"`
+	HasTable  bool         `json:"has_table"`
+	NoTableUs core.Tick    `json:"no_table_us"`
+	Pending   uint32       `json:"pending"`
+	StalledUs core.Tick    `json:"stalled_us"`
+	PassSlots uint32       `json:"pass_slots"`
+	PassUs    core.Tick    `json:"pass_us"`
+	Drain     *DrainWait   `json:"drain,omitempty"`
+	Left      *PurgeLeft   `json:"left,omitempty"`
+	Unread    *PurgeUnread `json:"unread,omitempty"`
+}
+
+// PurgeUnread is a file whose purge entry does not decode, for how long the leader has found it so, and how many files
+// have one. The purger keeps it, as it can't tell what the entry frees.
+type PurgeUnread struct {
+	Volume uint32    `json:"volume"`
+	Inode  uint64    `json:"inode"`
+	ForUs  core.Tick `json:"for_us"`
+	Files  uint32    `json:"files"`
 }
 
 // PurgeLeft is a file whose purge waits for one of its chunks while the purger goes on with other files: the chunk and
@@ -191,6 +201,16 @@ func (v *view) purgeLeft(l *PurgeLeft, node uint32) string {
 		text += fmt.Sprintf("; %d files wait so", l.Files)
 	}
 	return text + "; a write that extends such a file waits too, other files' purges go on"
+}
+
+// purgeUnread says which file's purge entry node, which runs the purger, can't read, what waits for it and what to do.
+func purgeUnread(u *PurgeUnread, node uint32) string {
+	text := fmt.Sprintf("it can't read the purge entry of inode %#x of volume %d, for %s, and keeps it: if %s runs an older version than other nodes, upgrade it; else take a support bundle and open an issue",
+		u.Inode, u.Volume, (time.Duration(u.ForUs) * time.Microsecond).Round(time.Second), NodeName(node))
+	if u.Files > 1 {
+		text += fmt.Sprintf("; %d files have such an entry", u.Files)
+	}
+	return text + "; until it is read, a truncate of such a file fails with EIO, a write that extends it waits, and a delete frees no space; other files' purges go on"
 }
 
 // leftWhy says why node can't have a chunk of PG name freed, and what ends that.
