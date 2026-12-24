@@ -30,6 +30,14 @@ func (m *Mount) Make(name string, pid uint32, done func(errno int32)) {
 	})
 }
 
+// Symlink makes name in the root a symlink to target and calls done with its errno, in no history.
+func (m *Mount) Symlink(target, name string, pid uint32, done func(errno int32)) {
+	m.send(&fuseproto.Request{Opcode: fuseproto.OpSymlink, NodeID: 1, PID: pid, Name: []byte(name), NewName: []byte(target)}, func(errno int32, _ []byte) error {
+		done(errno)
+		return nil
+	})
+}
+
 // Unlink removes name from the root and calls done with its errno, in no history.
 func (m *Mount) Unlink(name string, pid uint32, done func(errno int32)) {
 	m.send(&fuseproto.Request{Opcode: fuseproto.OpUnlink, NodeID: 1, PID: pid, Name: []byte(name)}, func(errno int32, _ []byte) error {

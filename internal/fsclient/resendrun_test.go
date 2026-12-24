@@ -22,6 +22,8 @@ type resendRun struct {
 	rng   *rand.Rand
 	procs []*resendProc
 	state []Handle
+	// dir is the directory of every name, below the root, of which a successor knows nothing.
+	dir uint64
 	// resent counts the calls answered by a daemon other than the one that first read them.
 	resent map[fuseproto.Opcode]int
 }
@@ -47,7 +49,7 @@ func cloneTxn(t *meta.Txn) meta.Txn {
 // next is p's next call: it makes a name by each call that can, then links, moves, cuts and removes them.
 func (r *resendRun) next(p *resendProc) fuseproto.Request {
 	name := func(k string) []byte { return fmt.Appendf(nil, "%s%d", k, p.n) }
-	q := fuseproto.Request{NodeID: meta.RootInode}
+	q := fuseproto.Request{NodeID: r.dir}
 	switch p.step % 11 {
 	case 0:
 		q.Opcode, q.Name, q.Mode, q.Flags = fuseproto.OpCreate, name("f"), uint32(meta.ModeFile|0o644), oExcl|2
@@ -56,7 +58,7 @@ func (r *resendRun) next(p *resendProc) fuseproto.Request {
 	case 2:
 		q.Opcode, q.OldNodeID, q.Name = fuseproto.OpLink, p.ino, name("l")
 	case 3:
-		q.Opcode, q.Name, q.NewDir, q.NewName = fuseproto.OpRename, name("l"), meta.RootInode, name("m")
+		q.Opcode, q.Name, q.NewDir, q.NewName = fuseproto.OpRename, name("l"), r.dir, name("m")
 	case 4:
 		q.Opcode, q.Name = fuseproto.OpUnlink, name("m")
 	case 5:
@@ -70,7 +72,7 @@ func (r *resendRun) next(p *resendProc) fuseproto.Request {
 	case 9:
 		q.Opcode, q.Name = fuseproto.OpRmdir, name("d")
 	case 10:
-		q.Opcode, q.Name, q.NewName = fuseproto.OpSymlink, name("s"), []byte("x")
+		q.Opcode, q.Name, q.NewName = fuseproto.OpSymlink, name("s"), bytes.Repeat([]byte("x"), 1+(p.n*977+p.step*131)%SymlinkMax)
 		if p.step/11%2 == 1 {
 			q.Opcode, q.NewName, q.Mode = fuseproto.OpMknod, nil, uint32(meta.ModeFile|0o644)
 		}
@@ -230,6 +232,7 @@ func TestEveryCallResentAfterARestartAnswersAsItsFirstSendDid(t *testing.T) {
 	resent := map[fuseproto.Opcode]int{}
 	seeds.Run(t, 1, 60, func(seed uint64) {
 		r := &resendRun{mount: newMount(t, Config{}), rng: rand.New(rand.NewPCG(seed, 1)), resent: resent}
+		r.dir = r.mkdir(meta.RootInode, "dir")
 		r.held = true
 		for n := range 8 {
 			r.procs = append(r.procs, &resendProc{n: n})
