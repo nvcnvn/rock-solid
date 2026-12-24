@@ -32,6 +32,8 @@ type swarmMount struct {
 		handles        []fsclient.Handle
 		locks          []fsclient.Lock
 		sleep          fsclient.Sleep
+		sent           []fsclient.FirstSent
+		appends        []fsclient.Append
 		unreported     []fsclient.Unreported
 	}
 	// lossWindows excuse a read or fsync through a handle opened after the loss.
@@ -125,6 +127,8 @@ func (m *swarmMount) adopt(ctx *core.Context, acts []core.Action) []core.Action 
 	inc := Incarnation(ctx)
 	m.g.Resume(m.st.session, inc, m.st.params, m.st.handles, m.st.locks, m.st.floor)
 	m.g.ResumeSleep(m.st.sleep)
+	m.g.ResumeFirstSent(slices.Clone(m.st.sent))
+	m.g.ResumeAppends(slices.Clone(m.st.appends))
 	m.g.ResumeUnreported(slices.Clone(m.st.unreported))
 	for _, h := range m.st.handles {
 		if h.Lost {
@@ -164,6 +168,7 @@ func (m *swarmMount) writeState() {
 	m.st.session, m.st.floor = m.g.Session(), 0
 	m.st.params, _ = m.g.Params()
 	m.st.handles, m.st.sleep = m.g.Handles(m.st.handles[:0]), m.g.Sleep()
+	m.st.sent, m.st.appends = m.g.FirstSent(m.st.sent[:0]), m.g.Appends(m.st.appends[:0])
 	m.st.unreported = m.g.Unreported(m.st.unreported[:0])
 	if m.st.locks = m.g.Locks(m.st.locks[:0]); len(m.st.locks) > 0 {
 		m.st.floor = m.g.LockFloor()
