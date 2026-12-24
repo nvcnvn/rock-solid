@@ -24,25 +24,12 @@ count: pgbench-kills:server round 1, kills 0, that lost writes 0, rows gone befo
    28039 transactions seen to commit, 0 lost, 5 committed unseen, 0 twice; balances ['-223896', '-223896', '-223896', '-223896']
 count: pgbench-kills:daemon round 1, kills 12, that lost writes 11, rows gone before the server's kill 0, after recovery 0, panics 6
    pgbench-kills:daemon: PostgreSQL panicked 6 times, failed 2479 reads with EIO
-2026-12-23 20:37:30.481 UTC [3232] ERROR:  could not read block 512 in file "base/5/16404": Input/output error
-2026-12-23 20:37:30.498 UTC [3236] PANIC:  could not fdatasync file "00000001000000000000000E": Input/output error
 == pgbench, pgbench-kills:lapse
    before the server is killed: balances 169917 169917 169917 169917 history rows gone 0
    pgbench-kills:lapse: 2 kills adopted, 2 met a call in flight, 10 calls resent; 2 lost unsaved writes of an open file
    13059 transactions seen to commit, 0 lost, 4 committed unseen, 0 twice; balances ['185368', '185368', '185368', '185368']
 count: pgbench-kills:lapse round 1, kills 2, that lost writes 2, rows gone before the server's kill 0, after recovery 0, panics 5
    pgbench-kills:lapse: PostgreSQL panicked 5 times, failed 4 reads with EIO
-2026-12-23 20:40:04.090 UTC [18104] PANIC:  could not fdatasync file "00000001000000000000000E": Input/output error
-2026-12-23 20:40:04.090 UTC [18107] ERROR:  could not read block 11136 in file "base/5/16396": Input/output error
-2026-12-23 20:40:04.090 UTC [18105] ERROR:  could not write block 1056 in file "base/5/16404": Input/output error
-2026-12-23 20:40:04.090 UTC [18110] ERROR:  could not write block 3267 in file "base/5/16396": Input/output error
-2026-12-23 20:40:04.091 UTC [18108] ERROR:  could not write block 12988 in file "base/5/16396": Input/output error
-2026-12-23 20:40:04.091 UTC [18109] ERROR:  could not write block 9868 in file "base/5/16396": Input/output error
-2026-12-23 20:40:04.091 UTC [17965] ERROR:  could not write block 889 in file "base/5/16404": Input/output error
-2026-12-23 20:40:04.091 UTC [18106] ERROR:  could not write block 5158 in file "base/5/16396": Input/output error
-2026-12-23 20:40:04.091 UTC [17965] PANIC:  could not close file "base/5/16396": Input/output error
-2026-12-23 20:40:04.091 UTC [17966] ERROR:  could not write block 4426 in file "base/5/16396": Input/output error
-2026-12-23 20:40:04.091 UTC [17966] PANIC:  could not close file "base/5/16404": Input/output error
 == pgbench, pgbench-kills:both
    before the server is killed: balances -36211 -36211 -36211 -36211 history rows gone 0
    pgbench-kills:both: 1 kills adopted, 1 met a call in flight, 1 calls resent; 1 lost unsaved writes of an open file
@@ -65,29 +52,12 @@ count: pgbench-kills:server round 2, kills 0, that lost writes 0, rows gone befo
    8970 transactions seen to commit, 0 lost, 2 committed unseen, 0 twice; balances ['-375741', '-375741', '-375741', '-375741']
 count: pgbench-kills:daemon round 2, kills 12, that lost writes 12, rows gone before the server's kill 0, after recovery 0, panics 3
    pgbench-kills:daemon: PostgreSQL panicked 3 times, failed 14 reads with EIO
-2026-12-23 20:44:20.624 UTC [23612] ERROR:  could not read block 2218 in file "base/5/16404": Input/output error
-2026-12-23 20:44:20.630 UTC [23615] PANIC:  could not fdatasync file "00000001000000000000000C": Input/output error
-2026-12-23 20:44:20.633 UTC [23619] ERROR:  could not read block 848 in file "base/5/16404": Input/output error
-2026-12-23 20:44:20.633 UTC [23617] ERROR:  could not read block 14111 in file "base/5/16396": Input/output error
-2026-12-23 20:44:20.636 UTC [23613] ERROR:  could not read block 14326 in file "base/5/16396": Input/output error
-2026-12-23 20:44:20.636 UTC [23614] ERROR:  could not read block 1539 in file "base/5/16404": Input/output error
-2026-12-23 20:44:20.642 UTC [23616] ERROR:  could not read block 1848 in file "base/5/16396": Input/output error
 == pgbench, pgbench-kills:lapse
    before the server is killed: balances -654842 -654842 -654842 -654842 history rows gone 0
    pgbench-kills:lapse: 3 kills adopted, 2 met a call in flight, 13 calls resent; 2 lost unsaved writes of an open file
    15128 transactions seen to commit, 0 lost, 7 committed unseen, 0 twice; balances ['-729753', '-729753', '-729753', '-729753']
 count: pgbench-kills:lapse round 2, kills 3, that lost writes 2, rows gone before the server's kill 0, after recovery 0, panics 6
    pgbench-kills:lapse: PostgreSQL panicked 6 times, failed 3 reads with EIO
-2026-12-23 20:46:27.556 UTC [26580] PANIC:  could not fdatasync file "00000001000000000000000E": Input/output error
-2026-12-23 20:46:27.557 UTC [26447] ERROR:  could not write block 701 in file "base/5/16404": Input/output error
-2026-12-23 20:46:27.557 UTC [26577] ERROR:  could not read block 15934 in file "base/5/16396": Input/output error
-2026-12-23 20:46:27.557 UTC [26575] ERROR:  could not read block 15172 in file "base/5/16396": Input/output error
-2026-12-23 20:46:27.557 UTC [26576] ERROR:  could not write block 6479 in file "base/5/16396": Input/output error
-2026-12-23 20:46:27.557 UTC [26447] PANIC:  could not close file "base/5/16396": Input/output error
-2026-12-23 20:46:27.557 UTC [26582] ERROR:  could not seek to end of file "base/5/16404": Input/output error
-2026-12-23 20:46:27.558 UTC [26448] ERROR:  could not write block 8074 in file "base/5/16396": Input/output error
-2026-12-23 20:46:27.558 UTC [26448] PANIC:  could not close file "base/5/16396": Input/output error
-2026-12-23 20:46:27.559 UTC [26578] ERROR:  could not seek to end of file "base/5/16404": Input/output error
 == pgbench, pgbench-kills:both
    before the server is killed: balances -166619 -166619 -166619 -166619 history rows gone 0
    pgbench-kills:both: 1 kills adopted, 1 met a call in flight, 6 calls resent; 1 lost unsaved writes of an open file

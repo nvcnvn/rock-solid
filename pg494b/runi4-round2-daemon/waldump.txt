@@ -1,0 +1,23 @@
+== pgbench_history (1663/5/16398) block 226
+1:rmgr: Heap        len (rec/tot):    102/   102, tx:      22384, lsn: 0/098F00B8, prev 0/098EE068, desc: INSERT+INIT off: 1, flags: 0x00, blkref #0: rel 1663/5/16398 blk 226
+108:rmgr: Heap        len (rec/tot):    102/   102, tx:      24198, lsn: 0/0997FB80, prev 0/0997FB58, desc: INSERT+INIT off: 1, flags: 0x00, blkref #0: rel 1663/5/16398 blk 226
+165:rmgr: XLOG        len (rec/tot):     49/  4405, tx:          0, lsn: 0/09B6ECC8, prev 0/09B6CCA0, desc: FPI_FOR_HINT , blkref #0: rel 1663/5/16398 blk 226 FPW
+166:rmgr: XLOG        len (rec/tot):     49/  4405, tx:          0, lsn: 0/09E30BC8, prev 0/09E2EBA0, desc: FPI_FOR_HINT , blkref #0: rel 1663/5/16398 blk 226 FPW
+   the last record before the second INIT:
+rmgr: Heap        len (rec/tot):    102/   102, tx:      23227, lsn: 0/09939948, prev 0/099398E0, desc: INSERT off: 107, flags: 0x00, blkref #0: rel 1663/5/16398 blk 226
+== pgbench_history (1663/5/16398) block 227
+1:rmgr: Heap        len (rec/tot):    102/   102, tx:      22385, lsn: 0/098F01D8, prev 0/098F01B0, desc: INSERT+INIT off: 1, flags: 0x00, blkref #0: rel 1663/5/16398 blk 227
+108:rmgr: Heap        len (rec/tot):    102/   102, tx:      24206, lsn: 0/09980310, prev 0/099802E8, desc: INSERT+INIT off: 1, flags: 0x00, blkref #0: rel 1663/5/16398 blk 227
+158:rmgr: XLOG        len (rec/tot):     49/  3873, tx:          0, lsn: 0/09B6FE00, prev 0/09B6ECC8, desc: FPI_FOR_HINT , blkref #0: rel 1663/5/16398 blk 227 FPW
+159:rmgr: XLOG        len (rec/tot):     49/  3873, tx:          0, lsn: 0/09E31D00, prev 0/09E30BC8, desc: FPI_FOR_HINT , blkref #0: rel 1663/5/16398 blk 227 FPW
+   the last record before the second INIT:
+rmgr: Heap        len (rec/tot):    102/   102, tx:      23223, lsn: 0/09939110, prev 0/099390A8, desc: INSERT off: 107, flags: 0x00, blkref #0: rel 1663/5/16398 blk 227
+== checkpoints
+rmgr: XLOG        len (rec/tot):    114/   114, tx:          0, lsn: 0/04DF8670, prev 0/04DF8638, desc: CHECKPOINT_ONLINE redo 0/30707A8; tl
+rmgr: XLOG        len (rec/tot):    114/   114, tx:          0, lsn: 0/06E4AEE8, prev 0/06E4AEB0, desc: CHECKPOINT_ONLINE redo 0/5082D08; tl
+rmgr: XLOG        len (rec/tot):    114/   114, tx:          0, lsn: 0/0907E388, prev 0/0907E350, desc: CHECKPOINT_ONLINE redo 0/7081608; tl
+rmgr: XLOG        len (rec/tot):    114/   114, tx:          0, lsn: 0/09510258, prev 0/09510220, desc: CHECKPOINT_SHUTDOWN redo 0/9510258; 
+rmgr: XLOG        len (rec/tot):    114/   114, tx:          0, lsn: 0/098DF8C8, prev 0/098DF8A0, desc: CHECKPOINT_SHUTDOWN redo 0/98DF8C8; 
+rmgr: XLOG        len (rec/tot):    114/   114, tx:          0, lsn: 0/09995550, prev 0/09995518, desc: CHECKPOINT_SHUTDOWN redo 0/9995550; 
+rmgr: XLOG        len (rec/tot):    114/   114, tx:          0, lsn: 0/09C966E0, prev 0/09C966B8, desc: CHECKPOINT_SHUTDOWN redo 0/9C966E0; 
+rmgr: XLOG        len (rec/tot):    114/   114, tx:          0, lsn: 0/09F69D90, prev 0/09F69D58, desc: CHECKPOINT_ONLINE redo 0/9F69D58; tl

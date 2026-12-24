@@ -1,0 +1,74 @@
+W: Some index files failed to download. They have been ignored, or old ones used instead.
+kills-cloud: 0e169ae3, kernel 6.18.44-fc-v5705, 4 cpus, io_uring_disabled 0, 
+volume 1 created
+volume 2 created
+volume 3 created
+== pgbench-kills: a file opened after a crash that lost a write to it
+pass late-fsync fsync through a descriptor opened after the crash: EIO; the write is lost on the other node; fsync through the one that wrote: EIO
+pass late-dsync write with O_DSYNC, the first write lost: EIO; after a second crash it is there on the other node
+pass late-read cat: cat: WORK/kills-a/late.late-read: Input/output error; the command: sync: error syncing 'WORK/kills-a/late.late-read': Input/output error; cat after it: no error; the write is lost on the other node
+pass late-read-open cat: cat: WORK/kills-a/late.late-read-open: Input/output error; the command: sync: error syncing 'WORK/kills-a/late.late-read-open': Input/output error; cat after it: no error; the write is lost on the other node
+== pgbench, pgbench-kills:server
+   before the server is killed: balances 0 0 0 0 history rows gone 0
+   34403 transactions seen to commit, 0 lost, 2 committed unseen, 0 twice; balances ['0', '0', '0', '0']
+count: pgbench-kills:server round 1, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   pgbench-kills:server: PostgreSQL panicked 0 times, failed 0 reads with EIO
+== pgbench, pgbench-kills:server
+   before the server is killed: balances 0 0 0 0 history rows gone 0
+   32341 transactions seen to commit, 0 lost, 7 committed unseen, 0 twice; balances ['0', '0', '0', '0']
+count: pgbench-kills:server round 1, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   pgbench-kills:server: PostgreSQL panicked 0 times, failed 0 reads with EIO
+== pgbench, pgbench-kills:daemon
+   before the server is killed: balances 0 0 0 0 history rows gone 0
+   pgbench-kills:daemon: 11 kills adopted, 6 met a call in flight, 12 calls resent; 11 lost unsaved writes of an open file
+   42915 transactions seen to commit, 0 lost, 5 committed unseen, 0 twice; balances ['0', '0', '0', '0']
+btree index "postgres.public.seen_pkey":
+    ERROR:  mismatch between parent key and child high key in index "seen_pkey"
+    DETAIL:  Target block=3 child block=132 target page lsn=0/9F54BE8.
+count: pgbench-kills:daemon round 1, kills 11, that lost writes 11, rows gone before the server's kill 0, after recovery 0, panics 6
+   pgbench-kills:daemon: PostgreSQL panicked 6 times, failed 1172 reads with EIO
+== pgbench, pgbench-kills:lapse
+   before the server is killed: balances 0 0 0 0 history rows gone 0
+   pgbench-kills:lapse: 3 kills adopted, 2 met a call in flight, 14 calls resent; 3 lost unsaved writes of an open file
+   12185 transactions seen to commit, 0 lost, 11 committed unseen, 0 twice; balances ['0', '0', '0', '0']
+count: pgbench-kills:lapse round 1, kills 3, that lost writes 3, rows gone before the server's kill 0, after recovery 0, panics 4
+   pgbench-kills:lapse: PostgreSQL panicked 4 times, failed 7 reads with EIO
+== pgbench, pgbench-kills:both
+   before the server is killed: balances 0 0 0 0 history rows gone 0
+   pgbench-kills:both: 1 kills adopted, 1 met a call in flight, 2 calls resent; 1 lost unsaved writes of an open file
+   29817 transactions seen to commit, 0 lost, 7 committed unseen, 0 twice; balances ['0', '0', '0', '0']
+count: pgbench-kills:both round 1, kills 1, that lost writes 1, rows gone before the server's kill 0, after recovery 0, panics 0
+   pgbench-kills:both: PostgreSQL panicked 0 times, failed 0 reads with EIO
+== pgbench, pgbench-kills:server
+   before the server is killed: balances 0 0 0 0 history rows gone 0
+   40206 transactions seen to commit, 0 lost, 1 committed unseen, 0 twice; balances ['0', '0', '0', '0']
+count: pgbench-kills:server round 2, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   pgbench-kills:server: PostgreSQL panicked 0 times, failed 0 reads with EIO
+== pgbench, pgbench-kills:server
+   before the server is killed: balances 0 0 0 0 history rows gone 0
+   35663 transactions seen to commit, 0 lost, 6 committed unseen, 0 twice; balances ['0', '0', '0', '0']
+count: pgbench-kills:server round 2, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   pgbench-kills:server: PostgreSQL panicked 0 times, failed 0 reads with EIO
+== pgbench, pgbench-kills:daemon
+   before the server is killed: balances 0 0 0 0 history rows gone 0
+   pgbench-kills:daemon: 11 kills adopted, 2 met a call in flight, 2 calls resent; 11 lost unsaved writes of an open file
+   16148 transactions seen to commit, 0 lost, 2 committed unseen, 0 twice; balances ['0', '0', '0', '0']
+count: pgbench-kills:daemon round 2, kills 11, that lost writes 11, rows gone before the server's kill 0, after recovery 0, panics 2
+   pgbench-kills:daemon: PostgreSQL panicked 2 times, failed 2014 reads with EIO
+== pgbench, pgbench-kills:lapse
+   before the server is killed: balances 0 0 0 0 history rows gone 0
+   pgbench-kills:lapse: 3 kills adopted, 3 met a call in flight, 16 calls resent; 3 lost unsaved writes of an open file
+   18535 transactions seen to commit, 0 lost, 10 committed unseen, 0 twice; balances ['0', '0', '0', '0']
+count: pgbench-kills:lapse round 2, kills 3, that lost writes 3, rows gone before the server's kill 0, after recovery 0, panics 7
+   pgbench-kills:lapse: PostgreSQL panicked 7 times, failed 9 reads with EIO
+== pgbench, pgbench-kills:both
+   before the server is killed: balances 0 0 0 0 history rows gone 0
+   pgbench-kills:both: 1 kills adopted, 1 met a call in flight, 2 calls resent; 1 lost unsaved writes of an open file
+   33417 transactions seen to commit, 0 lost, 5 committed unseen, 0 twice; balances ['0', '0', '0', '0']
+count: pgbench-kills:both round 2, kills 1, that lost writes 1, rows gone before the server's kill 0, after recovery 0, panics 0
+   pgbench-kills:both: PostgreSQL panicked 0 times, failed 0 reads with EIO
+   pgbench-kills done at 725 s
+FAILED: pgbench-kills:daemon:amcheck
+Terminated
+posix.sh: keeping the cluster's state in ~/pk/kept.yk9kzU
+exit 1

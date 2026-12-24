@@ -1,0 +1,14 @@
+node-12.log:2026/12/23 23:43:25 volume 1 adopted at WORK/kills-b, session 2 incarnation 12300447663, 2 requests resent, 32 open files with writes lost
+node-12.log:2026/12/23 23:43:56 volume 1 adopted at WORK/kills-b, session 3 incarnation 12331606828, 4 requests resent, 10 open files with writes lost
+node-12.log:2026/12/23 23:44:25 volume 1 adopted at WORK/kills-b, session 4 incarnation 12360364255, 2 requests resent, 9 open files with writes lost
+node-12.log:2026/12/23 23:46:55 volume 1 adopted at WORK/kills-b, session 5 incarnation 12510861887, 1 requests resent, 30 open files with writes lost
+node-12.log:2026/12/23 23:47:00 volume 1 adopted at WORK/kills-b, session 5 incarnation 12515151951, 0 requests resent, 25 open files with writes lost
+node-12.log:2026/12/23 23:47:06 volume 1 adopted at WORK/kills-b, session 5 incarnation 12521536459, 0 requests resent, 25 open files with writes lost
+node-12.log:2026/12/23 23:47:11 volume 1 adopted at WORK/kills-b, session 5 incarnation 12526419967, 0 requests resent, 25 open files with writes lost
+node-12.log:2026/12/23 23:47:18 volume 1 adopted at WORK/kills-b, session 5 incarnation 12533308847, 0 requests resent, 25 open files with writes lost
+node-12.log:2026/12/23 23:47:24 volume 1 adopted at WORK/kills-b, session 5 incarnation 12539494904, 1 requests resent, 10 open files with writes lost
+node-12.log:2026/12/23 23:47:29 volume 1 adopted at WORK/kills-b, session 5 incarnation 12544680868, 1 requests resent, 9 open files with writes lost
+node-12.log:2026/12/23 23:47:36 volume 1 adopted at WORK/kills-b, session 5 incarnation 12551568997, 0 requests resent, 7 open files with writes lost
+node-12.log:2026/12/23 23:47:42 volume 1 adopted at WORK/kills-b, session 5 incarnation 12557356202, 2 requests resent, 7 open files with writes lost
+node-12.log:2026/12/23 23:47:49 volume 1 adopted at WORK/kills-b, session 5 incarnation 12564644957, 2 requests resent, 7 open files with writes lost
+node-12.log:2026/12/23 23:47:53 volume 1 adopted at WORK/kills-b, session 5 incarnation 12568636436, 1 requests resent, 5 open files with writes lost

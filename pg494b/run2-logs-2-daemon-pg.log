@@ -1,200 +1,34 @@
-2026-12-23 20:44:20.624 UTC [23612] ERROR:  could not read block 2218 in file "base/5/16404": Input/output error
-2026-12-23 20:44:20.630 UTC [23615] PANIC:  could not fdatasync file "00000001000000000000000C": Input/output error
-2026-12-23 20:44:20.633 UTC [23619] ERROR:  could not read block 848 in file "base/5/16404": Input/output error
     ... 4 more like it, the last: 2026-12-23 20:44:20.642
-2026-12-23 20:44:20.648 UTC [23460] LOG:  server process (PID 23615) was terminated by signal 6: Aborted
-2026-12-23 20:44:20.648 UTC [23460] DETAIL:  Failed process was running: COMMIT;
-2026-12-23 20:44:20.660 UTC [23749] FATAL:  the database system is in recovery mode
-2026-12-23 20:44:20.666 UTC [23460] LOG:  all server processes terminated; reinitializing
-2026-12-23 20:44:20.681 UTC [23768] LOG:  database system was interrupted; last known up at 2026-12-23 20:44:16 UTC
-2026-12-23 20:44:21.157 UTC [23768] LOG:  could not fsync file "./base/5/1247": Input/output error
     ... 12 more like it, the last: 2026-12-23 20:44:21.171
-2026-12-23 20:44:21.172 UTC [23783] FATAL:  the database system is in recovery mode
-2026-12-23 20:44:21.172 UTC [23768] LOG:  could not fsync file "./base/5/16409": Input/output error
     ... 8 more like it, the last: 2026-12-23 20:44:21.206
-2026-12-23 20:44:21.282 UTC [23768] DEBUG:  redo record is at 0/9081278; shutdown false
-2026-12-23 20:44:21.291 UTC [23768] LOG:  redo starts at 0/9081278
-2026-12-23 20:44:21.685 UTC [23788] FATAL:  the database system is not yet accepting connections
     ... 6 more like it, the last: 2026-12-23 20:44:24.756
-2026-12-23 20:44:25.105 UTC [23768] FATAL:  could not read block 13 in file "base/5/16406": Input/output error
-2026-12-23 20:44:25.105 UTC [23768] CONTEXT:  WAL redo at 0/B9D69D8 for Heap/INSERT: off: 173, flags: 0x00; blkref #0: rel 1663/5/16406, blk 13
-2026-12-23 20:44:25.117 UTC [23460] LOG:  startup process (PID 23768) exited with exit code 1
-2026-12-23 20:44:25.119 UTC [23460] LOG:  shutting down due to startup process failure
-2026-12-23 20:44:25.122 UTC [23460] LOG:  database system is shut down
-2026-12-23 20:44:25.295 UTC [23938] LOG:  starting PostgreSQL 16.16 (Ubuntu 16.16-0ubuntu0.24.04.1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, 64-bit
-2026-12-23 20:44:25.315 UTC [23942] LOG:  database system was interrupted while in recovery at 2026-12-23 20:44:21 UTC
-2026-12-23 20:44:25.738 UTC [23942] LOG:  could not fsync file "./base/5/1247": Input/output error
     ... 17 more like it, the last: 2026-12-23 20:44:25.776
-2026-12-23 20:44:25.780 UTC [23944] FATAL:  the database system is starting up
-2026-12-23 20:44:25.784 UTC [23942] LOG:  could not fsync file "./base/5/2703": Input/output error
     ... 1 more like it, the last: 2026-12-23 20:44:25.799
-2026-12-23 20:44:25.863 UTC [23942] DEBUG:  redo record is at 0/9081278; shutdown false
-2026-12-23 20:44:25.868 UTC [23942] LOG:  redo starts at 0/9081278
-2026-12-23 20:44:26.291 UTC [23960] FATAL:  the database system is not yet accepting connections
     ... 6 more like it, the last: 2026-12-23 20:44:29.370
-2026-12-23 20:44:29.455 UTC [23942] LOG:  invalid record length at 0/CCDF588: expected at least 24, got 0
-2026-12-23 20:44:29.455 UTC [23942] LOG:  redo done at 0/CCDF540 system usage: CPU: user: 0.15 s, system: 0.27 s, elapsed: 3.58 s
-2026-12-23 20:44:29.882 UTC [24029] FATAL:  the database system is not yet accepting connections
     ... 4 more like it, the last: 2026-12-23 20:44:31.933
-2026-12-23 20:44:32.286 UTC [23940] PANIC:  could not fsync file "base/5/2703": Input/output error
-2026-12-23 20:44:32.294 UTC [23938] LOG:  checkpointer process (PID 23940) was terminated by signal 6: Aborted
-2026-12-23 20:44:32.315 UTC [23938] LOG:  all server processes terminated; reinitializing
-2026-12-23 20:44:32.330 UTC [24145] LOG:  database system shutdown was interrupted; last known up at 2026-12-23 20:44:29 UTC
-2026-12-23 20:44:32.446 UTC [24149] FATAL:  the database system is in recovery mode
-2026-12-23 20:44:32.792 UTC [24145] LOG:  could not fsync file "./base/5/1247": Input/output error
     ... 32 more like it, the last: 2026-12-23 20:44:32.859
-2026-12-23 20:44:32.920 UTC [24145] DEBUG:  redo record is at 0/9081278; shutdown false
-2026-12-23 20:44:32.927 UTC [24145] LOG:  redo starts at 0/9081278
-2026-12-23 20:44:32.957 UTC [24165] FATAL:  the database system is not yet accepting connections
     ... 9 more like it, the last: 2026-12-23 20:44:37.573
-2026-12-23 20:44:37.602 UTC [24145] FATAL:  could not read block 1625 in file "base/5/16404": Input/output error
-2026-12-23 20:44:37.602 UTC [24145] CONTEXT:  WAL redo at 0/BEAE250 for Btree/INSERT_LEAF: off: 47; blkref #0: rel 1663/5/16404, blk 1625
-2026-12-23 20:44:37.632 UTC [23938] LOG:  startup process (PID 24145) exited with exit code 1
-2026-12-23 20:44:37.636 UTC [23938] LOG:  shutting down due to startup process failure
-2026-12-23 20:44:37.641 UTC [23938] LOG:  database system is shut down
-2026-12-23 20:44:38.124 UTC [24342] LOG:  starting PostgreSQL 16.16 (Ubuntu 16.16-0ubuntu0.24.04.1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, 64-bit
-2026-12-23 20:44:38.168 UTC [24346] LOG:  database system was interrupted while in recovery at 2026-12-23 20:44:32 UTC
-2026-12-23 20:44:38.598 UTC [24348] FATAL:  the database system is starting up
-2026-12-23 20:44:38.663 UTC [24346] LOG:  could not fsync file "./base/5/1247": Input/output error
     ... 30 more like it, the last: 2026-12-23 20:44:38.729
-2026-12-23 20:44:38.798 UTC [24346] DEBUG:  redo record is at 0/9081278; shutdown false
-2026-12-23 20:44:38.805 UTC [24346] LOG:  redo starts at 0/9081278
-2026-12-23 20:44:39.110 UTC [24364] FATAL:  the database system is not yet accepting connections
     ... 6 more like it, the last: 2026-12-23 20:44:42.185
-2026-12-23 20:44:42.349 UTC [24346] LOG:  invalid record length at 0/CCDF588: expected at least 24, got 0
-2026-12-23 20:44:42.350 UTC [24346] LOG:  redo done at 0/CCDF540 system usage: CPU: user: 0.18 s, system: 0.24 s, elapsed: 3.54 s
-2026-12-23 20:44:42.696 UTC [24433] FATAL:  the database system is not yet accepting connections
     ... 4 more like it, the last: 2026-12-23 20:44:44.746
-2026-12-23 20:44:44.911 UTC [24344] PANIC:  could not fsync file "base/5/2703": Input/output error
-2026-12-23 20:44:44.914 UTC [24342] LOG:  checkpointer process (PID 24344) was terminated by signal 6: Aborted
-2026-12-23 20:44:44.924 UTC [24342] LOG:  all server processes terminated; reinitializing
-2026-12-23 20:44:44.935 UTC [24550] LOG:  database system shutdown was interrupted; last known up at 2026-12-23 20:44:42 UTC
-2026-12-23 20:44:45.256 UTC [24565] FATAL:  the database system is in recovery mode
-2026-12-23 20:44:45.354 UTC [24550] LOG:  could not fsync file "./base/5/1247": Input/output error
     ... 29 more like it, the last: 2026-12-23 20:44:45.413
-2026-12-23 20:44:45.475 UTC [24550] DEBUG:  redo record is at 0/9081278; shutdown false
-2026-12-23 20:44:45.481 UTC [24550] LOG:  redo starts at 0/9081278
-2026-12-23 20:44:45.771 UTC [24570] FATAL:  the database system is not yet accepting connections
     ... 7 more like it, the last: 2026-12-23 20:44:49.360
-2026-12-23 20:44:49.423 UTC [24550] FATAL:  could not read block 12 in file "base/5/16406": Input/output error
-2026-12-23 20:44:49.423 UTC [24550] CONTEXT:  WAL redo at 0/B9474A8 for Heap/INSERT: off: 179, flags: 0x00; blkref #0: rel 1663/5/16406, blk 12
-2026-12-23 20:44:49.446 UTC [24342] LOG:  startup process (PID 24550) exited with exit code 1
-2026-12-23 20:44:49.450 UTC [24342] LOG:  shutting down due to startup process failure
-2026-12-23 20:44:49.455 UTC [24342] LOG:  database system is shut down
-2026-12-23 20:44:49.905 UTC [24725] LOG:  starting PostgreSQL 16.16 (Ubuntu 16.16-0ubuntu0.24.04.1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, 64-bit
-2026-12-23 20:44:49.926 UTC [24729] LOG:  database system was interrupted while in recovery at 2026-12-23 20:44:45 UTC
-2026-12-23 20:44:50.385 UTC [24742] FATAL:  the database system is starting up
-2026-12-23 20:44:50.386 UTC [24729] LOG:  could not fsync file "./base/5/1247": Input/output error
     ... 28 more like it, the last: 2026-12-23 20:44:50.453
-2026-12-23 20:44:50.513 UTC [24729] DEBUG:  redo record is at 0/9081278; shutdown false
-2026-12-23 20:44:50.519 UTC [24729] LOG:  redo starts at 0/9081278
-2026-12-23 20:44:50.898 UTC [24747] FATAL:  the database system is not yet accepting connections
     ... 7 more like it, the last: 2026-12-23 20:44:54.487
-2026-12-23 20:44:54.879 UTC [24729] FATAL:  could not read block 18 in file "base/5/16409": Input/output error
-2026-12-23 20:44:54.879 UTC [24729] CONTEXT:  WAL redo at 0/C222B30 for Btree/INSERT_LEAF: off: 149; blkref #0: rel 1663/5/16409, blk 18
-2026-12-23 20:44:54.910 UTC [24725] LOG:  startup process (PID 24729) exited with exit code 1
-2026-12-23 20:44:54.915 UTC [24725] LOG:  shutting down due to startup process failure
-2026-12-23 20:44:54.919 UTC [24725] LOG:  database system is shut down
-2026-12-23 20:44:55.033 UTC [24904] LOG:  starting PostgreSQL 16.16 (Ubuntu 16.16-0ubuntu0.24.04.1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, 64-bit
-2026-12-23 20:44:55.058 UTC [24908] LOG:  database system was interrupted while in recovery at 2026-12-23 20:44:50 UTC
-2026-12-23 20:44:55.511 UTC [24921] FATAL:  the database system is starting up
-2026-12-23 20:44:55.565 UTC [24908] LOG:  could not fsync file "./base/5/1247": Input/output error
     ... 30 more like it, the last: 2026-12-23 20:44:55.631
-2026-12-23 20:44:55.691 UTC [24908] DEBUG:  redo record is at 0/9081278; shutdown false
-2026-12-23 20:44:55.698 UTC [24908] LOG:  redo starts at 0/9081278
-2026-12-23 20:44:56.022 UTC [24926] FATAL:  the database system is not yet accepting connections
     ... 5 more like it, the last: 2026-12-23 20:44:58.585
-2026-12-23 20:44:58.804 UTC [24908] FATAL:  could not read block 9366 in file "base/5/16396": Input/output error
-2026-12-23 20:44:58.804 UTC [24908] CONTEXT:  WAL redo at 0/AE44DF8 for Heap2/PRUNE: snapshotConflictHorizon: 1527, nredirected: 0, ndead: 1, nunused: 0, redirected: [], dead: [11], unused: 
-2026-12-23 20:44:58.826 UTC [24904] LOG:  startup process (PID 24908) exited with exit code 1
-2026-12-23 20:44:58.829 UTC [24904] LOG:  shutting down due to startup process failure
-2026-12-23 20:44:58.833 UTC [24904] LOG:  database system is shut down
-2026-12-23 20:44:59.133 UTC [25061] LOG:  starting PostgreSQL 16.16 (Ubuntu 16.16-0ubuntu0.24.04.1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, 64-bit
-2026-12-23 20:44:59.158 UTC [25065] LOG:  database system was interrupted while in recovery at 2026-12-23 20:44:55 UTC
-2026-12-23 20:44:59.612 UTC [25067] FATAL:  the database system is starting up
-2026-12-23 20:44:59.651 UTC [25065] LOG:  could not fsync file "./base/5/1247": Input/output error
     ... 27 more like it, the last: 2026-12-23 20:44:59.722
-2026-12-23 20:44:59.788 UTC [25065] DEBUG:  redo record is at 0/9081278; shutdown false
-2026-12-23 20:44:59.796 UTC [25065] LOG:  redo starts at 0/9081278
-2026-12-23 20:45:00.126 UTC [25083] FATAL:  the database system is not yet accepting connections
     ... 4 more like it, the last: 2026-12-23 20:45:02.174
-2026-12-23 20:45:02.302 UTC [25065] FATAL:  could not read block 567 in file "base/5/16404": Input/output error
-2026-12-23 20:45:02.302 UTC [25065] CONTEXT:  WAL redo at 0/AE86FF0 for Btree/INSERT_LEAF: off: 199; blkref #0: rel 1663/5/16404, blk 567
-2026-12-23 20:45:02.338 UTC [25061] LOG:  startup process (PID 25065) exited with exit code 1
-2026-12-23 20:45:02.341 UTC [25061] LOG:  shutting down due to startup process failure
-2026-12-23 20:45:02.344 UTC [25061] LOG:  database system is shut down
-2026-12-23 20:45:02.714 UTC [25202] LOG:  starting PostgreSQL 16.16 (Ubuntu 16.16-0ubuntu0.24.04.1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, 64-bit
-2026-12-23 20:45:02.731 UTC [25206] LOG:  database system was interrupted while in recovery at 2026-12-23 20:44:59 UTC
-2026-12-23 20:45:03.162 UTC [25206] LOG:  could not fsync file "./base/5/1247": Input/output error
     ... 9 more like it, the last: 2026-12-23 20:45:03.185
-2026-12-23 20:45:03.198 UTC [25219] FATAL:  the database system is starting up
-2026-12-23 20:45:03.201 UTC [25206] LOG:  could not fsync file "./base/5/2662": Input/output error
     ... 4 more like it, the last: 2026-12-23 20:45:03.226
-2026-12-23 20:45:03.291 UTC [25206] DEBUG:  redo record is at 0/9081278; shutdown false
-2026-12-23 20:45:03.298 UTC [25206] LOG:  redo starts at 0/9081278
-2026-12-23 20:45:03.711 UTC [25224] FATAL:  the database system is not yet accepting connections
     ... 6 more like it, the last: 2026-12-23 20:45:06.778
-2026-12-23 20:45:07.099 UTC [25206] FATAL:  could not read block 15 in file "base/5/16409": Input/output error
-2026-12-23 20:45:07.099 UTC [25206] CONTEXT:  WAL redo at 0/C1EDD88 for Btree/INSERT_LEAF: off: 208; blkref #0: rel 1663/5/16409, blk 15
-2026-12-23 20:45:07.128 UTC [25202] LOG:  startup process (PID 25206) exited with exit code 1
-2026-12-23 20:45:07.131 UTC [25202] LOG:  shutting down due to startup process failure
-2026-12-23 20:45:07.136 UTC [25202] LOG:  database system is shut down
-2026-12-23 20:45:07.321 UTC [25375] LOG:  starting PostgreSQL 16.16 (Ubuntu 16.16-0ubuntu0.24.04.1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, 64-bit
-2026-12-23 20:45:07.340 UTC [25379] LOG:  database system was interrupted while in recovery at 2026-12-23 20:45:03 UTC
-2026-12-23 20:45:07.801 UTC [25381] FATAL:  the database system is starting up
-2026-12-23 20:45:07.813 UTC [25379] LOG:  could not fsync file "./base/5/1247": Input/output error
     ... 18 more like it, the last: 2026-12-23 20:45:07.872
-2026-12-23 20:45:07.933 UTC [25379] DEBUG:  redo record is at 0/9081278; shutdown false
-2026-12-23 20:45:07.942 UTC [25379] LOG:  redo starts at 0/9081278
-2026-12-23 20:45:08.313 UTC [25397] FATAL:  the database system is not yet accepting connections
     ... 5 more like it, the last: 2026-12-23 20:45:10.875
-2026-12-23 20:45:11.218 UTC [25379] LOG:  invalid record length at 0/CCDF588: expected at least 24, got 0
-2026-12-23 20:45:11.218 UTC [25379] LOG:  redo done at 0/CCDF540 system usage: CPU: user: 0.16 s, system: 0.24 s, elapsed: 3.27 s
-2026-12-23 20:45:11.388 UTC [25467] FATAL:  the database system is not yet accepting connections
     ... 2 more like it, the last: 2026-12-23 20:45:12.413
-2026-12-23 20:45:12.788 UTC [25377] ERROR:  could not access status of transaction 0
-2026-12-23 20:45:12.788 UTC [25377] DETAIL:  Could not close file "pg_subtrans/0000": Input/output error.
-2026-12-23 20:45:12.788 UTC [25379] FATAL:  checkpoint request failed
-2026-12-23 20:45:12.812 UTC [25375] LOG:  startup process (PID 25379) exited with exit code 1
-2026-12-23 20:45:12.816 UTC [25375] LOG:  shutting down due to startup process failure
-2026-12-23 20:45:12.820 UTC [25375] LOG:  database system is shut down
-2026-12-23 20:45:12.954 UTC [25559] LOG:  starting PostgreSQL 16.16 (Ubuntu 16.16-0ubuntu0.24.04.1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, 64-bit
-2026-12-23 20:45:12.975 UTC [25563] LOG:  database system shutdown was interrupted; last known up at 2026-12-23 20:45:11 UTC
-2026-12-23 20:45:13.439 UTC [25576] FATAL:  the database system is starting up
-2026-12-23 20:45:13.457 UTC [25563] LOG:  could not fsync file "./base/5/1247": Input/output error
     ... 31 more like it, the last: 2026-12-23 20:45:13.572
-2026-12-23 20:45:13.584 UTC [25563] DEBUG:  redo record is at 0/9081278; shutdown false
-2026-12-23 20:45:13.592 UTC [25563] LOG:  redo starts at 0/9081278
-2026-12-23 20:45:13.951 UTC [25581] FATAL:  the database system is not yet accepting connections
     ... 5 more like it, the last: 2026-12-23 20:45:16.515
-2026-12-23 20:45:16.909 UTC [25563] FATAL:  could not read block 2143 in file "base/5/16404": Input/output error
-2026-12-23 20:45:16.909 UTC [25563] CONTEXT:  WAL redo at 0/AC78410 for Btree/INSERT_LEAF: off: 155; blkref #0: rel 1663/5/16404, blk 2143
-2026-12-23 20:45:16.924 UTC [25559] LOG:  startup process (PID 25563) exited with exit code 1
-2026-12-23 20:45:16.926 UTC [25559] LOG:  shutting down due to startup process failure
-2026-12-23 20:45:16.928 UTC [25559] LOG:  database system is shut down
-2026-12-23 20:45:17.057 UTC [25720] LOG:  starting PostgreSQL 16.16 (Ubuntu 16.16-0ubuntu0.24.04.1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, 64-bit
-2026-12-23 20:45:17.078 UTC [25724] LOG:  database system was interrupted while in recovery at 2026-12-23 20:45:13 UTC
-2026-12-23 20:45:17.540 UTC [25737] FATAL:  the database system is starting up
-2026-12-23 20:45:17.548 UTC [25724] LOG:  could not fsync file "./base/5/1247": Input/output error
     ... 24 more like it, the last: 2026-12-23 20:45:17.608
-2026-12-23 20:45:17.672 UTC [25724] DEBUG:  redo record is at 0/9081278; shutdown false
-2026-12-23 20:45:17.680 UTC [25724] LOG:  redo starts at 0/9081278
-2026-12-23 20:45:17.953 UTC [25745] FATAL:  the database system is not yet accepting connections
     ... 10 more like it, the last: 2026-12-23 20:45:21.128
-2026-12-23 20:45:21.334 UTC [25724] LOG:  invalid record length at 0/CCDF588: expected at least 24, got 0
-2026-12-23 20:45:21.334 UTC [25724] LOG:  redo done at 0/CCDF540 system usage: CPU: user: 0.18 s, system: 0.25 s, elapsed: 3.65 s
-2026-12-23 20:45:21.640 UTC [25845] FATAL:  the database system is not yet accepting connections
     ... 2 more like it, the last: 2026-12-23 20:45:22.153
-2026-12-23 20:45:22.352 UTC [25720] LOG:  database system is ready to accept connections
-2026-12-23 20:45:32.527 UTC [26095] LOG:  starting PostgreSQL 16.16 (Ubuntu 16.16-0ubuntu0.24.04.1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, 64-bit
-2026-12-23 20:45:32.557 UTC [26099] LOG:  database system was interrupted; last known up at 2026-12-23 20:45:30 UTC
-2026-12-23 20:45:32.958 UTC [26101] FATAL:  the database system is starting up
-2026-12-23 20:45:33.159 UTC [26099] DEBUG:  redo record is at 0/10009198; shutdown false
-2026-12-23 20:45:33.169 UTC [26099] LOG:  redo starts at 0/10009198
-2026-12-23 20:45:33.470 UTC [26117] FATAL:  the database system is not yet accepting connections
     ... 2 more like it, the last: 2026-12-23 20:45:34.500
-2026-12-23 20:45:34.694 UTC [26099] LOG:  invalid record length at 0/1203A6E0: expected at least 24, got 0
-2026-12-23 20:45:34.694 UTC [26099] LOG:  redo done at 0/1203A6B8 system usage: CPU: user: 0.07 s, system: 0.10 s, elapsed: 1.52 s
-2026-12-23 20:45:35.014 UTC [26143] FATAL:  the database system is not yet accepting connections
     ... 1 more like it, the last: 2026-12-23 20:45:35.528
-2026-12-23 20:45:35.549 UTC [26095] LOG:  database system is ready to accept connections

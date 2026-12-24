@@ -1,0 +1,70 @@
+W: Some index files failed to download. They have been ignored, or old ones used instead.
+kills-cloud: 0e169ae3, kernel 6.18.44-fc-v5705, 4 cpus, io_uring_disabled 0, 
+volume 1 created
+volume 2 created
+volume 3 created
+== pgbench-kills: a file opened after a crash that lost a write to it
+pass late-fsync fsync through a descriptor opened after the crash: EIO; the write is lost on the other node; fsync through the one that wrote: EIO
+pass late-dsync write with O_DSYNC, the first write lost: EIO; after a second crash it is there on the other node
+pass late-read cat: cat: WORK/kills-a/late.late-read: Input/output error; the command: sync: error syncing 'WORK/kills-a/late.late-read': Input/output error; cat after it: no error; the write is lost on the other node
+pass late-read-open cat: cat: WORK/kills-a/late.late-read-open: Input/output error; the command: sync: error syncing 'WORK/kills-a/late.late-read-open': Input/output error; cat after it: no error; the write is lost on the other node
+== pgbench, pgbench-kills:server
+   before the server is killed: balances 322679 322679 322679 322679 history rows gone 0
+   16696 transactions seen to commit, 0 lost, 2 committed unseen, 0 twice; balances ['181977', '181977', '181977', '181977']
+count: pgbench-kills:server round 1, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   pgbench-kills:server: PostgreSQL panicked 0 times, failed 0 reads with EIO
+== pgbench, pgbench-kills:server
+   before the server is killed: balances 123073 123073 123073 123073 history rows gone 0
+   16798 transactions seen to commit, 0 lost, 1 committed unseen, 0 twice; balances ['203429', '203429', '203429', '203429']
+count: pgbench-kills:server round 1, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   pgbench-kills:server: PostgreSQL panicked 0 times, failed 0 reads with EIO
+== pgbench, pgbench-kills:daemon
+   before the server is killed: balances 111696 111696 111696 111696 history rows gone 0
+   pgbench-kills:daemon: 11 kills adopted, 9 met a call in flight, 20 calls resent; 11 lost unsaved writes of an open file
+   6893 transactions seen to commit, 0 lost, 1 committed unseen, 0 twice; balances ['270878', '270878', '270878', '270878']
+count: pgbench-kills:daemon round 1, kills 11, that lost writes 11, rows gone before the server's kill 0, after recovery 0, panics 3
+   pgbench-kills:daemon: PostgreSQL panicked 3 times, failed 412 reads with EIO
+== pgbench, pgbench-kills:lapse
+   before the server is killed: balances 56703 56703 56703 56703 history rows gone 0
+   pgbench-kills:lapse: 3 kills adopted, 3 met a call in flight, 12 calls resent; 3 lost unsaved writes of an open file
+   8996 transactions seen to commit, 0 lost, 5 committed unseen, 0 twice; balances ['-236867', '-236867', '-236867', '-236867']
+count: pgbench-kills:lapse round 1, kills 3, that lost writes 3, rows gone before the server's kill 0, after recovery 0, panics 4
+   pgbench-kills:lapse: PostgreSQL panicked 4 times, failed 1 reads with EIO
+== pgbench, pgbench-kills:both
+   before the server is killed: balances 113834 113834 113834 113834 history rows gone 0
+   pgbench-kills:both: 1 kills adopted, 1 met a call in flight, 4 calls resent; 1 lost unsaved writes of an open file
+   10600 transactions seen to commit, 0 lost, 1 committed unseen, 0 twice; balances ['48136', '48136', '48136', '48136']
+count: pgbench-kills:both round 1, kills 1, that lost writes 1, rows gone before the server's kill 0, after recovery 0, panics 0
+   pgbench-kills:both: PostgreSQL panicked 0 times, failed 0 reads with EIO
+== pgbench, pgbench-kills:server
+   before the server is killed: balances 171985 171985 171985 171985 history rows gone 0
+   17762 transactions seen to commit, 0 lost, 1 committed unseen, 0 twice; balances ['-53366', '-53366', '-53366', '-53366']
+count: pgbench-kills:server round 2, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   pgbench-kills:server: PostgreSQL panicked 0 times, failed 0 reads with EIO
+== pgbench, pgbench-kills:server
+   before the server is killed: balances 141643 141643 141643 141643 history rows gone 0
+   21595 transactions seen to commit, 0 lost, 1 committed unseen, 0 twice; balances ['-168837', '-168837', '-168837', '-168837']
+count: pgbench-kills:server round 2, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   pgbench-kills:server: PostgreSQL panicked 0 times, failed 0 reads with EIO
+== pgbench, pgbench-kills:daemon
+   before the server is killed: it answered no query for 30 s: DETAIL:  Consistent recovery state has not been yet reached.
+   pgbench-kills:daemon: 11 kills adopted, 8 met a call in flight, 17 calls resent; 10 lost unsaved writes of an open file
+   7636 transactions seen to commit, 0 lost, 2 committed unseen, 0 twice; balances ['423383', '423383', '423383', '423383']
+count: pgbench-kills:daemon round 2, kills 11, that lost writes 10, rows gone before the server's kill unknown, after recovery 0, panics 2
+   pgbench-kills:daemon: PostgreSQL panicked 2 times, failed 9672 reads with EIO
+== pgbench, pgbench-kills:lapse
+   before the server is killed: balances 9267 9267 9267 9267 history rows gone 0
+   pgbench-kills:lapse: 3 kills adopted, 2 met a call in flight, 9 calls resent; 3 lost unsaved writes of an open file
+   6642 transactions seen to commit, 0 lost, 2 committed unseen, 0 twice; balances ['98076', '98076', '98076', '98076']
+count: pgbench-kills:lapse round 2, kills 3, that lost writes 3, rows gone before the server's kill 0, after recovery 0, panics 6
+   pgbench-kills:lapse: PostgreSQL panicked 6 times, failed 2 reads with EIO
+== pgbench, pgbench-kills:both
+   before the server is killed: balances 439051 439051 439051 439051 history rows gone 0
+   pgbench-kills:both: 1 kills adopted, 1 met a call in flight, 5 calls resent; 1 lost unsaved writes of an open file
+   13210 transactions seen to commit, 0 lost, 2 committed unseen, 0 twice; balances ['581524', '581524', '581524', '581524']
+count: pgbench-kills:both round 2, kills 1, that lost writes 1, rows gone before the server's kill 0, after recovery 0, panics 0
+   pgbench-kills:both: PostgreSQL panicked 0 times, failed 0 reads with EIO
+   pgbench-kills done at 990 s
+== posix suites passed: pgbench-kills
+Terminated
+exit 0

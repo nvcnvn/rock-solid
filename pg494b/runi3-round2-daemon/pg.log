@@ -1,0 +1,48 @@
+2026-12-23 23:47:50.739 UTC [27764] ERROR:  could not read block 233 in file "base/5/16409": read only 0 of 8192 bytes
+2026-12-23 23:47:50.739 UTC [27768] PANIC:  could not fdatasync file "00000001000000000000000A": Input/output error
+2026-12-23 23:47:50.746 UTC [21228] LOG:  server process (PID 27768) was terminated by signal 6: Aborted
+2026-12-23 23:47:50.746 UTC [21228] DETAIL:  Failed process was running: COMMIT;
+2026-12-23 23:47:50.746 UTC [21228] LOG:  terminating any other active server processes
+2026-12-23 23:47:50.751 UTC [21228] LOG:  all server processes terminated; reinitializing
+2026-12-23 23:47:50.764 UTC [27841] LOG:  database system was interrupted; last known up at 2026-12-23 23:47:44 UTC
+2026-12-23 23:47:51.149 UTC [27841] LOG:  could not fsync file "./base/5/1249": Input/output error
+    ... 5 more like it, the last: 2026-12-23 23:47:51.161
+2026-12-23 23:47:51.251 UTC [27841] DEBUG:  checkpoint record is at 0/A2561B0
+2026-12-23 23:47:51.251 UTC [27841] DEBUG:  redo record is at 0/A2561B0; shutdown true
+2026-12-23 23:47:51.251 UTC [27841] LOG:  database system was not properly shut down; automatic recovery in progress
+2026-12-23 23:47:51.258 UTC [27841] LOG:  redo starts at 0/A256228
+2026-12-23 23:47:51.340 UTC [27841] LOG:  invalid record length at 0/A635E38: expected at least 24, got 0
+2026-12-23 23:47:51.340 UTC [27841] LOG:  redo done at 0/A635E10 system usage: CPU: user: 0.02 s, system: 0.00 s, elapsed: 0.08 s
+2026-12-23 23:47:51.345 UTC [27842] LOG:  checkpoint starting: end-of-recovery immediate wait
+2026-12-23 23:47:51.437 UTC [27842] LOG:  checkpoint complete: wrote 273 buffers (13.3%); 0 WAL file(s) added, 1 removed, 0 recycled; write=0.083 s, sync=0.002 s, total=0.093 s; sync files=8, longest=
+2026-12-23 23:47:51.441 UTC [21228] LOG:  database system is ready to accept connections
+2026-12-23 23:47:54.760 UTC [27883] ERROR:  unexpected data beyond EOF in block 285 of relation base/5/16409
+    ... 5 more like it, the last: 2026-12-23 23:47:54.778
+2026-12-23 23:47:54.785 UTC [27967] FATAL:  could not read block 10 in file "base/5/1249": Input/output error
+2026-12-23 23:47:54.895 UTC [27885] ERROR:  unexpected data beyond EOF in block 285 of relation base/5/16409
+    ... 1 more like it, the last: 2026-12-23 23:47:54.900
+2026-12-23 23:47:54.915 UTC [27974] FATAL:  could not read block 10 in file "base/5/1249": Input/output error
+    ... 1931 more like it, the last: 2026-12-23 23:48:21.457
+2026-12-23 23:48:21.463 UTC [27842] LOG:  checkpoint starting: time
+2026-12-23 23:48:21.472 UTC [5382] FATAL:  could not read block 10 in file "base/5/1249": Input/output error
+    ... 242 more like it, the last: 2026-12-23 23:48:24.889
+2026-12-23 23:48:24.896 UTC [27842] PANIC:  could not fsync file "base/5/16406": Input/output error
+2026-12-23 23:48:24.902 UTC [21228] LOG:  checkpointer process (PID 27842) was terminated by signal 6: Aborted
+2026-12-23 23:48:24.902 UTC [21228] LOG:  terminating any other active server processes
+2026-12-23 23:48:24.903 UTC [21228] LOG:  all server processes terminated; reinitializing
+2026-12-23 23:48:24.914 UTC [6608] LOG:  database system was interrupted; last known up at 2026-12-23 23:47:51 UTC
+2026-12-23 23:48:25.449 UTC [6638] LOG:  starting PostgreSQL 16.16 (Ubuntu 16.16-0ubuntu0.24.04.1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, 64-bit
+2026-12-23 23:48:25.449 UTC [6638] LOG:  listening on Unix socket "WORK/pg/.s.PGSQL.5432"
+2026-12-23 23:48:25.464 UTC [6647] LOG:  database system was interrupted; last known up at 2026-12-23 23:47:51 UTC
+2026-12-23 23:48:25.826 UTC [6647] LOG:  could not fsync file "./base/5/1249": Input/output error
+    ... 3 more like it, the last: 2026-12-23 23:48:25.838
+2026-12-23 23:48:25.928 UTC [6647] DEBUG:  checkpoint record is at 0/A635E38
+2026-12-23 23:48:25.928 UTC [6647] DEBUG:  redo record is at 0/A635E38; shutdown true
+2026-12-23 23:48:25.928 UTC [6647] LOG:  database system was not properly shut down; automatic recovery in progress
+2026-12-23 23:48:25.934 UTC [6661] FATAL:  the database system is starting up
+2026-12-23 23:48:25.935 UTC [6647] LOG:  redo starts at 0/A635EB0
+2026-12-23 23:48:25.943 UTC [6647] LOG:  invalid record length at 0/A708C00: expected at least 24, got 0
+2026-12-23 23:48:25.943 UTC [6647] LOG:  redo done at 0/A708BC8 system usage: CPU: user: 0.00 s, system: 0.00 s, elapsed: 0.00 s
+2026-12-23 23:48:25.949 UTC [6645] LOG:  checkpoint starting: end-of-recovery immediate wait
+2026-12-23 23:48:25.981 UTC [6645] LOG:  checkpoint complete: wrote 72 buffers (3.5%); 0 WAL file(s) added, 0 removed, 0 recycled; write=0.022 s, sync=0.005 s, total=0.034 s; sync files=8, longest=0.0
+2026-12-23 23:48:25.986 UTC [6638] LOG:  database system is ready to accept connections

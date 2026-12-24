@@ -1,0 +1,4 @@
+inserted by committed transactions: {'history': 71582, 'seen': 71582}
+init  history blk 671: 107 rows off 1..107 tx 68522..69369 lsn 0/A652700..A696110 about 23:47:51.877..23:47:52.374; then init at 0/0A703DB8 tx 70887 about 23:47:54.832; kills between: 23:47:52.975; page lsn now 0/AC85070
+init  history blk 672: 107 rows off 1..107 tx 68523..69368 lsn 0/A6568C0..A695F20 about 23:47:51.878..23:47:52.373; then init at 0/0A7041E8 tx 70891 about 23:47:54.837; kills between: 23:47:52.975; page lsn now 0/AC85B20
+lost rows by kind: {'history init': 214}

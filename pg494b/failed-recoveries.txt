@@ -1,0 +1,118 @@
+run 1 round 1 daemon: 2026-12-23 20:23:50.140 UTC [13517] FATAL:  could not read block 9655 in file "base/5/16396": Input/output error
+run 1 round 1 daemon: 2026-12-23 20:23:50.140 UTC [13517] CONTEXT:  WAL redo at 0/14DBFD90 for Heap2/PRUNE: snapshotConflictHorizon: 15157, nredirected: 0, ndead: 1, nunused: 0, redirected: [], dead: [3], unused: []
+run 1 round 1 daemon: 2026-12-23 20:23:50.147 UTC [5562] LOG:  shutting down due to startup process failure
+run 2 round 1 daemon: 2026-12-23 20:38:17.253 UTC [8638] FATAL:  could not read block 1801 in file "base/5/16404": Input/output error
+run 2 round 1 daemon: 2026-12-23 20:38:17.253 UTC [8638] CONTEXT:  WAL redo at 0/13C20438 for Btree/INSERT_LEAF: off: 179; blkref #0: rel 1663/5/16404, blk 1801
+run 2 round 1 daemon: 2026-12-23 20:38:17.266 UTC [3190] LOG:  shutting down due to startup process failure
+run 2 round 2 daemon: 2026-12-23 20:44:25.105 UTC [23768] FATAL:  could not read block 13 in file "base/5/16406": Input/output error
+run 2 round 2 daemon: 2026-12-23 20:44:25.105 UTC [23768] CONTEXT:  WAL redo at 0/B9D69D8 for Heap/INSERT: off: 173, flags: 0x00; blkref #0: rel 1663/5/16406, blk 13
+run 2 round 2 daemon: 2026-12-23 20:44:25.119 UTC [23460] LOG:  shutting down due to startup process failure
+run 2 round 2 daemon: 2026-12-23 20:44:37.602 UTC [24145] FATAL:  could not read block 1625 in file "base/5/16404": Input/output error
+run 2 round 2 daemon: 2026-12-23 20:44:37.602 UTC [24145] CONTEXT:  WAL redo at 0/BEAE250 for Btree/INSERT_LEAF: off: 47; blkref #0: rel 1663/5/16404, blk 1625
+run 2 round 2 daemon: 2026-12-23 20:44:37.636 UTC [23938] LOG:  shutting down due to startup process failure
+run 2 round 2 daemon: 2026-12-23 20:44:49.423 UTC [24550] FATAL:  could not read block 12 in file "base/5/16406": Input/output error
+run 2 round 2 daemon: 2026-12-23 20:44:49.423 UTC [24550] CONTEXT:  WAL redo at 0/B9474A8 for Heap/INSERT: off: 179, flags: 0x00; blkref #0: rel 1663/5/16406, blk 12
+run 2 round 2 daemon: 2026-12-23 20:44:49.450 UTC [24342] LOG:  shutting down due to startup process failure
+run 2 round 2 daemon: 2026-12-23 20:44:54.879 UTC [24729] FATAL:  could not read block 18 in file "base/5/16409": Input/output error
+run 2 round 2 daemon: 2026-12-23 20:44:54.879 UTC [24729] CONTEXT:  WAL redo at 0/C222B30 for Btree/INSERT_LEAF: off: 149; blkref #0: rel 1663/5/16409, blk 18
+run 2 round 2 daemon: 2026-12-23 20:44:54.915 UTC [24725] LOG:  shutting down due to startup process failure
+run 2 round 2 daemon: 2026-12-23 20:44:58.804 UTC [24908] FATAL:  could not read block 9366 in file "base/5/16396": Input/output error
+run 2 round 2 daemon: 2026-12-23 20:44:58.804 UTC [24908] CONTEXT:  WAL redo at 0/AE44DF8 for Heap2/PRUNE: snapshotConflictHorizon: 1527, nredirected: 0, ndead: 1, nunused: 0, redirected: [], dead: [11], unused: [];
+run 2 round 2 daemon: 2026-12-23 20:44:58.829 UTC [24904] LOG:  shutting down due to startup process failure
+run 2 round 2 daemon: 2026-12-23 20:45:02.302 UTC [25065] FATAL:  could not read block 567 in file "base/5/16404": Input/output error
+run 2 round 2 daemon: 2026-12-23 20:45:02.302 UTC [25065] CONTEXT:  WAL redo at 0/AE86FF0 for Btree/INSERT_LEAF: off: 199; blkref #0: rel 1663/5/16404, blk 567
+run 2 round 2 daemon: 2026-12-23 20:45:02.341 UTC [25061] LOG:  shutting down due to startup process failure
+run 2 round 2 daemon: 2026-12-23 20:45:07.099 UTC [25206] FATAL:  could not read block 15 in file "base/5/16409": Input/output error
+run 2 round 2 daemon: 2026-12-23 20:45:07.099 UTC [25206] CONTEXT:  WAL redo at 0/C1EDD88 for Btree/INSERT_LEAF: off: 208; blkref #0: rel 1663/5/16409, blk 15
+run 2 round 2 daemon: 2026-12-23 20:45:07.131 UTC [25202] LOG:  shutting down due to startup process failure
+run 2 round 2 daemon: 2026-12-23 20:45:12.788 UTC [25379] FATAL:  checkpoint request failed
+run 2 round 2 daemon: 2026-12-23 20:45:12.816 UTC [25375] LOG:  shutting down due to startup process failure
+run 2 round 2 daemon: 2026-12-23 20:45:16.909 UTC [25563] FATAL:  could not read block 2143 in file "base/5/16404": Input/output error
+run 2 round 2 daemon: 2026-12-23 20:45:16.909 UTC [25563] CONTEXT:  WAL redo at 0/AC78410 for Btree/INSERT_LEAF: off: 155; blkref #0: rel 1663/5/16404, blk 2143
+run 2 round 2 daemon: 2026-12-23 20:45:16.926 UTC [25559] LOG:  shutting down due to startup process failure
+run 3 round 1 daemon: 2026-12-23 21:05:50.343 UTC [25465] FATAL:  could not read block 12 in file "base/5/16409": Input/output error
+run 3 round 1 daemon: 2026-12-23 21:05:50.343 UTC [25465] CONTEXT:  WAL redo at 0/C028D80 for Btree/INSERT_LEAF: off: 195; blkref #0: rel 1663/5/16409, blk 12
+run 3 round 1 daemon: 2026-12-23 21:05:50.367 UTC [23144] LOG:  shutting down due to startup process failure
+run 3 round 1 daemon: 2026-12-23 21:05:55.222 UTC [25619] FATAL:  could not read block 5 in file "base/5/16406": Input/output error
+run 3 round 1 daemon: 2026-12-23 21:05:55.222 UTC [25619] CONTEXT:  WAL redo at 0/B8DD388 for Heap/INSERT: off: 177, flags: 0x00; blkref #0: rel 1663/5/16406, blk 5
+run 3 round 1 daemon: 2026-12-23 21:05:55.235 UTC [25615] LOG:  shutting down due to startup process failure
+run 3 round 1 daemon: 2026-12-23 21:06:00.233 UTC [25746] FATAL:  could not read block 5 in file "base/5/16406": Input/output error
+run 3 round 1 daemon: 2026-12-23 21:06:00.233 UTC [25746] CONTEXT:  WAL redo at 0/B8B32A0 for Heap/INSERT: off: 176, flags: 0x00; blkref #0: rel 1663/5/16406, blk 5
+run 3 round 1 daemon: 2026-12-23 21:06:00.258 UTC [25742] LOG:  shutting down due to startup process failure
+run 3 round 1 daemon: 2026-12-23 21:06:10.637 UTC [26034] FATAL:  could not read block 332 in file "base/5/16404": Input/output error
+run 3 round 1 daemon: 2026-12-23 21:06:10.637 UTC [26034] CONTEXT:  WAL redo at 0/A4292B8 for Btree/INSERT_LEAF: off: 297; blkref #0: rel 1663/5/16404, blk 332
+run 3 round 1 daemon: 2026-12-23 21:06:10.655 UTC [25874] LOG:  shutting down due to startup process failure
+run 3 round 1 daemon: 2026-12-23 21:06:23.054 UTC [26301] FATAL:  could not read block 1074 in file "base/5/16404": Input/output error
+run 3 round 1 daemon: 2026-12-23 21:06:23.054 UTC [26301] CONTEXT:  WAL redo at 0/C1D57B0 for Btree/INSERT_LEAF: off: 117; blkref #0: rel 1663/5/16404, blk 1074
+run 3 round 1 daemon: 2026-12-23 21:06:23.073 UTC [26140] LOG:  shutting down due to startup process failure
+run 3 round 1 daemon: 2026-12-23 21:06:27.956 UTC [26436] FATAL:  could not read block 5 in file "base/5/16406": Input/output error
+run 3 round 1 daemon: 2026-12-23 21:06:27.956 UTC [26436] CONTEXT:  WAL redo at 0/B8DD388 for Heap/INSERT: off: 177, flags: 0x00; blkref #0: rel 1663/5/16406, blk 5
+run 3 round 1 daemon: 2026-12-23 21:06:27.982 UTC [26430] LOG:  shutting down due to startup process failure
+run 4 round 1 daemon: 2026-12-23 21:23:38.721 UTC [23138] FATAL:  could not read block 15970 in file "base/5/16396": Input/output error
+run 4 round 1 daemon: 2026-12-23 21:23:38.721 UTC [23138] CONTEXT:  WAL redo at 0/A6A7498 for Heap2/PRUNE: snapshotConflictHorizon: 851, nredirected: 0, ndead: 1, nunused: 0, redirected: [], dead: [28], unused: []; 
+run 4 round 1 daemon: 2026-12-23 21:23:38.769 UTC [22646] LOG:  shutting down due to startup process failure
+run 4 round 1 daemon: 2026-12-23 21:23:42.442 UTC [23274] FATAL:  could not read block 0 in file "base/5/16399_vm": Input/output error
+run 4 round 1 daemon: 2026-12-23 21:23:42.442 UTC [23274] CONTEXT:  WAL redo at 0/92D0AB0 for Heap/HOT_UPDATE: old_xmax: 744, old_off: 82, old_infobits: [], flags: 0x01, new_xmax: 0, new_off: 101; blkref #0: rel 166
+run 4 round 1 daemon: 2026-12-23 21:23:42.454 UTC [23270] LOG:  shutting down due to startup process failure
+run 5 round 1 daemon: 2026-12-23 21:38:08.521 UTC [21559] FATAL:  could not read block 663 in file "base/5/16404": Input/output error
+run 5 round 1 daemon: 2026-12-23 21:38:08.521 UTC [21559] CONTEXT:  WAL redo at 0/BB449E8 for Btree/INSERT_LEAF: off: 369; blkref #0: rel 1663/5/16404, blk 663
+run 5 round 1 daemon: 2026-12-23 21:38:08.540 UTC [21401] LOG:  shutting down due to startup process failure
+run 5 round 2 daemon: 2026-12-23 21:45:48.775 UTC [11396] FATAL:  could not read block 2669 in file "base/5/16404": Input/output error
+run 5 round 2 daemon: 2026-12-23 21:45:48.775 UTC [11396] CONTEXT:  WAL redo at 0/A3B4F78 for Btree/INSERT_LEAF: off: 360; blkref #0: rel 1663/5/16404, blk 2669
+run 5 round 2 daemon: 2026-12-23 21:45:48.796 UTC [5816] LOG:  shutting down due to startup process failure
+run 5 round 2 daemon: 2026-12-23 21:46:06.208 UTC [11771] FATAL:  could not read block 35 in file "base/5/16409": Input/output error
+run 5 round 2 daemon: 2026-12-23 21:46:06.208 UTC [11771] CONTEXT:  WAL redo at 0/F068C98 for Btree/INSERT_LEAF: off: 152; blkref #0: rel 1663/5/16409, blk 35
+run 5 round 2 daemon: 2026-12-23 21:46:06.226 UTC [11507] LOG:  shutting down due to startup process failure
+run 6 round 1 daemon: 2026-12-23 22:06:35.932 UTC [20207] FATAL:  could not read block 11 in file "base/5/16409": Input/output error
+run 6 round 1 daemon: 2026-12-23 22:06:35.932 UTC [20207] CONTEXT:  WAL redo at 0/C04A820 for Btree/INSERT_LEAF: off: 201; blkref #0: rel 1663/5/16409, blk 11
+run 6 round 1 daemon: 2026-12-23 22:06:35.955 UTC [20043] LOG:  shutting down due to startup process failure
+run 6 round 1 daemon: 2026-12-23 22:06:40.762 UTC [20342] FATAL:  could not read block 2051 in file "base/5/16404": Input/output error
+run 6 round 1 daemon: 2026-12-23 22:06:40.762 UTC [20342] CONTEXT:  WAL redo at 0/BDD9410 for Btree/INSERT_LEAF: off: 195; blkref #0: rel 1663/5/16404, blk 2051
+run 6 round 1 daemon: 2026-12-23 22:06:40.783 UTC [20338] LOG:  shutting down due to startup process failure
+run 6 round 1 daemon: 2026-12-23 22:06:45.417 UTC [20478] FATAL:  could not read block 2051 in file "base/5/16404": Input/output error
+run 6 round 1 daemon: 2026-12-23 22:06:45.417 UTC [20478] CONTEXT:  WAL redo at 0/BDD9410 for Btree/INSERT_LEAF: off: 195; blkref #0: rel 1663/5/16404, blk 2051
+run 6 round 1 daemon: 2026-12-23 22:06:45.439 UTC [20474] LOG:  shutting down due to startup process failure
+run 6 round 1 daemon: 2026-12-23 22:06:49.150 UTC [20603] FATAL:  could not read block 12903 in file "base/5/16396": Input/output error
+run 6 round 1 daemon: 2026-12-23 22:06:49.150 UTC [20603] CONTEXT:  WAL redo at 0/AAA0240 for Heap2/PRUNE: snapshotConflictHorizon: 1284, nredirected: 0, ndead: 1, nunused: 0, redirected: [], dead: [33], unused: [];
+run 6 round 1 daemon: 2026-12-23 22:06:49.172 UTC [20599] LOG:  shutting down due to startup process failure
+run 6 round 1 daemon: 2026-12-23 22:06:54.227 UTC [20718] FATAL:  could not read block 2051 in file "base/5/16404": Input/output error
+run 6 round 1 daemon: 2026-12-23 22:06:54.227 UTC [20718] CONTEXT:  WAL redo at 0/BDD9410 for Btree/INSERT_LEAF: off: 195; blkref #0: rel 1663/5/16404, blk 2051
+run 6 round 1 daemon: 2026-12-23 22:06:54.249 UTC [20714] LOG:  shutting down due to startup process failure
+run 6 round 1 daemon: 2026-12-23 22:07:03.366 UTC [20989] FATAL:  could not read block 2186 in file "base/5/16404": Input/output error
+run 6 round 1 daemon: 2026-12-23 22:07:03.366 UTC [20989] CONTEXT:  WAL redo at 0/A9902B8 for Btree/INSERT_LEAF: off: 4; blkref #0: rel 1663/5/16404, blk 2186
+run 6 round 1 daemon: 2026-12-23 22:07:03.387 UTC [20847] LOG:  shutting down due to startup process failure
+run 6 round 2 daemon: 2026-12-23 22:13:55.254 UTC [1209] FATAL:  could not read block 1924 in file "base/5/16404": Input/output error
+run 6 round 2 daemon: 2026-12-23 22:13:55.254 UTC [1209] CONTEXT:  WAL redo at 0/BD3E5A8 for Btree/INSERT_LEAF: off: 285; blkref #0: rel 1663/5/16404, blk 1924
+run 6 round 2 daemon: 2026-12-23 22:13:55.277 UTC [1057] LOG:  shutting down due to startup process failure
+run 6 round 2 daemon: 2026-12-23 22:13:59.959 UTC [1359] FATAL:  could not read block 1574 in file "base/5/16404": Input/output error
+run 6 round 2 daemon: 2026-12-23 22:13:59.959 UTC [1359] CONTEXT:  WAL redo at 0/C33F230 for Btree/INSERT_LEAF: off: 339; blkref #0: rel 1663/5/16404, blk 1574
+run 6 round 2 daemon: 2026-12-23 22:13:59.985 UTC [1355] LOG:  shutting down due to startup process failure
+run 6 round 2 daemon: 2026-12-23 22:14:04.247 UTC [1487] FATAL:  could not read block 648 in file "base/5/16404": Input/output error
+run 6 round 2 daemon: 2026-12-23 22:14:04.247 UTC [1487] CONTEXT:  WAL redo at 0/C4A72C8 for Btree/INSERT_LEAF: off: 83; blkref #0: rel 1663/5/16404, blk 648
+run 6 round 2 daemon: 2026-12-23 22:14:04.262 UTC [1483] LOG:  shutting down due to startup process failure
+run 6 round 2 daemon: 2026-12-23 22:14:08.875 UTC [1612] FATAL:  could not read block 9 in file "base/5/16409": Input/output error
+run 6 round 2 daemon: 2026-12-23 22:14:08.875 UTC [1612] CONTEXT:  WAL redo at 0/B881318 for Btree/INSERT_LEAF: off: 265; blkref #0: rel 1663/5/16409, blk 9
+run 6 round 2 daemon: 2026-12-23 22:14:08.891 UTC [1608] LOG:  shutting down due to startup process failure
+run 6 round 2 daemon: 2026-12-23 22:14:13.245 UTC [1740] FATAL:  could not read block 2623 in file "base/5/16404": Input/output error
+run 6 round 2 daemon: 2026-12-23 22:14:13.245 UTC [1740] CONTEXT:  WAL redo at 0/AFF5BE0 for Btree/INSERT_LEAF: off: 106; blkref #0: rel 1663/5/16404, blk 2623
+run 6 round 2 daemon: 2026-12-23 22:14:13.271 UTC [1736] LOG:  shutting down due to startup process failure
+run 6 round 2 daemon: 2026-12-23 22:14:22.673 UTC [2011] FATAL:  could not read block 1694 in file "base/5/16404": Input/output error
+run 6 round 2 daemon: 2026-12-23 22:14:22.673 UTC [2011] CONTEXT:  WAL redo at 0/A7D4B80 for Btree/INSERT_LEAF: off: 139; blkref #0: rel 1663/5/16404, blk 1694
+run 6 round 2 daemon: 2026-12-23 22:14:22.702 UTC [1857] LOG:  shutting down due to startup process failure
+run 7 round 1 daemon: 2026-12-23 22:22:56.513 UTC [21230] FATAL:  could not read block 14615 in file "base/5/16396": Input/output error
+run 7 round 1 daemon: 2026-12-23 22:22:56.513 UTC [21230] CONTEXT:  WAL redo at 0/AB0D8D0 for Heap2/PRUNE: snapshotConflictHorizon: 911, nredirected: 0, ndead: 1, nunused: 0, redirected: [], dead: [35], unused: []; 
+run 7 round 1 daemon: 2026-12-23 22:22:56.527 UTC [15108] LOG:  shutting down due to startup process failure
+run 7 round 1 daemon: 2026-12-23 22:23:11.362 UTC [21582] FATAL:  could not read block 1577 in file "base/5/16404": Input/output error
+run 7 round 1 daemon: 2026-12-23 22:23:11.362 UTC [21582] CONTEXT:  WAL redo at 0/E7CA588 for Btree/INSERT_LEAF: off: 95; blkref #0: rel 1663/5/16404, blk 1577
+run 7 round 1 daemon: 2026-12-23 22:23:11.371 UTC [21333] LOG:  shutting down due to startup process failure
+run 7 round 2 daemon: 2026-12-23 22:30:32.230 UTC [8866] FATAL:  could not read block 1678 in file "base/5/16404": Input/output error
+run 7 round 2 daemon: 2026-12-23 22:30:32.230 UTC [8866] CONTEXT:  WAL redo at 0/FF30548 for Btree/INSERT_LEAF: off: 86; blkref #0: rel 1663/5/16404, blk 1678
+run 7 round 2 daemon: 2026-12-23 22:30:32.243 UTC [1893] LOG:  shutting down due to startup process failure
+run 8 round 2 daemon: 2026-12-23 22:44:52.214 UTC [3964] FATAL:  could not read block 6 in file "base/5/16398": Input/output error
+run 8 round 2 daemon: 2026-12-23 22:44:52.214 UTC [3964] CONTEXT:  WAL redo at 0/A676238 for Heap/INSERT: off: 69, flags: 0x00; blkref #0: rel 1663/5/16398, blk 6
+run 8 round 2 daemon: 2026-12-23 22:44:52.231 UTC [3810] LOG:  shutting down due to startup process failure
+run 8 round 2 daemon: 2026-12-23 22:45:35.694 UTC [10667] FATAL:  could not read block 14539 in file "base/5/16396": Input/output error
+run 8 round 2 daemon: 2026-12-23 22:45:35.694 UTC [10667] CONTEXT:  WAL redo at 0/DD1DB98 for Heap2/PRUNE: snapshotConflictHorizon: 4421, nredirected: 1, ndead: 0, nunused: 0, redirected: [21->62], dead: [], unused:
+run 8 round 2 daemon: 2026-12-23 22:45:35.704 UTC [4076] LOG:  shutting down due to startup process failure
+run 9 round 1 daemon: 2026-12-23 22:53:28.929 UTC [23272] FATAL:  checkpoint request failed
+run 9 round 1 daemon: 2026-12-23 22:53:28.943 UTC [16616] LOG:  shutting down due to startup process failure

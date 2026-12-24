@@ -1,0 +1,38 @@
+== logs-1-daemon.MvuVxz: 8958 commits, 12 kills, 11 with unsaved writes, 4 PANICs, 1 later starts of a postmaster, 0 recoveries that ended the postmaster: 0 by a read's EIO, 0 by the last checkpoint's, 0 else
+  kill 22:37:42.763 lost files 16: no commit for 8.2 s from 22:37:42.773 to 22:37:50.956; until the next kill PANICs 1, EIO lines 17, failed recoveries 0
+  kill 22:37:46.257 lost files 17: no commit for 8.2 s from 22:37:42.773 to 22:37:50.956; until the next kill PANICs 1, EIO lines 17, failed recoveries 0
+  kill 22:37:51.248 lost files 4: no commit for 30.1 s from 22:37:52.913 to 22:38:23.004; until the next kill PANICs 0, EIO lines 882, failed recoveries 0
+  kill 22:37:57.338 lost files 1: no commit for 30.1 s from 22:37:52.913 to 22:38:23.004; until the next kill PANICs 0, EIO lines 701, failed recoveries 0
+  kill 22:38:02.233 lost files 2: no commit for 30.1 s from 22:37:52.913 to 22:38:23.004; until the next kill PANICs 0, EIO lines 1072, failed recoveries 0
+  kill 22:38:09.737 lost files 6: no commit for 30.1 s from 22:37:52.913 to 22:38:23.004; until the next kill PANICs 0, EIO lines 912, failed recoveries 0
+  kill 22:38:15.642 lost files 6: no commit for 30.1 s from 22:37:52.913 to 22:38:23.004; until the next kill PANICs 1, EIO lines 561, failed recoveries 0
+  kill 22:38:19.939 lost files 0: no commit for 30.1 s from 22:37:52.913 to 22:38:23.004; until the next kill PANICs 0, EIO lines 6, failed recoveries 0
+  kill 22:38:23.932 lost files 4: no commit for 39.6 s from 22:38:25.300 to 22:39:04.857; until the next kill PANICs 0, EIO lines 701, failed recoveries 0
+  kill 22:38:29.124 lost files 5: no commit for 39.6 s from 22:38:25.300 to 22:39:04.857; until the next kill PANICs 0, EIO lines 406, failed recoveries 0
+  kill 22:38:33.528 lost files 6: no commit for 39.6 s from 22:38:25.300 to 22:39:04.857; until the next kill PANICs 0, EIO lines 864, failed recoveries 0
+  kill 22:38:40.240 lost files 6: no commit for 39.6 s from 22:38:25.300 to 22:39:04.857; until the next kill PANICs 1, EIO lines 3309, failed recoveries 0
+== logs-2-daemon.dLpT8h: 14054 commits, 12 kills, 10 with unsaved writes, 5 PANICs, 3 later starts of a postmaster, 2 recoveries that ended the postmaster: 2 by a read's EIO, 0 by the last checkpoint's, 0 else
+  kill 22:44:47.201 lost files 31: no commit for 10.3 s from 22:44:47.212 to 22:44:57.479; until the next kill PANICs 1, EIO lines 31, failed recoveries 0
+  kill 22:44:50.699 lost files 19: no commit for 10.3 s from 22:44:47.212 to 22:44:57.479; until the next kill PANICs 0, EIO lines 20, failed recoveries read
+  kill 22:44:55.692 lost files 0: no commit for 10.3 s from 22:44:47.212 to 22:44:57.479; until the next kill PANICs 0, EIO lines 0, failed recoveries 0
+  kill 22:45:01.797 lost files 4: no commit for 40.3 s from 22:45:03.161 to 22:45:43.509; until the next kill PANICs 0, EIO lines 656, failed recoveries 0
+  kill 22:45:06.808 lost files 1: no commit for 40.3 s from 22:45:03.161 to 22:45:43.509; until the next kill PANICs 0, EIO lines 1096, failed recoveries 0
+  kill 22:45:14.319 lost files 7: no commit for 40.3 s from 22:45:03.161 to 22:45:43.509; until the next kill PANICs 0, EIO lines 782, failed recoveries 0
+  kill 22:45:20.215 lost files 8: no commit for 40.3 s from 22:45:03.161 to 22:45:43.509; until the next kill PANICs 0, EIO lines 538, failed recoveries 0
+  kill 22:45:24.522 lost files 8: no commit for 40.3 s from 22:45:03.161 to 22:45:43.509; until the next kill PANICs 1, EIO lines 312, failed recoveries 0
+  kill 22:45:28.532 lost files 0: no commit for 40.3 s from 22:45:03.161 to 22:45:43.509; until the next kill PANICs 1, EIO lines 1, failed recoveries 0
+  kill 22:45:33.731 lost files 5: no commit for 40.3 s from 22:45:03.161 to 22:45:43.509; until the next kill PANICs 0, EIO lines 6, failed recoveries read
+  kill 22:45:38.131 lost files 4: no commit for 40.3 s from 22:45:03.161 to 22:45:43.509; until the next kill PANICs 1, EIO lines 4, failed recoveries 0
+  kill 22:45:44.839 lost files 5: no commit for 3.6 s from 22:45:44.850 to 22:45:48.495; until the next kill PANICs 1, EIO lines 10, failed recoveries 0
+== logs-1-lapse.IEpxor: 5038 commits, 3 kills, 3 with unsaved writes, 5 PANICs, 1 later starts of a postmaster, 0 recoveries that ended the postmaster: 0 by a read's EIO, 0 by the last checkpoint's, 0 else
+  kill 22:39:42.367 lost files 9: no commit for 57.5 s from 22:39:42.379 to 22:40:39.898; until the next kill PANICs 3, EIO lines 17, failed recoveries 0
+  kill 22:40:10.639 lost files 41: no commit for 57.5 s from 22:39:42.379 to 22:40:39.898; until the next kill PANICs 1, EIO lines 42, failed recoveries 0
+  kill 22:40:40.205 lost files 5: no commit for 26.4 s from 22:40:40.216 to 22:41:06.593; until the next kill PANICs 1, EIO lines 13, failed recoveries 0
+== logs-2-lapse.4xQysp: 4491 commits, 3 kills, 3 with unsaved writes, 7 PANICs, 1 later starts of a postmaster, 0 recoveries that ended the postmaster: 0 by a read's EIO, 0 by the last checkpoint's, 0 else
+  kill 22:46:30.435 lost files 33: no commit for 57.5 s from 22:46:30.446 to 22:47:27.915; until the next kill PANICs 3, EIO lines 43, failed recoveries 0
+  kill 22:46:58.706 lost files 43: no commit for 57.5 s from 22:46:30.446 to 22:47:27.915; until the next kill PANICs 2, EIO lines 47, failed recoveries 0
+  kill 22:47:28.275 lost files 5: no commit for 26.3 s from 22:47:28.288 to 22:47:54.553; until the next kill PANICs 2, EIO lines 11, failed recoveries 0
+== logs-1-both.GGAlfY: 17689 commits, 1 kills, 1 with unsaved writes, 0 PANICs, 2 later starts of a postmaster, 0 recoveries that ended the postmaster: 0 by a read's EIO, 0 by the last checkpoint's, 0 else
+  kill 22:41:46.280 lost files 4: no commit for 28.4 s from 22:41:46.293 to 22:42:14.669; until the next kill PANICs 0, EIO lines 3, failed recoveries 0
+== logs-2-both.9OzTPI: 18183 commits, 1 kills, 1 with unsaved writes, 0 PANICs, 2 later starts of a postmaster, 0 recoveries that ended the postmaster: 0 by a read's EIO, 0 by the last checkpoint's, 0 else
+  kill 22:48:32.863 lost files 6: no commit for 29.0 s from 22:48:32.873 to 22:49:01.828; until the next kill PANICs 0, EIO lines 5, failed recoveries 0
