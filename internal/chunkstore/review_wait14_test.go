@@ -320,7 +320,7 @@ func TestReviewTimeOfOneCallThatSendsEveryWaitingWrite(t *testing.T) {
 }
 
 // One punch of a hole of n chunks in a file, on a pool with every PG healthy, each answered in the order it was sent: the
-// client's own time for it.
+// client's own time for it. The largest takes 2.5 s on the change's base and fails here past 15 s.
 func TestReviewTimeOfAPunchOfAWholeFile(t *testing.T) {
 	for _, pgs := range []uint32{128, 1024, 4096} {
 		for _, n := range []uint64{4096, 8192, 25600} {
@@ -344,8 +344,8 @@ func TestReviewTimeOfAPunchOfAWholeFile(t *testing.T) {
 					if len(sent) == 0 {
 						break
 					}
-					if time.Since(at) > 40*time.Second {
-						t.Logf("first call %v; %d of %d chunks answered in %v, stopped", first, done, n, time.Since(at))
+					if time.Since(at) > 15*time.Second {
+						t.Errorf("first call %v; %d of %d chunks answered in %v, stopped", first, done, n, time.Since(at))
 						return
 					}
 					rp := Response{Kind: KindReply, ID: core.RequestID(le.Uint64(sent[0].Msg.Body[2:])), Version: MakeVersion(1, 1)}
