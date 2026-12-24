@@ -40,7 +40,7 @@ The cluster tests use the default log settings (1 MiB records) and 49 writes at 
 The author's case "the first part of its write" passes because the writer's entry and the first blocks share a record there.
 
 **Suggested fix, tried:** the first blocks must lie in the writer's own record, else the disk doubts the chunk (patch below). All four repros
-pass, and so do 0 random histories. A finer rule, that no lost record lies between the two, keeps more proofs. The spec cannot see this: a
+pass, and so do 1,300 random histories. A finer rule, that no lost record lies between the two, keeps more proofs. The spec cannot see this: a
 version is one step there. Say so beside `Unbroken`.
 
 ### F2. BLOCKING, run: once the chosen disk is gone, another disk's copy is taken without a word
@@ -115,11 +115,11 @@ A snapshot's freeze is an entry of its own. If its record alone is lost, `unbrok
 
 | Question of the brief | Result |
 |---|---|
-| 1. `unbroken` | besides F1 nothing: random writes, punches, lists, refills, decisions, automatic checkpoints, 1 to 3 lost records, 1 or 2 restarts. With the F1 fix 0 of 0 histories are wrong; with the rule replaced by "always whole" the test fails at once. Versions given back or refused (#408): read only, a refused number is never given again |
+| 1. `unbroken` | besides F1 nothing: random writes, punches, lists, refills, decisions, automatic checkpoints, 1 to 3 lost records, 1 or 2 restarts. With the F1 fix 0 of 1,300 histories are wrong; with the rule replaced by "always whole" the test fails at once. Versions given back or refused (#408): read only, a refused number is never given again |
 | 2. who chooses | the peering primary, from the replies. Deterministic, and every later primary chooses the same while a disk with the choice is up, but for F3. Else F2 |
 | 3. a former disk with other bytes | it can be read: F2 |
 | 4. `RecoverFrom` | the code refuses any read whose interval is not its own (`recoveryAsked`), and a give-up starts an interval, so it refuses at least what the spec refuses (read) |
-| 4. `TookByLoss` | the wider excuse is needed only by `ci-giveup-mute-down`: without it that breaks `DropsAreSuffix`, while `-mute-blocks` and `-mute-proof` pass. A narrower one passes all three, see below. I found nothing it hides |
+| 4. `TookByLoss` | the wider excuse is needed only by `ci-giveup-mute-down`: without it that breaks `DropsAreSuffix`, while `-mute-blocks` and `-mute-proof` pass. A narrower one passes in all 9 configurations I ran, see below. I found nothing it hides |
 | 5. #405 on a full disk | with `Plants.NoRoom` set the record is given up, and named, at each of three starts (`TestReviewAFullDiskKeepsALostRecordLost`, passes; fails with `LostReturns`). Since the first review the code of #405 changed only in its texts and in reporting dead headers found |
 | 6. the merged spec | see the checks |
 | 7. texts | the command's questions, `disk lost` and the guide are true but for M1, given the fixes |
@@ -141,9 +141,9 @@ reported, the leader hiding the lost disks, a member that may return not named).
 | conformance, every scripted trace | passed; `scripted-full-late` and `-next` took 633 and 681 s, past the default limit of 400 s, with `TLC_SECONDS=1500` |
 | conformance, 20 seeds of the sweep and resend runs | passed |
 | conformance, the scripted plants, voter, lease, recall and purge ones | passed, every plant caught that should be |
-| the suggested fixes for F1, F2 and F4 together, the give-up, lost, former, full, unfound and peering tests of `chunkstore` | running; running |
-| TLC, 34 configurations | below |
-| seeded tests, 0, at their own count | below |
+| the suggested fixes for F1 to F4 together, the give-up, lost, former, full, unfound and peering tests of `chunkstore` | passed; 1,300 histories, in both modes, pass |
+| TLC, 52 configurations | below |
+| seeded tests, 21, at their own count | below |
 
 Everything shared 4 CPUs, 4 jobs at a time, one TLC worker each.
 
@@ -151,7 +151,27 @@ Everything shared 4 CPUs, 4 jobs at a time, one TLC worker each.
 
 | Test | Result |
 |---|---|
-
+| `TestAnythingSubmitAcceptsDecodes` | ok, 2000 seeds, 655 s |
+| `TestEveryAcceptedItemDecodes` | ok, 2000 seeds, 1363 s |
+| `TestMetamorphic` | ok, 1000 seeds, 1575 s |
+| `TestNoChunkOfADeletedVolumeOutlivesItsSweep` | ok, 500 seeds, 1026 s |
+| `TestNoFencedSessionsWriteIsApplied` | ok, 500 seeds, 1036 s |
+| `TestNoPGServesReadsFromTwoPrimaries` | ok, 500 seeds, 1070 s |
+| `TestOracleCatchesReplayPastATornRound` | ok, 1000 seeds, 697 s |
+| `TestOverwritesOnASmallDiskKeepTheCleanersInvariants` | ok, 800 seeds, 1078 s |
+| `TestRecoveryAndRebuildEqualLiveIndex` | ok, 200 seeds, 1251 s |
+| `TestReplicatedWritesSurviveFaults` | ok, 1000 seeds, 1604 s |
+| `TestRotAmongFaultsOnSlotDisksIsRepairedOrTrulyLost` | ok, 40 seeds, 664 s |
+| `TestTheDetectorMarksAFailedDiskDown` | ok, 500 seeds, 1159 s |
+| `TestTheProtocolFuzzerKeepsTheChunkServersInvariants` | ok, 500 seeds, 1436 s |
+| `TestWriteAdmissionHoldsAt90And95PercentFull` | ok, 4 seeds, 1057 s |
+| `TestWritesPassTheWriteLimitOnlyWhereAdmitted` | ok, 200 seeds, 1261 s |
+| `TestAMemberRestartingPastALostRecordLosesNoWrite` | ok, 200 seeds, 450 s |
+| `TestGiveUpsUnderFaultsLoseOnlyWhatIsLost` | ok, 200 seeds, 938 s |
+| `TestPeeringKeepsAcknowledgedWritesAcrossPrimaries` | ok, 500 seeds, 853 s |
+| `TestPeeringKeepsAcknowledgedWritesAcrossPrimariesAtMinLiveOne` | ok, 500 seeds, 843 s |
+| `TestPeeringKeepsAcknowledgedWritesAcrossPrimariesOnTheRealGroup` | ok, 120 seeds, 436 s |
+| `TestRotAmongFaultsIsRepairedOrTrulyLost` | ok, 200 seeds, 441 s |
 
 ### TLC
 
@@ -191,6 +211,24 @@ Everything shared 4 CPUs, 4 jobs at a time, one TLC worker each.
 | `ci-giveup-mute` | ok: depth 27, 320511 distinct states, 2262s |
 | `ci-giveup-left` | ok: depth 31, 39201 distinct states, 85s |
 | `ci-left-in-flight` | ok: depth 40, 177007 distinct states, 633s |
+| `neg-give-up-found` | ok: violates GiveUpOnlyLost, 6s |
+| `neg-ack-on-lone-copy` | ok: violates AckedOnMinLive, 9s |
+| `neg-give-up-candidate` | ok: violates GiveUpOnlyLost, 12s |
+| `neg-give-way-unclean` | ok: violates PrimarySource, 18s |
+| `neg-give-up-not-stopped` | ok: violates GiveUpOnlyLost, 10s |
+| `neg-forget-doubt` | ok: violates NothingCommittedDropped, 31s |
+| `neg-unfound-disproved` | ok: violates PrimarySource, 22s |
+| `neg-restart-no-ask` | ok: violates PeeringSettles, 38s |
+| `ci-sources-torn` | ok: depth 32, 9875 distinct states, 38s |
+| `neg-full-no-source` | ok: violates FoundRecovered, 43s |
+| `ci-full-source` | ok: depth 29, 6168 distinct states, 51s |
+| `neg-lost-replay-clears` | ok: violates NothingCommittedDropped, 56s |
+| `neg-lost-counts` | ok: violates NothingCommittedDropped, 52s |
+| `ci-unfound-disproved` | ok: depth 36, 31390 distinct states, 115s |
+| `neg-write-on-unfound` | ok: violates HeldWritesOrdered, 125s |
+| `ci-unfound-doubt-beside-lost` | ok: depth 25, 77104 distinct states, 205s |
+| `ci-parks` | ok: depth 30, 67024 distinct states, 181s |
+| `ci-rot-every-copy` | ok: depth 28, 87195 distinct states, 261s |
 
 ## The suggested fixes as I ran them
 
@@ -277,6 +315,6 @@ index 901dfa76..73975846 100644
 
 ## Left
 
-- Checks: not finished: `TestAnythingSubmitAcceptsDecodes`, `TestEveryAcceptedItemDecodes`, `TestMetamorphic`, `TestNoChunkOfADeletedVolumeOutlivesItsSweep`, `TestNoFencedSessionsWriteIsApplied`, `TestNoPGServesReadsFromTwoPrimaries`, `TestOracleCatchesReplayPastATornRound`, `TestOverwritesOnASmallDiskKeepTheCleanersInvariants`, `TestRecoveryAndRebuildEqualLiveIndex`, `TestReplicatedWritesSurviveFaults`, `TestRotAmongFaultsOnSlotDisksIsRepairedOrTrulyLost`, `TestTheDetectorMarksAFailedDiskDown`, `TestTheProtocolFuzzerKeepsTheChunkServersInvariants`, `TestWriteAdmissionHoldsAt90And95PercentFull`, `TestWritesPassTheWriteLimitOnlyWhereAdmitted`, `TestAMemberRestartingPastALostRecordLosesNoWrite`, `TestGiveUpsUnderFaultsLoseOnlyWhatIsLost`, `TestPeeringKeepsAcknowledgedWritesAcrossPrimaries`, `TestPeeringKeepsAcknowledgedWritesAcrossPrimariesAtMinLiveOne`, `TestPeeringKeepsAcknowledgedWritesAcrossPrimariesOnTheRealGroup`, `TestPeeringKeepsAcknowledgedWritesInTwoPools`, `TestRotAmongFaultsIsRepairedOrTrulyLost`, `neg-give-up-found`, `neg-ack-on-lone-copy`, `neg-give-up-candidate`, `neg-give-way-unclean`, `neg-give-up-not-stopped`, `neg-forget-doubt`, `neg-unfound-disproved`, `neg-restart-no-ask`, `ci-sources-torn`, `neg-full-no-source`, `ci-full-source`, `neg-lost-replay-clears`, `neg-lost-counts`, `ci-unfound-disproved`, `neg-write-on-unfound`, `ci-unfound-doubt-beside-lost`, `ci-parks`, `ci-rot-every-copy`, `neg-revert-non-whole`, `neg-doubt-in-memory`, `neg-skip-past-give-up`, `neg-doubt-reached-only`, `neg-replay-forgets-drops`, `ci-lost`, `neg-source-unproven`, `ci-sources-lister`, `ci-sources-move`, `ci-parks-lost`, `ci-full-source-restart`, `ci-sources`, `neg-unfound-ahead`, `ci-lost-fill-source`, `neg-replay-clears-later-list`, `ci-sources-lister-one`, `ci-giveup-lose-lost`, `ci-lost-image-upto1`, `ci-lost-image`, `ci-lost-image-in1`, `ci-giveup-revert`, `ci-unfound-ahead`, `ci-giveup-restart`, `ci-giveup-stopped`, `neg-recover-no-source`, `ci-giveup-two-chunks`, `ci-lost-two-blocks`, `neg-map-on-replay`, `ci-giveup-lose`, `ci-giveup-found-lost`, `ci-giveup-lost`, `ci-giveup-lost-blocks`, `ci-giveup-removed`, `ci-giveup-removed-in2`, `ci-giveup-removed-later`, `ci-giveup-restart-before`, `ci-giveup-two-chunks-later`, `ci-giveup-two-chunks-other-first`, `ci-giveup-window`, `ci-lost-dropped-listed`, `neg-give-up-keeps-activated`, `neg-give-up-skips-silent`, `neg-give-up-wipes-lost`, `neg-lost-dropped-returns`, `neg-skip-past-found`, `ci-giveup-restart-back`.
+- Checks: not finished: `TestPeeringKeepsAcknowledgedWritesInTwoPools`, `neg-revert-non-whole`, `neg-doubt-in-memory`, `neg-skip-past-give-up`, `neg-doubt-reached-only`, `neg-replay-forgets-drops`, `ci-lost`, `neg-source-unproven`, `ci-sources-lister`, `ci-sources-move`, `ci-parks-lost`, `ci-full-source-restart`, `ci-sources`, `neg-unfound-ahead`, `ci-lost-fill-source`, `neg-replay-clears-later-list`, `ci-sources-lister-one`, `ci-giveup-lose-lost`, `ci-lost-image-upto1`, `ci-lost-image`, `ci-lost-image-in1`, `ci-giveup-revert`, `ci-unfound-ahead`, `ci-giveup-restart`, `ci-giveup-stopped`, `neg-recover-no-source`, `ci-giveup-two-chunks`, `ci-lost-two-blocks`, `neg-map-on-replay`, `ci-giveup-lose`, `ci-giveup-found-lost`, `ci-giveup-lost`, `ci-giveup-lost-blocks`, `ci-giveup-removed`, `ci-giveup-removed-in2`, `ci-giveup-removed-later`, `ci-giveup-restart-before`, `ci-giveup-two-chunks-later`, `ci-giveup-two-chunks-other-first`, `ci-giveup-window`, `ci-lost-dropped-listed`, `neg-give-up-keeps-activated`, `neg-give-up-skips-silent`, `neg-give-up-wipes-lost`, `neg-lost-dropped-returns`, `neg-skip-past-found`, `ci-giveup-restart-back`.
 - F1 to F4 are shown by Go tests, none in TLC; what I say of the spec is read.
 - Not run: `cmd/rock-solid` whole, `fault-cost.sh`, `pathcost.sh`, and the author's other 50 seeded tests, which the brief does not ask for.
