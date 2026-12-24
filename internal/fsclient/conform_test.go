@@ -600,6 +600,9 @@ func TestConformScriptedRecall(t *testing.T) {
 	cutTwice(t, true).write(t, "recall-scripted-cut-settle")
 	lateWriter(t).write(t, "recall-scripted-late-writer")
 	settleScript(t, plants{}).write(t, "recall-scripted-settle")
+	commits, _, _, _ := commitTwice(t)
+	commits.write(t, "recall-scripted-commit-twice")
+	settleTwice(t).write(t, "recall-scripted-settle-twice")
 }
 
 // clearsLater reports whether a commit's answer left its node with nothing to commit though it had
@@ -642,6 +645,8 @@ func TestRecallPlantsKeepTraces(t *testing.T) {
 	latePeer().write(t, "recall-plant-freesUnderPeer")
 	refusedLanded().write(t, "recall-plant-refusesLanded")
 	refusedCut().write(t, "recall-plant-refusesCut")
+	settleTwice(t).refusing().write(t, "recall-plant-refusesSettled")
+	unansweredSynced().write(t, "recall-plant-syncsUnanswered")
 	settleScript(t, plants{unsettled: true}).write(t, "recall-plant-unsettled")
 	settleScript(t, plants{extendOverPurge: true}).write(t, "recall-plant-extendOverPurge")
 }
