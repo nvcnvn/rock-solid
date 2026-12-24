@@ -10,6 +10,8 @@ import (
 	"strconv"
 	"testing"
 
+	"go.etcd.io/raft/v3"
+
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
@@ -450,6 +452,77 @@ func cutTwice(t *testing.T, settled bool) *fileTrace {
 	return f
 }
 
+// unansweredSync is a daemon that dies with a synced WRITE's bytes landed past the size, no commit of them, and beside it a
+// write inside the size that it answered. Its successor tells no loss, as no program was told that the WRITE worked, and
+// answers the WRITE, sent again, with an error. A close then commits the mtime that the write inside owes.
+func unansweredSync(t *testing.T) *fileTrace {
+	f := &fileTrace{}
+	h := newMount(t, Config{Trace: f.on(1)})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, pattern(100)))
+	h.ok(h.datasync(ino, fh))
+	h.ok(h.write(ino, fh, 0, pattern(100)))
+	h.held = true
+	r := dsyncReq(ino, fh, 100, pattern(100), 0)
+	r.Unique = h.send(r)
+	h.landChunks()
+	h.sent = nil
+	hs := h.m.Handles(nil)
+	h.held = false
+	h.successor(hs, nil)
+	h.held = true
+	u := h.resend(r)
+	for len(h.chunks) == 0 && len(h.reads)+len(h.sent) > 0 {
+		h.settleToTxn()
+		for _, s := range h.takeSent() {
+			h.answerTxn(s)
+		}
+		h.serve()
+	}
+	if len(h.chunks) != 1 {
+		t.Fatalf("%d chunk writes in hand", len(h.chunks))
+	}
+	c := h.chunks[0]
+	h.chunks, h.held = nil, false
+	h.m.ChunkDone(&h.ctx, &chunkstore.Completion{Token: c.Token, Status: chunkstore.StatusNoSpace, Buf: core.NoBuf}, &h.out)
+	h.serve()
+	h.errno(u, ENOSPC)
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}))
+	if a := h.attr(ino); a.Size != 100 {
+		t.Fatalf("the file has %d bytes", a.Size)
+	}
+	return f
+}
+
+// commitAgain is a commit that landed, whose answer was lost: the mount sends it again, with no replay record, as a synced
+// WRITE's has none, and the second is refused for the size the first left.
+func commitAgain(t *testing.T) *fileTrace {
+	f := &fileTrace{}
+	h := newMount(t, Config{Trace: f.on(1)})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.held = true
+	u := h.dsyncWrite(ino, fh, 0, pattern(100))
+	h.landChunks()
+	s := h.takeSent()[0]
+	h.apply(s.Txn)
+	h.held = false
+	h.m.TxnDone(&h.ctx, s.Token, nil, raft.ErrProposalDropped, &h.out)
+	h.serve()
+	h.settle()
+	h.ok(u)
+	return f
+}
+
+// forgetsAnswered is unansweredSync whose write beside it lies past the size too: a program was told that it worked, and the
+// successor tells no loss of it and commits none.
+func forgetsAnswered() *fileTrace {
+	return written([][4]uint64{
+		{7, stepOpening, 0, 0}, {7, stepOpened, 0, 0}, {7, stepSent, 64, 0}, {7, stepWrote, 64, 1},
+		{7, stepSent, 128, 64 << 1}, {7, stepWrote, 128, 64<<1 | 1}, {7, uint64(trace.FileSync), 40, 3},
+		{7, uint64(trace.FileAdopted), 0, 1}, {7, stepCommit, 0, 0},
+	})
+}
+
 // comparing has the trace's last truncate name was as the size its mount compared.
 func (f *fileTrace) comparing(was uint64) *fileTrace {
 	for i := range slices.Backward(f.recs) {
@@ -547,6 +620,8 @@ func TestConformScriptedRecall(t *testing.T) {
 	lateWriter(t).write(t, "recall-scripted-late-writer")
 	cutTwice(t, false).write(t, "recall-scripted-cut-twice")
 	cutTwice(t, true).write(t, "recall-scripted-cut-settle")
+	unansweredSync(t).write(t, "recall-scripted-unanswered-sync")
+	commitAgain(t).write(t, "recall-scripted-commit-again")
 }
 
 // clearsLater reports whether a commit's answer left its node with nothing to commit though it had
@@ -588,6 +663,7 @@ func TestRecallPlantsKeepTraces(t *testing.T) {
 	cutTwice(t, true).comparing(80).write(t, "recall-plant-settleCuts")
 	latePeer().write(t, "recall-plant-freesUnderPeer")
 	refusedLanded().write(t, "recall-plant-refusesLanded")
+	forgetsAnswered().write(t, "recall-plant-forgetsAnswered")
 }
 
 // The mixed clients run, whose locks, appends, closes, fences and adoptions the check reads.

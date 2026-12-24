@@ -125,14 +125,15 @@ func (s sizes) covered(start, end uint64) []int {
 
 // lines are the spec lines of r. A write is one of each region it covers. A fence is two, the end of the session's lease before it, which
 // no mount records: its session serves nothing from then on. So is an attribute answer recorded, as
-// a mount records only one it gives with its lease run out. syncs numbers the FLUSHes and FSYNCs.
-func lines(r *trace.Record, s sizes, syncs map[uint64]int) ([]string, error) {
+// a mount records only one it gives with its lease run out. syncs numbers the FLUSHes and FSYNCs,
+// and waits says that r's write is answered with the sync after it.
+func lines(r *trace.Record, s sizes, syncs map[uint64]int, waits bool) ([]string, error) {
 	step, v, w := trace.FileStep(r.Fields[2]), r.Fields[3], r.Fields[4]
 	k, ok := kinds[step]
 	if written(step) {
 		var ls []string
 		for _, i := range s.covered(w>>1, v) {
-			ls = append(ls, writeLine(k.name, r.Fields[1], i, !k.dirty || w&1 != 0))
+			ls = append(ls, writeLine(k.name, r.Fields[1], i, waits, !k.dirty || w&1 != 0))
 		}
 		return ls, nil
 	}
@@ -178,6 +179,9 @@ func lines(r *trace.Record, s sizes, syncs map[uint64]int) ([]string, error) {
 	if step == trace.FileDrained {
 		l += ", cut |-> " + boolTLA(w != 0)
 	}
+	if step == trace.FileSync {
+		l += ", write |-> " + boolTLA(w&2 != 0)
+	}
 	if of != "" {
 		l += ", known |-> " + boolTLA(step == trace.FileRefused)
 	}
@@ -187,11 +191,15 @@ func lines(r *trace.Record, s sizes, syncs map[uint64]int) ([]string, error) {
 	if step == trace.FileAdopted {
 		l += ", lost |-> " + boolTLA(v != 0)
 	}
-	return []string{l + ", dirty |-> " + boolTLA(!k.dirty || w != 0) + "]"}, nil
+	return []string{l + ", dirty |-> " + boolTLA(!k.dirty || w&1 != 0) + "]"}, nil
 }
 
-func writeLine(name string, session uint64, size int, dirty bool) string {
-	return fmt.Sprintf(`[k |-> %q, n |-> %q, v |-> %d, dirty |-> %s]`, name, node(session), size, boolTLA(dirty))
+func writeLine(name string, session uint64, size int, waits, dirty bool) string {
+	of := ""
+	if name == "wrote" {
+		of = ", waits |-> " + boolTLA(waits)
+	}
+	return fmt.Sprintf(`[k |-> %q, n |-> %q, v |-> %d%s, dirty |-> %s]`, name, node(session), size, of, boolTLA(dirty))
 }
 
 // module is the data module of recs, a trace of one file.
@@ -227,7 +235,9 @@ func module(name string, recs []trace.Record) (string, error) {
 	s, syncs := newSizes(recs), map[uint64]int{}
 	cut, writes := "", 0
 	for i, r := range recs {
-		ls, err := lines(&r, s, syncs)
+		waits := trace.FileStep(r.Fields[2]) == trace.FileWrote && i+1 < len(recs) && recs[i+1].Fields[1] == r.Fields[1] &&
+			trace.FileStep(recs[i+1].Fields[2]) == trace.FileSync && recs[i+1].Fields[4]&2 != 0
+		ls, err := lines(&r, s, syncs, waits)
 		if (err == errLock || err == errUndone) && i > 0 {
 			cut = fmt.Sprintf("\\* Cut at record %d of %d: %v.\n", i+1, len(recs), err)
 			break
