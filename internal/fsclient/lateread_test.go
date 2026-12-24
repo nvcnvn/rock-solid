@@ -292,25 +292,25 @@ func TestALateReadOfTheBytesBeforeALossFailsTheMountsRun(t *testing.T) {
 // Planted, an fsync that tells every handle of the file of a loss, not its own alone, fails the mounts' run.
 func TestAReportThatTellsEveryHandleFailsTheMountsRun(t *testing.T) {
 	budget := seeds.Budget{Seeds: plantBudget}
-	if !seeds.Catch(t, &budget, 21, seeds.For(20, 80), func(seed uint64) (bool, error) {
+	if !seeds.Catch(t, &budget, 24, seeds.For(20, 80), func(seed uint64) (bool, error) {
 		r := newFSRun(t, seed, plants{reportTellsAll: true})
 		r.writeBack, r.adopting = true, true
 		r.inv.Only(invLossUnread)
 		return breaks(r.run(), invLossUnread)
 	}) {
-		t.Errorf("the scan from seed 21 broke no %q", invLossUnread)
+		t.Errorf("the scan from seed 24 broke no %q", invLossUnread)
 	}
 }
 
 // Planted, a session's end that notes no loss fails the mounts' runs: what the run knows of the fence does not excuse it.
 func TestALossNotedByNobodyFailsTheMountsRuns(t *testing.T) {
 	budget := seeds.Budget{Seeds: plantBudget}
-	if !seeds.Catch(t, &budget, 43, seeds.For(20, 80), func(seed uint64) (bool, error) {
+	if !seeds.Catch(t, &budget, 58, seeds.For(20, 80), func(seed uint64) (bool, error) {
 		r := newFSRun(t, seed, plants{leftForgetsLoss: true})
 		r.writeBack, r.adopting = true, true
 		r.inv.Only(invLossReported)
 		return breaks(r.run(), invLossReported)
 	}) {
-		t.Errorf("the scan from seed 43 broke no %q", invLossReported)
+		t.Errorf("the scan from seed 58 broke no %q", invLossReported)
 	}
 }

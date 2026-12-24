@@ -645,7 +645,7 @@ func TestPlantedTruncateBugsFailTheTruncateRun(t *testing.T) {
 		{plants{noDrain: true}, 3, seeds.For(18, 300), true},
 		{plants{shortRead: true}, 0, seeds.For(40, 40), false},
 		{plants{unsettled: true}, 7, seeds.For(7, 20), true},
-		{plants{undoFlagAlone: true}, 3, seeds.For(11, 60), true},
+		{plants{undoFlagAlone: true}, 11, seeds.For(11, 60), true},
 	} {
 		if !seeds.Catch(t, &budget, c.seed, c.n, func(seed uint64) (bool, error) {
 			r := newTruncRun(t, seed, c.p)

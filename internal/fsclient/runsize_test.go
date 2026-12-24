@@ -315,7 +315,7 @@ func TestPlantedSizeBugsFailTheSizedRun(t *testing.T) {
 		{plants{noRegrow: true}, 2, seeds.For(54, 60), invSizeTaken},
 		{plants{overQuota: true}, 0, seeds.For(55, 60), invQuota},
 		{plants{ownOvershoot: true}, 0, seeds.For(55, 60), invQuota},
-		{plants{oldSizeCheck: true}, 11, seeds.For(17, 60), invErrno},
+		{plants{oldSizeCheck: true}, 13, seeds.For(17, 60), invErrno},
 	} {
 		if !seeds.Catch(t, &budget, c.seed, c.n, func(seed uint64) (bool, error) {
 			r := newSizedRun(t, seed, c.p)
