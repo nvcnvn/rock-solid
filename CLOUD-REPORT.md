@@ -46,7 +46,7 @@ Only read, not run here: two owners at once, and a punch refused for its old ter
 | Fresh, 10 seeds from 366726006, on `growpast-wait14-b` | 80 of 80 pass |
 | All 89 ci and negative configurations of recall | as they should; `ci-gap-settle` 188 s and `ci-gap-settle-fence` 57 s with 2 workers |
 | The four new ones on the spec of `growpast-wait14-b` | as they should; its other configurations were not run |
-| `conform.sh plants recall` | every planted bug refused: 17 on `growpast-f`; 20 on the later stack, before the check's last change |
+| `conform.sh plants recall` | every planted bug refused: 17 on `growpast-f`, 20 on `growpast-wait14-b` |
 | Purge traces, seeds 0 to 2 and scripted | pass |
 | Whole `fsclient`, `node`, `cmd/rock-solid`, `frontend/fuse`, `tools`, `internal/trace` | pass; `fsclient` ran on commit 1, only its conformance tests changed since |
 | Mixed, adoption and truncate runs, 100 seeds from 58127451 | pass |
