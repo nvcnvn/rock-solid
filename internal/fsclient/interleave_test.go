@@ -89,7 +89,8 @@ func (x *interleaving) other() {
 }
 
 // after is what follows the call's answer: the mount's next change in the directory, from which on its shard
-// has dropped the call's record, the other node's calls, and only then the copies still under way.
+// has dropped the call's record, the other node's calls, and only then the copies still under way, those that
+// step left there: of a Txn whose answer was lost, or of a call whose Txns the mount sent more than once.
 func (x *interleaving) after() {
 	x.h.create(meta.RootInode, "after")
 	for range len(x.late) {
