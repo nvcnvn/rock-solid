@@ -37,6 +37,11 @@ type State struct {
 	Appends   []fsclient.Append
 	// Unreported is the losses no FSYNC reported (fsclient.Unreported), in statelosses.go's tail.
 	Unreported []fsclient.Unreported
+	// Generation is the one the kept area's entries count under, 0 for none, in which case neither Pool nor the
+	// Untold and Unkept of Handles are written (statekept.go). Pool is the volume's, which a successor counts
+	// the kept blocks in at its first heartbeat, before it can read the volume's record.
+	Generation uint64
+	Pool       core.PoolID
 }
 
 // stateVersion leads a mount's state, so a successor of another release can tell its layout. A state
@@ -175,7 +180,7 @@ func AppendState(b []byte, st *State) []byte {
 		b = binary.LittleEndian.AppendUint64(b, st.Sleep.Marker)
 		b = binary.LittleEndian.AppendUint32(b, core.CRC32C(b[start:]))
 	}
-	return appendLosses(b, start, st.Unreported)
+	return appendKept(appendLosses(b, start, st.Unreported), start, st)
 }
 
 // DecodeState is the state b starts with; ErrState for one cut short or failing its checksum.
@@ -203,6 +208,8 @@ func DecodeState(b []byte) (State, error) {
 		t += stateSleep
 	}
 	st.Unreported = decodeLosses(b, t)
+	generation, pool, marks := decodeKept(b, end, lossesEnd(b, t))
+	st.Generation, st.Pool = generation, pool
 	for h := b[stateHead : locks-4]; len(h) > 0; h = h[stateHandle:] {
 		mark := h[stateHandle-1]
 		if v != statePrev {
@@ -214,6 +221,9 @@ func DecodeState(b []byte) (State, error) {
 		st.Handles = append(st.Handles, fsclient.Handle{Fh: binary.LittleEndian.Uint64(h), Ino: binary.LittleEndian.Uint64(h[8:]),
 			Open: binary.LittleEndian.Uint64(h[16:]), Failed: binary.LittleEndian.Uint64(h[24:]), AttrLost: binary.LittleEndian.Uint64(h[32:]),
 			Lost: mark == 1 || mark == markOwesLost, Fenced: mark == 2, Wrote: mark == 3 || mark == markOwes, Unheld: mark >= 4, Direct: h[stateHandle-1]&markDirect != 0})
+	}
+	for i, m := range marks {
+		st.Handles[i].Untold, st.Handles[i].Unkept = m&keptUntold != 0, m&keptUnkept != 0
 	}
 	floors := lockEnd(b)
 	if v >= stateFloor {
@@ -387,7 +397,7 @@ func (d *Daemon) writeState() {
 	if len(d.sbuf) > stateSlot {
 		err = fmt.Errorf("fuse: the mount's state of %d handles and %d locks outgrows its slot", len(st.Handles), len(st.Locks))
 	} else {
-		err = pwriteState(d.state, d.sbuf, int64(st.Seq%2)*stateSlot, len(st.Unreported) > 0)
+		err = pwriteState(d.state, d.sbuf, int64(st.Seq%2)*stateSlot, tailFirst(st))
 	}
 	if err != nil && d.cfg.StateFailed != nil {
 		err = d.cfg.StateFailed(err)
