@@ -483,7 +483,10 @@ func (h *harness) record(ev disklog.Event) disklog.DecodedRecord {
 	seq := h.segmentSeq(ev.Segment)
 	left := h.geo.SegmentBlocks - ev.Block
 	place := disklog.Place{LogID: h.logID, Seq: seq, Offset: ev.Block}
-	headerBlocks := uint64(binary.LittleEndian.Uint16(h.read(ev.LBA, 1)[6:]))
+	headerBlocks := uint64(ev.HeaderBlocks)
+	if headerBlocks == 0 {
+		headerBlocks = uint64(binary.LittleEndian.Uint16(h.read(ev.LBA, 1)[6:]))
+	}
 	hdr, err := disklog.DecodeHeader(h.read(ev.LBA, headerBlocks), place, left, nil)
 	if err != nil {
 		h.t.Fatalf("LSN %d header at LBA %d: %v", ev.LSN, ev.LBA, err)

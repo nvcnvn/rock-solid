@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/disklog/disklogtest"
 )
 
 // heldReplyCluster is a PG on disks 1, 2 and 3 at min_live 2, with a block of 7s written on all three.
@@ -75,7 +76,7 @@ func heldReplyLose(c *rcluster, ch core.ChunkID) {
 		c.t.Fatal("disk 2 maps no record of the block")
 	}
 	held := c.listed(1, ch).Whole
-	c.s.Node(1).Disk(0).FlipBit(e.Header, 24, 0x10)
+	disklogtest.RotHeader(c.s.Node(1).Disk(0), e.Header, 24, 0x10)
 	c.s.Crash(1, func(int, int, core.LBA) bool { return false })
 	c.s.Restart(1)
 	c.runFor(RetryAfter)
@@ -183,7 +184,7 @@ func gapSource(t *testing.T, last bool, plant func(p *replicaPlants)) (*rcluster
 	c.reps[2].plant.noRecovery = true
 	heldReplyInterval(c, 3, Member{Disk: 3}, Member{Disk: 2}, Member{Disk: 1})
 	c.s.Partition(0, 2, false)
-	c.s.Node(1).Disk(0).FlipBit(e.Header, 24, 0x10)
+	disklogtest.RotHeader(c.s.Node(1).Disk(0), e.Header, 24, 0x10)
 	c.s.Crash(1, func(int, int, core.LBA) bool { return false })
 	c.s.Restart(1)
 	c.runFor(RetryAfter)
@@ -212,7 +213,7 @@ func listInFlight(t *testing.T, last bool, plant func(p *replicaPlants)) (*rclus
 			t.Fatal("disk 2 was handed no list")
 		}
 	}
-	c.s.Node(1).Disk(0).FlipBit(e.Header, 24, 0x10)
+	disklogtest.RotHeader(c.s.Node(1).Disk(0), e.Header, 24, 0x10)
 	c.rebuildIndex(1)
 	c.runFor(RetryAfter)
 	c.write(pg0, ch, core.BlockSize, slices.Repeat([]byte{5}, core.BlockSize))

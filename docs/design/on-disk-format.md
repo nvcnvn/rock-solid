@@ -8,7 +8,8 @@ disk = segment 0:     superblock in its first and last block (log id, segment si
 
 record = header blocks: its place (log id, segment, offset), LSN, durable LSN,
                         entries (write, punch, copy, freeze, missing, decision, writer, blob),
-                        a CRC32C per data block, the header's own checksum
+                        a CRC32C per data block, the header's own checksum,
+                        and in its last sector the parity of the others
        + data blocks:   chunk blocks, then blob payloads (Raft entries and state, sorted runs, manifests)
 ```
 
@@ -70,6 +71,7 @@ No TLA+ spec covers the single-disk log; `disklog`'s crash tests check every act
 | Crash during format | Zero the copy, then block 0, then trim, then write both superblocks | (no spec checks this yet) `TestFormatZeroesTrimsThenWritesBothSuperblocks` |
 | A header reads wrong once, or rots for good behind the replay point | Read twice before it counts as missing; a lane goes on only behind its segment's newest durable record | (no spec checks this yet) `TestOneBadReadOfTheLastHeaderDropsNothing`, `TestOneBadReadOfAnAcknowledgedHeaderCostsNothing`, `TestARottedHeaderBehindTheReplayFloorKeepsItsLiveData`, `TestARottedLaneEndOnAFullDiskLosesNoBlock` |
 | A record's block rots before a restart | Rot or a torn write: replayed when a later header vouches for it and repaired by the read that finds it, else dropped as torn with its writes reported in doubt, or recovery fails on a read error; a bad header or blob block counts as missing, and a header lost before durable records, or rotted in a first sector that holds it whole, leaves the member peering as lost | (no spec checks the replay; the repair is `RotBlock` in `models/epoch` `ci-rot.cfg`) `TestReplayKeepsADurableRecordWhoseChunkBlockRotted`, `TestReplayEndsTheLogAtABadBlockNoHeaderNamesDurable`, `TestARottenHeaderOfTheLastAcknowledgedRecordIsNotDropped`, `TestATornHeaderOfTheLastRecordIsNotLost`, `TestAnUnreadableBlockOfTheLastAcknowledgedRecordIsNotDropped`, `TestReplayOfABadHeaderBeforeDurableRecordsFails`, `TestABadBlockInTheReplayRangeIsRepairedAfterARestart`, `TestALostRoundProvenOnlyPastTheEndOpensReportingItAtEveryStart` |
+| One sector of a record's or a segment's header rots, or never lands | Rebuilt from the parity in the header's last sector, or read from the copy in the segment header's, and written back ([Disk recovery](disk-recovery.md#disk-recovery)) | (no spec checks this yet) `TestAnyOneDamagedSectorOfAHeaderIsSetRight`, `TestARottedSectorOfTheNewestHeaderCostsNothing`, `TestARottedSectorOfTheNewestSegmentHeaderCostsNothing`, `TestARottedSectorOfALongMarkKeepsTheDoubt`, `TestATornHeaderNeverNamesALoss`, `TestOneRottedSectorAmongTheLastRecordsIsNeverUnseen`, `TestARottenByteLateInTheNewestHeaderDropsNoAcknowledgedWrite` |
 | A chunk slot's data rots under a durable record | The read that reaches it checks each block | (no spec checks this yet) `TestRecoveryLeavesASlotUnderARecordNamedDurableToReads` |
 | The chunk index is lost | Rebuild from record headers | (no spec checks this yet) `TestRecoveryAndRebuildEqualLiveIndex` |
 | Checkpoints fall behind | Group commit holds ordinary items at twice `max_replay_bytes` | (no spec checks this yet) `TestStalledCheckpointBoundsReplay` |

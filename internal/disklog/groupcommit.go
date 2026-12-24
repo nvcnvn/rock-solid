@@ -693,7 +693,7 @@ func maxWriteBlocks(maxRecBlocks uint32) uint16 {
 func maxDataBlocks(maxRecBlocks uint32, entrySize int) uint32 {
 	for d := maxRecBlocks - 1; d > 0; d-- {
 		headerBytes := uint64(preludeSize + entrySize + core.CRC32CSize*int(d))
-		if (headerBytes+core.BlockSize-1)/core.BlockSize+uint64(d) <= uint64(maxRecBlocks) {
+		if headerBlocksOf(headerBytes)+uint64(d) <= uint64(maxRecBlocks) {
 			return d
 		}
 	}

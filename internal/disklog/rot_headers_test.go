@@ -7,6 +7,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/disklog/disklogtest"
 	"github.com/nvcnvn/rock-solid/internal/sim"
 )
 
@@ -35,9 +36,9 @@ func TestThreeRottedHeadersInARowAreThreeLostRecords(t *testing.T) {
 			h.twoBlockWrites(7)
 			h.wantHeaders(map[uint64]core.LBA{3: 71, 4: 74, 5: 77})
 			h.crashLanding()
-			h.disk.FlipBit(71, 60, 1)
-			h.disk.FlipBit(74, at, 1)
-			h.disk.FlipBit(77, at, 1)
+			disklogtest.RotHeader(h.disk, 71, 60, 1)
+			disklogtest.RotHeader(h.disk, 74, at, 1)
+			disklogtest.RotHeader(h.disk, 77, at, 1)
 			res := h.recover(disklog.ModeOpen)
 			if got := res.lsns(); res.err != nil || !slices.Equal(lostLSNs(res), []uint64{3, 4, 5}) || !slices.Equal(got, []uint64{1, 2, 6, 7}) {
 				t.Fatalf("recovery %v replayed %v, lost %v", res.err, got, lostLSNs(res))
@@ -57,8 +58,8 @@ func TestRotAtASegmentsFirstRecordAndTheNextAreTwoLostRecords(t *testing.T) {
 			}
 			h.wantHeaders(map[uint64]core.LBA{1: 65, 2: 68})
 			h.crashLanding()
-			h.disk.FlipBit(65, 60, 1)
-			h.disk.FlipBit(68, at, 1)
+			disklogtest.RotHeader(h.disk, 65, 60, 1)
+			disklogtest.RotHeader(h.disk, 68, at, 1)
 			res := h.recover(disklog.ModeOpen)
 			if got := res.lsns(); res.err != nil || !slices.Equal(lostLSNs(res), []uint64{1, 2}) || !slices.Equal(got, lsnRange(3, 6)) {
 				t.Fatalf("recovery %v replayed %v, lost %v", res.err, got, lostLSNs(res))
@@ -80,8 +81,8 @@ func TestATornTailBehindARottedHeaderIsNotLost(t *testing.T) {
 	if hdr, err := h.headerAt(header); err != nil || hdr.Record.LSN != 5 || hdr.Layout.HeaderBytes <= sim.SectorSize {
 		t.Fatalf("header at %d: %+v %+v %v", header, hdr.Record, hdr.Layout, err)
 	}
-	h.disk.CrashSectors(func(_ int, lba core.LBA, s int) bool { return lba != header || s != 1 })
-	h.disk.FlipBit(last, 60, 1)
+	h.disk.CrashSectors(func(_ int, lba core.LBA, s int) bool { return lba != header || s != 1 && s != 7 })
+	disklogtest.RotHeader(h.disk, last, 60, 1)
 	res := h.recover(disklog.ModeOpen)
 	if got := res.lsns(); res.err != nil || !slices.Equal(lostLSNs(res), []uint64{4}) || res.durable != 4 || !slices.Equal(got, lsnRange(1, 3)) {
 		t.Fatalf("recovery %v replayed %v, lost %v, durable %d; want 4 lost, 5 a torn tail", res.err, got, lostLSNs(res), res.durable)
@@ -101,10 +102,10 @@ func TestAnOlderLapPastTheEndStillEndsTheLog(t *testing.T) {
 	}{{77, 141, -1}, {80, 144, 60}, {83, 147, 13}, {86, 150, 13}} {
 		h.disk.Put(c.to, h.read(c.from, 1))
 		if c.at >= 0 {
-			h.disk.FlipBit(c.to, c.at, 1)
+			disklogtest.RotHeader(h.disk, c.to, c.at, 1)
 		}
 	}
-	h.disk.FlipBit(132, 60, 1)
+	disklogtest.RotHeader(h.disk, 132, 60, 1)
 	res := h.recover(disklog.ModeOpen)
 	want := append(lsnRange(1, 22), 24, 25)
 	if got := res.lsns(); res.err != nil || !slices.Equal(lostLSNs(res), []uint64{23}) || res.durable != 25 || !slices.Equal(got, want) {
@@ -119,7 +120,7 @@ func TestZerosAfterARottedHeaderAreNoHole(t *testing.T) {
 	h.twoBlockWrites(6)
 	h.wantHeaders(map[uint64]core.LBA{3: 71, 4: 74})
 	h.crashLanding()
-	h.disk.FlipBit(71, 60, 1)
+	disklogtest.RotHeader(h.disk, 71, 60, 1)
 	h.disk.Put(74, make([]byte, core.BlockSize))
 	res := h.recover(disklog.ModeOpen)
 	var ce *disklog.CorruptError
@@ -136,8 +137,8 @@ func TestTheLastTwoAcknowledgedHeadersRottedAreBothLost(t *testing.T) {
 		h.twoBlockWrites(4)
 		h.wantHeaders(map[uint64]core.LBA{3: 71, 4: 74})
 		h.crashLanding()
-		h.disk.FlipBit(71, 60, 1)
-		h.disk.FlipBit(74, 60, 1)
+		disklogtest.RotHeader(h.disk, 71, 60, 1)
+		disklogtest.RotHeader(h.disk, 74, 60, 1)
 		res := h.recover(disklog.ModeOpen)
 		if res.err == nil && !slices.Equal(lostLSNs(res), []uint64{3, 4}) {
 			t.Fatalf("recovery replayed %v, lost %v, durable %d; LSN 4 acknowledged", res.lsns(), lostLSNs(res), res.durable)
@@ -163,7 +164,7 @@ func TestAnUnreadableHeaderAfterARottedOneIsALostRecord(t *testing.T) {
 		h.twoBlockWrites(6)
 		h.wantHeaders(map[uint64]core.LBA{3: 71, 4: 74})
 		h.crashLanding()
-		h.disk.FlipBit(71, 60, 1)
+		disklogtest.RotHeader(h.disk, 71, 60, 1)
 		h.disk.StickyBad(74, 74, sim.FailIO)
 		res := h.recover(disklog.ModeOpen)
 		if got := res.lsns(); res.err != nil || !slices.Equal(lostLSNs(res), []uint64{3, 4}) || !slices.Equal(got, []uint64{1, 2, 5, 6}) {

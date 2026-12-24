@@ -12,6 +12,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/disklog/disklogtest"
 	"github.com/nvcnvn/rock-solid/internal/sim"
 	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
@@ -338,7 +339,7 @@ func gapNamedDurable(t *testing.T, h *harness, r *core.Rand, res *recovered, st 
 		st.gapsInsideTheWindow++
 	}
 	off := int(r.Below(56))
-	h.disk.FlipBit(gap.LBA, off, 1)
+	disklogtest.RotHeader(h.disk, gap.LBA, off, 1)
 	wantLostOrCorrupt(t, h.recover(disklog.ModeOpen), gap.LSN)
 	h.disk.FlipBit(gap.LBA, off, 1)
 	return true

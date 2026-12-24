@@ -87,6 +87,10 @@ func (r *Recovery) classify(ctx *core.Context, s uint32, img []byte, out *Output
 func (r *Recovery) checkFirst(ctx *core.Context, s uint32, img []byte, out *Output) {
 	p, ok := r.candidate(img, 1, 0, true)
 	if !ok {
+		r.healsAt(img[:core.BlockSize], 1, 0, true)
+		p, ok = r.candidate(img, 1, 0, true)
+	}
+	if !ok {
 		return
 	}
 	if p.seq < 1<<63 {
@@ -140,7 +144,7 @@ func (r *Recovery) noteHeaderless(s uint32, rec Record) {
 func foundRecord(h *RecordHeader, mark bool) firstRecord {
 	f := firstRecord{ok: true, doubt: h.Doubt, seq: h.Record.Seq, lsn: h.Record.LSN, durable: h.Record.Durable}
 	if mark {
-		f.mark = h.markBlock(headerlessMagic)
+		f.mark = h.marked(headerlessMagic)
 	}
 	return f
 }
@@ -158,4 +162,40 @@ func (r *Recovery) strayFirst(img []byte) bool {
 	h, err := DecodeSegmentHeader(img)
 	_, stray := r.candidate(img[core.BlockSize:], 1, 0, true)
 	return stray && (err != nil || h.LogID != r.sb.LogID)
+}
+
+// healed reads the longest header block pos of seg can begin into window w and reports whether it set the one there right (heal), one
+// that names the place, of any sequence with anySeq; ok is false while the read is on its way.
+func (r *Recovery) healed(ctx *core.Context, w int, seg, pos uint32, seq uint64, anySeq bool, out *Output) (healed, ok bool) {
+	img, ok := r.need(ctx, w, seg, pos, r.maxHeader, out)
+	if !ok {
+		return false, false
+	}
+	at, healed := r.healsAt(img, pos, seq, anySeq)
+	if b := at / core.BlockSize; healed && !slices.ContainsFunc(r.healing, func(f foundHeader) bool { return f.segment == seg && f.block == pos+uint32(b) }) {
+		r.healing = append(r.healing, foundHeader{segment: seg, block: pos + uint32(b), mark: slices.Clone(img[b*core.BlockSize:][:core.BlockSize])})
+	}
+	return healed, true
+}
+
+func (r *Recovery) healsAt(img []byte, pos uint32, seq uint64, anySeq bool) (at int, ok bool) {
+	if r.cfg.Plants.HeaderRotUnseen {
+		return 0, false
+	}
+	return heal(img, func(h []byte) bool {
+		_, named := r.candidate(h, pos, seq, anySeq)
+		return named
+	})
+}
+
+// healHeaders is the blocks of the headers set right, but for one recovery erases or marks. It writes them back: a read of a record's
+// data takes its header's length from the first sector, and one more damaged sector would cost the header. It is none while the
+// caller has yet to prove a slot segment, as a failed open writes nothing.
+func (r *Recovery) healHeaders() []foundHeader {
+	if len(r.unproven) > 0 {
+		return nil
+	}
+	return slices.DeleteFunc(r.healing, func(f foundHeader) bool {
+		return r.segs[f.segment].state != segUsed || slices.ContainsFunc(r.erase, func(e foundHeader) bool { return e.segment == f.segment && e.block == f.block })
+	})
 }
