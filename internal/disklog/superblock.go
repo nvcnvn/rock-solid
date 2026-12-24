@@ -24,6 +24,10 @@ type Superblock struct {
 	Geometry
 }
 
+// Formatted reports whether the log's format ended: its superblock and the copy are durable, or, with Err, it failed. A log
+// recovery opened was formatted. Until then a crash may leave the disk blank, so its log ID names no disk yet.
+func (l *Log) Formatted() bool { return l.phase == formatDone }
+
 // LogDigest is what facts, inspect and daemon logs show of log ID id, 48 bits of its SHA-256 and 0 for none: enough to
 // tell a cluster's disks apart, while the ID itself would let a client write data that passes for the log's headers.
 func LogDigest(id uint64) uint64 {
