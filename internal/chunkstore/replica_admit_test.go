@@ -467,9 +467,9 @@ func TestTheDiskHeartbeatCarriesEachPoolsLiveBlocks(t *testing.T) {
 }
 
 // #272: three disks, each the primary of one PG and a member of the others', take more
-// whole-chunk writes at once than their pools hold. Frames dropped for want of room fail versions,
-// so each primary asks for its PG's next interval and holds the writes that arrive meanwhile, each
-// in a pool buffer. Once the control plane starts the intervals asked for, and the client resends
+// whole-chunk writes at once than their pools hold. As it begins each refuses a copy, its table marking
+// it in maintenance, so each primary asks for its PG's next interval and holds the writes that arrive
+// meanwhile, each in a pool buffer. Once the control plane starts the intervals asked for, and the client resends
 // each write a full pool lost on arrival, every write is answered and every pool drains.
 func TestAWriteBurstPastThePoolsEndsAnsweredOnceTheAskedIntervalsStart(t *testing.T) {
 	t.Parallel()
@@ -487,8 +487,26 @@ func TestAWriteBurstPastThePoolsEndsAnsweredOnceTheAskedIntervalsStart(t *testin
 		pg := core.PGID{Pool: testPool, Index: uint32(i % 3)}
 		return pg, chunkIn(pg, 4, uint32(i/3))
 	}
+	mark := func(t *Table, d int) {
+		for i := range t.Pools[0].PGs {
+			for k := range t.Pools[0].PGs[i].Members[1:] {
+				if m := &t.Pools[0].PGs[i].Members[1+k]; m.Disk == uint32(d+1) {
+					m.Mark = MarkMaint
+				}
+			}
+		}
+	}
+	for d, r := range c.reps {
+		r.table = cloneTable(c.table)
+		mark(&r.table, d)
+	}
 	ids := make([]core.RequestID, 72)
 	for i := range ids {
+		if i == 6 {
+			for _, r := range c.reps {
+				r.table = c.table
+			}
+		}
 		pg, ch := at(i)
 		ids[i] = c.write(pg, ch, 0, data(i))
 		c.runFor(3_000)

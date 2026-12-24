@@ -90,6 +90,25 @@ func BenchmarkStoreWriteBlock(b *testing.B) {
 	}
 }
 
+// BenchmarkStoreWriteLong writes 2 MiB, several log records, to one of 8 chunks.
+func BenchmarkStoreWriteLong(b *testing.B) {
+	bs := newBenchStore(b, nil)
+	i := 0
+	op := func() {
+		bs.write(core.ChunkID{Index: uint32(i % 8)}, 0, core.ChunkSize/2)
+		bs.complete()
+		i++
+	}
+	for range 100 {
+		op()
+	}
+	b.SetBytes(core.ChunkSize / 2)
+	b.ReportAllocs()
+	for b.Loop() {
+		op()
+	}
+}
+
 // BenchmarkStoreWriteByteOnPending writes a whole block and, while it is pending, one byte of it,
 // whose base is the pending block.
 func BenchmarkStoreWriteByteOnPending(b *testing.B) {

@@ -375,7 +375,7 @@ func TestSettleMapsTheKeptVersionsAndDropsTheRest(t *testing.T) {
 	}
 }
 
-// A member's 3.1 and 3.2 wait for write admission, and 3.1 then fails before it is logged, the pool too full to cut it into records: 3.2 is refused, never logged without 3.1.
+// A member's 3.1 and 3.2 wait for write admission, and the session 3.1 came from is then fenced, so 3.1 fails before it is logged: 3.2, of another session, is refused, never logged without 3.1.
 func TestAMemberNeverLogsAVersionAfterOneThatFailed(t *testing.T) {
 	h := newHarness(t, testConfig())
 	other := core.ChunkID{Volume: 1, Inode: 7, Index: 4}
@@ -383,34 +383,18 @@ func TestAMemberNeverLogsAVersionAfterOneThatFailed(t *testing.T) {
 	h.settle()
 	oi := h.s.chunkOf[PoolChunk{testPool, other}]
 	h.s.adm.held, h.s.chunks[oi].held = []int32{oi}, true
-	n := int(h.s.maxWrite) + 1
-	if n >= core.BlocksPerChunk {
-		t.Fatalf("a write of %d blocks is one item", n)
+	h.s.SetSessions(SessionTable{Version: 1, Next: 3, Live: []uint64{1, 2}})
+	member := func(v, session uint64) uint64 {
+		return h.writeReq(chunkC, 0, make([]byte, core.BlockSize), Request{Version: v, Session: session, Incarnation: 1})
 	}
-	member := func(v uint64, blocks int) uint64 {
-		id := h.id()
-		h.s.Write(&h.ctx, Request{Pool: testPool, ID: id, Chunk: chunkC, Len: uint32(blocks) * core.BlockSize, Buf: h.writeBuf(0, make([]byte, blocks*core.BlockSize)), Version: v}, &h.out)
-		h.take()
-		return id
-	}
-	first, next := member(MakeVersion(3, 1), n), member(MakeVersion(3, 2), 1)
-	var hog []core.IOBuf
-	for {
-		b, err := h.pool.Alloc(core.BlockSize)
-		if err != nil {
-			break
-		}
-		hog = append(hog, b)
-	}
+	first, next := member(MakeVersion(3, 1), 1), member(MakeVersion(3, 2), 2)
+	h.s.SetSessions(SessionTable{Version: 2, Next: 3, Live: []uint64{2}})
 	h.s.adm.heldHead, h.s.chunks[oi].held = 1, false
 	h.s.OnEvent(&h.ctx, &core.Event{Kind: core.EvTimer, Timer: AdmitTimer}, &h.out)
 	h.take()
-	for _, b := range hog {
-		h.pool.Free(b)
-	}
 	h.settle()
-	if r := h.reply(first); r.Err == nil {
-		t.Fatalf("3.1 answered %+v with the pool full", r)
+	if r := h.reply(first); !errors.Is(r.Err, ErrFenced) {
+		t.Fatalf("3.1 of a fenced session answered %+v", r)
 	}
 	if r := h.reply(next); r.Err == nil {
 		t.Fatalf("3.2 answered %+v after 3.1 failed", r)

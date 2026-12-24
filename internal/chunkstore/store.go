@@ -868,34 +868,34 @@ func (s *Store) startBases(ctx *core.Context, oi int32) bool {
 	return o.reads > 0
 }
 
-// memberEdges splits a member's punch buffer into the merged edge blocks its primary sent, one per block the punch covers in part.
+// memberEdges splits a member's punch buffer in place into the merged edge blocks its primary sent, one per block the punch covers in part.
 func (s *Store) memberEdges(ctx *core.Context, o *op) error {
-	var src []byte
-	if o.req.Buf != core.NoBuf {
-		src = ctx.Pool.Bytes(o.req.Buf)
-	}
 	first, last := spanOf(o.req.Off, o.req.Len)
-	n := 0
-	for k, b := range [2]uint16{first, last} {
-		if k == 1 && last == first {
-			break
-		}
-		if _, _, part := partial(o.req.Off, o.req.Len, b); !part {
-			continue
-		}
-		if len(src) < (n+1)*core.BlockSize {
-			return disklog.ErrBadBuffer
-		}
-		buf, err := ctx.Pool.Alloc(core.BlockSize)
-		if err != nil {
-			return err
-		}
-		copy(ctx.Pool.Bytes(buf), src[n*core.BlockSize:])
-		o.edges[k] = buf
-		n++
+	_, _, head := partial(o.req.Off, o.req.Len, first)
+	_, _, tail := partial(o.req.Off, o.req.Len, last)
+	tail = tail && last != first
+	got, want := 0, 0
+	if o.req.Buf != core.NoBuf {
+		got = len(ctx.Pool.Bytes(o.req.Buf))
 	}
-	if len(src) != n*core.BlockSize {
+	switch {
+	case head && tail:
+		want = 2 * core.BlockSize
+	case head || tail:
+		want = core.BlockSize
+	}
+	if got != want {
 		return disklog.ErrBadBuffer
+	}
+	buf := o.req.Buf
+	o.req.Buf = core.NoBuf
+	switch {
+	case head && tail:
+		o.edges = [2]core.IOBuf{buf, ctx.Pool.Split(buf, core.BlockSize)}
+	case head:
+		o.edges[0] = buf
+	case tail:
+		o.edges[1] = buf
 	}
 	return nil
 }
@@ -1014,10 +1014,7 @@ func (s *Store) submit(ctx *core.Context, oi int32, out *Output) {
 			s.memberFailed(o)
 		}
 	case o.kind == opWrite:
-		if err := s.writeItems(ctx, o, first, last); err != nil {
-			o.err = err
-			s.memberFailed(o)
-		}
+		s.writeItems(ctx, o, first, last)
 	default:
 		s.punchItems(o, first, last)
 	}
@@ -1082,30 +1079,23 @@ func (s *Store) submit(ctx *core.Context, oi int32, out *Output) {
 	}
 }
 
-// writeItems cuts the write's blocks into items of at most one record each, or one item for a
-// whole chunk the log writes to a chunk slot; a larger write is copied into a buffer per item,
-// since a pool buffer cannot be split.
-func (s *Store) writeItems(ctx *core.Context, o *op, first, last uint16) error {
+// writeItems cuts the write's blocks into items of at most one record each, or one item for a whole chunk the log writes
+// to a chunk slot, each holding its part of the buffer the write came in.
+func (s *Store) writeItems(ctx *core.Context, o *op, first, last uint16) {
 	pool, c := s.chunks[o.chunk].pool, s.chunks[o.chunk].id
-	count := last - first + 1
-	if count <= s.maxWrite || count == core.BlocksPerChunk && s.log.SlotAvailable(ctx.Pool, o.req.Buf) {
-		o.items = append(o.items, item{entry: disklog.WriteEntry(pool, c, o.version, first, count), buf: o.req.Buf})
+	most := s.maxWrite
+	if last-first+1 == core.BlocksPerChunk && s.log.SlotAvailable(ctx.Pool, o.req.Buf) {
+		most = core.BlocksPerChunk
+	}
+	for o.req.Buf != core.NoBuf {
+		n, buf := min(most, last-first+1), o.req.Buf
 		o.req.Buf = core.NoBuf
-		return nil
-	}
-	src := ctx.Pool.Bytes(o.req.Buf)
-	for b := first; b <= last; b += s.maxWrite {
-		n := min(s.maxWrite, last-b+1)
-		buf, err := ctx.Pool.AllocFor(int(n)*core.BlockSize, core.UseStored)
-		if err != nil {
-			return err
+		if first+n <= last {
+			o.req.Buf = ctx.Pool.Split(buf, int(n)*core.BlockSize)
 		}
-		copy(ctx.Pool.Bytes(buf), src[int(b-first)*core.BlockSize:])
-		o.items = append(o.items, item{entry: disklog.WriteEntry(pool, c, o.version, b, n), buf: buf})
+		o.items = append(o.items, item{entry: disklog.WriteEntry(pool, c, o.version, first, n), buf: buf})
+		first += n
 	}
-	ctx.Pool.Free(o.req.Buf)
-	o.req.Buf = core.NoBuf
-	return nil
 }
 
 func (s *Store) punchItems(o *op, first, last uint16) {
