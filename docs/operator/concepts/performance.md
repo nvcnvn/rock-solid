@@ -31,8 +31,8 @@ which is where it is slowest against a local filesystem. Several nodes writing i
 file are slow while its size is still growing: set the size first (`truncate -s`).
 
 A storage node takes in up to 24 MiB of writes per disk at a time, so that reads always find memory; the rest waits in
-the network and is slower, never lost. In a simulation of four nodes with 50 MiB of writes waiting for every disk,
-every write was answered, the slowest after 1.4 to 1.6 s, and no read was refused. If one disk is much slower than the
+the network and is slower, never lost. In a simulation of four nodes with 35 to 50 MiB of writes waiting for every
+disk, every write was answered, the slowest after 1.3 to 1.5 s, and no read was refused. If one disk is much slower than the
 others, writes that wait for it can fill that room and hold up other writes to the disks it shares data with.
 
 ## Sizing

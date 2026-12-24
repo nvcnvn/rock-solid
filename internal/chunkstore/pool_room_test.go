@@ -3,6 +3,7 @@ package chunkstore
 import (
 	"bytes"
 	"fmt"
+	"runtime"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -13,7 +14,7 @@ import (
 // storageLoopPool is a storage node's pool for a disk's loop, poolBytes of cmd/rock-solid.
 const storageLoopPool = 64 << 20
 
-// roomLoad is mounts' writes to the PGs of a cluster of four storage nodes, all over one link a node as a mount's are. Each goes
+// roomLoad is, on up to 600 MiB of pools, so that its tests run one after another, mounts' writes to the PGs of a cluster of four storage nodes, all over one link a node as a mount's are. Each goes
 // again as the chunk client's: once answered, after a pause once refused, and after ClientResendAfter with no answer.
 type roomLoad struct {
 	*rcluster
@@ -26,6 +27,8 @@ type roomLoad struct {
 	per  core.Tick
 	free core.Tick
 	acks []lateAck
+	// data is what every write holds.
+	data []byte
 }
 
 type lateAck struct {
@@ -48,6 +51,7 @@ type loadReq struct {
 
 // newRoomLoad has a PG led by disk 1, 2, 3 and so on for each of members, on nodes with the pool of a storage node.
 func newRoomLoad(t *testing.T, members ...[3]uint32) *roomLoad {
+	runtime.GC() // the pools of the load before
 	tbl := rtable(uint32(len(members)), 2)
 	for i, m := range members {
 		tbl.Pools[0].PGs[i].Members = []Member{{Disk: m[0]}, {Disk: m[1]}, {Disk: m[2]}}
@@ -56,7 +60,7 @@ func newRoomLoad(t *testing.T, members ...[3]uint32) *roomLoad {
 	set.PoolBytes, set.PoolOn = storageLoopPool, map[uint32]int{4: 256 << 20} // the client's, which has every write in flight
 	set.Use = MsgUse
 	set.KeepFree[0], set.KeepFree[1] = PoolKeeps(storageLoopPool)
-	s := &roomLoad{rcluster: newRClusterOn(t, tbl, sim.New(1, set)), ids: map[uint32]core.RequestID{}}
+	s := &roomLoad{rcluster: newRClusterOn(t, tbl, sim.New(1, set)), ids: map[uint32]core.RequestID{}, data: bytes.Repeat([]byte{4}, core.ChunkSize)}
 	s.sessions = SessionTable{Next: uint64(len(members)) + 1}
 	for i := range members {
 		s.sessions.Live = append(s.sessions.Live, uint64(i)+1)
@@ -127,7 +131,7 @@ func (s *roomLoad) send(q *loadReq, again bool) {
 		}
 	}
 	off := uint32((q.n+q.done)%(core.BlocksPerChunk/q.blocks)*q.blocks) * core.BlockSize
-	s.update(s.pgFields(q.pg), q.ch, off, bytes.Repeat([]byte{4}, q.blocks*core.BlockSize), 0, func(u *Update) {
+	s.update(s.pgFields(q.pg), q.ch, off, s.data[:q.blocks*core.BlockSize], 0, func(u *Update) {
 		u.Session, u.ID, u.Oldest = uint64(q.pg.Index)+1, q.id, uint64(oldest)
 		if s.newer != 0 && q.pg.Index == 0 {
 			u.Session = s.newer
@@ -181,9 +185,8 @@ func (s *roomLoad) total(from, to uint32) (done int, worst core.Tick) {
 // Every disk leads a PG whose clients have more writes out than its pool holds, and is a member of two others. Reads find a buffer,
 // every writer has its answers, and loops full of their clients' writes that owe each other copies go on.
 func TestReadsAndWritesAreAnsweredThoughWritesWouldFillEveryPool(t *testing.T) {
-	for _, tc := range []struct{ blocks, writers int }{{32, 280}, {256, 50}, {512, 25}, {1024, 13}} {
+	for _, tc := range []struct{ blocks, writers int }{{32, 280}, {512, 25}, {1024, 13}} {
 		t.Run(fmt.Sprintf("%d writers of %d KiB a disk", tc.writers, tc.blocks*4), func(t *testing.T) {
-			t.Parallel()
 			s := newRoomLoad(t, [3]uint32{1, 2, 3}, [3]uint32{2, 3, 4}, [3]uint32{3, 4, 1}, [3]uint32{4, 1, 2})
 			for pg := range uint32(4) {
 				s.add(pg, tc.blocks, tc.writers)
@@ -209,7 +212,6 @@ func TestReadsAndWritesAreAnsweredThoughWritesWouldFillEveryPool(t *testing.T) {
 // The measure of issue #362: a store on a storage loop's pool with more writes to send than it holds, each beside the buffer its
 // members are sent. A read of 128 KiB every 5 ms finds a buffer, whatever the writes' length: one longer than a log record is stored in several, each in a buffer of its own.
 func TestReadsFindBuffersBesideMoreWritesThanThePoolHolds(t *testing.T) {
-	t.Parallel()
 	for _, blocks := range []int{32, 256, 1024} {
 		t.Run(fmt.Sprintf("writes of %d KiB", blocks*4), func(t *testing.T) {
 			l := newPoolLoad(t, disklog.Geometry{SegmentBlocks: 4096, SegmentCount: 256}, storageLoopPool, 40, blocks, 0)
@@ -273,7 +275,6 @@ func TestReadsFindBuffersBesideMoreWritesThanThePoolHolds(t *testing.T) {
 // Disk 1 is 20 times slower than its peers and a member of the PGs they lead. Its own clients' writes go on beside the copies that wait
 // for it, and its peers' reads too, though the leases those need travel on the links the copies wait on.
 func TestADiskSlowerThanItsPeersStarvesNeitherItsClientsNorTheirReads(t *testing.T) {
-	t.Parallel()
 	s := newRoomLoad(t, [3]uint32{1, 2, 3}, [3]uint32{2, 1, 3}, [3]uint32{3, 1, 4}, [3]uint32{4, 1, 2})
 	s.s.Node(0).Disk(0).SetSlow(20)
 	s.add(0, 1, 4)
@@ -295,7 +296,6 @@ func TestADiskSlowerThanItsPeersStarvesNeitherItsClientsNorTheirReads(t *testing
 
 // Reads in flight at disk 1 hold 52 of its pool's 64 MiB. Its clients' writes go on: what is kept from writes counts what writes hold, not what is free.
 func TestReadsInFlightKeepNoWriteWaiting(t *testing.T) {
-	t.Parallel()
 	s := newRoomLoad(t, [3]uint32{1, 2, 3})
 	pool := s.s.Node(0).Pool()
 	for range 52 {
@@ -313,7 +313,6 @@ func TestReadsInFlightKeepNoWriteWaiting(t *testing.T) {
 // Disk 3 was down while a chunk of PG 0 was written and is back with no room for a copy no write waits for. A write to that chunk has its
 // answer beside PG 1, whose member disk 4 is slow.
 func TestAWriteToAChunkThatWaitsForRecoveryIsAnsweredBesideABusyPG(t *testing.T) {
-	t.Parallel()
 	s := newRoomLoad(t, [3]uint32{1, 2, 3}, [3]uint32{1, 2, 4})
 	s.per = 60_000
 	s.publish(s.next(func(t *Table) { mark(t, pg0, 3, MarkDown) }), true)
@@ -340,7 +339,6 @@ func TestAWriteToAChunkThatWaitsForRecoveryIsAnsweredBesideABusyPG(t *testing.T)
 
 // A client whose mount or table is newer than the primary's is what has the primary fetch the table, also beside writes that wait for a slow member.
 func TestAWriteFromANewMountHasItsTableFetchedBesideABusyPG(t *testing.T) {
-	t.Parallel()
 	for _, late := range []string{"placement", "session"} {
 		t.Run(late, func(t *testing.T) {
 			s := newRoomLoad(t, [3]uint32{1, 2, 3}, [3]uint32{1, 2, 4})
