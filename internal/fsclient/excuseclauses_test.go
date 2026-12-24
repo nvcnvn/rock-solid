@@ -327,3 +327,45 @@ func TestADeadClientsBytesAreExcusedUnderASyncedWriteThatDidNotSucceed(t *testin
 		}
 	}
 }
+
+// A write that syncs goes out as several WRITEs. The daemon answers the first ENOSPC, for a write before the
+// call whose flush was refused, and crashes; its successor fails the others EIO, and the call returns the
+// first error. That tells the process of its losses. ENOSPC with no refusal it has yet to hear of does not,
+// nor does one from an fsync, which is one request: answered before the crash, it returned before it.
+func TestAWriteThatSyncsAcrossAnAdoptionMayReportARefusalFromBeforeTheCall(t *testing.T) {
+	const ino = 0x1c2
+	write, fsync := [sim.OpWords]uint64{sim.FileWrite | ino<<8, 0, 8}, [sim.OpWords]uint64{sim.FileFsync | ino<<8}
+	for _, c := range []struct {
+		name              string
+		in                [sim.OpWords]uint64
+		refused, reported core.Tick
+		told              bool
+	}{
+		{"refused before the call", write, 20, 0, true},
+		{"refused in the call", write, 45, 0, true},
+		{"none refused", write, 0, 0, false},
+		{"refused before the open", write, 5, 0, false},
+		{"refused before the last report", write, 20, 25, false},
+		{"an fsync", fsync, 20, 0, false},
+	} {
+		r := &fsRun{s: sim.New(1, sim.DefaultSettings()), clients: 1, nodeOf: []int{0}, reps: [3]*metaRep{{}, {}, {}}, writeBack: true}
+		r.hist = sim.NewHistory(r.s, 16)
+		d := &daemon{r: r}
+		r.ds = []*daemon{d}
+		if c.refused != 0 {
+			r.refusedAt[0] = map[uint64][]core.Tick{ino: {c.refused}}
+		}
+		pr := &runProc{d: d, p: &sim.Process{}, open: true, ino: ino, openAt: 10, reported: c.reported}
+		d.procs = []*runProc{pr}
+		r.s.Advance(40)
+		pr.op = r.hist.Invoke(0, c.in)
+		r.s.Advance(50)
+		r.lose(pr, pr.op, false)
+		r.s.Advance(60)
+		pr.p.Errno = int32(ENOSPC)
+		r.hist.Complete(pr.op, [sim.OpWords]uint64{uint64(ENOSPC), 0, 0, 1})
+		if told := r.lostCall(pr); told != c.told || (r.adopt.err == nil) != c.told {
+			t.Errorf("%s: the call counts as a report of the loss: %v, want %v (%v)", c.name, told, c.told, r.adopt.err)
+		}
+	}
+}
