@@ -21,6 +21,8 @@ type giveUpPlants struct {
 	everyCopyKept bool
 	// copyChosenAgain chooses a given-up chunk's copy anew at each later peering, whichever members persisted the choice.
 	copyChosenAgain bool
+	// choiceForgotten chooses it anew where no up member holding it persisted a decision since the give-up, though another reply names one, lostKeepsChoice takes a disk answering lost for one that holds the copy chosen, givenUpForEver chooses among copies of a version written after the give-up too, and sourceForgetsChoice has a disk down for a full log or that the PG left serve recovery its copy though it knows of no choice.
+	choiceForgotten, lostKeepsChoice, givenUpForEver, sourceForgetsChoice bool
 }
 
 // peerReply is a member's answer to peering: its disk, the newest interval whose decision it persisted for the PG, whether it answers lost (Peering.Lost), the run of its store (Peering.Run), its chunks and the versions their copies are images of (Peering.Images), and, for an up member of the interval peered, the missing list the decision gives it and the chunks it persists image entries of.
@@ -115,18 +117,18 @@ func keep(e *PGEntry, replies []peerReply, all []replyChunk, dst []keptChunk, pl
 		g := all[lo:hi]
 		k := keepChunk(e, replies, g, ls, given, plant)
 		k.kept = heldAbove(e, replies, g, k.kept, ls, own, plant)
-		k.unfound = k.kept != 0 && !hasSource(e, replies, g, func(c *replyChunk) bool {
-			return leftOff(&c.ChunkPeer, k.kept) || isImage(&replies[c.reply], &c.ChunkPeer, k.kept, replies[c.reply].disk == own, plant)
-		}) && !plant.neverUnfound &&
-			!slices.ContainsFunc(g, func(c replyChunk) bool {
-				return vouches(&replies[c.reply], plant) && downIn(e, replies[c.reply].disk) && fullSource(&c.ChunkPeer, k.kept)
-			})
-		dst = append(dst, k)
 		off := func(i int) bool {
 			j := slices.IndexFunc(g, func(c replyChunk) bool { return c.reply == i })
 			return j >= 0 && (leftOff(&g[j].ChunkPeer, k.kept) || isImage(&replies[i], &g[j].ChunkPeer, k.kept, replies[i].disk == own, plant))
 		}
 		one := chosen(e, replies, k, off, plant)
+		k.unfound = k.kept != 0 && !plant.neverUnfound &&
+			!hasSource(e, replies, g, func(c *replyChunk) bool { return off(c.reply) && one(c.reply) }) &&
+			!slices.ContainsFunc(g, func(c replyChunk) bool {
+				r := &replies[c.reply]
+				return vouches(r, plant) && downIn(e, r.disk) && fullSource(&c.ChunkPeer, k.kept) && knowsChoice(e, k.chunk, k.kept, r.decided, r.lost, plant)
+			})
+		dst = append(dst, k)
 		for i := range replies {
 			r := &replies[i]
 			if !upIn(e, r.disk, e.Interval) {
@@ -153,30 +155,63 @@ func keep(e *PGEntry, replies []peerReply, all []replyChunk, dst []keptChunk, pl
 	return all, dst
 }
 
+// choosing is the give-up of chunk c as unfound that has e's peerings choose between the copies of version v, 0 for none:
+// one of v's interval or later. Each disk that says it holds v may then miss another write under it, so two may differ under
+// one version. A version written since is the same on every disk that holds it.
+func choosing(e *PGEntry, c core.ChunkID, v uint64, plant replicaPlants) uint32 {
+	if g := e.unfoundGivenUp(c); v != 0 && (intervalOf(v) <= g || plant.givenUpForEver) {
+		return g
+	}
+	return 0
+}
+
 // chosen is which up members' copies of k's chunk the decision takes, of those that hold the kept version and would go off
-// its list (off): each, but for a chunk an operator gave up as unfound. There each disk that says it holds the version may
-// miss another write under it, so two may differ under one version, and one disk's copy wins, the others listed and
-// refilled from it. Members that persisted the newest decision, if it came after the give-up, hold the copy it chose; else
-// none is chosen yet, and the primary's is, or the first holder's in member order where the primary holds none.
+// its list (off): each, unless e's peerings choose between them (choosing). Then a copy counts only on a disk that persisted
+// the newest decision any reply names and lost no record since; while none was made since the give-up, the primary's is
+// chosen, or the first holder's in member order where the primary holds none. The others are listed and refilled from it.
 func chosen(e *PGEntry, replies []peerReply, k keptChunk, off func(int) bool, plant replicaPlants) func(int) bool {
-	given := e.unfoundGivenUp(k.chunk)
-	if given == 0 || k.kept == 0 || plant.everyCopyKept {
+	given := choosing(e, k.chunk, k.kept, plant)
+	if given == 0 || plant.everyCopyKept {
 		return func(int) bool { return true }
 	}
 	var newest uint32
 	first, at := -1, len(e.Members)
 	for i := range replies {
-		if m := slices.IndexFunc(e.Members, func(m Member) bool { return m.Disk == replies[i].disk && m.Mark == MarkUp }); m >= 0 && off(i) {
+		m := slices.IndexFunc(e.Members, func(m Member) bool { return m.Disk == replies[i].disk && m.Mark == MarkUp })
+		holds := m >= 0 && off(i)
+		if holds || !plant.choiceForgotten {
 			newest = max(newest, replies[i].decided)
-			if m < at {
-				first, at = i, m
-			}
+		}
+		if holds && m < at {
+			first, at = i, m
 		}
 	}
-	stands := newest > given && !plant.copyChosenAgain
-	return func(i int) bool {
-		return stands && replies[i].decided == newest || !stands && i == first
+	if newest <= given || plant.copyChosenAgain {
+		return func(i int) bool { return i == first }
 	}
+	return func(i int) bool { return replies[i].decided == newest && (!replies[i].lost || plant.lostKeepsChoice) }
+}
+
+// knowsChoice reports whether a disk that e's interval does not have up may serve recovery its copy of chunk c at version v,
+// by what it knows itself, as no decision lists it: the newest interval whose decision it persisted for the PG, and whether a
+// lost record may have taken a list from it. Where peerings choose between copies (choosing), it persisted a decision since.
+func knowsChoice(e *PGEntry, c core.ChunkID, v uint64, decided uint32, lost bool, plant replicaPlants) bool {
+	g := choosing(e, c, v, plant)
+	return g == 0 || decided > g && !lost || plant.sourceForgetsChoice
+}
+
+// knowsChoice is knowsChoice of this disk's copy of the chunk rd asks for, at the version it names or else the one mapped.
+func (r *Replica) knowsChoice(e *PGEntry, ix *Index, rd *Read) bool {
+	pg, v := rd.PG.PG, rd.At
+	if !rd.HasAt {
+		ch, _ := ix.Chunk(pg.Pool, rd.Chunk)
+		v = ch.Version
+	}
+	if choosing(e, rd.Chunk, v, r.plant) == 0 {
+		return true
+	}
+	pgs := uint32(len(r.table.pool(pg.Pool).PGs))
+	return knowsChoice(e, rd.Chunk, v, r.st.Decided(pg.Pool, pg.Index, pgs), r.st.LostPG(pg.Pool, pg.Index, pgs), r.plant)
 }
 
 // clean reports whether a member holds version v as its newest, logged nothing later and lists nothing.
