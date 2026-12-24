@@ -72,6 +72,11 @@ lead it hands it to one that reads the record, which takes about as long as a fa
 A voter on a build from before this hand-over keeps the lead instead: `status` reads `no leader` and names
 the voter that holds it. Restart that voter, on the new build if you can.
 
+Data that programs wrote but have not synced is safe in the walk, on the way up and on the way back: a mount's daemon
+stores it before it stops. Only a daemon that crashes loses it, on either build, and the program's next `fsync` or
+`close` then fails ([Guarantees](../concepts/guarantees.md#what-does-not-yet)). What the daemons hand each other about a
+mount reads the same on both builds.
+
 ## If the walk stops
 
 It stops at a node rather than go on past a problem, and says why: status not HEALTHY, a node not safe
