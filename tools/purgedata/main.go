@@ -326,7 +326,7 @@ func (m *module) read(recs []trace.Record) error {
 				first = m.writes(ino, by, was[ino], f, at)
 			}
 			up = up || f.size > was[ino].size && m.resized[resize{by, ino, f.size}]
-			if f.pending && f.settles && was[ino] != f {
+			if f.pending && f.settles && !(was[ino].pending && was[ino].settles) {
 				if guessed {
 					by = 0
 				}
@@ -335,7 +335,7 @@ func (m *module) read(recs []trace.Record) error {
 				for _, s := range calls {
 					settlers = append(settlers, fmt.Sprintf("<<%q, %d, %s>>", node(s.session), s.last, boolTLA(s.write)))
 				}
-				if !slices.ContainsFunc(calls, func(s settler) bool { return m.explained(ino, f.start, s) }) {
+				if len(calls) > 0 && !slices.ContainsFunc(calls, func(s settler) bool { return m.explained(ino, f.start, s) }) {
 					m.cut = true
 					return
 				}

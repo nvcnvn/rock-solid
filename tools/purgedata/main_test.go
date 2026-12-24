@@ -1,6 +1,7 @@
 package main
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -273,6 +274,23 @@ func TestASettleIsNotTheCommitInFlightToItsSize(t *testing.T) {
 		rec(1, 0, trace.PurgeTxn, 8, 0, 0), rec(1, 7, trace.PurgeSize, 100, 1, 0), rec(1, 7, trace.PurgeEntry, 100, 1, 1))
 	if !strings.Contains(d, `"txn", n |-> ""`) {
 		t.Errorf("the settle's Txn is another session's commit in\n%s", d)
+	}
+}
+
+// Another Txn on a file whose settle is pending is no new settle, and a settle that no call sent keeps its line, which names no caller.
+func TestOnlyASettlesFirstTxnNeedsACaller(t *testing.T) {
+	settles := step(7, 6, trace.FileSettles)
+	settles.Fields[3], settles.Fields[4] = 200, 150<<1|1
+	sent := step(7, 4, trace.FileSent)
+	sent.Fields[3] = 150
+	begins := []trace.Record{rec(0, 0, trace.PurgeBegins, 4, 0, 0), rec(0, 0, trace.PurgeBegins, 6, 0, 0), sent}
+	entry := []trace.Record{rec(1, 0, trace.PurgeTxn, 8, 0, 0), rec(1, 7, trace.PurgeSize, 100, 1, 0), rec(1, 7, trace.PurgeEntry, 100, 1, 1)}
+	unlink := []trace.Record{rec(1, 0, trace.PurgeTxn, 9, 0, 0), rec(1, 7, trace.PurgeSize, 100, 0, 0)}
+	if d := lines(t, slices.Concat(begins, []trace.Record{settles}, entry, unlink)...); strings.Count(d, `"txn"`) != 2 {
+		t.Errorf("an unlink while a settle is pending has no line of its own in\n%s", d)
+	}
+	if d := lines(t, slices.Concat(begins, entry)...); !strings.Contains(d, `up |-> FALSE, by |-> {}]`) {
+		t.Errorf("a settle that no call sent has no line in\n%s", d)
 	}
 }
 

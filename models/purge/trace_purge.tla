@@ -217,6 +217,7 @@ Looking == /\ line <= Len(Trace)
            /\ \/ Trace[line].k = "txn" /\ \E i \in Inodes : Settles(Trace[line], i)
               \/ Trace[line].k = "txn" /\ Trace[line].up /\ Trace[line].n \in Nodes /\ ~Live(Trace[line].n)
               \/ LateTxns(Trace[line]) # {}
+              \/ Trace[line].k = "ack" /\ LateUps # {}
 
 \* A truncate up that finds the file as long, or longer, ends, or cuts it: before a Txn of its node's that cuts the
 \* file, or grows it once more.
