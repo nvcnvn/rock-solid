@@ -915,7 +915,7 @@ func (r *Replica) recoverReply(ctx *core.Context, peer core.NodeID, rp *Response
 				ok, rotten = false, true
 			}
 		}
-		if rc.src == maxMembers && !lags && (!ok || rp.Version != l.todo[rc.todo].kept) {
+		if rc.src == maxMembers && !lags && (!ok || rp.Version != l.todo[rc.todo].kept && !r.plant.sourceUnproven) {
 			ok, rotten = false, true
 		}
 	}
