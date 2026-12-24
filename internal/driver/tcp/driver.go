@@ -78,7 +78,6 @@ type Driver struct {
 	acceptFails int
 	ev          core.Event
 	f           frame
-	hello       [helloLen]byte
 	// sendUnestablished, a planted bug, queues an Established send behind a connect, and sendUnheard
 	// sends messages right behind a dial's hello (the connect model's neg-no-wait); keepOlder leaves open
 	// the connection a newly named one replaces (its neg-keeps-older).
@@ -352,11 +351,7 @@ func (d *Driver) named(c loop.ConnID) {
 		return
 	}
 	cs.peer = i
-	if !d.send(c, kindHello, putHello(d.hello[:], d.cfg.Self, d.inc), core.NoBuf) {
-		d.forgetIdle(i)
-		return
-	}
-	p = &d.peers[i]
+	d.sayHello(c)
 	d.rehello(p, inc)
 	p.conn, p.up, p.dialed, p.known, p.inc, p.fails, p.retryAt, p.from = c, true, false, true, inc, 0, 0, d.conns[c.Slot()].from
 	if replace {
@@ -555,8 +550,7 @@ func (l *Link) Reason() string {
 }
 
 // SendLostWhy is why the link's last lost send found no connection: the last dial's errno name,
-// the dialer's own error, hello_not_queued when it connected but could not queue its hello, or
-// dial_backoff when the dial before it reached the peer.
+// the dialer's own error, or dial_backoff when the dial before it reached the peer.
 func (l *Link) SendLostWhy() string {
 	var e unix.Errno
 	switch {
@@ -775,22 +769,21 @@ func (d *Driver) dial(i int) bool {
 	d.add(c, conn{fd: fd, peer: i, dialed: true})
 	p = &d.peers[i]
 	p.conn, p.up, p.dialed, p.known = c, true, true, false
-	switch {
-	case !d.send(c, kindHello, putHello(d.hello[:], d.cfg.Self, d.inc), core.NoBuf):
-	case d.conn(c).waiting() > 0:
-		d.refuse(c, trace.CloseNoBuffer)
-	default:
-		if !d.sendUnheard {
-			d.L.Cork(c)
-		}
-		return true
+	d.sayHello(c)
+	if !d.sendUnheard {
+		d.L.Cork(c)
 	}
-	d.peers[i].dialErr = errHelloNotQueued
-	return false
+	return true
 }
 
-// errHelloNotQueued is why a dial that connected lost its send: the connection took no hello.
-var errHelloNotQueued = errors.New("hello_not_queued")
+// sayHello queues this side's hello as c's first frame. It takes no buffer of the pool: without the hello
+// nothing passes either way, not even what the pool has a reserve for.
+func (d *Driver) sayHello(c loop.ConnID) {
+	var h [helloLen]byte
+	b := make([]byte, frameLen(helloLen, 0))
+	putFrame(b, kindHello, putHello(h[:], d.cfg.Self, d.inc), nil)
+	d.L.QueueFirst(c, b)
+}
 
 // refuse closes c for a limit of this side's, its PeerLost deferred, and reports false.
 func (d *Driver) refuse(c loop.ConnID, why trace.Close) bool {
