@@ -1093,7 +1093,7 @@ func (s *Store) writeItems(ctx *core.Context, o *op, first, last uint16) error {
 	src := ctx.Pool.Bytes(o.req.Buf)
 	for b := first; b <= last; b += s.maxWrite {
 		n := min(s.maxWrite, last-b+1)
-		buf, err := ctx.Pool.Alloc(int(n) * core.BlockSize)
+		buf, err := ctx.Pool.AllocFor(int(n)*core.BlockSize, core.UseStored)
 		if err != nil {
 			return err
 		}
@@ -1137,7 +1137,7 @@ func (s *Store) mergedCopy(ctx *core.Context, o *op) (core.IOBuf, error) {
 	if n == 0 {
 		return core.NoBuf, nil
 	}
-	buf, err := ctx.Pool.Alloc(n * core.BlockSize)
+	buf, err := ctx.Pool.AllocFor(n*core.BlockSize, core.UseWork)
 	if err != nil {
 		return core.NoBuf, err
 	}

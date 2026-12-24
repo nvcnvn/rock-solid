@@ -86,7 +86,9 @@ type decoder struct {
 	head [headerLen + core.MaxInlineMsg]byte
 	n    int
 	// want is the header and inline bytes once the header is known, 0 before.
-	want  int
+	want int
+	// use is Config.Use.
+	use   func(inline []byte) core.BufUse
 	data  core.IOBuf
 	dlen  int
 	got   int
@@ -134,7 +136,7 @@ func (d *decoder) read(k int) int {
 // bytes it consumes, and returns true, or false when the frame needs more, with in empty. Its
 // inline bytes alias the decoder's until the next call. A bad frame is ErrFrame or ErrChecksum,
 // after which the decoder holds nothing and the stream is broken. The pool's error leaves the
-// frame's header in the decoder and the bytes after it in in, so a later call retries.
+// frame's header and inline bytes in the decoder and the bytes after them in in, so a later call retries.
 func (d *decoder) take(pool core.BufPool, in *[]byte, f *frame) (bool, error) {
 	if d.out {
 		d.n, d.want, d.dlen, d.got, d.out = 0, 0, 0, 0, false
@@ -148,17 +150,20 @@ func (d *decoder) take(pool core.BufPool, in *[]byte, f *frame) (bool, error) {
 			*in = b
 			return false, nil
 		}
-		if err := d.header(pool); err == ErrFrame {
+		if err := d.header(); err != nil {
 			d.reset(pool)
-			return false, err
-		} else if err != nil {
-			*in = b
 			return false, err
 		}
 	}
 	k := copy(d.head[d.n:d.want], b)
 	d.n += k
 	b = b[k:]
+	if d.n == d.want && d.got < d.dlen && d.data == core.NoBuf {
+		if err := d.alloc(pool); err != nil {
+			*in = b
+			return false, err
+		}
+	}
 	if d.n == d.want && d.got < d.dlen {
 		k = copy(pool.Bytes(d.data)[d.got:d.dlen], b)
 		d.got += k
@@ -181,7 +186,7 @@ func (d *decoder) take(pool core.BufPool, in *[]byte, f *frame) (bool, error) {
 	return true, nil
 }
 
-func (d *decoder) header(pool core.BufPool) error {
+func (d *decoder) header() error {
 	kind := d.head[1]
 	inline := int(binary.LittleEndian.Uint16(d.head[2:]))
 	dlen := binary.LittleEndian.Uint32(d.head[4:])
@@ -190,19 +195,22 @@ func (d *decoder) header(pool core.BufPool) error {
 		kind == kindHello && (inline < helloLen || dlen != 0), kind != kindHello && kind != kindMsg && kind != kindReserve:
 		return ErrFrame
 	}
-	if dlen > 0 {
-		alloc := pool.Alloc
-		if kind == kindReserve {
-			alloc = pool.AllocReserved
-		}
-		b, err := alloc(int(dlen))
-		if err != nil {
-			return err
-		}
-		d.data = b
-	}
 	d.want, d.dlen, d.large = headerLen+inline, int(dlen), dlen > copyMax
 	return nil
+}
+
+// alloc takes the buffer for the data of the frame whose header and inline bytes d holds.
+func (d *decoder) alloc(pool core.BufPool) (err error) {
+	if d.head[1] == kindReserve {
+		d.data, err = pool.AllocReserved(d.dlen)
+		return err
+	}
+	use := core.UseAny
+	if d.use != nil {
+		use = d.use(d.head[headerLen:d.want])
+	}
+	d.data, err = pool.AllocFor(d.dlen, use)
+	return err
 }
 
 // need is the data bytes of the frame whose header d holds.
@@ -213,5 +221,5 @@ func (d *decoder) reset(pool core.BufPool) {
 	if d.data != core.NoBuf {
 		pool.Free(d.data)
 	}
-	*d = decoder{}
+	*d = decoder{use: d.use}
 }
