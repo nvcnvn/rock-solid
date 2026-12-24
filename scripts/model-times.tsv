@@ -400,6 +400,8 @@ recall/ci-drain-resend.cfg	175
 recall/ci-drain-tail.cfg	27
 recall/ci-drain-zero.cfg	59
 recall/ci-failover.cfg	196
+recall/ci-gap-settle.cfg	300
+recall/ci-gap-settle-fence.cfg	100
 recall/ci-handles.cfg	28
 recall/ci-kernel.cfg	129
 recall/ci-late-attrs.cfg	210
@@ -433,6 +435,7 @@ recall/neg-drain-late-ask.cfg	1
 recall/neg-drain-no-drop.cfg	1
 recall/neg-evict-at-once.cfg	1
 recall/neg-fenced-commit-lands.cfg	2
+recall/neg-gap-unsettled.cfg	5
 recall/neg-grace-by-time.cfg	1
 recall/neg-grant-keeps-attrs.cfg	1
 recall/neg-grant-keeps-size.cfg	1
@@ -467,6 +470,7 @@ recall/neg-set-times-unseen.cfg	3
 recall/neg-settle-drops-asked.cfg	2
 recall/neg-sync-no-mtime-lock.cfg	5
 recall/neg-sync-no-mtime-open.cfg	4
+recall/neg-settle-unawaited.cfg	10
 recall/neg-sync-no-mtime.cfg	1
 recall/neg-timeout-answer.cfg	1
 recall/neg-truncate-cuts-append.cfg	3

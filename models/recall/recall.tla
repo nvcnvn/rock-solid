@@ -193,10 +193,22 @@ NoAttrs == [c |-> -1, s |-> NoPage]
 NoLate == [ans |-> NoAttrs, same |-> FALSE, own |-> NoAttrs, call |-> FALSE,
            known |-> [c |-> 0, s |-> 1], mk |-> FALSE,
            dr |-> [at |-> NoAttrs, pd |-> FALSE, t |-> 0], cc |-> 0]
+\* Whether a dead client's bytes are part of what is checked, and so the settles that free them: a configuration
+\* that checks them replaces Settles with Settling, and every other leaves both out, to stay within its budget.
+Settles == FALSE
+Settling == TRUE
+\* A write looks at its gap, and goes on once its settle's entry is gone, not once that is put. A negative
+\* configuration replaces Looks or SettleAwaited with Not.
+Looks == Settles
+SettleAwaited == TRUE
+Not == FALSE
 \* No purge pending.
 NoCut == -1
-NoDrain == [on |-> FALSE, wait |-> {}]
+\* by is the node whose settle put the entry, "none" for a truncate's, to the end of the regions it looked
+\* at, and mk the highest claim a node answered the settle's drain with.
+NoDrain == [on |-> FALSE, wait |-> {}, by |-> "none", to |-> 0, mk |-> 0]
 Max(a, b) == IF a >= b THEN a ELSE b
+Min(a, b) == IF a <= b THEN a ELSE b
 SetMax(S) == IF S = {} THEN 0 ELSE CHOOSE x \in S : \A y \in S : x >= y
 \* What a daemon answered in mode m learns: it buffers, opens direct, answers attribute
 \* requests with timeout 0, owes an mtime commit before its next direct write (mt), and
@@ -242,12 +254,13 @@ VARIABLES
     mp,                 \* per node, a process maps the file
     budget,             \* writes, failovers, lost messages, pauses, lapses and resends left
     hist,               \* history: acked and failed writes, close and open floors, flags
-    cut,                \* the file's purge entry: the first region a truncate cut, or NoCut
+    cut,                \* the file's purge entry: the first region a truncate cut or a settle asks for, or NoCut
     drain,              \* the owner's drain of the entry: asked, and the members yet to answer
     dr,                 \* per node, the daemon's drain: "no", its "flush" in flight, or "held"
                         \* (flushed, new writes and attribute changes waiting), the term of
                         \* the owner that asked, (not DrainPendingAtAnswer) whether the purge
-                        \* was pending at the ask, and the size its flushed writes claim
+                        \* was pending at the ask, the size its flushed writes claim (cl), and up to
+                        \* which region its last settle left other nodes' claims alone (lk)
     stale,              \* nodes that had the file open at a truncate and have not drained
                         \* since: their daemons may still hold the size from before it
     hdrop,              \* (not DropBesideDrain) nodes whose recall's step 2 a drain holds
@@ -296,12 +309,12 @@ Init ==
                  x |-> MaxLapses, r |-> MaxResends, a |-> MaxAppends, m |-> MaxMaps,
                  t |-> MaxTruncates, k |-> MaxLocks, s |-> MaxSetTimes, c |-> MaxRenames]
     /\ cut = NoCut /\ drain = NoDrain
-    /\ dr = [n \in Nodes |-> [st |-> "no", ep |-> 0, pd |-> FALSE, cl |-> 0]]
+    /\ dr = [n \in Nodes |-> [st |-> "no", ep |-> 0, pd |-> FALSE, cl |-> 0, lk |-> 0]]
     /\ stale = {} /\ hdrop = {} /\ lk = "none" /\ rel = NoRel
     /\ cm = [n \in Nodes |-> NoCommit] /\ mark = [n \in Nodes |-> FALSE]
     /\ late = [n \in Nodes |-> NoLate]
     /\ tf = [lost |-> FALSE, win |-> FALSE, pz |-> [r \in Regions |-> -1], sz |-> 0]
-    /\ hist = [acked |-> {}, failed |-> {}, closed |-> [n \in Nodes |-> [r \in Regions |-> 0]],
+    /\ hist = [acked |-> {}, failed |-> {}, spared |-> {}, closed |-> [n \in Nodes |-> [r \in Regions |-> 0]],
                floor |-> [n \in Nodes |-> [r \in Regions |-> 0]], wr |-> [n \in Nodes |-> FALSE],
                bufd |-> [n \in Nodes |-> {}], staleWS |-> FALSE, staleCTO |-> FALSE,
                on |-> Tier2AtStart, t1 |-> 0, zero |-> FALSE,
@@ -317,6 +330,10 @@ Serving(n) == ~paused[n] /\ lease[n] /\ ~fenced[n]
 \* and the claim a drain's flush kept.
 DSizeAt(n, s) == Max(Max(s, dr[n].cl), SetMax({r + 1 : r \in {x \in Regions : buf[n][x] # 0}}))
 DSize(n) == DSizeAt(n, size)
+\* A truncate's purge is pending, which a settle's is not.
+CutDue == cut # NoCut /\ drain.by = "none"
+\* The end of what n wrote past the size, or looked at.
+Reach(n) == SetMax({size, dr[n].cl, dr[n].lk} \cup {r + 1 : r \in {x \in Regions : buf[n][x] # 0}})
 \* What the daemon reads for region r: its buffer, else storage clamped to the size it knows.
 DVAt(n, r, s) == IF buf[n][r] # 0 THEN buf[n][r] ELSE IF r < Max(s, dr[n].cl) THEN store[r] ELSE 0
 \* The size it last read of storage: what storage holds, but under LateAttrs.
@@ -995,6 +1012,19 @@ Pause(n) ==
                    amsg, hc, hd, pc, attr, kvars, dflags, buf, iw, oq, wq, lease, evicted,
                    fenced, rereg, hist>>
 
+\* The writes of n that no commit will cover once it dies or gives its claim up: those only its daemon held, and
+\* those a drain's flush stored past the size. (Settles) Of the stored ones it leaves to hist.spared those below
+\* the reach of another live node, which looked over them as their writer lived, or below a claim the settle under
+\* way has counted: a commit may show them, as a crash may keep a write no fsync covered, and a later settle may zero
+\* them (freeing-space.md, "A client that dies may leave bytes under another's mark"). Those n itself left so are
+\* lost with it.
+Spared(n, r) ==
+    \/ \E m \in Nodes \ {n} : r < IF Settles THEN (IF fenced[m] THEN 0 ELSE Reach(m)) ELSE dr[m].cl
+    \/ drain.by # "none" /\ r < drain.mk
+Orphans(n) == {r \in Regions : size <= r /\ store[r] # 0 /\ (r < dr[n].cl \/ (r < Reach(n) /\ store[r] \in hist.spared))}
+Gone(n) == hist.bufd[n] \cup {store[r] : r \in {x \in Orphans(n) : ~Spared(n, x)}}
+Leaves(n) == IF Settles THEN {store[r] : r \in {x \in Orphans(n) : Spared(n, x)}} ELSE {}
+
 \* The session lease ends on the client (a pause, a partition, a control-plane outage, or
 \* renewals stopped by an eviction). The attribute timeouts the daemon gave the kernel
 \* end with it.
@@ -1039,12 +1069,13 @@ Fence(n) ==
           /\ mode' = AfterLeave(M, W)
     /\ pend' = IF pend # <<>> /\ n \in pend.wait
                THEN [pend EXCEPT !.wait = @ \ {n}] ELSE pend
-    /\ hist' = [hist EXCEPT !.failed = @ \cup hist.bufd[n], !.bufd[n] = {},
-                            !.closed[n] = [r \in Regions |-> IF @[r] \in hist.bufd[n] THEN 0 ELSE @[r]]]
+    /\ LET gone == IF Settles THEN Gone(n) ELSE hist.bufd[n]
+       IN hist' = [hist EXCEPT !.failed = @ \cup gone, !.spared = (@ \ gone) \cup Leaves(n), !.bufd[n] = {},
+                               !.closed[n] = [r \in Regions |-> IF @[r] \in gone THEN 0 ELSE @[r]]]
     /\ akey' = IF akey = n THEN "none" ELSE akey
     /\ stale' = stale \ {n} /\ hdrop' = hdrop \ {n}
     /\ drain' = [drain EXCEPT !.wait = @ \ {n}]
-    /\ dr' = [dr EXCEPT ![n].st = "no"]
+    /\ dr' = [dr EXCEPT ![n].st = "no", ![n].cl = IF Settles THEN 0 ELSE @, ![n].lk = 0]
     /\ UNCHANGED <<store, size, sizeq, epoch, grace, rmsg, amsg, hc, hd, pc, attr, kvars,
                    dflags, buf, iw, oq, wq, lease, paused, evicted, rereg, app, budget>>
 
@@ -1053,7 +1084,7 @@ Fence(n) ==
 \* and the purger asks the new owner for the drain.
 OwnerFailover ==
     /\ budget.o > 0
-    /\ drain' = NoDrain
+    /\ drain' = [drain EXCEPT !.on = FALSE, !.wait = {}, !.mk = 0]
     /\ budget' = [budget EXCEPT !.o = @ - 1]
     /\ epoch' = epoch + 1
     /\ members' = {} /\ wrote' = {} /\ mode' = "none" /\ pend' = <<>>
@@ -1160,7 +1191,7 @@ TruncateTo(n, s, entry) ==
     /\ size' = s
     /\ IF entry THEN cut' = s /\ drain' = NoDrain ELSE UNCHANGED <<cut, drain>>
     /\ stale' = (stale \ {n}) \cup {m \in Nodes \ {n} : Open(m) /\ ~fenced[m]}
-    /\ dr' = [m \in Nodes |-> IF m \in stale' THEN dr[m] ELSE [dr[m] EXCEPT !.cl = 0]]
+    /\ dr' = [m \in Nodes |-> IF m \in stale' THEN [dr[m] EXCEPT !.lk = 0] ELSE [dr[m] EXCEPT !.cl = 0, !.lk = 0]]
     /\ buf' = [buf EXCEPT ![n] = [r \in Regions |-> IF r >= s THEN 0 ELSE @[r]]]
     /\ pc' = [pc EXCEPT ![n] = [r \in Regions |-> NoPage]]
     /\ ksize' = [ksize EXCEPT ![n] = s]
@@ -1194,7 +1225,7 @@ TruncateShown(n) ==
 \* every member, out of its grace period; a truncate since starts the drain again.
 DrainAsk ==
     /\ cut # NoCut /\ ~drain.on /\ ~grace /\ \A n \in Nodes : rereg[n] => fenced[n]
-    /\ drain' = [on |-> TRUE, wait |-> members]
+    /\ drain' = [drain EXCEPT !.on = TRUE, !.wait = members]
     /\ UNCHANGED <<rvars, cut, dr, stale, hdrop, tf>>
 
 \* A daemon takes the owner's ask: it sends its buffered writes to storage and holds the
@@ -1207,7 +1238,7 @@ DrainTake(n) ==
        \/ /\ ~(drain.on /\ n \in drain.wait) /\ Open(n) /\ budget.r > 0
           /\ budget' = [budget EXCEPT !.r = @ - 1]
     /\ dr' = [dr EXCEPT ![n] = [st |-> IF Buffered(n) # {} THEN "flush" ELSE "held",
-                                ep |-> epoch, pd |-> cut # NoCut, cl |-> @.cl]]
+                                ep |-> epoch, pd |-> CutDue, cl |-> @.cl, lk |-> @.lk]]
     /\ UNCHANGED <<store, size, sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg, hc,
                    hd, pc, attr, kvars, dflags, buf, iw, oq, wq, lease, paused, evicted, fenced,
                    rereg, tier2, held, avars, mp, hist, cut, drain, stale, hdrop, tf>>
@@ -1247,10 +1278,12 @@ DrainTaken(n, s, pd) ==
        /\ UNCHANGED <<store, size, sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg, hc,
                       hd, pc, ksize, kmt, kpo, dflags, buf, iw, oq, wq, lease, paused, evicted,
                       fenced, rereg, tier2, held, avars, mp, budget, hist, cut, tf>>
-DrainCounted(n) == drain' = IF dr[n].ep = epoch THEN [drain EXCEPT !.wait = @ \ {n}] ELSE drain
+DrainCounted(n) ==
+    drain' = IF dr[n].ep # epoch THEN drain
+             ELSE [drain EXCEPT !.wait = @ \ {n}, !.mk = IF drain.by # "none" /\ n \in drain.wait THEN Max(@, dr[n].cl) ELSE @]
 DrainAnswer(n) ==
     /\ ~LateAttrs /\ dr[n].st = "held" /\ Serving(n)
-    /\ DrainTaken(n, size, cut # NoCut)
+    /\ DrainTaken(n, size, CutDue)
     /\ DrainCounted(n)
     /\ stale' = stale \ {n}
 \* (LateAttrs) The owner has counted the read (DrainServe) before the daemon takes its answer, and
@@ -1261,18 +1294,30 @@ DrainLate(n) ==
     /\ stale' = IF late[n].dr.t = budget.t THEN stale \ {n} ELSE stale
     /\ UNCHANGED drain
 
-\* Every member answered or left: the purger zeroes the cut regions and removes the entry.
+\* A write past a gap that holds bytes, or a size set over them, first has the file settled, as they may be a
+\* dead client's: a purge entry like a truncate's to the size the file has, whose drain has each node
+\* answer the end of what it claims and cut nothing, and whose purge spares what lies below the
+\* highest claim (purge.tla's Settle). to is the end of n's write, or the size it sets.
+GapSettle(n, to) ==
+    /\ cut = NoCut /\ Serving(n) /\ dr[n].st = "no" /\ ~cm[n].on
+    /\ cut' = size /\ drain' = [NoDrain EXCEPT !.by = n, !.to = to]
+    /\ UNCHANGED <<rvars, dr, stale, hdrop, tf>>
+
+\* Every member answered or left: the purger zeroes the cut regions and removes the entry. A settle's
+\* node goes on then, over the claims the purge spared.
 Punch ==
     /\ cut # NoCut /\ drain.on /\ drain.wait = {}
-    /\ store' = [r \in Regions |-> IF r >= cut THEN 0 ELSE store[r]]
-    /\ tf' = [tf EXCEPT !.lost = @ \/ \E r \in Regions :
-                                         r >= cut /\ store[r] # 0 /\ store[r] \notin hist.failed,
-                        !.pz = [r \in Regions |-> IF r >= cut THEN MaxWrites - budget.w ELSE @[r]]]
+    /\ LET from == Max(cut, drain.mk)
+       IN /\ store' = [r \in Regions |-> IF r >= from THEN 0 ELSE store[r]]
+          /\ tf' = [tf EXCEPT !.lost = @ \/ \E r \in Regions :
+                                               r >= from /\ store[r] # 0 /\ store[r] \notin hist.failed \cup hist.spared,
+                              !.pz = [r \in Regions |-> IF r >= from THEN MaxWrites - budget.w ELSE @[r]]]
+    /\ dr' = [n \in Nodes |-> IF n = drain.by /\ ~fenced[n] THEN [dr[n] EXCEPT !.lk = Min(drain.mk, drain.to)] ELSE dr[n]]
     /\ cut' = NoCut
     /\ drain' = NoDrain
     /\ UNCHANGED <<size, sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg, hc, hd, pc,
                    attr, kvars, dflags, buf, iw, oq, wq, lease, paused, evicted, fenced, rereg,
-                   tier2, held, avars, mp, budget, hist, dr, stale, hdrop>>
+                   tier2, held, avars, mp, budget, hist, stale, hdrop>>
 
 \* A daemon that has not drained since a truncate answers a READ inside the size it last
 \* read from the chunks, which hold the cut bytes until the purge: read() on a direct handle,
@@ -1316,12 +1361,17 @@ WriteStale(n, r) ==
                    avars, mp, cut, drain, dr, stale, hdrop>>
 
 \* An extension, a flush's or a write's, waits for a pending purge of the file.
-PurgeFirst == size' > size => cut = NoCut
+PurgeFirst == size' > size => cut = NoCut \/ (~SettleAwaited /\ drain.by # "none")
 \* A draining daemon holds the file's new writes, and one that took the truncate holds a
 \* write past the size until the purge, where one that has not buffers it under the size it
-\* last read.
+\* last read. A settle's drain counts the writes a node sends until it answers.
 HoldsWrites == \A w \in hist'.acked \ hist.acked :
-                  dr[w.n].st = "no" /\ (w.r >= size /\ cut # NoCut => w.n \in stale)
+                  dr[w.n].st = "no" /\ (w.r >= size /\ cut # NoCut =>
+                      w.n \in stale \/ (drain.by # "none" /\ (~drain.on \/ w.n \in drain.wait)))
+\* A write past the size leaves no region of its gap that holds bytes its node has not settled.
+LooksFirst == \A w \in hist'.acked \ hist.acked :
+                  Looks => \A r \in Regions : Reach(w.n) <= r /\ r < w.r =>
+                               store[r] = 0 \/ (~SettleAwaited /\ drain.by = w.n /\ r < drain.to)
 
 -----------------------------------------------------------------------------
 \* The file's lock.
@@ -1462,7 +1512,7 @@ CommitAnswer(n) ==
     /\ buf' = [buf EXCEPT ![n] = [r \in Regions |->
                   IF ~AnswerClearsSent \/ @[r] = cm[n].sn[r] THEN 0 ELSE @[r]]]
     /\ mark' = [mark EXCEPT ![n] = ~cm[n].mt \/ \E r \in Regions : buf'[n][r] # 0]
-    /\ dr' = [dr EXCEPT ![n].cl = IF mark'[n] THEN @ ELSE 0]
+    /\ dr' = [dr EXCEPT ![n].cl = IF mark'[n] THEN @ ELSE 0, ![n].lk = IF cm[n].to >= @ THEN 0 ELSE @]
     /\ UNCHANGED <<store, size, sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg,
                    hc, hd, pc, attr, kvars, dflags, iw, oq, wq, lease, paused, evicted,
                    fenced, rereg, tier2, held, avars, mp, budget, hist, cut, drain,
@@ -1482,13 +1532,11 @@ CommitLost(n, drop, owes) ==
     /\ rel' = IF lk = n /\ rel.due = "sent"
                THEN [rel EXCEPT !.due = IF LostReleaseOwed THEN "owed" ELSE "no"] ELSE rel
     /\ IF drop
-       THEN LET claimed == {r \in Regions : /\ size <= r /\ r < dr[n].cl /\ store[r] # 0
-                                            /\ \A m \in Nodes \ {n} : dr[m].cl <= r}
-                gone == hist.bufd[n] \cup {store[r] : r \in claimed}
+       THEN LET gone == Gone(n)
             IN /\ buf' = [buf EXCEPT ![n] = [r \in Regions |-> 0]]
                /\ mark' = [mark EXCEPT ![n] = owes]
-               /\ dr' = [dr EXCEPT ![n].cl = 0]
-               /\ hist' = [hist EXCEPT !.failed = @ \cup gone, !.bufd[n] = {},
+               /\ dr' = [dr EXCEPT ![n].cl = 0, ![n].lk = 0]
+               /\ hist' = [hist EXCEPT !.failed = @ \cup gone, !.spared = (@ \ gone) \cup Leaves(n), !.bufd[n] = {},
                                        !.closed[n] = [r \in Regions |-> IF @[r] \in gone THEN 0 ELSE @[r]]]
        ELSE UNCHANGED <<buf, hist, mark, dr>>
     /\ UNCHANGED <<store, size, sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg,
@@ -1648,7 +1696,7 @@ Steps ==
                 \/ EndGrace \/ Raise \/ RaiseDone
              /\ UNCHANGED <<avars, mp>>
        /\ UNCHANGED tvars
-       /\ PurgeFirst /\ HoldsWrites
+       /\ PurgeFirst /\ HoldsWrites /\ LooksFirst
     \/ /\ \E n \in Nodes : Close(n)
        /\ UNCHANGED <<tier2, held, avars, mp, cut, dr, hdrop, tf>>
        /\ PurgeFirst
@@ -1664,6 +1712,10 @@ Steps ==
                         \/ DrainTake(n) \/ DrainFlushed(n) \/ DrainAnswer(n) \/ DrainLate(n)
                         \/ \E r \in Regions : ReadStale(n, r) \/ WriteStale(n, r)
     \/ DrainAsk \/ Punch
+    \/ /\ Settles /\ Looks
+       /\ \E n \in Nodes, r \in Regions :
+             /\ Open(n) /\ budget.w > 0 /\ \E x \in Regions : Reach(n) <= x /\ x <= r /\ store[x] # 0
+             /\ GapSettle(n, r + 1)
 
 \* truncate() to the size the node shows, which its uncommitted writes reach, commits them as an fsync
 \* does (TruncateSetsShown). TruncateHolds asks for that size from then on: a configuration that checks
@@ -1697,6 +1749,12 @@ Spec == Init /\ [][Next]_vars
 
 \* A configuration of Tier 1 alone goes no further once the format level brings Tier 2.
 Tier1Alone == ~tier2
+\* One of a client's gaps goes no further once a kernel asks for attributes or holds a page but of its node's own
+\* write, which no write, size or drain waits for.
+Tier1Unread ==
+    ~tier2 /\ \A n \in Nodes :
+        /\ fetch[n].st = "none"
+        /\ \A r \in Regions : pc[n][r] = NoPage \/ \E w \in hist.acked : w.n = n /\ w.id = pc[n][r]
 
 \* Nodes are interchangeable; configurations check up to their permutations.
 NodeSymmetry == Permutations(Nodes)
