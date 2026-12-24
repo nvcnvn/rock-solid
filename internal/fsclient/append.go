@@ -108,9 +108,10 @@ func (m *Machine) place(o *op, n *node) {
 
 // moved notes how far past the kernel's offset o was placed. A WRITE that follows the last may be a
 // later one of its call, placed nearer as the end is that of what landed of it. An end before the offset,
-// as after another node's truncate, is no shift: the kernel holds the ends of the node's other writes.
+// as after another node's truncate, is no shift: the kernel holds the ends of the node's other writes. A successor's
+// first may be of a call its predecessor had a part of, so it lowers no shift.
 func (n *node) moved(o *op) {
-	if o.from != n.next {
+	if n.next != 0 && o.from != n.next {
 		n.shift = 0
 	}
 	n.shift, n.next = max(n.shift+o.from, o.req.Offset)-o.from, o.from+uint64(o.req.Size)
