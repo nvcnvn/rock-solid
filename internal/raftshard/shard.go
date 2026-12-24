@@ -238,7 +238,9 @@ func raftConfig(cfg *Config) *raft.Config {
 		Storage:         cfg.Storage,
 		MaxSizePerMsg:   1 << 20,
 		MaxInflightMsgs: 256,
-		PreVote:         true,
+		// 3 MiB with the append etcd-raft sends past it: under what copies and images leave of the 32 MiB at which the driver ends a link.
+		MaxInflightBytes: 2 << 20,
+		PreVote:          true,
 		// A Txn goes to the leader, which answers NotLeader elsewhere; a follower never forwards it.
 		DisableProposalForwarding: true,
 		Logger:                    quiet{},
