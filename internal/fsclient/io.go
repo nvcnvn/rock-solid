@@ -195,7 +195,7 @@ func (m *Machine) write(o *op, data []byte, out *Output) {
 	}
 	if n.wb.buf == core.NoBuf && !past(o, n) && !n.draining && (!extends(o, n) || !m.unpurged(n) && !m.gap(o, n, o.req.NodeID, o.req.Offset)) || m.plant.raiseAfterWrite {
 		o.step = writeChunk
-		m.note(o, trace.FileSent, o.req.NodeID, end)
+		m.wroteAt(o, trace.FileSent, o.req.Offset, end)
 		m.through(o)
 		o.wctime = n.attr.Ctime
 		m.chunks(o, ChunkCall{Off: o.req.Offset, Data: data}, out)
@@ -359,7 +359,7 @@ func (m *Machine) landed(o *op, n *node, out *Output) {
 		m.unlock(o, out)
 	}
 	o.step = writeChunk
-	m.note(o, trace.FileSent, o.req.NodeID, o.req.Offset+uint64(o.req.Size))
+	m.wroteAt(o, trace.FileSent, o.req.Offset, o.req.Offset+uint64(o.req.Size))
 	m.through(o)
 	o.wctime = n.attr.Ctime
 	m.chunks(o, ChunkCall{Off: o.req.Offset, Data: o.data}, out)
@@ -370,13 +370,13 @@ func (m *Machine) landed(o *op, n *node, out *Output) {
 // not counted for a commit.
 func (m *Machine) wrote(o *op, out *Output) {
 	if o.errno != 0 {
-		m.note(o, trace.FileUnwritten, o.req.NodeID, 0)
+		m.wroteAt(o, trace.FileUnwritten, o.req.Offset, o.req.Offset+uint64(o.req.Size))
 		m.fail(o, o.errno, out)
 		return
 	}
 	n := m.node(o.req.NodeID)
 	if m.fenced(&o.req) {
-		m.note(o, trace.FileUnwritten, o.req.NodeID, 0)
+		m.wroteAt(o, trace.FileUnwritten, o.req.Offset, o.req.Offset+uint64(o.req.Size))
 	} else {
 		m.count(o, n)
 	}

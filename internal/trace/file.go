@@ -11,13 +11,13 @@ const (
 	FileOpened
 	// FileReleased: 0 dirty, a handle released, dirty before what the last release drops.
 	FileReleased
-	// FileSent: end dirty, a write up to byte end sent to its chunks' primaries.
+	// FileSent: end start<<1|dirty, a write of the bytes from start to end sent to its chunks' primaries.
 	FileSent
-	// FileUnwritten: 0 dirty, one that failed, or whose session the mount left.
+	// FileUnwritten: end start<<1|dirty, one that failed, or whose session the mount left.
 	FileUnwritten
-	// FileWrote: end dirty, a write up to byte end acknowledged.
+	// FileWrote: end start<<1|dirty, a write acknowledged.
 	FileWrote
-	// FileBuffered: end dirty, a write up to byte end taken into the write-back buffer, acknowledged.
+	// FileBuffered: end start<<1|dirty, a write taken into the write-back buffer, acknowledged.
 	FileBuffered
 	// FileRaise: size was, a Txn sent that raises the allocation and, over was, the size to that of the writes so far, with no mtime. A FileCommitted answers it.
 	FileRaise

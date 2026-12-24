@@ -113,7 +113,7 @@ func (m *Machine) count(o *op, n *node) {
 	if o.step != writeChunk {
 		step = trace.FileBuffered
 	}
-	m.note(o, step, o.req.NodeID, o.req.Offset+uint64(o.req.Size))
+	m.wroteAt(o, step, o.req.Offset, o.req.Offset+uint64(o.req.Size))
 }
 
 // buffered answers a buffered WRITE, once a write that fills its chunk flushed it.

@@ -19,7 +19,7 @@ func TestAModuleNamesTheRunsSizesByRank(t *testing.T) {
 	fence.Fields[0] = 0
 	other := rec(3, trace.FileFenced, 0, 0)
 	other.Fields[0] = 0
-	m, err := module("m", []trace.Record{rec(7, trace.FileWrote, 8192, 1), other, rec(8, trace.FileTruncate, 4096, 8192), rec(7, trace.FileRefused, uint64(trace.FileFree), 0), fence})
+	m, err := module("m", []trace.Record{rec(7, trace.FileWrote, 8192, 4096<<1|1), other, rec(8, trace.FileTruncate, 4096, 8192), rec(7, trace.FileRefused, uint64(trace.FileFree), 0), fence})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -34,6 +34,21 @@ func TestAModuleNamesTheRunsSizesByRank(t *testing.T) {
 		if !strings.Contains(m, want) {
 			t.Errorf("no %q in\n%s", want, m)
 		}
+	}
+}
+
+// A write is one of each region it covers, those that another write's end cut out of it too.
+func TestAWriteOverAShorterOnesEndIsOneOfEachRegion(t *testing.T) {
+	m, err := module("m", []trace.Record{rec(7, trace.FileWrote, 100, 1), rec(8, trace.FileSent, 300, 0), rec(8, trace.FileWrote, 300, 1), rec(8, trace.FileWrote, 400, 300<<1|1)})
+	want := `[k |-> "wrote", n |-> "s7", v |-> 2, dirty |-> TRUE],
+[k |-> "sent", n |-> "s8", v |-> 2, dirty |-> TRUE],
+[k |-> "sent", n |-> "s8", v |-> 3, dirty |-> TRUE],
+[k |-> "wrote", n |-> "s8", v |-> 2, dirty |-> TRUE],
+[k |-> "wrote", n |-> "s8", v |-> 3, dirty |-> TRUE],
+[k |-> "wrote", n |-> "s8", v |-> 4, dirty |-> TRUE]
+`
+	if err != nil || !strings.Contains(m, want) {
+		t.Errorf("%v\n%s", err, m)
 	}
 }
 

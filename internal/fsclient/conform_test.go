@@ -419,7 +419,7 @@ func refusedLanded() *fileTrace {
 	return written([][4]uint64{
 		{7, stepOpening, 0, 0}, {7, stepOpened, 0, 0}, {8, stepOpening, 0, 0}, {8, stepOpened, 0, 0},
 		{7, stepSent, 64, 0}, {7, stepWrote, 64, 1}, {7, stepCommit, 64, 0},
-		{8, stepSent, 128, 0}, {8, stepWrote, 128, 1}, {8, stepCommit, 128, 64}, {8, stepCommitted, 128, 0},
+		{8, stepSent, 128, 64 << 1}, {8, stepWrote, 128, 64<<1 | 1}, {8, stepCommit, 128, 64}, {8, stepCommitted, 128, 0},
 		{7, stepRefused, stepCommit, 1},
 	})
 }
