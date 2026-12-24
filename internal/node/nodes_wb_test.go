@@ -341,9 +341,9 @@ func (w *wbRun) running() bool {
 	return !slices.ContainsFunc(w.ns, func(sr *storeRep) bool { return w.s.Node(sr.id).Paused() })
 }
 
-// wbSeeds is how many seeds TestMountsWriteBackUnderTheLeadersGrants runs from wbFirstSeed: one
-// shows each of wbCounts.short's counts on amd64 and on arm64, whose runs of a seed differ.
-const wbFirstSeed, wbSeeds = 0, 11
+// wbSeeds is how many seeds TestMountsWriteBackUnderTheLeadersGrants runs from wbFirstSeed, and wbMoreSeeds how many more
+// it may run until they show each of wbCounts.short's counts: the rarest, a recovery read out, shows in 2 to 4 of 22.
+const wbFirstSeed, wbSeeds, wbMoreSeeds = 0, 11, 40
 
 // short names the counts that show nothing a write-back run's seeds should show together.
 func (c *wbCounts) short() []string {
@@ -370,7 +370,7 @@ func (c *wbCounts) short() []string {
 func TestMountsWriteBackUnderTheLeadersGrants(t *testing.T) {
 	var all wbCounts
 	wiped, behinds := 0, 0
-	seeds.Run(t, wbFirstSeed, wbSeeds, func(seed uint64) {
+	seeds.RunOn(t, wbFirstSeed, wbSeeds, wbMoreSeeds, func(seed uint64) {
 		w := newWbRun(t, seed)
 		w.drawStoreWipes(seed)
 		w.drawBehind(seed)
@@ -384,7 +384,7 @@ func TestMountsWriteBackUnderTheLeadersGrants(t *testing.T) {
 		}
 		all.add(c)
 		wiped, behinds = wiped+len(w.wiped), behinds+w.behinds
-	})
+	}, func() bool { return len(all.short()) == 0 })
 	t.Logf("%+v, %d disks wiped, %d nodes restarted beside a leader left behind", all, wiped, behinds)
 	if s := all.short(); seeds.Default() && len(s) != 0 {
 		t.Errorf("over the seeds no run showed %v", s)

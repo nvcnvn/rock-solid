@@ -44,6 +44,11 @@ file are slow while its size is still growing: set the size first (`truncate -s`
   ([A disk's segments stay in use after a delete](../how-to/troubleshoot.md#a-disks-segments-stay-in-use-after-a-delete)).
 - **Memory:** `-memory <MiB>` (`memory` in a chart storage node's entry) bounds a daemon: the Go heap is
   held at the budget less the buffers mapped outside it. 0, the default, sets no bound.
+  After a restart, leave room for the PGs to agree on their data again: about 0.4 GB for each disk that
+  leads a million chunks and 1.2 GB for one that leads 5 million; with a disk just replaced, 0.8 GB for a
+  million; and while a disk that all its PGs must hear from stays silent, 0.6 GB for a million and 3.3 GB for
+  5 million (measured in a simulator). A file takes a
+  chunk for every 4 MiB, at least one, and each is led by one of the disks that hold it.
 - **Local disk:** 1 GiB per voter for its log, and up to 2 GiB of flight-recorder files per daemon under
   `/var/lib/rock-solid` (`-recorder-bytes`, kept 7 days).
 - **Network:** every write crosses the network once per copy; 10 GbE or faster suits it.
