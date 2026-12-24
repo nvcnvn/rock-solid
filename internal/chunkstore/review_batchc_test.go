@@ -570,3 +570,29 @@ func TestReviewAClientsListsMatchAPlainList(t *testing.T) {
 	})
 	t.Logf("%+v", n)
 }
+
+// A device's older client goes on beside the one that took over what it knew of the made PGs. Neither's writes may show in
+// the other's lists.
+func TestReviewAClientThatInheritsSharesNoList(t *testing.T) {
+	h := newTClient(t, stopped())
+	h.write(1, offIn(0), []byte("the old one's"))
+	h.write(2, offIn(1), []byte("the old one's"))
+	h.updates()
+	next := newTClient(t, Table{})
+	next.c = NewClient(ClientConfig{Session: 4, Incarnation: 1, IDBase: 1 << 40})
+	next.c.InheritMade(h.c)
+	for d := uint32(1); d <= 3; d++ {
+		next.c.SetAddr(d, core.NodeID{Node: d - 1})
+	}
+	next.c.SetTable(&next.ctx, stopped(), &next.out)
+	next.take()
+	next.write(1, offIn(1), []byte("the new one's"))
+	us, _ := next.updates()
+	if len(us) != 1 || us[0].Oldest != uint64(us[0].ID) || h.c.Pending() != 2 || h.c.waiting != 0 {
+		t.Fatalf("the new client sent %+v, want one that names itself as the oldest; the old one has %d pending", us, h.c.Pending())
+	}
+	h.ok()
+	if g := &h.c.made[0].pgs[1]; g.newest != 2 {
+		t.Fatalf("the old client's list ends at link %d, want 2", g.newest)
+	}
+}
