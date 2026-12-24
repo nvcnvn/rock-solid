@@ -1,6 +1,6 @@
 # File frontend: RWX filesystem
 
-This is the first product. Many pods on many nodes mount one POSIX directory: shared media, uploads, CI caches, datasets, app data. The data path is the shared ChunkStore path. The hard part is keeping each node's cache of pages, attributes and directory entries correct, which [Cache coherence](cache-coherence.md#cache-coherence-tiers) owns; this page owns what one node's daemon does with a file's bytes and its space, and [Namespace operations](namespace-operations.md#namespace-operations) what it does with names. Its Kubernetes glue, restarts and costs are in [Kubernetes, restarts and costs](file-frontend-ops.md#kubernetes-integration-for-rwx).
+This is the first product. Many pods on many nodes mount one POSIX directory: shared media, uploads, CI caches, datasets, app data. The data path is the shared ChunkStore path. The hard part is keeping each node's cache of pages, attributes and directory entries correct, which [Cache coherence](cache-coherence.md#cache-coherence-tiers) owns; this page owns what one node's daemon does with a file's bytes and its space, and [Namespace operations](namespace-operations.md#namespace-operations) what it does with names. Its Kubernetes glue, restarts and costs are in [Kubernetes, restarts and costs](kubernetes.md#kubernetes-integration-for-rwx).
 
 | Piece | Where |
 | --- | --- |
