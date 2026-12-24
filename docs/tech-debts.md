@@ -200,6 +200,11 @@
 - **Why:** a daemon mounts one volume, given at its start, and a session ends its re-registration once, which is right for one mount ([key layout](design/metastore-keys.md#metastore-keys-and-transactions)). So the node's mounter runs `rock-solid node -role client -mount` per staged volume, each a session with a node ID drawn from the node's name and the volume, which two mounts of a cluster share with odds of about n² ÷ 2³² for n mounts. Two daemons on one node ID would share a node in the control plane's heartbeats and session table, so `ControllerPublishVolume` claims each ID and refuses the second mount, whose pod then waits with the claim's owner in its event.
 - **Remove when:** a daemon serves several mounts on one session. The mounter's socket call stays; its children go. That daemon must find every one of its mounts ended before it says [goodbye](design/sessions.md#goodbye), since they share the session.
 
+## Workaround: a settle's purge entry that names no space still reads (#501)
+- **Where:** `DecodePurge` in `internal/meta/fs.go`, which refuses any other entry that frees nothing
+- **Why:** builds before #501's fix could put one for a file cut to nothing under a settle, and refused to read it, which left the file stuck. Reading it lets a truncate or an unlink go through and the purger remove it.
+- **Remove when:** no supported upgrade starts from a build without `ErrSettled` (`internal/meta/settle.go`); then such an entry is damage as any other.
+
 ## Workaround: CSI DeleteVolume leaves the volume's chunks and record
 - **Where:** `Controller.DeleteVolume` in `internal/csi/controller.go`
 - **Why:** DeleteVolume marks the record deleting and removes the volume's `fs/{volume}/` range (`FS.DeleteVolume`), but no storage node runs a `chunkstore.Sweeper` or drops the record yet, so a deleted volume's chunks keep their space and its record stays, deleting, for good.
