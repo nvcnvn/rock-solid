@@ -370,7 +370,7 @@ func lower(n *node, ino, size uint64, out *Output) {
 	if n.written > max(n.attr.Size, size) {
 		out.Replies = fuseproto.AppendInvalInode(out.Replies, ino, -1, 0)
 	}
-	n.written, n.acked = min(n.written, size), min(n.acked, size)
+	n.cutTo(size)
 }
 
 // lookup answers LOOKUP: of a name, or of "." and ".." at a node ID, by which the kernel opens a file

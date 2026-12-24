@@ -291,6 +291,7 @@ func (m *Machine) raised(o *op, out *Output) {
 			return
 		}
 		o.attr = b
+		n.carries(b.Size)
 		if b.Size > a.Size {
 			m.sent(o, trace.FileRaise, ino, b.Size, a.Size)
 		}
@@ -330,6 +331,9 @@ func (m *Machine) raised(o *op, out *Output) {
 		o.attr.Mtime = max(o.attr.Mtime, n.attr.Mtime)
 		if !m.passed(n, &o.attr) {
 			m.bring(n, &n.attr, &o.attr)
+		}
+		if !m.plant.commitKeepsClaim {
+			m.sizeStored(n)
 		}
 		m.answered(o, trace.FileCommitted, o.attr.Size)
 		n.step, n.raised = min(maxRaise, max(n.step, 1)*2), n.written
@@ -808,7 +812,7 @@ func (m *Machine) drain(o *op, out *Output) {
 				cuts = pending
 			}
 			if cuts && !m.plant.noCut {
-				n.written, n.acked = 0, 0
+				m.claims(n, claim{})
 			}
 			m.noted(o, trace.FileDrained, ino, n.attr.Size, pending)
 			if shown(n).Size < max(was, n.size) {
@@ -916,6 +920,7 @@ func (m *Machine) commit(o *op, out *Output) {
 		b.Mtime = meta.Mtime(a.Mtime, n.lastWrite, n.reported)
 		b.Ctime = max(a.Ctime, b.Mtime)
 		o.attr, o.writes, o.step = b, n.writes, 3
+		n.carries(b.Size)
 		m.sent(o, trace.FileCommit, ino, b.Size, a.Size)
 		if b.Size == a.Size {
 			o.attr.Ctime = a.Ctime
@@ -936,18 +941,23 @@ func (m *Machine) commit(o *op, out *Output) {
 	}
 }
 
-// committed ends n's claim on its writes once o's Txn, which counted o.writes of them, committed them
-// all.
-func (m *Machine) committed(o *op, n *node) {
-	if (n.writes == o.writes || m.plant.answerClearsLater) && n.written <= o.attr.Size {
-		n.wrote, n.written, n.acked, m.changed = false, 0, 0, true
+// claims has n claim c alone, which the state a successor adopts tells of (Handle.Lost).
+func (m *Machine) claims(n *node, c claim) {
+	if n.claim != c {
+		n.claim, m.changed = c, true
 	}
 }
 
-// sizeStored ends n's claim on the size once o's Txn, a call that set it, stored one no smaller than the end of each write
-// acknowledged before: a smaller size since is another node's cut of them. The mtime those writes owe stays owed.
-func (m *Machine) sizeStored(o *op, n *node) {
-	if n.writes == o.writes && n.written <= o.attr.Size && !m.plant.truncKeepsClaim {
-		n.written, n.acked, m.changed = 0, 0, true
+// sizeStored leaves n the claim it noted (carries) as the Txn that has just landed was built: a smaller size since is another
+// node's cut of what that Txn stored. The mtime of those writes stays owed.
+func (m *Machine) sizeStored(n *node) { m.claims(n, n.since) }
+
+// committed ends n's claim on its writes once o's Txn, which counted o.writes of them, committed them
+// all, or its claim on the size once one counted since still owes its mtime.
+func (m *Machine) committed(o *op, n *node) {
+	if (n.writes == o.writes || m.plant.answerClearsLater) && n.written <= o.attr.Size {
+		n.wrote, n.claim, m.changed = false, claim{}, true
+	} else if !m.plant.commitKeepsClaim {
+		m.sizeStored(n)
 	}
 }

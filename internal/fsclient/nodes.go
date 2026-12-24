@@ -7,6 +7,44 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/trace"
 )
 
+// claim is how far a node's writes reach past every size it knows the servers stored since it counted them: written is the end
+// of them all, acked of those answered, as a WRITE that syncs counts from when its bytes landed, before its answer. wctime is the ctime
+// of the attributes the node sent the write that written is the end of under: a drain cuts one sent before its truncate.
+type claim struct {
+	written, acked uint64
+	wctime         int64
+}
+
+func (c *claim) add(end uint64, ctime int64, answered bool) {
+	if end >= c.written {
+		c.written, c.wctime = end, ctime
+	}
+	if answered {
+		c.acked = max(c.acked, end)
+	}
+}
+
+// past is what c leaves to claim once the servers stored size.
+func (c claim) past(size uint64) claim {
+	if c.acked <= size {
+		c.acked = 0
+	}
+	if c.written <= size {
+		return claim{}
+	}
+	return c
+}
+
+// carries notes what n is to claim once the Txn just built, which stores size, lands. Every write counted until then adds to it.
+func (n *node) carries(size uint64) { n.since = n.claim.past(size) }
+
+// cutTo cuts what n claims to at most size.
+func (n *node) cutTo(size uint64) {
+	for _, c := range [...]*claim{&n.claim, &n.since} {
+		c.written, c.acked = min(c.written, size), min(c.acked, size)
+	}
+}
+
 // node is what the machine knows of an inode.
 type node struct {
 	// attr is what the owner stored, its size and ctime by one Txn: a drain keeps a write sent under a truncate's
@@ -29,17 +67,13 @@ type node struct {
 	attrLost uint64
 	// opened is the attributes its last open saw, which say whether the kernel's pages are current.
 	opened meta.Attr
-	// written is the end of the writes acknowledged since the size was last committed; wrote and
-	// lastWrite say whether there were any and the wall-clock time the last was sent. writes counts
-	// every write acknowledged, which a commit compares: one sent before the last can be
-	// acknowledged after it. wctime is the ctime of the attributes the node sent
-	// the write that written is the end of under: a drain cuts one sent before its truncate.
-	// acked is the end of those answered: a WRITE that syncs counts from when its bytes landed, before
-	// its answer.
-	written uint64
-	acked   uint64
-	wctime  int64
-	wrote   bool
+	// claim is what the node claims of the size, and since what it will claim once the Txn under way that stores a size
+	// lands (carries, sizeStored). wrote and lastWrite say whether a write is yet to have its mtime committed and the wall-clock
+	// time the last was sent. writes counts every write acknowledged, which a commit compares: one sent before the last can be
+	// acknowledged after it.
+	claim
+	since claim
+	wrote bool
 	// heard says that every such write is one a predecessor gave as lost (Handle.Lost), of which the handles hear already.
 	heard     bool
 	lastWrite int64
@@ -436,13 +470,19 @@ func (m *Machine) tookLeft(o *op, out *Output) bool {
 		m.readLeft(o, o.left, out)
 		return false
 	}
-	if _, ok := m.took(o, o.left); !ok {
+	n, ok := m.took(o, o.left)
+	if !ok {
 		errno := ENOENT
 		if o.req.Opcode == fuseproto.OpCreate && o.req.Flags&(oTrunc|oExcl) == oTrunc {
 			errno = ESTALE
 		}
 		m.fail(o, errno, out)
 		return false
+	}
+	// The size a raise of another process's stored covers none of the node's writes for certain.
+	n.since = n.claim
+	if o.req.Opcode != fuseproto.OpWrite {
+		n.carries(o.attr.Size)
 	}
 	o.step = -1
 	return true
