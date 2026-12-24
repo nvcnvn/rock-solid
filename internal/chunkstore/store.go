@@ -1601,9 +1601,8 @@ func (s *Store) OnEvent(ctx *core.Context, ev *core.Event, out *Output) {
 		s.pump(ctx, out)
 		return
 	}
-	if ev.Kind == core.EvTimer && ev.Timer == disklog.TrimTimer && s.log != nil {
-		s.log.OnEvent(ctx, ev, &s.lout)
-		s.pump(ctx, out)
+	if ev.Kind == core.EvTimer && ev.Timer == disklog.TrimTimer {
+		s.logTimer(ctx, ev, out)
 		return
 	}
 	if ev.Kind != core.EvDiskDone {
@@ -1800,14 +1799,15 @@ func (s *Store) logEvent(ctx *core.Context, ev *disklog.Event, out *Output) {
 				s.recoveryFailed(ctx, err)
 			}
 		}
+	case disklog.LostFound:
+		s.passLost(ctx)
 	case disklog.Recovered:
 		s.erased, s.lost.headerless, s.doubt = s.rec.Erased(), max(s.lost.headerless, s.rec.Headerless()), s.keepDoubt(s.rec.Doubted())
 		log, err := s.recoveredLog(ctx)
-		if err != nil {
-			s.recoveryFailed(ctx, err)
-			return
+		if err == nil {
+			err = s.resume(log)
 		}
-		if err := s.resume(log); err != nil {
+		if err != nil {
 			s.recoveryFailed(ctx, err)
 			return
 		}

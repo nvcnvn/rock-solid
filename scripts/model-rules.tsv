@@ -353,6 +353,7 @@ epoch/neg-lost-not-stopped	chunkstore.lostNotStopped	TestAGiveUpNeedsEveryMember
 epoch/neg-every-copy-kept	chunkstore.everyCopyKept	TestASecondGiveUpTakesThePrimarysCopyOnEveryDisk
 epoch/neg-copy-chosen-again	chunkstore.copyChosenAgain	TestADiskAwayWhenACopyWasChosenIsRefilledThoughItLeads
 epoch/neg-proof-ignored	chunkstore.proofIgnored	TestAGiveUpKeepsTheCopyADiskCanProveWhole
+epoch/neg-lost-record-returns	disklog.LostReturns	TestLostReturnsBringsALostRecordBack
 epoch/neg-give-up-skips-silent	chunkstore.giveUpSkipsSilent	TestPlantedGiveUpSkipsASilentDisk
 epoch/neg-skip-past-found	chunkstore.skipPastFound	TestPeeringSkipsGivenUpIntervals
 epoch/neg-report-across-split	chunkstore.reportAcrossSplit	TestPlantedReportAcrossSplitRecordsAnActivationThatNeverCame
