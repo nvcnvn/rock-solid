@@ -547,7 +547,7 @@ type Log struct {
 	seqAtBegin     bool
 }
 
-// Format starts a log on a disk, writing zeros over the superblock's copy then the superblock, each flushed, trimming every segment but the superblock's and flushing, then writing and flushing the superblock then its copy, with IO IDs counting up from firstIO, a range no other machine on the disk uses; NoTrim skips the zeros and the trims.
+// Format starts a log on a disk, writing zeros over the superblock's copy then the superblock, each flushed, trimming every segment past the disk's first StartBytes and flushing, then writing and flushing the superblock then its copy, with IO IDs counting up from firstIO, a range no other machine on the disk uses; NoTrim skips the zeros and the trims. The caller has seen those StartBytes read as zeros, which it leaves so until the superblock lands.
 func Format(ctx *core.Context, cfg Config, sb Superblock, firstIO core.IOID, out *Output) (*Log, error) {
 	if err := sb.check(); err != nil {
 		return nil, err
@@ -574,14 +574,6 @@ func Format(ctx *core.Context, cfg Config, sb Superblock, firstIO core.IOID, out
 	l.phase = formatZeroCopy
 	l.writeFormat(r.tail, sb.SuperblockCopyLBA(), out)
 	return l, nil
-}
-
-// formatTrims is how many of format's trims are in flight at once.
-const formatTrims = 64
-
-func (l *Log) trimNextSegment(out *Output) {
-	out.Actions = append(out.Actions, core.Action{Kind: core.ActDiskTrim, IO: l.io(), LBA: l.sb.LBA(l.formatNext, 0), Len: uint64(l.sb.SegmentBlocks) * core.BlockSize})
-	l.formatNext++
 }
 
 // newLog sizes the log and takes each round slot's header and blob buffers from the pool
@@ -1275,7 +1267,7 @@ func (l *Log) diskDone(ctx *core.Context, io core.IOID, derr core.DiskError, out
 // correctness, as a header a reverted trim leaves is free to the new log, but so that no later start
 // reads such a segment in full.
 func (l *Log) formatDone(ctx *core.Context, io core.IOID, derr core.DiskError, out *Output) {
-	if l.phase == formatTrim && io-l.formatIO < core.IOID(l.formatNext-1) {
+	if l.phase == formatTrim && io-l.formatIO < core.IOID(l.formatNext-l.sb.firstTrimmed()) {
 		if l.formatNext < l.sb.SegmentCount {
 			l.trimNextSegment(out)
 		}
@@ -1299,10 +1291,7 @@ func (l *Log) formatDone(ctx *core.Context, io core.IOID, derr core.DiskError, o
 		l.writeFormat(l.rounds[0].tail, l.sb.SuperblockLBA(), out)
 		return
 	case formatZero0:
-		l.phase, l.formatIO, l.formatLeft, l.formatNext = formatTrim, l.nextIO, l.sb.SegmentCount-1, 1
-		for range min(formatTrims, l.sb.SegmentCount-1) {
-			l.trimNextSegment(out)
-		}
+		l.startTrims(out)
 		return
 	case formatFlush:
 		l.phase = formatBlock0

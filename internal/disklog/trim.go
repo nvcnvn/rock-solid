@@ -181,3 +181,30 @@ func (l *Log) trimDone(io core.IOID) bool {
 	l.trims.issued = slices.Delete(l.trims.issued, i, i+1)
 	return true
 }
+
+// formatTrims is how many of format's trims are in flight at once.
+const formatTrims = 64
+
+// firstTrimmed is the first segment format trims: a trimmed block may read as anything, so a crash after a trim within the first
+// StartBytes could leave a disk that no longer reads as blank there.
+func (g Geometry) firstTrimmed() uint32 {
+	return min(max(1, uint32(StartBytes/g.SegmentBytes())), g.SegmentCount)
+}
+
+// startTrims sends format's first trims, or, on a disk no larger than StartBytes, which has none, the superblock.
+func (l *Log) startTrims(out *Output) {
+	first := l.sb.firstTrimmed()
+	l.phase, l.formatIO, l.formatLeft, l.formatNext = formatTrim, l.nextIO, l.sb.SegmentCount-first, first
+	for range min(formatTrims, l.formatLeft) {
+		l.trimNextSegment(out)
+	}
+	if l.formatLeft == 0 {
+		l.phase = formatBlock0
+		l.writeFormat(l.rounds[0].head, l.sb.SuperblockLBA(), out)
+	}
+}
+
+func (l *Log) trimNextSegment(out *Output) {
+	out.Actions = append(out.Actions, core.Action{Kind: core.ActDiskTrim, IO: l.io(), LBA: l.sb.LBA(l.formatNext, 0), Len: uint64(l.sb.SegmentBlocks) * core.BlockSize})
+	l.formatNext++
+}

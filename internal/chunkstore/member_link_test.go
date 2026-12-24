@@ -25,7 +25,7 @@ func TestAPrimarysCopiesAllReachAMemberAfterTheirLinkBreaks(t *testing.T) {
 	set.PoolReserve = RecoveryReserve(testConfig())
 	set.Use = MsgUse
 	set.KeepFree[0], set.KeepFree[1] = PoolKeeps(storageLoopPool)
-	c := newRClusterOn(t, tbl, sim.New(1, set))
+	c := newRClusterOn(t, tbl, sim.New(5, set))
 	data := bytes.Repeat([]byte{7}, long)
 	c.publish(c.next(func(t *Table) { mark(t, pg0, 2, MarkDown); mark(t, back, 2, MarkDown) }), true)
 	for i := range uint32(chunks) {
