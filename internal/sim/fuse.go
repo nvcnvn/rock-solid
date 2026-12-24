@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -89,7 +90,9 @@ type Mount struct {
 	// closing are the file handles a close let go of whose RELEASE is not yet answered.
 	closing map[uint64]bool
 	// undoing are the processes whose failed direct call the kernel undoes (Undoing).
-	undoing map[uint32]bool
+	undoing map[uint32]undo
+	// resends counts the daemons that adopted the mount, each of which had the kernel resend its requests.
+	resends int
 
 	ready, autoInval, bigWrites, noFlush, noFsync, posixLocks, noCopy64 bool
 	maxWrite, maxPages                                                  int64
@@ -102,6 +105,12 @@ type Mount struct {
 	// ids and names are the nodes and names the kernel took, in the order taken.
 	ids   []uint64
 	names []string
+}
+
+// undo is the kernel's truncate after a failed direct call, by an io_uring or not, which began after so many adoptions.
+type undo struct {
+	ring    bool
+	resends int
 }
 
 type sent struct {
@@ -247,6 +256,7 @@ func (m *Mount) notify(code int32, body []byte) error {
 // carry, in the order of the processing hash's buckets and, within one, the order read. The kernel
 // does so per device, each clone with its own processing hash; the sim's mount has one device.
 func (m *Mount) resend() {
+	m.resends++
 	slices.SortStableFunc(m.processing, func(a, b sent) int { return cmp.Compare(pqHash(a.unique), pqHash(b.unique)) })
 	q := make([][]byte, 0, len(m.processing)+len(m.queue))
 	for _, r := range m.processing {
@@ -493,7 +503,7 @@ func (p *Process) Write(off int64, data []byte) {
 func (p *Process) write(off int64, data []byte) {
 	p.wdata, p.wbase, p.written = data, off, 0
 	if p.file.direct {
-		p.writeDirect()
+		p.writeDirect(math.MaxInt64, 0)
 		return
 	}
 	// fuse_perform_write (file.c): a write past the size holds off attribute changes until done.
@@ -877,7 +887,7 @@ func (p *Process) sendWrite() {
 // cache, up to max_write bytes and max_pages pages each, ending at a short one, with the pages
 // written over dropped before and after them as the kernel's release does (Kernel.directDrops),
 // the drop after them dropping what a cached read filled meanwhile.
-func (p *Process) writeDirect() {
+func (p *Process) writeDirect(most int64, flags uint32) {
 	in, h := p.file.in, p.file
 	in.invalidate(p.m.k.directDrops(p.wbase, int64(len(p.wdata)), 0, false))
 	finish := func(errno int32) {
@@ -891,10 +901,10 @@ func (p *Process) writeDirect() {
 			finish(0)
 			return
 		}
-		n := p.m.piece(min(left, p.m.maxWrite, p.m.maxPages*PageSize))
+		n := p.m.piece(min(left, p.m.maxWrite, p.m.maxPages*PageSize, most))
 		pos := p.wbase + p.written
 		p.m.send(&fuseproto.Request{Opcode: fuseproto.OpWrite, NodeID: in.id, PID: p.client, Fh: h.fh, Offset: uint64(pos),
-			Size: uint32(n), Flags: h.flags, Data: p.wdata[p.written : p.written+n]}, func(errno int32, body []byte) error {
+			Size: uint32(n), Flags: h.flags | flags, Data: p.wdata[p.written : p.written+n]}, func(errno int32, body []byte) error {
 			size, err := fuseproto.DecodeWrite(body)
 			switch {
 			case errno != 0:

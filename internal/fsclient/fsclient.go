@@ -249,8 +249,8 @@ type plants struct {
 	// another node set back after a write for unchanged.
 	lockKeepsAttrs, lockKeepsSize, truncHeldSize, sizeOwn, appendAtKernel, keyDropsAsked, setBackUnseen bool
 	// piecesApart places each WRITE of an append at the end alone, and undoCuts takes the kernel's undoing
-	// of a failed direct write for a program's truncate.
-	piecesApart, undoCuts bool
+	// of a failed direct write for a program's truncate, undoFlagAlone only of one without O_DIRECT.
+	piecesApart, undoCuts, undoFlagAlone bool
 	// listedLate buffers an append before a state lists it (neg-append-again).
 	listedLate bool
 	// syncOwed counts a WRITE that syncs as answered once its bytes landed.
