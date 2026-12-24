@@ -1,0 +1,13 @@
+# The rebuilt log header, two faults of its own (#531)
+Read briefs/common.md on origin/cloud/briefs first (`git show origin/cloud/briefs:briefs/common.md`): it holds the rules for every session. Your NAME is rotfix531. Start your branch cloud/rotfix531 at origin/cloud/base-batch1225l-2, which holds the change: the two commits "disk log: one damaged sector of a header loses no acknowledged write" and "disk log fuzzer: ...". The author's report: `git show origin/cloud/rotheader-c:CLOUD-REPORT.md`. Read issue #531.
+A round of fresh seeds found two that fail with the change and pass on main (use both flags):
+1. `go test ./internal/disklog -run '^TestDamagedSegmentHeadersNeverLoseARoundUnseen$' -seed 4295050824838 -seeds.first=4295050822000`: "a write of 4096 bytes at block 1075 lands on the acknowledged record of LSN 3, at 1075+64".
+2. `go test ./internal/disklog -run '^TestRandomCrashesOverChunkSlotsOpen$' -seed 644257623735 -seeds.first=644257623300`: "cycle 7: recovered to LSN 0, log corrupt at LSN 78; LSN 78 was acknowledged". No damage in this run beyond crashes: a log that a crash alone leaves must open.
+Do this:
+- Find each cause. The likely place: recovery writes a rebuilt block, or the parity of a mark, where the log's current record lies or before it knows which record is the newest; or takes a block for rebuilt that a torn write left. Say which rule of the change is wrong, not only which line.
+- A scripted regression test for each first (the `seed-bug` skill), then the fix. Fold them into the first commit at the end and keep its message true.
+- These came at seeds past 2,000 of fresh ranges while 100 a test had passed: run 20,000 fresh seeds of each seeded test of internal/disklog that crashes or damages, and 2,000 of chunkstore's rot runs. Give the ranges.
+- Can the state space be walked instead of drawn? For a log of a few records with headers of 1 to 3 blocks: every subset of landed sectors of the last write, over each kind of older content, then recovery, then a crash at each write of the recovery, then recovery again. If that is a test of under a minute, add it: it is worth more than seeds here.
+- An independent review runs beside you: `git fetch` and read origin/cloud/review-rotheader's CLOUD-REPORT.md now and then, and before you end; its blocking findings are yours too, each with its test.
+CHECKS: scripts/lint.sh with MODEL_GATE_BASE at your base; internal/disklog and internal/chunkstore whole; the fuzzers 5 minutes each; the benchmarks AppendHeader16, AppendRecord16, GroupCommitRound, DecodeHeader16 with 0 allocations; fault-cost.sh.
+REPORT: READY first; the causes in plain words; what you did not check.
