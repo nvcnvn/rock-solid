@@ -19,16 +19,21 @@ type giveUpPlants struct {
 	giveUpSkipsSilent bool
 }
 
-// peerReply is a member's answer to peering: its disk, the newest interval whose decision it persisted for the PG, whether it answers lost (Peering.Lost), the run of its store (Peering.Run), its chunks and the versions their copies are images of (Peering.Images), and, for an up member of the interval peered, the missing list the decision gives it and the chunks it persists image entries of.
+// peerReply is a member's answer to peering: its disk, the newest interval whose decision it persisted for the PG, whether it answers lost (Peering.Lost), the run of its store (Peering.Run) and the number of its answer (Peering.Answer), its chunks and the versions their copies are images of (Peering.Images), and, for an up member of the interval peered, the missing list the decision gives it the chunks it persists image entries of, the part of both to send it next whether one is under way and whether that went unanswered before.
 type peerReply struct {
 	disk    uint32
 	decided uint32
 	run     uint64
+	answer  uint64
 	lost    bool
 	chunks  []ChunkPeer
 	images  []ChunkVersion
 	list    []ChunkVersion
 	imaged  []ChunkVersion
+	part    uint32
+	out     bool
+	late    bool
+	since   core.Tick
 }
 
 // vouches reports whether a reply counts as evidence for the keep rule. One answering lost does not: its log passed a record of unknown content, so it vetoes nothing, raises no interval, offers no candidate and stands for no interval it was up in, as a member peering did not reach; it still gets its list.

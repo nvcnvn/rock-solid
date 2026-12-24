@@ -2,6 +2,7 @@ package chunkstore
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/binary"
 	"math"
 	"slices"
@@ -19,11 +20,17 @@ import (
 // punch of the PG's chunks has its records durable or failed, and every missing list being
 // persisted is resolved, it returns ErrUnresolved, since what it reports would change after.
 func (s *Store) PeerState(pool core.PoolID, pg, pgs uint32, dst []ChunkPeer) ([]ChunkPeer, uint32, error) {
+	dst, decided, _, err := s.PeerPage(pool, pg, pgs, nil, math.MaxInt, dst)
+	return dst, decided, err
+}
+
+// PeerPage is PeerState for at most limit of the PG's chunks in the index's key order, those behind after unless it is nil; more says others follow.
+func (s *Store) PeerPage(pool core.PoolID, pg, pgs uint32, after *core.ChunkID, limit int, dst []ChunkPeer) (_ []ChunkPeer, decided uint32, more bool, _ error) {
 	if err := s.unavailable(); err != nil {
-		return dst, 0, err
+		return dst, 0, false, err
 	}
 	if core.CheckPGCount(pgs) != nil || pg >= pgs || Reserved(pool) {
-		return dst, 0, ErrRange
+		return dst, 0, false, ErrRange
 	}
 	gated := false
 	for i := range s.chunks {
@@ -32,21 +39,40 @@ func (s *Store) PeerState(pool core.PoolID, pg, pgs uint32, dst []ChunkPeer) ([]
 			continue
 		}
 		if len(cs.waiting) > 0 || slices.ContainsFunc(cs.pending, func(oi int32) bool { return s.ops[oi].left > 0 }) {
-			return dst, 0, ErrUnresolved
+			return dst, 0, false, ErrUnresolved
 		}
 		gated = gated || len(cs.pending) > 0
 	}
 	if len(s.persists) > 0 {
-		return dst, 0, ErrUnresolved
+		return dst, 0, false, ErrUnresolved
 	}
 	n := len(dst)
-	dst = s.ix.PGChunks(dst, pool, pg, pgs)
+	dst, more = s.ix.pgChunks(dst, pool, pg, pgs, after, limit)
+	var end *core.ChunkID
+	if more {
+		end = &core.ChunkID{}
+		*end = dst[len(dst)-1].Chunk
+	}
+	on := func(c core.ChunkID) bool {
+		return (after == nil || compareKeys(c, *after) > 0) && (end == nil || compareKeys(c, *end) <= 0)
+	}
 	for i := range s.chunks {
-		if cs := &s.chunks[i]; gated && cs.live && cs.pool == pool && len(cs.pending) > 0 && core.PGIndexOf(cs.id.Hash(), pgs) == pg {
+		if cs := &s.chunks[i]; gated && cs.live && cs.pool == pool && len(cs.pending) > 0 && core.PGIndexOf(cs.id.Hash(), pgs) == pg && on(cs.id) {
 			dst = s.peerGated(dst, n, cs)
 		}
 	}
-	return s.peerDoubt(dst, n, pool, pg, pgs), s.Decided(pool, pg, pgs), nil
+	dst = s.peerDoubt(dst, n, pool, pg, pgs, on)
+	slices.SortFunc(dst[n:], func(a, b ChunkPeer) int { return compareKeys(a.Chunk, b.Chunk) })
+	if len(dst)-n > limit {
+		dst, more = dst[:n+limit], true
+	}
+	return dst, s.Decided(pool, pg, pgs), more, nil
+}
+
+// compareKeys orders chunks as the index's keys do.
+func compareKeys(a, b core.ChunkID) int {
+	var x, y [core.ChunkIDSize]byte
+	return cmp.Or(cmp.Compare(a.Hash(), b.Hash()), bytes.Compare(a.AppendTo(x[:0]), b.AppendTo(y[:0])))
 }
 
 // peerGated folds chunk cs's gated writes and punches into its report among dst[from:], adding
@@ -449,23 +475,23 @@ func (s *Store) undoubt(e *disklog.Entry) {
 	s.ix.LostDecided(e, s.log.DurableLSN())
 }
 
-// peerDoubt folds the versions in doubt of PG pg into its report among dst[from:], adding one for a
+// peerDoubt folds the versions in doubt of PG pg into its report among dst[from:], those of the page on takes, adding one for a
 // chunk the report does not name: those replay dropped as a torn tail, and the chunks written after
 // a lost record, which it holds whole at no version.
-func (s *Store) peerDoubt(dst []ChunkPeer, from int, pool core.PoolID, pg, pgs uint32) []ChunkPeer {
+func (s *Store) peerDoubt(dst []ChunkPeer, from int, pool core.PoolID, pg, pgs uint32, on func(core.ChunkID) bool) []ChunkPeer {
 	for i := range s.doubt {
-		dst = foldDoubt(dst, from, &s.doubt[i].entry, pool, pg, pgs, false)
+		dst = foldDoubt(dst, from, &s.doubt[i].entry, pool, pg, pgs, false, on)
 	}
 	if s.LostPG(pool, pg, pgs) {
 		for i := range s.lost.after {
-			dst = foldDoubt(dst, from, &s.lost.after[i], pool, pg, pgs, true)
+			dst = foldDoubt(dst, from, &s.lost.after[i], pool, pg, pgs, true, on)
 		}
 	}
 	return dst
 }
 
-func foldDoubt(dst []ChunkPeer, from int, e *disklog.Entry, pool core.PoolID, pg, pgs uint32, unwhole bool) []ChunkPeer {
-	if !ofPG(e, pool, pg, pgs) {
+func foldDoubt(dst []ChunkPeer, from int, e *disklog.Entry, pool core.PoolID, pg, pgs uint32, unwhole bool, on func(core.ChunkID) bool) []ChunkPeer {
+	if !ofPG(e, pool, pg, pgs) || !on(e.Chunk) {
 		return dst
 	}
 	j := slices.IndexFunc(dst[from:], func(c ChunkPeer) bool { return c.Chunk == e.Chunk })
