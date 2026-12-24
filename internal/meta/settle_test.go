@@ -151,6 +151,33 @@ func TestANewPurgerDrainsASettleAgain(t *testing.T) {
 	}
 }
 
+// A mount's answer to a drain of the owner before counts for none of the next one's, though each owner numbers its
+// drains from 1, so the two have one number: the mount wrote to byte 5000 since it sent it.
+func TestAnAnswerToAnEarlierOwnersDrainCountsForNoneOfTheNext(t *testing.T) {
+	o := settling(t, regPlants{}, 4)
+	o.purge()
+	term, drain := o.c.n[o.l].s.raft.Term(), o.sv.reg.lastDrain
+	o.failover(regPlants{})
+	o.table(chunkstore.SessionTable{Version: 1, Acked: 1, Next: 3, Live: []uint64{1, 2}, Nodes: []uint32{3, 4}})
+	for s := uint64(1); s <= 2; s++ {
+		o.reg(RegReopen, s)
+		o.reg(RegReclaimed, s)
+	}
+	o.later(ReclaimGap)
+	o.purge()
+	if o.sv.reg.lastDrain != drain {
+		t.Fatalf("the next owner's drain is number %d, the last one's %d", o.sv.reg.lastDrain, drain)
+	}
+	o.term = term
+	o.drainedAt(1, 10)
+	o.term = 0
+	o.drainedAt(1, 5000)
+	o.drainedAt(2, 10)
+	if low := lowest(o.run(), regFile); low != 5000 {
+		t.Fatalf("the next owner zeroed from byte %d, a mount's acknowledged writes end at 5000", low)
+	}
+}
+
 // A new owner drains no file in its grace period: session 1, which has not re-registered its open,
 // has acknowledged writes to byte 5000 it would not be asked about. The planted bug drains then
 // (the purge model's neg-drain-in-grace).

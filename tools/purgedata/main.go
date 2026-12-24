@@ -117,7 +117,7 @@ type module struct {
 	// owned is the line of the newest owner's start, and freed the files a Txn of an earlier term freed since.
 	owned int
 	freed []uint64
-	// drains are the newest drain of each file, as FileDrain names it.
+	// drains are the newest drain of each file that the newest owner began, as FileDrain names it.
 	drains map[uint64]uint64
 	// txnTerm is the term the Txn at hand was proposed in.
 	txnTerm uint64
@@ -744,6 +744,7 @@ func (m *module) step(n int, r *trace.Record) error {
 		m.began()
 		m.owner, m.term, m.grace = r.Node, a, true
 		m.owned = len(m.out)
+		clear(m.drains)
 		m.line("own", "")
 		m.table()
 	case trace.PurgeGraceEnds:
