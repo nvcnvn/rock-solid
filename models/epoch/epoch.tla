@@ -461,10 +461,17 @@ Init ==
 Commit(t) == /\ Len(tbl) < IF plan.free THEN plan.n ELSE MaxTable
              /\ tbl' = Append(tbl, t)
 
+\* p's entry with its next interval started. Every disk the table names stays named until that
+\* interval, or a later one, recovers: an activated report still on its way for the interval that ends,
+\* or for the new one, drops none (#498). With ForgetAtLateReport it drops those of before the last
+\* recovered interval.
+Started(p) ==
+    LET t == tbl[Len(tbl)][p]
+    IN [t EXCEPT !.iv = @ + 1, !.rc = IF Formers /\ ~Bug("ForgetAtLateReport") THEN Min({@, t.la}) ELSE @]
+
 \* A new interval of each PG in ps, with members from f[p].
 NewIntervals(ps, f) ==
-    /\ Commit([p \in PG |-> IF p \in ps THEN [tbl[Len(tbl)][p] EXCEPT !.iv = Cur(p) + 1]
-                            ELSE tbl[Len(tbl)][p]])
+    /\ Commit([p \in PG |-> IF p \in ps THEN Started(p) ELSE tbl[Len(tbl)][p]])
     /\ ivs' = [p \in PG |-> IF p \in ps THEN Append(ivs[p], f[p]) ELSE ivs[p]]
 
 \* A disk whose log is full is not marked up: its heartbeat says so.
@@ -566,7 +573,8 @@ Remove(p) ==
     LET x == ivs[p][Cur(p)]
     IN /\ x.lv # {}
        /\ Reported(p) \/ Bug("RemoveBeforeRecovered")
-       /\ Commit([tbl[Len(tbl)] EXCEPT ![p].iv = Cur(p) + 1, ![p].rc = IF Formers THEN Cur(p) ELSE @])
+       /\ Commit([tbl[Len(tbl)] EXCEPT ![p] = [Started(p) EXCEPT !.rc =
+                      IF ~Formers THEN @ ELSE IF Bug("ForgetAtLateReport") THEN Cur(p) ELSE tbl[Len(tbl)][p].la]])
        /\ ivs' = [ivs EXCEPT ![p] = Append(@, [x EXCEPT !.mem = Without(@, x.lv), !.lv = {}])]
        /\ UNCHANGED <<reqIv, reports, recd>>
 
@@ -684,7 +692,7 @@ Edit(p, mem, marks) ==
 \* members, each starting the parent's interval plus one with the parent's
 \* past intervals, last activated interval and give-ups.
 Split ==
-    /\ Commit([p \in PG |-> [tbl[Len(tbl)][p] EXCEPT !.iv = @ + 1, !.sp = @ + 1]])
+    /\ Commit([p \in PG |-> [Started(p) EXCEPT !.sp = @ + 1]])
     /\ ivs' = [p \in PG |-> Append(ivs[p], ivs[p][Cur(p)])]
     /\ UNCHANGED <<reqIv, reports, recd>>
 
@@ -1647,9 +1655,9 @@ GiveUp(p, k) ==
           \/ Unfound(p) # {}
           \/ Bug("GiveUpFound") /\ ~open
           \/ Bug("GiveUpNotStopped") /\ open
-       /\ Commit([tbl[Len(tbl)] EXCEPT ![p].iv = k + 1,
-                    ![p].gu = @ \cup {[k |-> k, cs |-> IF open THEN ChunksOf(p) ELSE GiveUpDrops(p), drop |-> ~open,
-                                       hear |-> IF open THEN {d \in Disk : Named(Len(tbl), p, d) /\ dnode[d] # 0} ELSE {}]}])
+       /\ Commit([tbl[Len(tbl)] EXCEPT ![p] = [Started(p) EXCEPT
+                    !.gu = @ \cup {[k |-> k, cs |-> IF open THEN ChunksOf(p) ELSE GiveUpDrops(p), drop |-> ~open,
+                                       hear |-> IF open THEN {d \in Disk : Named(Len(tbl), p, d) /\ dnode[d] # 0} ELSE {}]}]])
        /\ ivs' = [ivs EXCEPT ![p] = Append(@, @[k])]
        /\ UNCHANGED <<reqIv, reports, recd, plan, nodeVars, priVars, dataVars, leaseVars, clockVars, raftVars>>
 
@@ -3655,15 +3663,19 @@ FormerNext(e, p, c) ==
     /\ reqIv[p] = tbl[e][p].iv \/ Cur(p) > tbl[e][p].iv
     /\ \E d \in Left(e, p) : Proves(d, c)
 
-\* Table e names d in p no more.
-LetGo(e, p, d) == ~Named(e, p, d)
+\* Table e names d in p no more, and with "formers" rightly: a table since then, x, had recorded that its own
+\* interval recovered, when every member held what d did. A table that forgets d in any other order is no
+\* excuse (ForgetAtLateReport).
+LetGo(e, p, d) ==
+    IF ~Formers THEN ~Named(e, p, d)
+    ELSE \E x \in 1..e : tbl[x][p].rc = tbl[x][p].iv /\ \A y \in x..e : ~Named(y, p, d)
 
 \* No disk can prove c's acknowledged writes but those table e let go, which nothing reads. This is the one
-\* excuse for a primary with no source. Where the PG leaves disks ("formers") it covers two orders. (1) Each
-\* disk that held the write lost it, or a record below it, so that none can vouch for what it still maps.
-\* (2) The table let the disk that left go, and each member lost the write: with both reports before the first
-\* loss no rule saves it, but with the activated one after a loss a table could have kept that disk (#498,
-\* which is to end this half). Elsewhere a lost record took the last copy (lsrc).
+\* excuse for a primary with no source. Where the PG leaves disks ("formers") it covers the two orders no rule
+\* can save. (1) Each disk that held the write lost it, or a record below it, so that none can vouch for what
+\* it still maps. (2) The table let the disk that left go before the control plane heard of a loss, and then
+\* each member lost the write. The spec does not say when an ask arrives, so an activated report the table
+\* takes alone, after a loss, counts as one that came first. Elsewhere a lost record took the last copy (lsrc).
 LostBy(e, p, c) ==
     /\ Formers \/ [c |-> c, v |-> Newest(AckedV(c)), last |-> TRUE, d |-> 0] \in lsrc
     /\ \A d \in Disk : Proves(d, c) => LetGo(e, p, d)
@@ -4611,7 +4623,7 @@ FormerLostPlans == {[Plan(<<AddM(2, 3, 1), RemoveM(2)>>, [i \in 1..2 |-> [TwoWho
                           {"rot", "norot3", "restart", "lostrec", "aftermoves", "afterwrites", "formers"}) EXCEPT !.k = 5]}
 \* FormerLostOncePlans: one write and two lost records after the move, in every order with the removal's decision and reports,
 \* and a table left for the interval the second restart asks for (ci-former-lost, neg-former-lost-no-source,
-\* neg-former-lost-no-ask).
+\* neg-former-lost-no-ask, neg-former-late-report).
 FormerLostOncePlans == {[Plan(<<AddM(2, 3, 1), RemoveM(2)>>, <<[OneWhole[1] EXCEPT !.c = 2]>>,
                               {"restart", "lostrec", "aftermoves", "afterwrites", "formers"}) EXCEPT !.k = 2]}
 \* RotMovePlans: PG 2 moves its member 3 to disk 1 around one write; once the
