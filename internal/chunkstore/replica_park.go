@@ -21,6 +21,13 @@ const (
 	parkShare     = 4
 )
 
+// SettleTimer is the timer on which a primary refuses a client's read that waited settleFor for older writes of its chunk.
+const SettleTimer core.TimerID = 0x73746c65
+
+// settleFor is how long settleFirst has a read wait: 50 ms. Its client counts the read's bytes against its link's room until an
+// answer, so reads that waited as long as a write of a silent member would keep those of healthy PGs from the node.
+const settleFor = core.Tick(50_000)
+
 // parkedMsg is a message waiting for a table: epoch is the placement table's it waits for, kind and
 // id the request's, at when it first waited, or ask the FetchSessions it first waited on for a session
 // table; chunk and version name a member's write, whose resend replaces its copy.
@@ -164,17 +171,32 @@ func (r *Replica) parkSessions(ctx *core.Context, ev *core.Event, k PoolChunk, v
 // settleFirst parks rd, a client's read at a primary, while a version of its chunk that the store ordered
 // on a session table older than rd's floor has neither committed nor failed: such a version may be a fenced
 // lock holder's write, which commits after the lock's next holder would have read around it. A copy sent
-// again replaces the one waiting.
-func (r *Replica) settleFirst(ctx *core.Context, ev *core.Event, rd *Read) bool {
+// again replaces the one waiting. A read that waited settleFor is refused, which it reports as parked too: its client asks again.
+func (r *Replica) settleFirst(ctx *core.Context, ev *core.Event, rd *Read, out *ReplicaOutput) bool {
 	if rd.Floor == 0 || r.plant.readUnsettled || !r.orderedBelow(PoolChunk{rd.PG.PG.Pool, rd.Chunk}, rd.Floor) {
 		return false
 	}
-	p := parkedMsg{kind: KindRead, id: rd.ID, peer: ev.Peer, msg: ev.Msg}
+	p := parkedMsg{kind: KindRead, id: rd.ID, at: ctx.Now, peer: ev.Peer, msg: ev.Msg}
+	if r.retaken != nil {
+		p.at = r.retaken.at
+	}
+	if ctx.Now-p.at >= settleFor {
+		freeBuf(ctx, ev.Msg.Buf)
+		rp := r.refusal(rd.PG.PG)
+		rp.Kind = KindReadReply
+		r.answer(ctx, ev.Peer, rd.ID, &rp, core.NoBuf, out)
+		return true
+	}
 	if i := slices.IndexFunc(r.settling, func(q parkedMsg) bool { return q.peer == p.peer && q.id == p.id }); i >= 0 {
 		freeBuf(ctx, r.settling[i].msg.Buf)
+		p.at = r.settling[i].at
 		r.settling[i] = p
 	} else {
 		r.settling = append(r.settling, p)
+	}
+	if r.settleAt == 0 {
+		r.settleAt = p.at + settleFor
+		out.Actions = append(out.Actions, core.Action{Kind: core.ActSetTimer, Timer: SettleTimer, At: r.settleAt})
 	}
 	return true
 }
@@ -192,9 +214,11 @@ func (r *Replica) orderedBelow(k PoolChunk, floor uint64) bool {
 func (r *Replica) retakeSettled(ctx *core.Context, out *ReplicaOutput) bool {
 	waiting := r.settling
 	r.settling = nil
-	for _, p := range waiting {
-		ev := core.Event{Kind: core.EvNetRecv, Peer: p.peer, Msg: p.msg}
+	for i := range waiting {
+		r.retaken = &waiting[i]
+		ev := core.Event{Kind: core.EvNetRecv, Peer: r.retaken.peer, Msg: r.retaken.msg}
 		r.recv(ctx, &ev, out)
 	}
+	r.retaken = nil
 	return len(r.settling) < len(waiting)
 }

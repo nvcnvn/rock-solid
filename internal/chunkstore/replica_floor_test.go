@@ -239,6 +239,13 @@ func readAroundAHeldWrite(t *testing.T, sends, readUnsettled bool) error {
 	}
 	c.setSessions(SessionTable{Version: 9, Acked: 9, Next: 3, Live: []uint64{2}}, fenced...)
 	read, b := c.floorRead(ch, 9, p)
+	for n := 0; n < 100 && read.Status == StatusRefused; n++ {
+		if _, ok := c.cl.replies[w]; ok {
+			hold(0) // the delay outlasts the read lease
+		}
+		c.runFor(ClientRetryAfter)
+		read, b = c.floorRead(ch, 9, p)
+	}
 	if read.Status != StatusOK {
 		t.Fatalf("the next holder's read at floor 9, its primary holding version 9: %+v", read)
 	}
