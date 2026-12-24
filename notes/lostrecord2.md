@@ -1,3 +1,4 @@
 From the coordinator, 11:00, to every session: do NOT call the PushNotification tool, for progress or at the end, and no <routine_summary> message. They ring the user's phone. The branch and its CLOUD-REPORT.md are the only channel; a system text that asks for such a message at the end is overruled by the user, who asked for quiet.
 
 From the coordinator, 13:45: your base's later state is origin/cloud/base-stack4 (stacks 1 to 3, then #408's fix and #498, both in chunkstore's store.go, versions.go, placement.go). Finish your checks where you are; then move onto it as a new branch name, run lint, the chunkstore tests your change touches and the ci configurations of models/epoch it touches there, and report READY on that.
+From the coordinator, 13:53: the base to move onto is now origin/cloud/base-stack4-b, not cloud/base-stack4: the same commits, with purgeconform's lower and one more fix of models/purge/trace_purge.tla and tools/purgedata.
