@@ -64,6 +64,58 @@ func TestAChangeIsExcusedOnlyWhileAnUnansweredGrantMayBeLeft(t *testing.T) {
 	}
 }
 
+// The mixed run excuses a write failing EIO for a lock whose unlock failed only while the daemon says it
+// refuses changes, and only once it took a new session after the unlock, until the holder's close
+// returns: every other EIO of a write still fails the run.
+func TestAWriteIsExcusedForAFailedUnlockOnlyWhileTheDaemonRefusesChanges(t *testing.T) {
+	const ino, other = 0x1c2, 0x1c3
+	for _, c := range []struct {
+		name          string
+		unlock        int32
+		take          core.Tick
+		says          [][2]core.Tick
+		closed, wants bool
+		kind          uint64
+	}{
+		{"refusing since the new session", int32(EIO), 45, [][2]core.Tick{{45, 0}}, false, true, sim.FileWrite},
+		{"an append", int32(EIO), 45, [][2]core.Tick{{45, 0}}, false, true, sim.FileAppend},
+		{"the daemon never says so", int32(EIO), 45, nil, false, false, sim.FileWrite},
+		{"the daemon stopped saying so before the write", int32(EIO), 45, [][2]core.Tick{{45, 46}}, false, false, sim.FileWrite},
+		{"the unlock done", 0, 45, [][2]core.Tick{{45, 0}}, false, false, sim.FileWrite},
+		{"no new session", int32(EIO), 0, [][2]core.Tick{{45, 0}}, false, false, sim.FileWrite},
+		{"the session before the unlock failed", int32(EIO), 35, [][2]core.Tick{{35, 0}}, false, false, sim.FileWrite},
+		{"closed since", int32(EIO), 45, [][2]core.Tick{{45, 0}}, true, false, sim.FileWrite},
+		{"a read", int32(EIO), 45, [][2]core.Tick{{45, 0}}, false, false, sim.FileRead},
+	} {
+		r := &fsRun{s: sim.New(1, sim.DefaultSettings()), clients: 2, nodeOf: []int{0, 0}, mix: &mixRun{}, reps: [3]*metaRep{{}, {}, {}}}
+		r.hist = sim.NewHistory(r.s, 16)
+		d := &daemon{r: r}
+		r.ds = []*daemon{d}
+		call := func(client uint32, in [sim.OpWords]uint64, errno int32) sim.Op {
+			r.s.Advance(r.s.Time() + 10)
+			i := r.hist.Invoke(client, in)
+			r.s.Advance(r.s.Time() + 10)
+			r.hist.Complete(i, [sim.OpWords]uint64{uint64(errno)})
+			return r.hist.Ops()[i]
+		}
+		locker := &runProc{d: d, p: &sim.Process{}, client: 0, open: true, ino: ino, op: 1 << 30}
+		writer := &runProc{d: d, p: &sim.Process{}, client: 1, open: true, ino: other, op: 1 << 30, openAt: 46}
+		d.procs = []*runProc{locker, writer}
+		call(0, [sim.OpWords]uint64{sim.FileLock | ino<<8, 1}, 0)
+		call(0, [sim.OpWords]uint64{sim.FileLock | ino<<8, 2}, c.unlock)
+		if c.take > 0 {
+			r.takes[0] = append(r.takes[0], c.take)
+		}
+		r.refusals[0] = c.says
+		if c.closed {
+			call(0, [sim.OpWords]uint64{sim.FileClose | ino<<8}, int32(EIO))
+		}
+		if got := r.excused(writer, call(1, [sim.OpWords]uint64{c.kind | other<<8, 0, 8}, int32(EIO)), int32(EIO)); got != c.wants {
+			t.Errorf("%s: excused %v, want %v", c.name, got, c.wants)
+		}
+	}
+}
+
 // A cut whose purge is pending excuses the loss of another process's write past it only until the
 // write's own node took it.
 func TestACutExcusesNoWriteCalledAfterItsNodesDrain(t *testing.T) {

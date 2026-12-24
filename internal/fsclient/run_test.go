@@ -255,6 +255,8 @@ type fsRun struct {
 	// untoldWin are, per client node and inode, the windows from and to (0 while open) in which the
 	// node's machine failed cached READs of the file for another handle's untold loss.
 	untoldWin [maxClients]map[uint64][][2]core.Tick
+	// refusals are, per client node, the windows in which its mount said it refuses changes (Refusing).
+	refusals [maxClients][][2]core.Tick
 	// refusedRange are the file's bytes each refusal of refusedAt lost, from and to.
 	refusedRange [maxClients]map[uint64][][2]uint64
 	// refusing is, per client node and chunk write ID, whether devices refuse that write: decided
