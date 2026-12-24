@@ -95,10 +95,9 @@ type module struct {
 	// raised are the records of the writes whose chunk a Txn just raised the allocation for.
 	raised map[int]bool
 	// settlers are, for each file, the calls that sent a settle of it since its last one, as the spec has them.
-	// stale is where the last of them found bytes, and settler its session.
+	// looks are the same calls, at the end of the gap each looks at.
 	settlers map[uint64][]string
-	stale    map[uint64]uint64
-	settler  map[uint64]uint64
+	looks    map[uint64][]write
 	// resized are the sizes the calls of each session set files to.
 	resized map[resize]bool
 	// resent are the sessions that sent a request's Txn last, by its replay key as PurgeTxn has it, where the key names
@@ -109,10 +108,10 @@ type module struct {
 	handles map[resize]int
 	// commits are the commits of writes sent and unanswered.
 	commits []resize
-	// recs are the records read, wrote the writes sent that no truncate has cut since, and cut that the lines end at a settle
-	// of bytes that the spec's writes, of one byte each, do not have.
+	// recs are the records read, bytes the last byte of each write a client sent that no punch zeroed since, and cut that
+	// the lines end at a settle of bytes that the spec's writes, of one byte each, do not have.
 	recs  []trace.Record
-	wrote []write
+	bytes map[uint64][]write
 	cut   bool
 	// owned is the line of the newest owner's start, and freed the files a Txn of an earlier term freed since.
 	owned int
@@ -265,7 +264,7 @@ func fileStep(r *trace.Record, step trace.FileStep) bool {
 
 func (m *module) read(recs []trace.Record) error {
 	recs = once(recs)
-	m.recs, m.wrote = recs, nil
+	m.recs, m.bytes = recs, map[uint64][]write{}
 	m.places, m.chunks = []uint64{0}, 1
 	for i := range recs {
 		r := &recs[i]
@@ -294,7 +293,7 @@ func (m *module) read(recs []trace.Record) error {
 	m.fenced, m.acked = map[uint64]bool{}, map[uint64]bool{}
 	m.was, m.raised, m.settlers = map[uint64][]past{}, map[int]bool{}, map[uint64][]string{}
 	m.resent = map[uint64]uint64{}
-	m.handles, m.resized, m.stale, m.settler, m.drains = map[resize]int{}, map[resize]bool{}, map[uint64]uint64{}, map[uint64]uint64{}, map[uint64]uint64{}
+	m.handles, m.resized, m.looks, m.drains = map[resize]int{}, map[resize]bool{}, map[uint64][]write{}, map[uint64]uint64{}
 	for _, ino := range m.files {
 		f := created(recs, ino)
 		m.now[ino], m.created = &f, append(m.created, fmt.Sprint(f.end))
@@ -322,13 +321,12 @@ func (m *module) read(recs []trace.Record) error {
 			if f.pending && f.settles && was[ino] != f {
 				settlers = m.settlers[ino]
 				delete(m.settlers, ino)
-				if !m.explained(ino, f.start) {
+				looks := m.looks[ino]
+				delete(m.looks, ino)
+				if !slices.ContainsFunc(looks, func(l write) bool { return m.finds(l, m.at(f.start)) }) {
 					m.cut = true
 					return
 				}
-			}
-			if o := was[ino]; o.pending && !o.settles && !f.pending {
-				m.wrote = slices.DeleteFunc(m.wrote, func(w write) bool { return w.ino == ino && w.at >= m.at(o.start) })
 			}
 			if was[ino] != f {
 				m.was[ino] = append(m.was[ino], past{len(m.out), was[ino]})
@@ -380,6 +378,19 @@ func (m *module) read(recs []trace.Record) error {
 	return nil
 }
 
+// finds reports whether the spec's look of call l, at the gap from the size, or the end of its session's own writes, to
+// l.at, finds a byte. One whose write has no answer yet the spec lands with that, or with its session's fence.
+func (m *module) finds(l write, size uint64) bool {
+	for _, w := range m.bytes[l.ino] {
+		if w.session == l.session {
+			size = max(size, w.at+1)
+		}
+	}
+	return slices.ContainsFunc(m.bytes[l.ino], func(w write) bool {
+		return size <= w.at && w.at < l.at && (m.acked[w.session] || !slices.Contains(m.writing, w))
+	})
+}
+
 // held reports whether f's allocation has chunk c.
 func (f file) held(c uint64) bool { return c < f.end && (c < f.holeLo || c >= f.holeHi) }
 
@@ -414,20 +425,8 @@ func (m *module) byteOf(i int) uint64 {
 		}
 	}
 	b := m.at(end) - 1
-	m.wrote = append(m.wrote, write{w.Fields[1], w.Fields[0], b})
+	m.bytes[w.Fields[0]] = append(m.bytes[w.Fields[0]], write{w.Fields[1], w.Fields[0], b})
 	return b
-}
-
-// explained reports whether the spec has a byte that the last settle of file ino, from start on, may have found: one
-// past the settler's own writes, which it does not look at.
-func (m *module) explained(ino, start uint64) bool {
-	from := m.at(start)
-	for _, w := range m.wrote {
-		if w.ino == ino && w.session == m.settler[ino] {
-			from = max(from, w.at+1)
-		}
-	}
-	return slices.ContainsFunc(m.wrote, func(w write) bool { return w.ino == ino && w.at >= from && w.at < m.at(m.stale[ino]) })
 }
 
 // committer is the session of a Txn that names none and left file ino at size: a commit of the mount's own, as a last
@@ -501,7 +500,11 @@ func (m *module) took() {
 func (m *module) landed(ok bool, is func(p punch) bool) {
 	if i := slices.IndexFunc(m.sent, is); i >= 0 {
 		if ok {
-			m.line("land", "t |-> %d", m.sent[i].number)
+			p := m.sent[i]
+			m.line("land", "t |-> %d", p.number)
+			chunk := p.at >> 32
+			from, to := m.at(chunk*core.ChunkSize+p.at&(1<<32-1)), m.at((chunk+1)*core.ChunkSize)
+			m.bytes[p.ino] = slices.DeleteFunc(m.bytes[p.ino], func(w write) bool { return from <= w.at && w.at < to })
 		}
 		m.sent = slices.Delete(m.sent, i, i+1)
 	}
@@ -629,7 +632,7 @@ func (m *module) fileStep(n int, r *trace.Record) error {
 	case step == trace.FileResize:
 		m.resized[resize{session, ino, r.Fields[3]}] = true
 	case step == trace.FileSettles:
-		m.stale[ino], m.settler[ino] = r.Fields[4]>>1, session
+		m.looks[ino] = append(m.looks[ino], write{session, ino, m.at(r.Fields[3]) - r.Fields[4]&1})
 		s := fmt.Sprintf("<<%q, %d, %s>>", node(session), m.at(r.Fields[3])-1, boolTLA(r.Fields[4]&1 != 0))
 		if !slices.Contains(m.settlers[ino], s) {
 			m.settlers[ino] = append(m.settlers[ino], s)
