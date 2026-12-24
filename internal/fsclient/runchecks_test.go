@@ -398,7 +398,8 @@ func (r *fsRun) closeToOpen() error {
 // the size a file a process held had at such a crash (crashLost). Nor is a read during which the kernel discarded an
 // attribute answer that showed a change (droppedReads): a page another thread read back old in a
 // write's fill window then stays cached, a Tier 1 limit until a kernel fix (issue #185,
-// design/fill-window.md#what-tier-1-leaves-open).
+// design/fill-window.md#what-tier-1-leaves-open). Nor is a read of a file its owner may have freed under a fence
+// its daemon has not taken (freedReads): the purge entry the free left ends it at the size.
 func (r *fsRun) ownWrites() error {
 	if r.truncating {
 		return nil
@@ -419,7 +420,7 @@ func (r *fsRun) ownWrites() error {
 		case sim.FileRead:
 			off, got, least, zero := op.Input[1], op.Output[1], op.Output[2], op.Output[3]
 			// droppedReads holds off issue #185 until a kernel fix (tech-debts.md).
-			if !op.Done || op.Output[0] != 0 || got == 0 || off >= copyAt || r.droppedReads[i] {
+			if !op.Done || op.Output[0] != 0 || got == 0 || off >= copyAt || r.droppedReads[i] || r.freedReads[i] {
 				continue
 			}
 			for _, w := range writes[k] {
@@ -762,6 +763,41 @@ func TestARunEndingOnAReadItsFilesFreeCutShortKeepsCloseToOpen(t *testing.T) {
 	r.inv.Only(invCloseToOpen)
 	if err := r.inv.Check(); err != nil {
 		t.Fatalf("a read the free of its file cut short, the run's last: %v", err)
+	}
+}
+
+// A process reads what its node wrote past the size after its session's fence, which the daemon has yet to take, let the owner
+// free the file: the read may end at the size. With no fence it may not.
+func TestAReadOfAFreedFileMayEndBeforeItsNodesWrite(t *testing.T) {
+	for _, fenced := range []bool{false, true} {
+		r := newFSRun(t, 0, plants{})
+		pr := r.ds[0].procs[0]
+		const ino = 0x47
+		var b []byte
+		call := func(at core.Tick, in, out [sim.OpWords]uint64) {
+			var e [sim.EventBytes]byte
+			sim.PutEvent(&e, false, pr.client, uint64(at), at, in)
+			b = append(b, e[:]...)
+			sim.PutEvent(&e, true, pr.client, uint64(at), at+10, out)
+			b = append(b, e[:]...)
+		}
+		call(10, [sim.OpWords]uint64{sim.FileOpen}, [sim.OpWords]uint64{0, ino})
+		call(30, [sim.OpWords]uint64{sim.FileWrite | ino<<8, 0, 4592, 20 << 32}, [sim.OpWords]uint64{0, 4592})
+		call(200, [sim.OpWords]uint64{sim.FileRead | ino<<8, 704, 4032}, [sim.OpWords]uint64{0, 3392, 20, 3392})
+		if fenced {
+			r.untaken[pr.d.k] = [][2]core.Tick{{100, 0}}
+		}
+		r.gaps["a"] = [][2]core.Tick{{100, 0}}
+		h, err := sim.ReadHistory(b)
+		if err != nil {
+			t.Fatal(err)
+		}
+		r.hist = h
+		pr.open, pr.ino, pr.name, pr.openAt, pr.op = true, ino, "a", 10, len(h.Ops())-1
+		r.inv.Only(invOwnWrites)
+		if err := r.inv.Check(); (err == nil) != fenced {
+			t.Errorf("fenced %v: the check says %v", fenced, err)
+		}
 	}
 }
 
