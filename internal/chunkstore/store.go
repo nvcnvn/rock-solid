@@ -393,7 +393,7 @@ type Store struct {
 	piecesOut           int
 	replayLSN, stallFor uint64
 	// failed is set when a checkpoint fails, until the log takes a due one in its place, and retryAfter
-	// until a round is durable.
+	// until a round is durable or a rebuild serves a new log, on which nothing failed.
 	failed, retryAfter bool
 	// full is set when a decision's persist fails for room, until the log may open a segment for one.
 	full   bool
@@ -546,7 +546,7 @@ func (s *Store) resume(log *disklog.Log) error {
 	s.overwrote = make([]uint64, s.sb.SegmentCount)
 	s.ix.TrackLive(true)
 	s.adm.bucket = bucket{}
-	s.phase, s.checkpointing, s.inPiece, s.piecesOut, s.pieceWait = serving, false, false, 0, false
+	s.phase, s.checkpointing, s.inPiece, s.piecesOut, s.pieceWait, s.retryAfter = serving, false, false, 0, false, false
 	return nil
 }
 
