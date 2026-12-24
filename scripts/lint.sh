@@ -1,5 +1,5 @@
 #!/bin/bash
-# Runs the model gate, the check that a commit making a fault or a path cost more states its trade-off (fault-cost.sh), the file size limits, a check that every seeded test has a seed-times.tsv row, the path-triggered checks' paths, a check that each workflow step calls a script (workflow-steps.sh), a refusal of private values in what the branch adds (private-check.sh), a refusal of TLA+ lists out of line (tla-lists.py), a refusal of committed binaries, a parse of every script, a refusal of jq's internal builtins and every Go check: formatting, vet, the sans-IO
+# Runs the model gate, the check that a commit making a fault or a path cost more states its trade-off (fault-cost.sh), the file size limits, a check that every seeded test has a seed-times.tsv row, the path-triggered checks' paths, a check that each workflow step calls a script (workflow-steps.sh), one that the tests that read the docs are known to what lands without a gate (tidy.sh), a refusal of private values in what the branch adds (private-check.sh), a refusal of TLA+ lists out of line (tla-lists.py), a refusal of committed binaries, a parse of every script, a refusal of jq's internal builtins and every Go check: formatting, vet, the sans-IO
 # analyzer (which also refuses a plant set outside a test), staticcheck, actionlint, known vulnerabilities and dependency licenses,
 # the check that every action of a traced model's Next is one a trace line names or has a reason (conform.sh actions), with the pinned tools built once per version and Go installation under the user's cache. The tests of model-gate, sizes, dep-paths, land, the workflows' scripts, the
 # plants analyzer, gate-branch's plan, conform.sh's lease plant verdicts, the sweep's scripts, the daily tools (scripts/dev) and the SQLite helper, the ops test that reads the design, the operator pages' tests,
@@ -57,6 +57,7 @@ scripts/fault-cost.sh --commits
 scripts/sizes.sh
 scripts/dep-paths.sh --check
 scripts/workflow-steps.sh
+scripts/tidy.sh --check
 scripts/conform.sh actions
 scripts/private-check.sh
 binaries=$(git diff --cached --numstat "$(git hash-object -t tree /dev/null)" -- ':!:third_party/**' ':!:spikes/**' ':!:studies/**' | awk -F'\t' '$1 == "-" {print $3}')
@@ -115,7 +116,7 @@ script_test private-check-test.sh 'scripts/private-check*' scripts/pre-push.sh
 script_test dev/selftest.sh 'scripts/dev/*' scripts/mac-runners.sh
 script_test sqlite-test.sh 'scripts/sqlite*'
 script_test home-cluster-test.sh 'scripts/home-cluster*'
-script_test land-test.sh 'scripts/land*' scripts/rerun.sh '.github/workflows/*'
+script_test land-test.sh 'scripts/land*' scripts/tidy.sh scripts/rerun.sh '.github/workflows/*'
 script_test plants-test.sh scripts/plants-test.sh 'tools/sansio/*' '*.go'
 script_test gate-branch-test.sh scripts/dev/hosted-jobs 'scripts/gate-branch*' 'scripts/gate-plan*' scripts/seeds.sh scripts/seed-times.tsv scripts/mac-runners.sh scripts/models.sh scripts/gate-changes.sh .github/workflows/gate.yml .github/workflows/try.yml '.github/workflows/conform*.yml'
 script_test gate-stages-test.sh 'scripts/gate-stages*' 'scripts/gate-plan*' scripts/gate-changes.sh scripts/seeds.sh scripts/seed-times.tsv scripts/model-times.tsv scripts/models.sh .github/workflows/gate.yml
@@ -187,6 +188,10 @@ fi
 # documents only.
 if [ -n "$full" ] || [ -z "$base" ] || touches 'docs/operator/*' 'cmd/*' 'internal/ops/*'; then
 	go_tests ./cmd/rock-solid $(sed -n 's/^func \(Test[A-Za-z0-9_]*\)(t \*testing\.T) {$/\1/p' cmd/rock-solid/docs_test.go)
+fi
+# The posts' headings the web UI links to. A post lands without a gate (scripts/tidy.sh).
+if [ -n "$full" ] || [ -z "$base" ] || touches 'blogs/*' 'cmd/rock-solid/ui*'; then
+	go_tests ./cmd/rock-solid TestLearnAnchorsResolve
 fi
 # A new facts or status field (internal/ops) fails internal/ops's schema goldens and the fixture those pages read,
 # the facts of a run of internal/node, which only a run of the whole package reached.
