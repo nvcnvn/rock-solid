@@ -10,6 +10,7 @@ trap 'rm -rf "$tmp"' EXIT
 mkdir "$tmp/bin"
 cat >"$tmp/bin/gh" <<'EOF'
 #!/bin/bash
+if [[ "$1 $2" == "api --paginate" && $3 =~ /runs/([^/]+)/jobs\?per_page=50$ ]]; then set -- run view "${BASH_REMATCH[1]}"; fi
 case "$1 $2" in
 "run list")
 	# The list of posix runs alone is no look at how the commit stands.

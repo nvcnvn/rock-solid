@@ -110,11 +110,11 @@ done
 echo "land.sh: gate/$name at ${sha:0:8} needs: ${required[*]}"
 
 # jobs_of ID prints the run's jobs, "id<TAB>name<TAB>conclusion" a line: the jobs read of a gate's 100+ jobs
-# often fails once (HTTP 502).
+# often fails once (HTTP 502), and 100 a page, as gh run view asks, can fail each time.
 jobs_of() {
 	local try
 	for try in 1 2 3 4; do
-		gh run view "$1" --json jobs --jq '.jobs[] | [.databaseId, .name, .conclusion] | @tsv' && return
+		gh api --paginate "repos/{owner}/{repo}/actions/runs/$1/jobs?per_page=50" --jq '.jobs[] | [.id, .name, .conclusion // ""] | @tsv' && return
 		sleep $((try * 5))
 	done
 	return 1
