@@ -468,11 +468,13 @@ func (m *Machine) read(o *op, out *Output) {
 		o.step = writeReread
 		return
 	}
+	at := o.step
+	o.step = writePurge
 	size, wait := m.served(o, m.node(ino), ino, o.req.Offset+uint64(o.req.Size), out)
 	if wait {
-		o.step = writePurge
 		return
 	}
+	o.step = at
 	switch {
 	case (o.req.Offset >= size || o.req.Size == 0) && o.copy:
 		out.Replies = fuseproto.AppendWrite(out.Replies, o.req.Unique, 0)
@@ -518,7 +520,8 @@ func (m *Machine) read(o *op, out *Output) {
 // come ends their claim (drain), so the file ends at the size then. A settle cuts none. wait reports that o reads the
 // purge entry first, as an extension does: it need not once one read after n's attributes last changed was absent.
 // o reads it once, whatever n takes meanwhile: a cut since overlaps o, which may show the file before it or after, and
-// asking again would keep o waiting for as long as another node keeps changing the file.
+// asking again would keep o waiting for as long as another node keeps changing the file. wait also reports o failed
+// EIO, its file freed: the purge of a deletion may have punched n's writes already, and hides none in silence.
 func (m *Machine) served(o *op, n *node, ino, end uint64, out *Output) (size uint64, wait bool) {
 	size = shown(n).Size
 	if size == n.attr.Size || end <= n.attr.Size || !m.unpurged(n) || m.plant.readPastPurge {
@@ -531,10 +534,35 @@ func (m *Machine) served(o *op, n *node, ino, end uint64, out *Output) (size uin
 	if m.purged(o, n) {
 		return size, false
 	}
-	if p, err := meta.DecodePurge(o.got[3].v); err == nil && p.Settles && !m.plant.settleHides {
+	switch cut, wait := m.leftByCut(o, ino, out); {
+	case wait:
+		return 0, true
+	case !cut:
 		return size, false
+	case !o.got[0].ok:
+		m.fail(o, EIO, out)
+		return 0, true
 	}
 	return n.attr.Size, false
+}
+
+// leftByCut reports whether the purge entry of ino that o read may be a cut's, not a settle's. A deletion's looks
+// the same, and an owner that counts the session as fenced may free the file before the node hears of it. The
+// Txn that puts a deletion's entry deletes the attributes, so o reads them after the entry, which wait reports:
+// found, the entry was a cut's, and with none in slot 0 the file is gone.
+func (m *Machine) leftByCut(o *op, ino uint64, out *Output) (cut, wait bool) {
+	if !o.got[3].ok {
+		return false, false
+	}
+	if p, err := meta.DecodePurge(o.got[3].v); err == nil && p.Settles && !m.plant.settleHides {
+		return false, false
+	}
+	if o.fetch <= o.purgeAt {
+		m.seq++
+		m.fetch(o, ino, false, out)
+		return false, true
+	}
+	return true, false
 }
 
 // behindWrite reports a WRITE of o's bytes in hand that the kernel sent before o.
