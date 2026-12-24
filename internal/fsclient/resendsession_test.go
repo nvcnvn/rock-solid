@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"testing"
 
+	"go.etcd.io/raft/v3"
+
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
 	"github.com/nvcnvn/rock-solid/internal/meta"
 	"github.com/nvcnvn/rock-solid/internal/trace"
@@ -60,6 +62,54 @@ func TestATraceTellsWhoSendsATxnAgain(t *testing.T) {
 	want := [trace.MaxFields]uint64{0, h.m.cfg.Session, uint64(trace.FileResends), first, r.Unique}
 	if len(got) != 1 || got[0] != want || first == h.m.cfg.Session {
 		t.Fatalf("recorded %v, want %v", got, want)
+	}
+}
+
+// A commit the mount starts itself, as a close or an unlock lets go of the file, has no replay record that would keep
+// a second copy from applying. Refused before it could apply, it is sent again under the session it came under, and
+// never under a later one: a restored metadata group takes nothing that a session before the restore sent.
+func TestTheMountsOwnCommitIsSentAgainUnderItsOwnSessionAlone(t *testing.T) {
+	for name, letGo := range map[string]func(h *mount, ino, fh uint64){
+		"release": func(h *mount, ino, fh uint64) {
+			h.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: ino, Fh: fh, Flags: rdwr})
+		},
+		"unlock": func(h *mount, ino, fh uint64) {
+			h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockUnlock, false))
+		},
+		"quit": func(h *mount, _, _ uint64) { h.m.quit(h.now, &h.out); h.serve() },
+	} {
+		for _, ended := range []bool{false, true} {
+			h := newMount(t, Config{Grants: granted(0, 8), WriteBack: 1 << 20})
+			ino, fh := h.create(meta.RootInode, "f")
+			if name == "unlock" {
+				h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockWrite, false)))
+			}
+			h.ok(h.write(ino, fh, 0, []byte("abcd")))
+			h.held = true
+			letGo(h, ino, fh)
+			h.landChunks()
+			for len(h.sent) == 0 && len(h.reads) > 0 {
+				rd := h.reads[0]
+				h.reads = h.reads[1:]
+				h.answerRead(rd)
+				h.serve()
+			}
+			if len(h.sent) != 1 {
+				t.Fatalf("%s: %d Txns in hand", name, len(h.sent))
+			}
+			s := h.sent[0]
+			h.sent = nil
+			if ended {
+				h.m.SetSession(9, &h.out)
+				h.serve()
+			}
+			h.m.TxnDone(&h.ctx, s.Token, nil, raft.ErrProposalDropped, &h.out)
+			h.serve()
+			h.finishHeld(false)
+			if size, want := h.attr(ino).Size, map[bool]uint64{false: 4, true: 0}[ended]; size != want {
+				t.Errorf("%s, its session ended %t: the file has %d bytes, want %d", name, ended, size, want)
+			}
+		}
 	}
 }
 
