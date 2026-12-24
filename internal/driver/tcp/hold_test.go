@@ -686,3 +686,47 @@ func TestAnImageWhoseDataFindsTheQueueFullWaitsWhole(t *testing.T) {
 		t.Fatalf("a's pool once all was written: %+v", u)
 	}
 }
+
+// A connection a loop holds back for want of a buffer reads as unread for its peer alone, from the
+// first refusal to the frame's delivery or the close, and a frame behind the one that waits, small
+// enough for the room left, is not delivered before it: what an owner of a file's group must not count
+// as its mount's silence (#529).
+func TestAHeldConnectionReadsAsUnreadForItsPeer(t *testing.T) {
+	r := newRig(t, 3, 1<<20)
+	a, b, c := r.nodes[0], r.nodes[1], r.nodes[2]
+	r.reach(a, b)
+	r.reach(c, b)
+	want := func(when string, unread bool) {
+		t.Helper()
+		if b.d.Unread(a.id) != unread || b.d.Unread(c.id) {
+			t.Fatalf("%s, a's connection is unread %v and c's %v, want %v and false", when, b.d.Unread(a.id), b.d.Unread(c.id), unread)
+		}
+	}
+	want("with room", false)
+	held := fill(b.pool)
+	a.send(b.id, "write", make([]byte, 28<<10), true)
+	a.send(b.id, "answer", nil, true)
+	a.fire()
+	r.step(20)
+	r.retry()
+	want("with b's pool full", true)
+	if n := len(b.m.recvs); n != 2 {
+		t.Fatalf("b got %d messages with its pool full, want the 2 hellos' alone", n)
+	}
+	release(b.pool, held)
+	r.retry()
+	want("once read", false)
+	if n := len(b.m.recvs); n != 4 {
+		t.Fatalf("b got %d messages once its pool had room, want 4", n)
+	}
+	held = fill(b.pool)
+	a.send(b.id, "write", make([]byte, 28<<10), true)
+	a.fire()
+	r.step(20)
+	for start := r.s.Time(); len(b.m.lost) == 0 && r.s.Time()-start <= holdLimit; {
+		want("held again", true)
+		r.retry()
+	}
+	want("once closed", false)
+	release(b.pool, held)
+}

@@ -348,6 +348,14 @@ func (s *Scheduler) deliver(it item, at int) {
 	to.feed(it.loop, &ev)
 }
 
+// Unread reports whether a message from peer waits at loop at for room in its pool, as the TCP driver
+// holds a connection back, so what peer sent after it waits too.
+func (s *Scheduler) Unread(at, peer core.NodeID) bool {
+	return slices.ContainsFunc(s.items, func(it item) bool {
+		return it.kind == ChooseDeliver && it.held != 0 && it.from == peer && it.node == at.Node && it.loop == at.Loop
+	})
+}
+
 // peerLost tells one end its connection failed; the connection is gone once both ends know.
 func (s *Scheduler) peerLost(it item) {
 	s.now = max(s.now, it.at)

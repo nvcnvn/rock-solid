@@ -715,11 +715,13 @@ var ErrServerToken = errors.New("meta: token has ServerToken set")
 // that arrive while backpressure holds its round in flight, which the disk does not bound, so the
 // server refuses one with ErrOverloaded while Held of its group's are proposed and unanswered.
 // Lease is how long a new owner's grace period waits on a session before asking to evict it, and
-// Recall how long a drain does.
+// Recall how long a drain does. Unread reports whether the server's loop holds back a peer's
+// connection for want of a buffer, reading nothing more of it, nil for never.
 type Server struct {
 	Held   int
 	Lease  core.Tick
 	Recall core.Tick
+	Unread func(core.NodeID) bool
 	// Ctl marks the control plane's own server, whose group no session's Txn reaches: it holds no
 	// session table, and keeps no floor.
 	Ctl   bool
