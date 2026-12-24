@@ -117,7 +117,7 @@ func copyCost(maxWrite uint32, blocks uint64) uint64 {
 	}
 	per, header := copiesPerRecord(maxWrite)
 	largest := min(blocks, uint64(maxCopyBlocks(maxWrite-1)))
-	tail := largest + (preludeSize+copyEntrySize+largest*core.CRC32CSize+core.BlockSize-1)/core.BlockSize - 1
+	tail := largest + headerBlocksOf(preludeSize+copyEntrySize+largest*core.CRC32CSize) - 1
 	return blocks + header*((blocks+per-1)/per+1) + tail
 }
 
@@ -296,7 +296,7 @@ func (l *Log) blobBlocks(n uint64) uint64 {
 
 func copiesPerRecord(recordBlocks uint32) (per, header uint64) {
 	for d := uint64(recordBlocks); d > 0; d-- {
-		h := (preludeSize + d*(copyEntrySize+core.CRC32CSize) + core.BlockSize - 1) / core.BlockSize
+		h := headerBlocksOf(preludeSize + d*(copyEntrySize+core.CRC32CSize))
 		if d+h <= uint64(recordBlocks) {
 			return d, h
 		}

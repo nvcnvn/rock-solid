@@ -7,6 +7,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/disklog/disklogtest"
 	"github.com/nvcnvn/rock-solid/internal/sim"
 )
 
@@ -285,7 +286,7 @@ func TestAHeldWriteWhoseRecordFailsToReadIsNotReadAgainEachQuarterWindow(t *test
 				at = it.lba
 			}
 			if !c.fail {
-				h.disk.FlipBit(at, 100, 1)
+				disklogtest.RotHeader(h.disk, at, 100, 1)
 			}
 			reads := 0
 			h.disk.Inject(sim.Fault{Effect: sim.FailIO, When: func(op sim.DiskOp, _ *core.Rand) bool {

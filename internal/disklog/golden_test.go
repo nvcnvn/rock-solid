@@ -3,6 +3,7 @@ package disklog
 import (
 	"bufio"
 	"bytes"
+	"crypto/subtle"
 	"encoding/hex"
 	"os"
 	"strings"
@@ -74,8 +75,24 @@ func TestGoldenBytes(t *testing.T) {
 				t.Fatal("missing from the fixture")
 			}
 			got := images[name]
+			if strings.HasPrefix(name, "record_") {
+				var parity [sectorSize]byte
+				for at := 0; at < len(got); at += sectorSize {
+					subtle.XORBytes(parity[:], parity[:], got[at:at+sectorSize])
+				}
+				if !isZero(parity[:]) {
+					t.Fatal("the header's last sector is not the parity of the others")
+				}
+				got = got[:len(got)-sectorSize]
+			}
 			if !bytes.Equal(got[:len(want)], want) {
 				t.Fatalf("encoded\n%x\nwant\n%x", got[:len(want)], want)
+			}
+			if strings.HasPrefix(name, "segment_") {
+				if !bytes.Equal(got[core.BlockSize-sectorSize:], got[:sectorSize]) {
+					t.Fatal("the block's last sector is not a copy of its first")
+				}
+				got = got[:core.BlockSize-sectorSize]
 			}
 			if !isZero(got[len(want):]) {
 				t.Fatal("bytes after the fixture are not zero")
