@@ -182,9 +182,19 @@ func (r *fsRun) bootDaemon(n *sim.Node, k int) {
 		session: r.session, live: r.session, up: -1, refusedIDs: map[core.RequestID]bool{}}
 	d.g.cfg.Trace = r.conform.at(r.s, d)
 	if r.writeBack {
-		d.g.SetGrants(granted(1, meta.WritebackBuffer), 8<<20)
+		if !*keptMounts || old == nil {
+			d.g.SetGrants(granted(1, meta.WritebackBuffer), 8<<20)
+		}
 		if *keptMounts {
 			a := newArea(r.t, 16<<20, 1<<13)
+			a.gen = 1
+			if old != nil {
+				if was, ok := old.g.cfg.Kept.(*area); ok {
+					a = was
+				} else {
+					d.g.SetGrants(granted(1, meta.WritebackBuffer), 8<<20)
+				}
+			}
 			a.machine, a.quiet, d.g.cfg.Kept = func() *Machine { return d.g.m }, true, a
 			a.onState = func() {
 				if d.given && !d.cutDone {

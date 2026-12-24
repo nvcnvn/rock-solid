@@ -47,6 +47,8 @@ type area struct {
 	// gen is the generation entries are set under, and gens each one's.
 	gen  uint64
 	gens map[uint32]uint64
+	// adopting has the next machine take the entries rather than find them void.
+	adopting bool
 }
 
 // keptState is what a successor takes of the mount's state.
@@ -90,7 +92,9 @@ func newArea(t testing.TB, bytes, places int) *area {
 }
 
 func (a *area) current() {
-	if m := a.machine(); a.m != m {
+	if m := a.machine(); a.adopting && m != nil {
+		a.m, a.adopting = m, false
+	} else if a.m != m {
 		a.m, a.entries, a.free, a.next = m, map[uint32]Entry{}, nil, 0
 	}
 }
