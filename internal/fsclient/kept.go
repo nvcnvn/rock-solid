@@ -64,7 +64,7 @@ func (m *Machine) keepTo(n *node, written uint64) {
 	if w := &n.wb; w.buf != core.NoBuf && w.kept < w.hi {
 		e.Buf, e.Size, e.At, e.Base, e.Hi = w.buf, uint32(w.size), w.at, w.kept, w.hi
 	}
-	if n.wrote && written > n.attr.Size {
+	if n.wrote && written > n.attr.Size && (e.Buf != core.NoBuf || !m.plant.entryNoEnd) {
 		e.End = written
 	}
 	if e.Buf == core.NoBuf && e.End == 0 {
