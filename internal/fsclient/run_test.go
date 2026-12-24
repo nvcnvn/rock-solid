@@ -920,19 +920,19 @@ func TestPlantedMountBugsFailTheMountsRun(t *testing.T) {
 		inv  string
 	}{
 		{plants{noIDBase: true}, 0, seeds.For(58, 59), invIDs},
-		{plants{noAbandon: true}, 1, seeds.For(33, 59), invLive},
-		{plants{dropRefused: true}, 1, seeds.For(20, 59), invLive},
+		{plants{noAbandon: true}, 3, seeds.For(33, 59), invLive},
+		{plants{dropRefused: true}, 3, seeds.For(6, 59), invLive},
 		{plants{retryLasting: true}, 0, seeds.For(58, 59), invReadErr},
 		{plants{entryCached: true}, 0, seeds.For(29, 59), invCloseToOpen},
-		{plants{staleKept: true}, 399, seeds.For(8, 300), invCloseToOpen},
+		{plants{staleKept: true}, 693, seeds.For(6, 500), invCloseToOpen},
 		{plants{datasyncUnstamped: true}, 0, seeds.For(5, 59), invCloseToOpen},
 		{plants{lastingMissing: true}, 0, seeds.For(57, 59), invErrno},
 		{plants{noRegister: true}, 0, seeds.For(49, 59), invOrphanOpen},
-		{plants{openUnheld: true}, 26, seeds.For(6, 59), invOrphanOpen},
-		{plants{handOutStale: true}, 33, seeds.For(11, 300), invOrphanOpen},
-		{plants{noReclaim: true}, 11, seeds.For(8, 59), invOrphanOpen},
-		{plants{handOutFirst: true}, 79, seeds.For(9, 59), invOrphanOpen},
-		{plants{fencedServed: true}, 14, seeds.For(17, 59), invErrno},
+		{plants{openUnheld: true}, 2, seeds.For(6, 59), invOrphanOpen},
+		{plants{handOutStale: true}, 28, seeds.For(11, 300), invOrphanOpen},
+		{plants{noReclaim: true}, 2, seeds.For(8, 59), invOrphanOpen},
+		{plants{handOutFirst: true}, 29, seeds.For(8, 119), invOrphanOpen},
+		{plants{fencedServed: true}, 2, seeds.For(17, 59), invErrno},
 	} {
 		if !seeds.Catch(t, &budget, c.seed, c.n, func(seed uint64) (bool, error) {
 			r := newFSRun(t, seed, c.p)

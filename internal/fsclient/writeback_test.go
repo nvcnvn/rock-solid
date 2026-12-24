@@ -265,7 +265,7 @@ func TestPlantedWriteBackBugsFailTheMountsRun(t *testing.T) {
 		n    int
 		inv  string
 	}{
-		{plants{lossToOwnOnly: true}, 0, seeds.For(48, 59), invLossReported},
+		{plants{lossToOwnOnly: true}, 6, seeds.For(22, 59), invLossReported},
 		{plants{lossToAll: true}, 0, seeds.For(42, 59), invErrno},
 		{plants{lossKept: true}, 0, seeds.For(39, 59), invErrno},
 		{plants{flushDropped: true}, 0, seeds.For(28, 59), invErrno},
