@@ -1710,6 +1710,13 @@ Spec == Init /\ [][Next]_vars
 \* A configuration of Tier 1 alone goes no further once the format level brings Tier 2.
 Tier1Alone == ~tier2
 
+\* A configuration about commits that outlive their node's session goes no further where none can come: its
+\* only fences are of a node with a commit on its way (FencesLate, an action constraint), and it leaves a
+\* state with no fence yet once every write was committed (LateAhead).
+FencesLate == \A n \in Nodes : fenced'[n] /\ ~fenced[n] => cm[n].on /\ ~cm[n].landed
+LateAhead == \/ budget.w > 0 \/ hist.acked = {}
+             \/ \E n \in Nodes : fenced[n] \/ mark[n] \/ (cm[n].on /\ ~cm[n].landed)
+
 \* Nodes are interchangeable; configurations check up to their permutations.
 NodeSymmetry == Permutations(Nodes)
 
