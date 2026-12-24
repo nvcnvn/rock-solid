@@ -66,19 +66,21 @@ type DeviceOutput struct {
 	// Headerless is, with Opened, the store's (chunkstore.Store.Headerless).
 	Headerless uint64
 	Failed     bool
-	Ask        uint64
-	Fetch      bool
-	Held       uint64
-	Epoch      uint64
-	Reported   bool
-	Metas      []meta.ReplicaReport
-	Halts      []meta.Halt
-	Deleting   []chunkstore.DeletingVolume
-	Evicts     []uint64
-	Unacked    []chunkstore.DeletingVolume
-	Acks       bool
-	Swept      []meta.SweptVolume
-	Sweeps     bool
+	// Why is, with Failed, the error that ended the start.
+	Why      error
+	Ask      uint64
+	Fetch    bool
+	Held     uint64
+	Epoch    uint64
+	Reported bool
+	Metas    []meta.ReplicaReport
+	Halts    []meta.Halt
+	Deleting []chunkstore.DeletingVolume
+	Evicts   []uint64
+	Unacked  []chunkstore.DeletingVolume
+	Acks     bool
+	Swept    []meta.SweptVolume
+	Sweeps   bool
 	// Trace is the records of the replica's output, for the loop's recorder.
 	Trace []trace.Record
 }
@@ -544,7 +546,7 @@ func (d *Device) fail(err error, out *DeviceOutput) {
 	}
 	d.dropMetas()
 	d.closeStore()
-	d.phase, out.Failed = failed, true
+	d.phase, out.Failed, out.Why = failed, true, err
 }
 
 // closeStore gives the store's page slabs back and drops it.

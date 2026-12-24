@@ -33,7 +33,7 @@ them with their flags.
 ## 2. Give the storage node a disk
 
 A storage node formats a device only if its first 64 MiB read as zeros, so it never overwrites a drive
-that holds something. A file `fallocate` has just made reads as zeros:
+that holds something. A file `fallocate` or `truncate` has just made reads as zeros:
 
 ```console
 $ sudo mkdir -p /var/lib/rock-solid /mnt/rs

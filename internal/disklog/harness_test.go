@@ -204,7 +204,19 @@ func (h *harness) formatIO() core.IOID {
 	if h.cfg.NoTrim {
 		return firstIO
 	}
-	return firstIO - core.IOID(h.geo.SegmentCount) - 4
+	trims := h.formatTrims()
+	if trims == 0 {
+		return firstIO - 4
+	}
+	return firstIO - core.IOID(trims) - 5
+}
+
+// formatTrims is how many segments a Format of the harness's disk trims.
+func (h *harness) formatTrims() uint32 { return h.geo.SegmentCount - disklog.FirstTrimmed(h.geo) }
+
+// clearStart writes zeros over the disk's first 64 MiB, as an operator who gives a used disk to a node does.
+func (h *harness) clearStart() {
+	h.disk.ClearStart(disklog.StartBytes / core.BlockSize)
 }
 
 func testConfig(maxRecordBlocks uint64) disklog.Config {
@@ -264,7 +276,7 @@ func (h *harness) absorb() {
 		case core.ActDiskFsync:
 			p := pendingIO{act: a}
 			switch {
-			case a.IO == firstIO-1:
+			case a.IO == firstIO-1 && !a.Linked:
 				// Format's flush behind its trims, which the counts of rounds' flushes leave out.
 			case a.Linked:
 				if i == 0 || h.out.Actions[i-1].Kind != core.ActDiskWrite {
