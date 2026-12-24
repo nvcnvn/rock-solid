@@ -119,6 +119,7 @@ An extension over a truncate has no bound of its own: another node that keeps tr
 | A disk down through the sweep | Every disk reports, down ones on their return | `NoChunkOfDeletedVolume` | `neg-up-disks-only` |
 | A disk declared lost after others reported | The loss starts a new round | `NoChunkOfDeletedVolume` | `neg-lost-no-reset` |
 | A disk that left a PG holds the chunk's newest copy after an operator's give-up | Tombstones are never collected | None (no spec checks this yet) | None |
+| A chunk of a deleted volume, or its placement group, that takes no punch | The sweep leaves the chunk and goes on; the disk is not swept while one is left | `NoChunkOfDeletedVolume` | `TestStoppedGroupsHoldUpNoOtherChunkOfASweep` |
 | A sweeper restarted, its old punches still in flight | Incarnation is the session-table version at the client's start, which never falls | None (no spec checks this yet) | `TestEveryDiskSweepsADeletedVolumeAcrossARestart` |
 
 One combination of a left entry is not checked: a settle left and tried again with two writes beside both a session fence and a purger crash, whose state space no `ci` run gets through. Each of the two is checked alone, and one write beside both (`ci-skip-mark`, `ci-skip-mark-fence-two`, `ci-skip-mark-fence`).

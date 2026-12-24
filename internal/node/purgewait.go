@@ -9,7 +9,7 @@ import (
 )
 
 const (
-	// PurgePatience is how long a purger waits for the answer to a punch before it leaves the file's entry
+	// PurgePatience is how long a purger waits for the answer to a punch before it leaves the file's entry, or a sweep the chunk,
 	// for later. It doubles for a placement group each time, up to purgePatienceMax, so one that is only slow
 	// is waited for in the end.
 	PurgePatience    = core.Tick(1_000_000)
@@ -24,7 +24,7 @@ const (
 	purgeTurns = 64
 )
 
-// sentPunch is a punch a purger client has in flight, since at.
+// sentPunch is a punch a purger or sweeper client has in flight, since at.
 type sentPunch struct {
 	token uint64
 	pg    core.PGID
@@ -44,70 +44,93 @@ type silentPG struct {
 	silent, probing bool
 }
 
+func (p *sentPunch) chunk() core.ChunkID {
+	return core.ChunkID{Volume: p.file.Volume, Inode: p.file.Inode, Index: p.index}
+}
+
 func chunkOf(p *meta.PurgePunch) core.ChunkID {
 	return core.ChunkID{Volume: core.VolumeID(p.Volume), Inode: core.InodeID(p.Inode), Index: p.Index}
 }
 
-func (pc *purgeClient) silence(pg core.PGID) int {
-	return slices.IndexFunc(pc.silent, func(s silentPG) bool { return s.pg == pg })
+// punchWaits is what a client whose punches free chunks remembers of their waits: sent holds the punches it
+// has in flight, and silent the placement groups that did not answer one in time, of which none is tried again
+// until next but on a new table; trial is the last one tried.
+type punchWaits struct {
+	sent   []sentPunch
+	silent []silentPG
+	trial  core.PGID
+	next   core.Tick
 }
 
-func (pc *purgeClient) isSilent(pg core.PGID) bool {
-	i := pc.silence(pg)
-	return i >= 0 && pc.silent[i].silent
+func (w *punchWaits) silence(pg core.PGID) int {
+	return slices.IndexFunc(w.silent, func(s silentPG) bool { return s.pg == pg })
 }
 
-// leaveLate gives up the punches of pc not answered in time, has the purger leave their entries, and probes
-// their placement groups; and has it try the entries it left again once a group that was silent answers.
-func (d *Device) leaveLate(ctx *core.Context, pc *purgeClient, out *DeviceOutput) {
-	ph := &d.ph
-	for i := 0; i < len(pc.sent) && !ph.plants.waitsAlways; {
-		p := pc.sent[i]
-		j, patience := pc.silence(p.pg), PurgePatience
+func (w *punchWaits) isSilent(pg core.PGID) bool {
+	i := w.silence(pg)
+	return i >= 0 && w.silent[i].silent
+}
+
+// leaveLate gives up the punches cl sent before before that are not answered in time, hands each to left, and probes their
+// placement groups. It reports whether those left earlier are due another try, as a silent group is tried again.
+func (w *punchWaits) leaveLate(ctx *core.Context, before core.Tick, cl *chunkstore.Client, plants *purgePlants, out *chunkstore.ClientOutput, left func(*sentPunch)) (again bool) {
+	for i := 0; i < len(w.sent) && !plants.waitsAlways; {
+		p := w.sent[i]
+		j, patience := w.silence(p.pg), PurgePatience
 		if j >= 0 {
-			patience = pc.silent[j].patience
-			if pc.silent[j].silent {
+			patience = w.silent[j].patience
+			if w.silent[j].silent {
 				patience = 0
 			}
 		}
-		if ctx.Now-p.at < patience {
+		if ctx.Now-p.at < patience || p.at >= before {
 			i++
 			continue
 		}
-		pc.sent = slices.Delete(pc.sent, i, i+1)
-		if !ph.plants.keepLeft {
-			pc.cl.DropPunch(p.token)
+		w.sent = slices.Delete(w.sent, i, i+1)
+		if !plants.keepLeft {
+			cl.DropPunch(p.token)
 		}
-		d.sv.PunchLeft(p.token, meta.LeftSilent)
+		left(&p)
 		if patience == 0 {
 			continue
 		}
 		if j < 0 {
-			j = len(pc.silent)
-			pc.silent = append(pc.silent, silentPG{pg: p.pg})
+			j = len(w.silent)
+			w.silent = append(w.silent, silentPG{pg: p.pg})
 		}
-		s := &pc.silent[j]
+		s := &w.silent[j]
 		*s = silentPG{pg: p.pg, patience: min(2*patience, purgePatienceMax), since: ctx.Now, silent: true}
-		pc.next = max(pc.next, ctx.Now+purgeRest*patience)
-		if ph.plants.samePatience {
+		w.next = max(w.next, ctx.Now+purgeRest*patience)
+		if plants.samePatience {
 			s.patience = patience
 		}
-		ph.out.Reset()
-		s.probing = pc.cl.Read(ctx, probeToken(p.pg), p.file, uint64(p.index)*core.ChunkSize, core.BlockSize, &ph.out) == nil
-		d.purgeOut(ctx, pc, out)
+		s.probing = cl.Read(ctx, probeToken(p.pg), p.file, uint64(p.index)*core.ChunkSize, core.BlockSize, out) == nil
 	}
-	if ctx.Now >= pc.next && pc.try(ctx.Now) {
-		d.sv.PurgeAgain(pc.group)
+	return ctx.Now >= w.next && w.try(ctx.Now)
+}
+
+// done takes the answer to the punch of token, whatever it says, and returns the punch, false for one it does not hold.
+func (w *punchWaits) done(now core.Tick, token uint64, plants *purgePlants) (p sentPunch, ok bool) {
+	j := slices.IndexFunc(w.sent, func(p sentPunch) bool { return p.token == token })
+	if j < 0 {
+		return p, false
 	}
+	p = w.sent[j]
+	if !plants.keepPatience {
+		w.answered(now, &p)
+	}
+	w.sent = slices.Delete(w.sent, j, j+1)
+	return p, true
 }
 
 // try ends the silence of the placement group that serves reads and is waited for the shortest, the one silent
 // for longest among equals, and reports whether there is one. The next waits until this one answers a punch, or
 // for as long as it would rest the purger if it does not.
-func (pc *purgeClient) try(now core.Tick) bool {
+func (w *punchWaits) try(now core.Tick) bool {
 	var s *silentPG
-	for i := range pc.silent {
-		if t := &pc.silent[i]; t.silent && !t.probing && (s == nil || t.patience < s.patience || t.patience == s.patience && t.since < s.since) {
+	for i := range w.silent {
+		if t := &w.silent[i]; t.silent && !t.probing && (s == nil || t.patience < s.patience || t.patience == s.patience && t.since < s.since) {
 			s = t
 		}
 	}
@@ -115,23 +138,23 @@ func (pc *purgeClient) try(now core.Tick) bool {
 		return false
 	}
 	s.silent, s.since = false, now
-	pc.trial, pc.next = s.pg, now+(1+purgeRest)*s.patience
+	w.trial, w.next = s.pg, now+(1+purgeRest)*s.patience
 	return true
 }
 
 // answered takes the answer to p, whatever it says: its placement group takes punches.
-func (pc *purgeClient) answered(now core.Tick, p *sentPunch) {
-	i := pc.silence(p.pg)
-	if i < 0 || pc.silent[i].silent {
+func (w *punchWaits) answered(now core.Tick, p *sentPunch) {
+	i := w.silence(p.pg)
+	if i < 0 || w.silent[i].silent {
 		return
 	}
-	if pc.trial == p.pg {
-		pc.trial, pc.next = core.PGID{}, now
+	if w.trial == p.pg {
+		w.trial, w.next = core.PGID{}, now
 	}
-	if s := &pc.silent[i]; now-p.at > PurgePatience {
+	if s := &w.silent[i]; now-p.at > PurgePatience {
 		s.since = now
 	} else if now-s.since > purgeCalm {
-		pc.silent = slices.Delete(pc.silent, i, i+1)
+		w.silent = slices.Delete(w.silent, i, i+1)
 	}
 }
 
@@ -139,20 +162,20 @@ func (pc *purgeClient) answered(now core.Tick, p *sentPunch) {
 func probeToken(pg core.PGID) uint64 { return uint64(pg.Pool)<<32 | uint64(pg.Index) }
 
 // probed takes the answer to a probe, whatever it says: its placement group serves reads.
-func (pc *purgeClient) probed(token uint64) {
-	for i := range pc.silent {
-		if s := &pc.silent[i]; probeToken(s.pg) == token {
+func (w *punchWaits) probed(token uint64) {
+	for i := range w.silent {
+		if s := &w.silent[i]; probeToken(s.pg) == token {
 			s.probing = false
 		}
 	}
 }
 
 // newTable has every silent group that serves reads tried at once: the table may name it another primary.
-func (pc *purgeClient) newTable(now core.Tick) {
-	for i := range pc.silent {
-		if s := &pc.silent[i]; s.silent && !s.probing {
+func (w *punchWaits) newTable(now core.Tick) {
+	for i := range w.silent {
+		if s := &w.silent[i]; s.silent && !s.probing {
 			s.silent, s.since = false, now
 		}
 	}
-	pc.next = now
+	w.next = now
 }
