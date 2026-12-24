@@ -58,6 +58,8 @@ type swarmProc struct {
 	failed, closed bool
 	// reports is set once a read failed for a loss of its file no fsync reported: an fsync is its next call.
 	reports bool
+	// heldAt is when the run, as it ends, last saw the PG of its file stopped for a disk held down.
+	heldAt core.Tick
 }
 
 // fileName is the file the process is at, empty for the names job, whose files hold no chunk.

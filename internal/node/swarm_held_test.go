@@ -9,21 +9,25 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/meta"
 )
 
-// onlyHeldWait reports whether every process still at its job is at a file whose PG serves no call for a disk the
-// leader holds down by design (heldDown), until placement refills the disk's member, degraded_refill_after from its mark.
-func (w *swarmRun) onlyHeldWait() bool {
-	l := w.nodesRun.leader()
-	if l < 0 {
-		return false
-	}
+// overdue reports whether a process still at its job had callsWithin to end it, from from or, if later, from when its
+// file's PG last served no call for a disk the leader holds down by design (heldDown). Placement refills that disk's
+// member degraded_refill_after from its mark, so the wait ends.
+func (w *swarmRun) overdue(from core.Tick) bool {
+	l, now := w.nodesRun.leader(), w.s.Time()
 	for _, m := range w.mounts {
 		for _, p := range m.procs {
-			if (!p.closed || p.p.Busy()) && !w.heldStopped(w.vs[l].h.Control(), p) {
-				return false
+			if p.closed && !p.p.Busy() {
+				continue
+			}
+			if l >= 0 && w.heldStopped(w.vs[l].h.Control(), p) {
+				p.heldAt = now
+			}
+			if now-max(from, p.heldAt) >= callsWithin {
+				return true
 			}
 		}
 	}
-	return true
+	return false
 }
 
 // heldStopped reports whether c holds a disk down of a PG that serves no call, the PG of p's file, which is one chunk.
@@ -55,14 +59,20 @@ func heldDraw(node int) swarmDraw {
 }
 
 // The calls on the PGs of a disk held down wait for the refill of its members: the run waits with them, and then asks
-// each to return as ever. Whether a call is at such a PG as callsWithin ends is the seed's draw, so one run of a few shows it.
+// each to return as ever, within callsWithin of when its PG serves again: at seed 11 that is just before the others'
+// time is up. Whether a call is at such a PG as callsWithin ends is the seed's draw, so one run of a few shows it.
+// Seed 4 meets issue #514: the disk held down answers peering without a write that an up member holds whole, and a call at that chunk waits for the disk.
 func TestTheSwarmRunWaitsOutADiskHeldDown(t *testing.T) {
 	var waited core.Tick
-	for _, seed := range []uint64{0, 4, 5} {
-		w := newSwarmRun(t, seed, heldDraw(firstStore+1), nil)
+	for _, c := range []struct {
+		seed uint64
+		node int
+	}{{0, firstStore + 1}, {5, firstStore + 1}, {6, firstStore + 1}, {11, firstStore + 2}} {
+		w := newSwarmRun(t, c.seed, heldDraw(c.node), nil)
 		if err := w.run(); err != nil {
-			t.Fatalf("seed %d: %v", seed, err)
+			t.Fatalf("seed %d, node %d: %v", c.seed, c.node, err)
 		}
+		t.Logf("seed %d, node %d: waited %d us", c.seed, c.node, w.waitedHeld)
 		waited += w.waitedHeld
 	}
 	if waited == 0 {
