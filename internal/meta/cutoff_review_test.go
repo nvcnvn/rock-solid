@@ -18,8 +18,6 @@ type lasting struct {
 	at func(r *cutRun, l, s int)
 	// slew is how many thousandths the voters' boot clocks run off.
 	slew int
-	// ends is set where a dead disk must be down within a minute.
-	ends bool
 }
 
 func stall(every, d int) func(r *cutRun, l, s int) {
@@ -46,32 +44,32 @@ func silentFor(every, d int, which func(n int) bool) func(r *cutRun, l, s int) {
 }
 
 var lastingStates = []lasting{
-	{name: "nothing else is wrong", voters: 3, nodes: 4, ends: true},
-	{name: "the leader's loop stands still 2 s of each 6 s", voters: 3, nodes: 4, at: stall(6, 2), ends: true},
-	{name: "the leader's loop stands still 2 s of each 8 s", voters: 3, nodes: 4, at: stall(8, 2), ends: true},
-	{name: "the leader's loop stands still 2 s of each 10 s", voters: 3, nodes: 4, at: stall(10, 2), ends: true},
-	{name: "the leader's loop stands still 2 s of each 12 s", voters: 3, nodes: 4, at: stall(12, 2), ends: true},
-	{name: "a lone voter stands still 2 s of each 8 s", voters: 1, nodes: 4, at: stall(8, 2), ends: true},
-	{name: "the leader's machine is paused 5 s of each 300 s", voters: 3, nodes: 4, at: stall(300, 5), ends: true},
-	{name: "one voter dead, the other's link lost 2 s of each 8 s", voters: 3, nodes: 4, at: lostVoter(8, 2), ends: true},
-	{name: "one voter dead, the other's link lost 2 s of each 12 s", voters: 3, nodes: 4, at: lostVoter(12, 2), ends: true},
-	{name: "one voter dead, the other well", voters: 3, nodes: 4, at: lostVoter(8, 0), ends: true},
-	{name: "one voter's link lost 2 s of each 8 s", voters: 3, nodes: 4, ends: true, at: func(r *cutRun, l, s int) {
+	{name: "nothing else is wrong", voters: 3, nodes: 4},
+	{name: "the leader's loop stands still 2 s of each 6 s", voters: 3, nodes: 4, at: stall(6, 2)},
+	{name: "the leader's loop stands still 2 s of each 8 s", voters: 3, nodes: 4, at: stall(8, 2)},
+	{name: "the leader's loop stands still 2 s of each 10 s", voters: 3, nodes: 4, at: stall(10, 2)},
+	{name: "the leader's loop stands still 2 s of each 12 s", voters: 3, nodes: 4, at: stall(12, 2)},
+	{name: "a lone voter stands still 2 s of each 8 s", voters: 1, nodes: 4, at: stall(8, 2)},
+	{name: "the leader's machine is paused 5 s of each 300 s", voters: 3, nodes: 4, at: stall(300, 5)},
+	{name: "one voter dead, the other's link lost 2 s of each 8 s", voters: 3, nodes: 4, at: lostVoter(8, 2)},
+	{name: "one voter dead, the other's link lost 2 s of each 12 s", voters: 3, nodes: 4, at: lostVoter(12, 2)},
+	{name: "one voter dead, the other well", voters: 3, nodes: 4, at: lostVoter(8, 0)},
+	{name: "one voter's link lost 2 s of each 8 s", voters: 3, nodes: 4, at: func(r *cutRun, l, s int) {
 		o := (l + 1) % 3
 		r.pass = func(w *hostWork) bool { return w.from == w.at || w.from != o && w.at != o || s%8 >= 2 }
 	}},
-	{name: "clocks 22.6% fast, reports each 1.29 s", voters: 3, nodes: 4, period: 1_290_000, slew: 226, ends: true},
-	{name: "clocks 22.6% slow", voters: 3, nodes: 4, slew: -226, ends: true},
-	{name: "one of 12 nodes at a time restarts for 7 s", voters: 3, nodes: 12, ends: true, at: func(r *cutRun, _, s int) {
+	{name: "clocks 22.6% fast, reports each 1.29 s", voters: 3, nodes: 4, period: 1_290_000, slew: 226},
+	{name: "clocks 22.6% slow", voters: 3, nodes: 4, slew: -226},
+	{name: "one of 12 nodes at a time restarts for 7 s", voters: 3, nodes: 12, at: func(r *cutRun, _, s int) {
 		r.silent = func(n int) bool { return n == 1+s/10%11 && s%10 < 7 }
 	}},
-	{name: "8 of 12 nodes restart for 3 s of each 8 s", voters: 3, nodes: 12, at: silentFor(8, 3, func(n int) bool { return n >= 4 }), ends: true},
-	{name: "the survivor of two is silent 2 s of each 8 s", voters: 3, nodes: 2, at: silentFor(8, 2, func(n int) bool { return n == 1 }), ends: true},
-	{name: "the same, a lone voter", voters: 1, nodes: 2, at: silentFor(8, 2, func(n int) bool { return n == 1 }), ends: true},
-	{name: "a lone voter, half of six nodes gone for good", voters: 1, nodes: 6, ends: true, at: func(r *cutRun, _, s int) {
+	{name: "8 of 12 nodes restart for 3 s of each 8 s", voters: 3, nodes: 12, at: silentFor(8, 3, func(n int) bool { return n >= 4 })},
+	{name: "the survivor of two is silent 2 s of each 8 s", voters: 3, nodes: 2, at: silentFor(8, 2, func(n int) bool { return n == 1 })},
+	{name: "the same, a lone voter", voters: 1, nodes: 2, at: silentFor(8, 2, func(n int) bool { return n == 1 })},
+	{name: "a lone voter, half of six nodes gone for good", voters: 1, nodes: 6, at: func(r *cutRun, _, s int) {
 		r.silent = func(n int) bool { return n >= 3 }
 	}},
-	{name: "a lone voter, four of six nodes gone for good", voters: 1, nodes: 6, ends: true, at: func(r *cutRun, _, s int) {
+	{name: "a lone voter, four of six nodes gone for good", voters: 1, nodes: 6, at: func(r *cutRun, _, s int) {
 		r.silent = func(n int) bool { return n >= 2 }
 	}},
 }
@@ -154,7 +152,7 @@ func TestADeadDiskGoesDownInEveryStateThatLasts(t *testing.T) {
 			for _, reported := range []bool{false, true} {
 				took, told, live, leaders := x.tenMinutes(t, reported)
 				t.Logf("ROW %s: primary reports it %v: down after %d s, named by status in %d s, %d marks of other disks, %d new leaders", x.name, reported, took, told, live, leaders)
-				if x.ends && (took < 0 || took > 60) {
+				if took < 0 || took > 60 {
 					t.Errorf("primary reports it %v: the dead disk is down after %d s (-1 is never in 600 s), want 60 at most", reported, took)
 				}
 			}
