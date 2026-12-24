@@ -411,6 +411,13 @@ func (h *harness) take() {
 
 // step runs the oldest queued action and hands its completion to the store.
 func (h *harness) step() bool {
+	if len(h.queue) == 0 && h.s.rec != nil && h.timerAt != 0 {
+		// Recovery waits to read a block that failed again.
+		h.ctx.Now, h.ctx.Raw, h.timerAt = max(h.ctx.Now, h.timerAt), max(h.ctx.Raw, h.timerAt), 0
+		h.s.OnEvent(&h.ctx, &core.Event{Kind: core.EvTimer, Timer: disklog.TrimTimer}, &h.out)
+		h.take()
+		return true
+	}
 	if len(h.queue) == 0 {
 		if h.hold || len(h.held) == 0 {
 			return false

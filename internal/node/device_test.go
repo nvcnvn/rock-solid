@@ -34,6 +34,7 @@ type devRun struct {
 	sent       []core.Action
 	opened     *meta.OpenedDisk
 	headerless uint64
+	gaveUp     []disklog.LostAt // of the clone the node's loop takes
 	failed     bool
 	pages      looptest.Pages
 	// counting has onEvent add the mallocs and bytes the device's calls allocate to allocs and
@@ -115,6 +116,8 @@ func (r *devRun) take() {
 	if r.out.Opened != nil {
 		o := *r.out.Opened
 		r.opened, r.headerless = &o, r.out.Headerless
+		c, _ := r.out.Clone()
+		r.gaveUp = c.Overwritten
 	}
 	r.failed = r.failed || r.out.Failed
 	r.out.Actions = r.out.Actions[:0]
@@ -806,5 +809,26 @@ func TestAPlanWithAVoterOfNoLoopIsNotHandedOn(t *testing.T) {
 	ds = append(ds, meta.DiskAddr{Disk: 2, At: core.NodeID{Node: 5, Loop: 1}})
 	if ps, all := metaPeers(&g, ds); !all || len(ps) != 3 {
 		t.Fatalf("a membership with every disk gives peers %+v, the whole plan: %v", ps, all)
+	}
+}
+
+// What a start says of a block it waits for, and of the records it gave up, reaches the node's loop, which logs it.
+func TestACloneHoldsWhatAStartWaitsForAndGaveUp(t *testing.T) {
+	if c, ok := (&DeviceOutput{Rereading: 9}).Clone(); !ok || c.Rereading != 9 {
+		t.Errorf("a wait alone: %v, block %d", ok, c.Rereading)
+	}
+	d := writingDevice(t)
+	d.write(9)
+	x, ok := d.d.st.Index().Lookup(1, core.ChunkID{Volume: 1, Inode: 7}, 0)
+	if !ok || x.Header == 0 {
+		t.Fatal("no mapping of the chunk's block")
+	}
+	d.writeTo(10, 8)
+	d.disk.FlipBit(x.Header, 60, 1)
+	r := newDevRun(t, d.disk)
+	r.start(2)
+	r.settle()
+	if len(r.gaveUp) != 1 || r.gaveUp[0].LBA != x.Header {
+		t.Errorf("the device's clones name %+v as given up; want block %d", r.gaveUp, x.Header)
 	}
 }

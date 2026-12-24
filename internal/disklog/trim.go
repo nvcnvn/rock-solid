@@ -9,7 +9,7 @@ import (
 const (
 	// DefaultTrimRate is trim_rate, the bytes a second of freed segments the log discards, CockroachDB's file deletion rate.
 	DefaultTrimRate = 128 << 20
-	// TrimTimer is the timer the log arms for its next paced TRIM; its owner hands the log that timer's event.
+	// TrimTimer is the timer the log arms for its next paced TRIM; and recovery for its next read of a block that failed; its owner hands either that timer's event.
 	TrimTimer  core.TimerID = 0x7472696d
 	backlogAge              = core.Tick(5 * 60 * 1000 * 1000)
 )
