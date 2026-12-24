@@ -540,8 +540,7 @@ func (m *Machine) open(o *op, out *Output) {
 
 // handOut gives o a handle of ino, answering an OPEN, or a CREATE with ino's entry; keep_cache
 // only when the attributes are those of the node's previous open, and direct I/O while the file has
-// a loss no FSYNC reported or a handle not told of one (untold), but for an O_DSYNC open: the kernel
-// sends the FSYNC such a write ends with only for a cached handle (fuse_direct_write_iter, 6.18). An open registered under a session
+// a loss no FSYNC reported or a handle not told of one (untold). An open registered under a session
 // the mount has since left fails EIO, as its handle would.
 func (m *Machine) handOut(o *op, n *node, ino uint64, create bool, out *Output) {
 	if o.session != m.cfg.Session && !m.plant.handOutStale {
@@ -555,7 +554,7 @@ func (m *Machine) handOut(o *op, n *node, ino uint64, create bool, out *Output) 
 	if n.opened == n.attr && !create {
 		flags = fuseproto.OpenKeepCache
 	}
-	if (m.unreported.of(ino) != nil || m.untold(n, ino)) && o.req.Flags&openDsync == 0 {
+	if m.unreported.of(ino) != nil || m.untold(n, ino) {
 		flags |= fuseproto.OpenDirectIO
 	}
 	n.dropped = n.dropped || flags&fuseproto.OpenKeepCache == 0 && n.lookups > 0 && n.opened != meta.Attr{}

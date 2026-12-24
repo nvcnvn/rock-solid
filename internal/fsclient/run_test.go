@@ -26,7 +26,7 @@ const (
 	invSlot         = "a file's entry is in its directory's slot"
 	invAncestor     = "no directory is its own ancestor"
 	invDirs         = "each directory's P names the one directory holding its entry, and its nlink is 2 plus its subdirectories"
-	invErrno        = "every system call of the run succeeds, or fails EIO under a fault injected while it ran, or, a read or copy, since its handle opened, or, writing back, any call but an open or a write ENOSPC under a refused flush since its handle opened or last failed"
+	invErrno        = "every system call of the run succeeds, or fails EIO under a fault injected while it ran, or, a read or copy, since its handle opened, or, writing back, any call but an open or a write that does not sync ENOSPC under a refused flush since its handle opened or last failed"
 	invLossReported = "a write lost after it was acknowledged fails the next fsync or close of each handle of its file open on its node then, and the next fsync of one opened before an fsync reported it"
 	invLive         = "once faults heal, no system call or request waits longer than liveWait, or than that past the end of the purge it may wait for or the file's last change, or than callWait in all"
 	invSettled      = "once faults heal, no purge entry stays pending longer than purgeWait after its last cut"
