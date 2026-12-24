@@ -236,14 +236,14 @@ Grows(n, s) ==
 \* One to a size no smaller than the file's that its own uncommitted writes pass commits them first:
 \* the code does both in the one Txn, and its next commit still carries the mtime, so the mark
 \* stays. One to the size of those writes commits them too. One to the size the file has changes none, but commits
-\* on it, so it covers the node's writes as any other.
+\* on it, so it covers the node's writes as any other, or cuts them where it is below them.
 TruncateLands(n) ==
     LET a == ask[n]
         done == Ask(n, [a EXCEPT !.tx = "done"])
     IN  /\ a.tx \in {"truncate", "resize"} /\ DSize(n) = a.c
         /\ \/ a.s = a.c /\ a.s = size /\ Serving(n) /\ Covered(n) /\ UNCHANGED <<size, kmt, kpo>> /\ done /\ took' = "stutter"
            \/ a.s > a.c /\ Grows(n, a.s) /\ done /\ took' = "Grows"
-           \/ a.s < size /\ TruncateTo(n, a.s, a.tx = "truncate") /\ Rest /\ done /\ took' = "Truncate"
+           \/ a.s <= size /\ a.s < a.c /\ TruncateTo(n, a.s, a.tx = "truncate") /\ Rest /\ done /\ took' = "Truncate"
            \/ a.s >= size /\ a.s <= a.c /\ DSize(n) > size /\ Fsync(n) /\ InSteps /\ UNCHANGED <<mark, ask>> /\ took' = "Fsync"
 
 OpenLands(n) ==
