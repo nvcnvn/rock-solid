@@ -98,6 +98,12 @@ func mapped(path string) ([]byte, error) {
 // own, and returns the mounts. It skips without root and RS_FUSE_DIR.
 func twoMounts(t *testing.T) (mnts [2]string) {
 	t.Helper()
+	return twoMountsBy(t, func(args string, out *output) { startNode(t, args, out) })
+}
+
+// twoMountsBy is twoMounts whose second mount's node start runs.
+func twoMountsBy(t *testing.T, start func(args string, out *output)) (mnts [2]string) {
+	t.Helper()
 	base0 := os.Getenv("RS_FUSE_DIR")
 	switch {
 	case base0 == "":
@@ -120,7 +126,7 @@ func twoMounts(t *testing.T) (mnts [2]string) {
 	var outs [2]output
 	args := fmt.Sprintf("-ctl 1=127.0.0.1:%d -group %d", base, ctlGroup)
 	startNode(t, fmt.Sprintf("-node 2 %s -listen 127.0.0.1:%d -device %s -mount 1:%s", args, base+1, dev, mnts[0]), &outs[0])
-	startNode(t, fmt.Sprintf("-node 3 %s -listen 127.0.0.1:%d -peers 2=127.0.0.1:%d -role client -mount 1:%s", args, base+3, base+1, mnts[1]), &outs[1])
+	start(fmt.Sprintf("-node 3 %s -listen 127.0.0.1:%d -peers 2=127.0.0.1:%d -role client -mount 1:%s", args, base+3, base+1, mnts[1]), &outs[1])
 	t.Cleanup(func() {
 		for _, mnt := range mnts {
 			if mounted(mnt) {
