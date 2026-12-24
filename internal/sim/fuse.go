@@ -764,9 +764,9 @@ func (p *Process) readDirect() {
 func (p *Process) finishRead(errno int32) {
 	if len(p.Data) > 0 && errno != 0 {
 		if p.m.hist.short == nil {
-			p.m.hist.short = map[int]bool{}
+			p.m.hist.short = map[int]int32{}
 		}
-		p.m.hist.short[p.op], errno = true, 0
+		p.m.hist.short[p.op], errno = errno, 0
 	}
 	least, zero := ^uint64(0), uint64(p.rbase)+uint64(len(p.Data))
 	for i := 0; i < len(p.Data); i += 8 {

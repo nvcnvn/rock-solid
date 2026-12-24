@@ -9,9 +9,10 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/sim"
 )
 
-// handOnRun is a swarm run with no fault and no job, its mounts held by their holders and the shared files made.
-func handOnRun(t *testing.T) *swarmRun {
-	w := newSwarmRun(t, 1, swarmDraw{disk: runDisk{replicas: 2}}, nil)
+// handOnRun is a swarm run with no fault and no job begun, its mounts held by their holders and the shared files made.
+func handOnRun(t *testing.T, d swarmDraw) *swarmRun {
+	d.disk.replicas = 2
+	w := newSwarmRun(t, 1, d, nil)
 	if err := w.volumes(); err != nil {
 		t.Fatal(err)
 	}
@@ -61,7 +62,7 @@ func TestTheSwarmsDaemonsAnswerACallDoneTwoDaemonsAgoAsItWasDone(t *testing.T) {
 	} {
 		for again, away := range map[string]core.Tick{"in its lease": 1_000_000, "past its lease": pastLease} {
 			t.Run(c.name+", the second away "+again, func(t *testing.T) {
-				w := handOnRun(t)
+				w := handOnRun(t, swarmDraw{})
 				m := w.mounts[1]
 				p := m.procs[0]
 				for _, call := range []func(p *sim.Process){func(p *sim.Process) { p.Create("old", flagsCreate) }, (*sim.Process).Close} {
@@ -91,7 +92,7 @@ func TestTheSwarmsDaemonsAnswerACallDoneTwoDaemonsAgoAsItWasDone(t *testing.T) {
 func TestTheSwarmRunExcusesAChangeWhileALockOfALeftSessionIsHeld(t *testing.T) {
 	for name, kept := range map[string]bool{"let go at the close": false, "planted, never let go": true} {
 		t.Run(name, func(t *testing.T) {
-			w := handOnRun(t)
+			w := handOnRun(t, swarmDraw{})
 			m := w.mounts[1]
 			if kept {
 				plant := w.planted
@@ -129,7 +130,7 @@ func TestTheSwarmRunExcusesAChangeWhileALockOfALeftSessionIsHeld(t *testing.T) {
 			if refused.Output[0] != uint64(fsclient.EIO) {
 				t.Fatalf("a create beside a lock of the session before answers errno %d, want EIO", refused.Output[0])
 			}
-			if !other.took(refused) {
+			if !other.took(len(w.hist.Ops()) - 1) {
 				t.Fatalf("the run fails a create the mount is to refuse: %v", w.err)
 			}
 			read, there := refused, refused
@@ -141,7 +142,7 @@ func TestTheSwarmRunExcusesAChangeWhileALockOfALeftSessionIsHeld(t *testing.T) {
 			do(holder, (*sim.Process).Close)
 			w.until(1_000_000, func() bool { return false })
 			after := create("after")
-			if passed := other.took(after); passed == kept || (after.Output[0] != 0) != kept {
+			if passed := other.took(len(w.hist.Ops()) - 1); passed == kept || (after.Output[0] != 0) != kept {
 				t.Fatalf("a create once the holder closed the file answers errno %d, and the run takes it: %v", after.Output[0], passed)
 			}
 		})
