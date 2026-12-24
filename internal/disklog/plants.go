@@ -18,6 +18,8 @@ type Plants struct {
 	HeaderRotUnseen bool
 	// NoRoom has the log find no segment free, as on a full disk: a fault, not a bug (SetNoRoom).
 	NoRoom bool
+	// LostReturns has recovery leave a lost record's place as it is, so a later start that reads it well replays it.
+	LostReturns bool
 }
 
 // SetNoRoom turns Plants.NoRoom on or off, for a run whose disk is full for a while.
