@@ -18,6 +18,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/loop"
 	"github.com/nvcnvn/rock-solid/internal/node"
 	"github.com/nvcnvn/rock-solid/internal/ops"
+	"golang.org/x/sys/unix"
 )
 
 // storageNode is a storage node's process: loop 0 runs its node.Node, and loop k its k-th device's
@@ -121,17 +122,7 @@ func (p *storageNode) fill(i int, ctx *core.Context, f *ops.Facts) {
 		}
 		return
 	}
-	dl := &p.loops[i].dm.dl
-	if dl.D != nil {
-		dl.D.Facts(ctx, f)
-		return
-	}
-	k := ops.Disk{Loop: uint32(i), Device: dl.Cfg.Device, State: "waiting"}
-	if dl.Cfg.Err != nil {
-		k.State, k.Error = "failed", dl.Cfg.Err.Error()
-	}
-	f.Disks = append(f.Disks, k)
-	f.Loops = ops.AppendLoop(f.Loops, uint32(i), ctx.Pool)
+	p.loops[i].dm.dl.Facts(ctx, f)
 }
 
 // pgFacts copies loop i's part of a PG's facts into pf, on loop i, and reports whether its table holds the PG.
@@ -192,13 +183,19 @@ func (p *storageNode) add(dm *deviceMachine, path string) error {
 		if nl.ring, err = uring.New(nl.pool, ringEntries); err != nil {
 			return err
 		}
-		if disk, err := openDisk(nl.ring, path); err != nil {
+		drv := &loopDriver{Driver: td}
+		var err error
+		switch drv.disk, err = nl.ring.Open(path, false); {
+		case errors.Is(err, unix.EBUSY):
+			log.Printf("device %s: %v; waiting for what holds it to let go", path, err)
+			dm.dl.Cfg.Held, dm.claim, d = err, &claim{path: path, drv: drv}, drv
+		case err != nil:
 			log.Printf("device %s: %v", path, err)
 			dm.dl.Cfg.Err = err
 			nl.ring.Close()
 			nl.ring = nil
-		} else {
-			dm.dl.Cfg.Blocks, d = disk.Blocks(), loopDriver{td, disk}
+		default:
+			dm.dl.Cfg.Blocks, d = drv.disk.Blocks(), drv
 		}
 	}
 	pool := nl.pool
@@ -209,8 +206,10 @@ func (p *storageNode) add(dm *deviceMachine, path string) error {
 		p.nm.mnt.drv.l, p.nm.mnt.mail = nl.l, &nl.mail
 	}
 	if nl.ring != nil {
-		if err := nl.l.AttachDisk(nl.ring); err != nil {
-			return err
+		if dm.claim == nil {
+			if err := nl.l.AttachDisk(nl.ring); err != nil {
+				return err
+			}
 		}
 		dm.lg = nl.l.AttachLog(nil, dm.dl.Cfg.Store.Log, chunkstore.FirstLogIO, chunkstore.EndLogIO, len(p.cfg.Devices)+1)
 		dm.dl.Cfg.Host, dm.dl.Cfg.Rounds = nl.l, dm.lg
@@ -348,12 +347,58 @@ type deviceMachine struct {
 	lg *loop.Log
 	// closed are the device's closed replicas, each logged as it closed.
 	closed []disklog.Replica
+	// claim is the loop's wait for a drive something else holds, nil once it is over.
+	claim *claim
+}
+
+// claimEvery is how often a device's loop tries to open a drive something else holds.
+const claimEvery core.Tick = 100_000
+
+// claim is a device's loop's wait for the drive at path, which it opens for drv once what holds it lets go: another daemon, a
+// mount, or the kernel, which keeps a killed daemon's drives until their I/O in flight ends, with no process left to wait on.
+// answered is set once the drive opened, or did not for err, another reason.
+type claim struct {
+	path     string
+	drv      *loopDriver
+	answered bool
+	err      error
+}
+
+// tryClaim tries to open the drive the loop waits for, again after claimEvery while it is held. Once it is not, the device
+// learns of it in a later pass, whose clocks were read after the drive was claimed.
+func (m *deviceMachine) tryClaim(ctx *core.Context, acts []core.Action) []core.Action {
+	c, nl := m.claim, m.p.loops[m.dl.Cfg.Loop]
+	if !c.answered {
+		at := ctx.Now + 1
+		if c.drv.disk, c.err = nl.ring.Open(c.path, false); errors.Is(c.err, unix.EBUSY) {
+			at = ctx.Now + claimEvery
+		} else {
+			c.answered = true
+		}
+		return append(acts, core.Action{Kind: core.ActSetTimer, Timer: claimTimer, At: at})
+	}
+	m.claim = nil
+	if c.err == nil {
+		c.err = nl.l.AttachDisk(nl.ring)
+	}
+	if c.err != nil {
+		log.Printf("device %s: %v", c.path, c.err)
+		nl.ring.Close()
+		nl.ring = nil
+		m.dl.Claimed(ctx, 0, c.err)
+		return acts
+	}
+	log.Printf("device %s: no longer held, claimed", c.path)
+	m.dl.Claimed(ctx, c.drv.disk.Blocks(), nil)
+	return acts
 }
 
 func (m *deviceMachine) OnEvent(ctx *core.Context, ev *core.Event, acts []core.Action) []core.Action {
 	m.dl.Begin(ctx)
 	m.p.loops[m.dl.Cfg.Loop].mail.run(ctx)
-	if !wake(ev) {
+	if m.claim != nil && ev.Kind == core.EvTimer && (ev.Timer == bootTimer || ev.Timer == claimTimer) {
+		acts = m.tryClaim(ctx, acts)
+	} else if !wake(ev) {
 		m.dl.OnEvent(ctx, ev)
 	}
 	return m.done(ctx, acts)

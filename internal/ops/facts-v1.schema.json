@@ -641,6 +641,10 @@
             "type": "string",
             "x-rock-solid-name": false
           },
+          "held_us": {
+            "minimum": 0,
+            "type": "integer"
+          },
           "index_over_limit_age_us": {
             "minimum": 0,
             "type": "integer"
