@@ -295,7 +295,9 @@ func (r *fsRun) opened(pr *runProc) {
 // lostCall checks the call pr made last, if the first fsync, close or write that syncs since the adoption that
 // listed its handle Lost, failed with EIO, after a commit of its file's attributes, unless a fault
 // excuses it, and reports whether it did. In a run writing back, ENOSPC from a flush refused since
-// the adoption stands for the EIO: a handle keeps only its latest loss to report.
+// the adoption stands for the EIO: a handle keeps only its latest loss to report. A write that syncs may
+// return the error of a WRITE of its call answered before the adoption, and one that failed for a reason of
+// its own, as of a file its owner freed, leaves the loss to the next.
 func (r *fsRun) lostCall(pr *runProc) bool {
 	if pr.lostBy != 0 {
 		return pr.lostBy == pr.op+1
@@ -304,14 +306,18 @@ func (r *fsRun) lostCall(pr *runProc) bool {
 	switch op.Input[0] & 0xff {
 	case sim.FileFsync, sim.FileClose:
 	default:
-		if !sim.Syncs(op) {
+		if e := pr.p.Errno; !sim.Syncs(op) || e != 0 && e != int32(EIO) && e != int32(ENOSPC) {
 			return false
 		}
+	}
+	since := pr.lostAt
+	if sim.Syncs(op) {
+		since = min(since, op.Invoke)
 	}
 	if pr.op < pr.lostFrom {
 		return false
 	}
-	if e := pr.p.Errno; e == int32(EIO) || r.writeBack && e == int32(ENOSPC) && within(r.refusedAt[pr.d.k][pr.ino], pr.lostAt, op.Complete) {
+	if e := pr.p.Errno; e == int32(EIO) || r.writeBack && e == int32(ENOSPC) && within(r.refusedAt[pr.d.k][pr.ino], since, op.Complete) {
 		pr.lostBy = pr.op + 1
 		if r.adopt.failedAt == nil {
 			r.adopt.failedAt = map[int]bool{}
