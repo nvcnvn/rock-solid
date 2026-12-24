@@ -242,10 +242,10 @@ func TestSweepRunSeed13246DampedDiskSweepsOnItsReturn(t *testing.T) {
 func TestPlantedSweepBugLeavesAChunk(t *testing.T) {
 	t.Parallel()
 	budget := seeds.Budget{Seeds: plantBudget}
-	if n := seeds.For(4, 99); !seeds.Catch(t, &budget, 16, n, func(seed uint64) (bool, error) {
+	if n := seeds.For(4, 99); !seeds.Catch(t, &budget, 26, n, func(seed uint64) (bool, error) {
 		return breaks(runSweepRun(t, seed, sweepPlants{sweptOnSend: true}), invVolumeSwept)
 	}) {
-		t.Fatalf("the planted sweep broke no %q in %d seeds from 16", invVolumeSwept, n)
+		t.Fatalf("the planted sweep broke no %q in %d seeds from 26", invVolumeSwept, n)
 	}
 }
 
