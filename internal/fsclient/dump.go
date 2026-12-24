@@ -52,9 +52,24 @@ func (g *Mount) Dump(b []byte) []byte {
 	for i := range g.adopted {
 		b = append(appendHandle(append(b, "  adopted, not yet taken: "...), &g.adopted[i]), '\n')
 	}
+	if g.cl != nil {
+		b = g.appendHeld(b)
+	}
 	if g.m != nil {
 		b = g.m.dump(b, g.waitName)
 	}
+	return b
+}
+
+// appendHeld names each storage loop whose link has no room for more of the mount's writes and reads.
+func (g *Mount) appendHeld(b []byte) []byte {
+	g.cl.Held(func(peer core.NodeID, bytes int, since core.Tick) {
+		b = strconv.AppendUint(append(b, "  link to node "...), uint64(peer.Node), 10)
+		b = strconv.AppendUint(append(b, " loop "...), uint64(peer.Loop), 10)
+		b = strconv.AppendInt(append(b, " has no room: "...), int64(bytes), 10)
+		b = strconv.AppendUint(append(b, " bytes wait, since "...), uint64(since), 10)
+		b = append(b, '\n')
+	})
 	return b
 }
 
