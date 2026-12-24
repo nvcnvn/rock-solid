@@ -152,12 +152,15 @@ Line(l) ==
              /\ UNCHANGED alloc /\ took' = "Raise"
           \/ ~Live(l.n) /\ Same /\ took' = "stutter"
     \* The spec may have landed a fenced session's write before, or never had it, so a store that
-    \* takes one after its fence passes here, and no other trace checks it. One that failed may have stored its bytes.
+    \* takes one after its fence passes here, and no other trace checks it. One that failed may have stored its bytes. One
+    \* that a settle found on the disk (FoundUnheard) has landed there.
     \/ /\ l.k = "stored" /\ UNCHANGED kept
        /\ LET ws == {w \in writes : w.n = l.n /\ w.i = l.i /\ w.b = l.b /\ w.st = "land"}
           IN \/ (l.ok \/ ~Live(l.n)) /\ (\E w \in ws : Land(w)) /\ took' = "Land"
              \/ ~l.ok /\ (\E w \in ws : WriteFails(w)) /\ took' = "WriteFails"
              \/ ~Live(l.n) /\ (l.ok => ws = {} /\ Acked(l.n)) /\ Same /\ took' = "stutter"
+             \/ /\ l.ok /\ ws = {} /\ \E w \in writes : w.n = l.n /\ w.i = l.i /\ w.b = l.b /\ w.st = "size"
+                /\ Same /\ took' = "stutter"
     \/ /\ l.k = "drain" /\ DrainStart(l.i) /\ Cardinality(purger'.drain[l.i].wait) = l.waits
        /\ took' = "DrainStart" /\ UNCHANGED kept
     \* An ask for a settle that ended drops nothing: the spec has none left. Nor does one that finds the file closed,
@@ -288,6 +291,13 @@ NextFile ==
     /\ purger.on /\ purger.run # purger.done /\ purger.step = NPunches(Work(SetMin(purger.run \ purger.done)))
     /\ PurgeSend /\ took' = "PurgeSend"
 
+\* The writes of live clients to file i past its size whose answer has a later line: they may be on the disk before it, where the look of a
+\* client that settles the file finds them.
+FoundUnheard(i) ==
+    {w \in writes : /\ w.i = i /\ w.st = "land" /\ w.b >= size[i] /\ Live(w.n)
+                    /\ \E j \in line .. Len(Trace) : /\ Trace[j].k = "stored" /\ Trace[j].ok
+                                                     /\ Trace[j].n = w.n /\ Trace[j].i = i /\ Trace[j].b = w.b}
+
 \* Whether a later line has file i settled.
 SettledLater(i) == \E j \in line .. Len(Trace) :
     Trace[j].k = "txn" /\ Trace[j].f[i].entry # None /\ Trace[j].f[i].entry[3]
@@ -314,6 +324,8 @@ Between(l) ==
     \/ l.k = "txn" /\ l.n \in Nodes /\ ClientAside(l, l.n) /\ UNCHANGED kept
     \/ l.k = "txn" /\ (\E w \in EndedUps(l) : CommitUp(w)) /\ took' = "CommitUp" /\ UNCHANGED kept
     \/ l.k = "txn" /\ (\E i \in Inodes, c \in l.by : Settles(l, i) /\ SettleAside(c, i)) /\ UNCHANGED kept
+    \/ /\ l.k = "txn" /\ l.by # {} /\ (\E i \in Inodes : Settles(l, i) /\ \E w \in FoundUnheard(i) : Land(w))
+       /\ took' = "Land" /\ UNCHANGED kept
     \/ /\ l.k = "sent" /\ ~\E w \in writes : w.n = l.n /\ w.i = l.i /\ w.b = l.b /\ w.st = "raise"
        /\ StartWrite(l.n, l.i, l.b) /\ took' = "StartWrite" /\ UNCHANGED kept
     \/ /\ l.k = "wrote" /\ UNCHANGED kept
