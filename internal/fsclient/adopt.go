@@ -53,12 +53,12 @@ func (m *Machine) Handles(dst []Handle) []Handle {
 		if h.unheld {
 			if !fenced {
 				lost := n != nil && unsaved(n)
-				dst = append(dst, Handle{Fh: fh, Ino: h.ino, Unheld: true, Lost: lost, Wrote: !lost && n != nil && n.wrote && !m.plant.unheldForgets})
+				dst = append(dst, Handle{Fh: fh, Ino: h.ino, Unheld: true, Unkept: n != nil && n.unkept, Lost: lost, Wrote: !lost && n != nil && n.wrote && !m.plant.unheldForgets})
 			}
 			continue
 		}
 		lost := !fenced && (h.lost != 0 || n != nil && unsaved(n))
-		a := Handle{Fh: fh, Ino: h.ino, Open: h.open, Failed: h.failed, Fenced: fenced, Lost: lost, Wrote: !fenced && !lost && n != nil && n.wrote, Direct: h.direct, Untold: !fenced && h.lost != 0}
+		a := Handle{Fh: fh, Ino: h.ino, Open: h.open, Failed: h.failed, Fenced: fenced, Lost: lost, Wrote: !fenced && !lost && n != nil && n.wrote, Direct: h.direct, Untold: !fenced && h.lost != 0, Unkept: !fenced && n != nil && n.unkept}
 		if n != nil && !fenced {
 			a.AttrLost = n.attrLost
 		}
