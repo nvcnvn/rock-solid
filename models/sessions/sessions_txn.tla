@@ -24,7 +24,10 @@
 \*   request (fsclient's TestAnInterruptedTruncateReturnsOnceItsTxnLanded). The commits of acknowledged
 \*   writes, which no call may wait for, go before the unlock (its carry). A lost session does answer
 \*   its calls at once, with EIO: its lock ends by the fence and by no unlock. Another process or thread
-\*   that unlocks beside a call races with it on a local file system too.
+\*   that unlocks beside a call races with it on a local file system too. One Txn belongs to no call: the
+\*   raise of the allocation for a mapped page the kernel writes back, which the unlock does not wait for,
+\*   so it may land under the next holder. It moves no size, as a mapping writes inside the file, and a
+\*   program that let go before its msync was promised nothing of the page.
 EXTENDS sessions, Sequences
 
 CONSTANTS

@@ -51,8 +51,10 @@
 \* - A daemon's death (CommitLost) takes its commit in flight with it. That one on its way lands at
 \*   no later step is the rule sessions_txn.tla checks.
 \* - A fenced node's commit on its way ends at the lock's next grant. In the code it may land until the
-\*   new holder's first look at the file, which has the owner refuse it from then on; the holder shows
-\*   and sends nothing of the file before that look, so a landing between is one before the grant.
+\*   new holder's first look at the file, which has the owner refuse it from then on. Before that
+\*   look the holder shows nothing of the file, and sends of it only writes inside the size it holds, which
+\*   ask nothing of the attributes (fsclient's TestTheNextHolderLooksBeforeItShowsOrExtends). The commit
+\*   brings a size and an mtime and no bytes, so a landing between leaves what one before the grant would.
 \* - Truncate: the daemon reads the size, then its Txn checks what it read. The read must be of the
 \*   committed size, not one the node held from before (issue #370).
 \* - A node's processes, handles and requests in flight: one holder, one append and one attribute
