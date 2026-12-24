@@ -76,6 +76,11 @@ func (g *GrantClient) Buffer(p core.PoolID, n uint64, now core.Tick) bool {
 	return true
 }
 
+// Adopt counts n blocks of pool p buffered under a grant of the daemon's predecessor, whose buffers outlived it:
+// called before the first heartbeat, which then reports them, so that the leader leaves room for their
+// flushes. They need no grant of this daemon's, and it buffers nothing more until one covers them too.
+func (g *GrantClient) Adopt(p core.PoolID, n uint64) { g.of(p).buffered += n }
+
 // Wrote counts a write of n blocks to pool p at now that was written through without asking
 // Buffer, for the next heartbeat's ask.
 func (g *GrantClient) Wrote(p core.PoolID, n uint64, now core.Tick) { g.of(p).count(n, now) }
