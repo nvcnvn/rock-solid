@@ -196,7 +196,7 @@ def lane_trees(lanes, trees):
 
 
 def on_main(sha):
-    """on_main says whether main holds the commit, or each of its commits rebased, as land.sh lands a gate over blog commits. One that was
+    """on_main says whether main holds the commit, or each of its commits rebased, as land.sh lands a gate over tidy commits. One that was
     reverted later still counts."""
     if run("git", "merge-base", "--is-ancestor", sha, "origin/main")[0] == 0:
         return True
@@ -349,9 +349,9 @@ def ancestor(a, b):
 
 
 def passed_by(sha):
-    """passed_by says whether main moved past a gate at sha: it holds a commit the gate has not, of more than blogs/, so land.sh refuses it."""
-    lacks = [l[2:] for l in must("cherry", sha, "origin/main").splitlines() if l[0] == "+"]
-    return any(not f.startswith("blogs/") for c in lacks for f in must("diff-tree", "--no-commit-id", "--name-only", "-r", c).splitlines())
+    """passed_by says whether main moved past a gate at sha: it holds a commit the gate has not, of more than tidy files, so land.sh refuses it."""
+    rc, out = run(f"{DEV}/../tidy.sh", "--commits", sha, "origin/main")
+    return stop(f"tidy.sh cannot tell what main has that {sha[:9]} lacks: {out}") if rc > 1 else rc == 1
 
 
 def in_flight(lanes, runs):
@@ -427,7 +427,7 @@ def beneath(lanes, name, tip, base):
         if on and n == on["name"]:
             continue
         part = git("merge-base", tip, f"refs/heads/{l['branch']}") if l["stage"] not in ENDED and l["branch"] != mine and not l.get("members") else ""
-        # Main's own commits are no lane's, and base may lack some: a gate lands over new ones of blogs/.
+        # Main's own commits are no lane's, and base may lack some: a gate lands over new tidy ones.
         if part and set(must("rev-list", part, "^origin/main").split()) & {c[2:] for c in must("cherry", base, part).splitlines() if c[0] == "+"} and \
                 (made_on(l["branch"], part) or part != tip and not made_on(mine, part)
                  and (copied(l["branch"], part) or not copied(mine, part))):

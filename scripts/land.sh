@@ -9,17 +9,18 @@
 # getting-started run that failed on its first attempt is rerun once (retry.yml), and land.sh waits up to 10 minutes
 # for that rerun and counts its result. But a commit on which a kill suite of any posix run, in any attempt, lost data
 # does not land, whatever another run says (scripts/rerun.sh). Then it pushes the tip as main, a fast-forward, and
-# only then fast-forwards local main to it, or fails saying how to. Main commits that touch only blogs/ (text, which
-# no gate checks) do not
-# need a new gate run: the gated commits after the newest ancestor whose tree differs from main's only under
-# blogs/ are rebased over main, and the rebase lands if it applies cleanly and differs from the gated commit
-# only under blogs/. So a gate stacked on one that landed that way lands too. Once main moved, it deletes on origin each gate/
-# branch whose tip main holds (sweep_gates).
+# only then fast-forwards local main to it, or fails saying how to. Main commits that touch only tidy files (text and helper
+# scripts that no build and no landing reads: scripts/tidy.sh) do not need a new gate run: the gated commits after the newest
+# ancestor whose tree differs from main's only in such files are rebased over main, and the rebase lands if each commit's patch is
+# still the gated one's, and, when those files are more than blogs/, if scripts/lint.sh --full passes on it. So a gate stacked on one
+# that landed that way lands too. Once main moved, it deletes on origin each gate/ branch whose tip main holds (sweep_gates).
 #   scripts/land.sh [--check] <name>
 #   scripts/land.sh --start <name> <base>
+#   scripts/land.sh --tidy <branch>
 # --check waits and reports, and lands nothing. --start, for a gate just pushed on <base> (main, or the gate below), dispatches the required runs
 # the push did not start, once the push's gate run shows, runs a required one again that was cancelled with no job of it failed (once: not one
-# cancelled on its second attempt), and ends.
+# cancelled on its second attempt), and ends. --tidy lands a branch, local or as origin/<branch>, with no gate: every file of every commit is
+# tidy, it fast-forwards main or rebases over it, and scripts/lint.sh --full passes, run here, on the very commit pushed.
 set -euo pipefail
 # scripts/dev/env.sh's sign of a cloud session's machine.
 case ${RS_DEV_CLOUD-${CLAUDE_CODE_REMOTE:-}} in 1 | true)
@@ -27,46 +28,141 @@ case ${RS_DEV_CLOUD-${CLAUDE_CODE_REMOTE:-}} in 1 | true)
 	exit 2 ;;
 esac
 
-usage="usage: $0 [--check] <name> | --start <name> <base>"
-check='' start=''
+usage="usage: $0 [--check] <name> | --start <name> <base> | --tidy <branch>"
+check='' start='' tidy=''
 [[ ${1:-} == --check ]] && check=1 && shift
 [[ ${1:-} == --start ]] && start=${3:?$usage} && shift
+[[ ${1:-} == --tidy && -z $check$start ]] && tidy=1 && shift
 name=${1:?$usage}
-reruns=$(cd "$(dirname "$0")" && pwd)/rerun.sh
-name=${name#gate/}
+here=$(cd "$(dirname "$0")" && pwd)
+reruns=$here/rerun.sh
 root=$(git rev-parse --show-toplevel)
 cd "$root"
 
+# rebased BASE: checks $sha out in a worktree of its own, $wt, with its commits after BASE rebased over $onto, main as it was fetched, when it
+# does not hold that already, and sets tip to what came out; it fails on a conflict.
+wt=
+rebased() {
+	wt=$(mktemp -d) || return
+	trap 'git worktree remove -f "$wt" 2>/dev/null; rm -rf "$wt"' EXIT
+	git worktree add -q --detach "$wt" "$sha" || return
+	git merge-base --is-ancestor "$onto" "$sha" || git -C "$wt" -c rebase.updateRefs=false rebase -q --onto "$onto" "$1" >/dev/null 2>&1 || { git -C "$wt" rebase --abort 2>/dev/null; return 1; }
+	tip=$(git -C "$wt" rev-parse HEAD)
+}
+# patches: what each commit named on its input changes, file by file, less what a rebase alone moves: line numbers and blob ids.
+patches() {
+	local c
+	while read -r c; do git diff-tree -p --binary --root --no-commit-id --no-renames --no-ext-diff --no-textconv "$c" || return; echo "commit"; done |
+		LC_ALL=C sed -e 's/^index [0-9a-f]*[.][.][0-9a-f]*/index/' -e 's/^@@ -.*/@@/'
+}
+# still: main is where it was when what lands was rebased over it.
+still() {
+	git fetch -q origin main
+	[[ $(git rev-parse origin/main) == "$onto" ]] || { echo "land.sh: main moved $1 lint ran on ${tip:0:8}: run it again" >&2; exit 1; }
+}
+# lint_tip runs scripts/lint.sh --full on $tip, in $wt, and ends land.sh when it fails or main moved meanwhile.
+lint_tip() {
+	local log res=()
+	still before
+	log=$(mktemp "${TMPDIR:-/tmp}/land-lint.XXXXXX")
+	[[ ! -x ~/.claude/bin/res ]] || res=(~/.claude/bin/res run --first --cpu 4 --mem 4 --minutes 20 --name "rock-solid land $name: lint --full" --)
+	echo "land.sh: scripts/lint.sh --full on ${tip:0:8}, its log $log"
+	(cd "$wt" && MODEL_GATE_BASE=$onto ${res[@]+"${res[@]}"} scripts/lint.sh --full) >"$log" 2>&1 </dev/null ||
+		{ tail -20 "$log" >&2; refuse ", and scripts/lint.sh --full fails on ${tip:0:8}, what would land ($log)"; }
+	rm "$log"
+	still while
+}
+
+# sweep_gates deletes on origin each gate/ branch whose tip main now holds, unless a run on it is under way or it lies under a
+# gate that may still land (one not on main with a run under way or a lander waiting): runs are read from the newest 100, landers
+# from this machine's processes. The remote-tracking ref stays, as lane.py reads a landed gate's tip from it.
+sweep_gates() {
+	local active tip ref b c landed=() open=()
+	git fetch -q origin '+refs/heads/gate/*:refs/remotes/origin/gate/*' &&
+		active=$(gh run list --limit 100 --json headBranch,status --jq '.[] | select(.status != "completed") | .headBranch') ||
+		{ echo "land.sh: gate branches not swept: origin or GitHub did not answer" >&2; return 0; }
+	while read -r tip ref; do
+		[[ $ref == refs/heads/gate/* ]] || continue
+		b=${ref#refs/heads/}
+		if git merge-base --is-ancestor "$tip" "$1"; then
+			landed+=("$b $tip")
+		elif grep -qxF "$b" <<<"$active" || pgrep -f "(land-after|coord-landafter3|land)[.]sh (gate/)?${b#gate/}( |\$)" >/dev/null; then
+			open+=("$tip")
+		fi
+	done < <(git ls-remote origin 'refs/heads/gate/*')
+	for b in ${landed[@]+"${landed[@]}"}; do
+		tip=${b#* } b=${b% *}
+		! grep -qxF "$b" <<<"$active" || continue
+		for c in ${open[@]+"${open[@]}"}; do git merge-base --is-ancestor "$tip" "$c" && continue 2; done
+		git push -q --force-with-lease="refs/heads/$b:$tip" origin --delete "$b" && git update-ref "refs/remotes/origin/$b" "$tip" && echo "land.sh: deleted $b, which main holds"
+	done
+}
+
+# local_main sets main to the worktree that has it checked out, which must be clean.
+local_main() {
+	main=$(git worktree list --porcelain | awk '/^worktree /{w=$2} /^branch refs\/heads\/main$/{print w}')
+	[[ -n $main ]] || { echo "land.sh: no worktree has main checked out" >&2; exit 1; }
+	[[ -z $(git -C "$main" status --porcelain) ]] || { echo "land.sh: $main is not clean" >&2; exit 1; }
+}
+# land pushes $tip as main and moves local main to it. Pushed before main moves here: a push refused because main moved since the fetch
+# leaves local main as it was, so the next land.sh, rebased over the new main, still fast-forwards it.
+land() {
+	git push -q origin "$tip:refs/heads/main"
+	git -C "$main" merge -q --ff-only "$tip" ||
+		{ echo "land.sh: origin's main is ${tip:0:8}; run git -C $main merge --ff-only origin/main" >&2; exit 1; }
+}
+
+if [[ -n $tidy ]]; then
+	git fetch -q origin main
+	onto=$(git rev-parse origin/main)
+	sha=$(git rev-parse -q --verify "$name^{commit}") || { echo "land.sh: no branch $name here" >&2; exit 1; }
+	refuse() { echo "land.sh: $name (${sha:0:8}) does not land as tidy$1" >&2; exit 1; }
+	untidy() {
+		local got
+		got=$("$here/tidy.sh" --commits "$onto" "$1") || refuse ": not tidy, by scripts/tidy.sh: $(paste -s -d' ' - <<<"$got"); it needs a gate"
+	}
+	untidy "$sha"
+	rebased "$onto" || refuse ": its rebase over main conflicts"
+	[[ $tip != "$onto" ]] || refuse ": main holds all of it"
+	# Again as rebased: git carries an edit of a file that main has moved to where it is now.
+	untidy "$tip"
+	local_main
+	lint_tip
+	land
+	echo "land.sh: main is ${tip:0:8}"
+	sweep_gates "$tip" || true
+	exit 0
+fi
+
+name=${name#gate/}
 git fetch -q origin main "gate/$name"
-sha=$(git rev-parse "origin/gate/$name")
+sha=$(git rev-parse "origin/gate/$name") onto=$(git rev-parse origin/main)
 refuse() {
 	echo "land.sh: gate/$name ($sha) does not fast-forward origin/main${1:-}: rebase it and gate it again" >&2
 	exit 1
 }
-# onlyblogs A B: every path that differs between A and B is under blogs/, a moved file by both its paths.
-onlyblogs() { [[ -z $(git diff --name-only --no-renames "$1" "$2" | grep -v '^blogs/') ]]; }
-tip=$sha base=${start:-origin/main}
-if [[ -z $start ]] && ! git merge-base --is-ancestor origin/main "$sha"; then
-	# base is the newest of the last 100 ancestors whose tree differs from main's only under blogs/ and whose
-	# commits main holds, rebased or not (git cherry): the merge-base when main moved by blog commits alone,
+tip=$sha base=${start:-$onto} relint=
+if [[ -z $start ]] && ! git merge-base --is-ancestor "$onto" "$sha"; then
+	# base is the newest of the last 100 ancestors whose tree differs from main's only in tidy files and whose
+	# commits main holds, rebased or not (git cherry): the merge-base when main moved by tidy commits alone,
 	# or a gated parent that main took rebased over them. Without the second test the gated change's own
-	# blog commits could pass for main's and be dropped.
+	# tidy commits could pass for main's and be dropped.
 	base=
 	for a in $(git rev-list --topo-order --max-count=100 "$sha"); do
-		onlyblogs "$a" origin/main && [[ -z $(git cherry origin/main "$a" | grep '^+') ]] && base=$a && break
+		"$here/tidy.sh" --trees "$a" "$onto" >/dev/null && [[ -z $(git cherry "$onto" "$a" | grep '^+') ]] && base=$a && break
 	done
-	[[ -n $base ]] || refuse ", and no recent commit of it differs from main only under blogs/"
+	[[ -n $base ]] || refuse ", and no recent commit of it differs from main only in tidy files"
 	# A file that main added and then removed, moved or put back is in no diff of trees from before it came, and the rebase
-	# below would bring it back: every commit of main that the gate has not, by its patch, touches only blogs/.
-	past=$(git cherry "$sha" origin/main | sed -n 's/^+ //p' | git diff-tree --stdin --no-commit-id --name-only -r | awk '!/^blogs\//')
-	[[ -z $past ]] || refuse ", and main holds a commit it has not, of more than blogs/: $(head -1 <<<"$past")"
-	wt=$(mktemp -d)
-	trap 'git worktree remove -f "$wt" 2>/dev/null; rm -rf "$wt"' EXIT
-	git worktree add -q --detach "$wt" "$sha"
-	git -C "$wt" rebase -q --onto origin/main "$base" >/dev/null 2>&1 || { git -C "$wt" rebase --abort 2>/dev/null; refuse ", and its rebase over main's blogs/ commits conflicts"; }
-	tip=$(git -C "$wt" rev-parse HEAD)
-	onlyblogs "$sha" "$tip" || refuse ", and its rebase over main's blogs/ commits changed more than blogs/"
-	blogs=$(git log --format='  %h %s' "$sha..origin/main")
+	# below would bring it back: every commit of main that the gate has not, by its patch, touches only tidy files.
+	past=$("$here/tidy.sh" --commits "$sha" "$onto") || refuse ", and main holds a commit it has not, of more than tidy files: $(head -1 <<<"$past")"
+	merges=$(git rev-list --merges "$base..$sha")
+	[[ -z $merges ]] || refuse ", and a rebase would drop what its merge ${merges:0:8} changed itself"
+	rebased "$base" || refuse ", and its rebase over main's tidy commits conflicts"
+	gated=$(git cherry "$onto" "$sha" "$base" | sed -n 's/^+ //p' | patches | git hash-object --stdin)
+	[[ $(git rev-list --reverse "$onto..$tip" | patches | git hash-object --stdin) == "$gated" ]] ||
+		refuse ", and its rebase over main's tidy commits changed a patch: both edit one place of a file"
+	! { "$here/tidy.sh" --files "$sha" "$onto" || true; } | grep -qv '^blogs/' || relint=1
+	over=$(git log --format='  %h %s' "$sha..$onto")
 fi
 
 required=(gate)
@@ -244,41 +340,11 @@ for w in "${required[@]}"; do
 	done
 done
 [[ -z $fail ]] || exit 1
-[[ -n $check ]] && { echo "land.sh: gate/$name would land${blogs:+, rebased over the blogs/ commits on main as ${tip:0:8}}"; exit 0; }
+[[ -n $check ]] && { echo "land.sh: gate/$name would land${over:+, rebased over the tidy commits on main as ${tip:0:8}}${relint:+, once scripts/lint.sh --full passes on that}"; exit 0; }
 
-# sweep_gates deletes on origin each gate/ branch whose tip main now holds, unless a run on it is under way or it lies under a
-# gate that may still land (one not on main with a run under way or a lander waiting): runs are read from the newest 100, landers
-# from this machine's processes. The remote-tracking ref stays, as lane.py reads a landed gate's tip from it.
-sweep_gates() {
-	local active tip ref b c landed=() open=()
-	git fetch -q origin '+refs/heads/gate/*:refs/remotes/origin/gate/*' &&
-		active=$(gh run list --limit 100 --json headBranch,status --jq '.[] | select(.status != "completed") | .headBranch') ||
-		{ echo "land.sh: gate branches not swept: origin or GitHub did not answer" >&2; return 0; }
-	while read -r tip ref; do
-		[[ $ref == refs/heads/gate/* ]] || continue
-		b=${ref#refs/heads/}
-		if git merge-base --is-ancestor "$tip" "$1"; then
-			landed+=("$b $tip")
-		elif grep -qxF "$b" <<<"$active" || pgrep -f "(land-after|coord-landafter3|land)[.]sh (gate/)?${b#gate/}( |\$)" >/dev/null; then
-			open+=("$tip")
-		fi
-	done < <(git ls-remote origin 'refs/heads/gate/*')
-	for b in ${landed[@]+"${landed[@]}"}; do
-		tip=${b#* } b=${b% *}
-		! grep -qxF "$b" <<<"$active" || continue
-		for c in ${open[@]+"${open[@]}"}; do git merge-base --is-ancestor "$tip" "$c" && continue 2; done
-		git push -q --force-with-lease="refs/heads/$b:$tip" origin --delete "$b" && git update-ref "refs/remotes/origin/$b" "$tip" && echo "land.sh: deleted $b, which main holds"
-	done
-}
-
-main=$(git worktree list --porcelain | awk '/^worktree /{w=$2} /^branch refs\/heads\/main$/{print w}')
-[[ -n $main ]] || { echo "land.sh: no worktree has main checked out" >&2; exit 1; }
-[[ -z $(git -C "$main" status --porcelain) ]] || { echo "land.sh: $main is not clean" >&2; exit 1; }
-# Pushed before main moves here: a push refused because main moved since the fetch leaves local main as it was,
-# so the next land.sh, rebased over the new main, still fast-forwards it.
-git push -q origin "$tip:refs/heads/main"
-git -C "$main" merge -q --ff-only "$tip" ||
-	{ echo "land.sh: origin's main is ${tip:0:8}; run git -C $main merge --ff-only origin/main" >&2; exit 1; }
-[[ $tip == "$sha" ]] || printf 'land.sh: gated %s, landed its commits after %s rebased as %s over main, whose tree differed from %s only under blogs/; main had:\n%s\n' "${sha:0:8}" "${base:0:8}" "${tip:0:8}" "${base:0:8}" "$blogs"
+local_main
+[[ -z $relint ]] || lint_tip
+land
+[[ $tip == "$sha" ]] || printf 'land.sh: gated %s, landed its commits after %s rebased as %s over main, whose tree differed from %s only in tidy files; main had:\n%s\n' "${sha:0:8}" "${base:0:8}" "${tip:0:8}" "${base:0:8}" "$over"
 echo "land.sh: main is ${tip:0:8}"
 sweep_gates "$tip" || true

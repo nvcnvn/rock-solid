@@ -149,7 +149,7 @@ for c in "102 102" "103 103.rerun give-up"; do
 done
 
 # The scripts whole, in a checkout of their own.
-cp -R "$here" "$T/repo/scripts/dev"; cp "$here/../private-check.sh" "$T/repo/scripts/"; echo 'on: x' >"$T/repo/.github/workflows/try.yml"; printf '#!/bin/bash\ncat "$T/plan" 2>/dev/null\n' >"$T/repo/scripts/gate-plan.sh"
+cp -R "$here" "$T/repo/scripts/dev"; cp "$here/../private-check.sh" "$here/../tidy.sh" "$T/repo/scripts/"; echo 'on: x' >"$T/repo/.github/workflows/try.yml"; printf '#!/bin/bash\ncat "$T/plan" 2>/dev/null\n' >"$T/repo/scripts/gate-plan.sh"
 # The real land.sh asks by itself; this one is refused as often as $T/landfail has lines.
 cat >"$T/repo/scripts/land.sh" <<'S'
 #!/bin/bash
@@ -267,11 +267,11 @@ for c in "passed:completed:success:cancelled" "runs:in_progress::cancelled" "pas
 	la; check "land-after, its base gated twice: $what" "$? $(tail -1 "$T/out" | cut -c1-5) $(cat "$T/cancels" 2>/dev/null)" "0 main= "
 done
 # A base that main went on without ends the lander at once: pushed again as a commit that landed, or landed as another commit after it passed.
-# Blog commits on main do not. After 3 hours the lander is taken for one that waits for ever.
+# Tidy commits on main do not (../tidy.sh). After 3 hours the lander is taken for one that waits for ever.
 git checkout -q --detach main; echo z >z; git add z; git commit -qm "base, again"; new=$(git rev-parse HEAD)
-git checkout -q --detach main; mkdir -p blogs; echo p >blogs/p.md; git add blogs; git commit -qm post; blog=$(git rev-parse HEAD)
-git cherry-pick "$base" >/dev/null; git mv scripts/private-check.sh blogs/moved.md; git commit -qm "a file moved into blogs/"; moved=$(git rev-parse HEAD); git checkout -q main
-for c in "replaced:cancelled:$new:2" "landed as another commit:success:$new:2" "a file moved into blogs/ after it landed:success:$moved:2" "a blog commit:success:$blog:waits"; do
+git checkout -q --detach main; mkdir -p blogs docs; echo p | tee blogs/p.md >docs/p.md; echo >>scripts/dev/testsum.sh; git add blogs docs scripts/dev/testsum.sh; git commit -qm post; tidy=$(git rev-parse HEAD)
+git cherry-pick "$base" >/dev/null; over=$(git rev-parse HEAD); git mv scripts/private-check.sh blogs/moved.md; git commit -qm "a file moved into blogs/"; moved=$(git rev-parse HEAD); git checkout -q main
+for c in "replaced:cancelled:$new:2" "landed as another commit:success:$new:2" "a file moved into blogs/ after it landed:success:$moved:2" "a tidy commit:success:$tidy:waits"; do
 	IFS=: read -r what one on rc <<<"$c"
 	reset; git push -qf origin "$on":main
 	run 77 gate gate/base "$base" completed:$one; run 78 gate gate/top "$top" completed:success; run 79 gate gate/base "$new" completed:success
@@ -280,6 +280,14 @@ for c in "replaced:cancelled:$new:2" "landed as another commit:success:$new:2" "
 	la; got=$?; [ ! -e "$T/waits" ] || got=waits
 	check "land-after, main went on: $what" "$got $(grep -c "^base ${base:0:12} will not land: main $on" "$T/out") $(($(cat "$T/clock") - C0 < 300))" "$rc $([ $rc = 2 ] && echo 1 1 || echo 0 0)"
 done
+# A base that main holds rebased over a tidy commit has landed; one that holds tidy files alone, whose tree differs from main's in no other, has not
+# until main holds it.
+reset; git push -qf origin "$over":main; run 78 gate gate/top "$top" completed:success
+echo '(($(cat "$T/clock") < C0 + 10800)) || kill $PPID' >"$T/onsleep"
+la; check "land-after, its base landed over a tidy commit" "$? $(head -1 "$T/out") $(($(cat "$T/clock") - C0 < 300))" "0 base landed 1"
+reset; git push -qf origin main; run 77 gate gate/base "$tidy" in_progress:; run 78 gate gate/top "$top" completed:success
+echo '(($(cat "$T/clock") < C0 + 1800)) || git -C "$T/repo" push -q origin '"$tidy"':main 2>/dev/null; (($(cat "$T/clock") < C0 + 10800)) || kill $PPID' >"$T/onsleep"
+base=$tidy la; check "land-after, a base of tidy files alone" "$? $(head -1 "$T/out") $(($(cat "$T/clock") - C0 >= 1800))" "0 base landed 1"
 git push -qf origin main
 
 [ $fail = 0 ] && echo "ghrun-selftest: ok" || cat "$T/out"
