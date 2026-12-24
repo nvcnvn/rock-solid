@@ -153,7 +153,9 @@ type plants struct {
 	// (neg-extend-over-purge), and lateAskCuts cuts at every ask of a truncate's drain what the node
 	// wrote since too (neg-drain-late-ask). replyCuts goes by the purge entry the reply shows
 	// (neg-drain-reply-lost), and clockCtime gives a truncate the clock's ctime.
-	noCut, extendOverPurge, lateAskCuts, replyCuts, clockCtime bool
+	// readPastPurge reads the node's writes past the size with no look at the purge entry
+	// (neg-read-past-purge).
+	noCut, extendOverPurge, lateAskCuts, replyCuts, clockCtime, readPastPurge bool
 	// unsettled goes on over a gap that holds bytes (neg-extend-unsettled); lookOnce looks at what the
 	// node held alone (neg-look-held); lookUnread trusts its hole (neg-look-unread); markHeld answers
 	// a drain with the size it holds (neg-mark-held-size); settleCuts drops the claims

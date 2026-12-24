@@ -411,6 +411,7 @@ purge/neg-purger-no-lease.cfg	5
 purge/neg-purger-no-term.cfg	2
 purge/neg-raise-after-write.cfg	2
 purge/neg-release-on-commit.cfg	1
+purge/neg-read-past-purge.cfg	2
 purge/neg-settle-cuts-claims.cfg	3
 purge/neg-settle-ignores-marks.cfg	12
 purge/neg-skip-impatient.cfg	4

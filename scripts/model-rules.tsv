@@ -219,6 +219,7 @@ purge/neg-look-held	fsclient.lookOnce	TestALookCoversWhatTheAllocationGained
 purge/neg-look-unread	fsclient.lookUnread	TestALookCoversWhatTheAllocationGained
 purge/neg-mark-held-size	fsclient.markHeld	TestASettleIsNotSparedByAStaleLargerSize
 purge/neg-settle-cuts-claims	fsclient.settleCuts	TestASettlesDrainKeepsTheWritesPastTheSize
+purge/neg-read-past-purge	fsclient.readPastPurge	TestAReadThatSkipsThePurgeEntryShowsCutBytes
 purge/neg-drain-in-grace	meta.drainInGrace	TestAnOwnerInItsGracePeriodRunsNoSettle
 purge/neg-drain-any-answer	meta.anyDrainAnswer	TestALateDrainAnswerCountsForNoLaterDrain
 purge/neg-drain-forgets-waiter	meta.forgetsWaiter	TestADrainForgetsOnlyTheMountsThatClosedTheFile
