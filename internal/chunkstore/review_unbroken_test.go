@@ -17,7 +17,7 @@ type reviewImage [64]byte
 // one and some sharing rounds, loses the headers of one to three of its records, and holds the disk to every version it then
 // reports whole: its blocks must be that version's. rechosen lets a decision list a chunk at the version the disk holds, for
 // another copy of it, as the one after a give-up does; a chunk nothing after the lost record names is then left out, as the disk
-// has nothing to doubt it by. It returns how many chunks named after the lost record were reported whole.
+// has nothing to doubt it by, and so is a disk that lost the newest decision too, which answers with an older one and is listed. It returns how many chunks named after the lost record were reported whole.
 func reviewWhole(t *testing.T, seed uint64, rechosen bool) (proven int, bad string) {
 	r := rand.New(rand.NewPCG(seed, 419))
 	h := newRecoveryHarness(t)
@@ -159,7 +159,7 @@ func reviewWhole(t *testing.T, seed uint64, rechosen bool) (proven int, bad stri
 	}
 	after := map[core.ChunkID]bool{}
 	h.s.rec = nil
-	got, _ := h.peerState(0, 1)
+	got, decided := h.peerState(0, 1)
 	for _, e := range h.s.lost.after {
 		after[e.Chunk] = true
 	}
@@ -188,12 +188,12 @@ func reviewWhole(t *testing.T, seed uint64, rechosen bool) (proven int, bad stri
 			if e, ok := h.s.Index().Lookup(testPool, p.Chunk, uint16(b)); ok && e.LBA != 0 {
 				has = h.disk.Read(e.LBA+core.LBA(uint16(b)-e.First), 1)[0]
 			}
-			if has != want && (!rechosen || named) {
+			if has != want && (!rechosen || named && decided == in) {
 				if os.Getenv("REVIEW_DUMP") != "" {
 					for _, rec := range h.records {
 						t.Logf("lsn %d seg %d %+v", rec.lsn, rec.segment, rec.entries)
 					}
-					t.Logf("lost %d %+v; reported %+v", h.s.LostLSN(), h.s.lost, got)
+					t.Logf("lost %d %+v; decided %d of %d; reported %+v", h.s.LostLSN(), h.s.lost, decided, in, got)
 				}
 				return proven, fmt.Sprintf("seed %d: chunk %d reported whole at %#x (named after the loss: %v), block %d holds %d, want %d:%s", seed, p.Chunk.Index, p.Whole, named, b, has, want, log)
 			}
