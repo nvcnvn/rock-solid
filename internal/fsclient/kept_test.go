@@ -32,13 +32,14 @@ func (h *mount) keptSuccessor(ino uint64, keep bool) {
 	}
 }
 
-// resentFsync has an fsync that another process had in hand at the crash reach the successor: the kernel sends
-// what it resends in no order, but all of it before any new request.
-func (h *mount) resentFsync(ino, fh uint64) {
+// resentFlush has another process's close, in hand at the crash, reach the successor: the kernel sends what it resends in no
+// order, but all of it before any new request. An fsync can't be in hand beside an append or a truncate of its file, as
+// each holds the inode lock until its answer (fuse_fsync, fuse_cache_write_iter, do_truncate); a close's FUSE_FLUSH holds none.
+func (h *mount) resentFlush(ino, fh uint64) {
 	h.t.Helper()
 	h.unique++
 	u := h.unique | fuseproto.UniqueResend
-	h.m.Request(&h.ctx, h.now, &fuseproto.Request{Opcode: fuseproto.OpFsync, Unique: u, NodeID: ino, Fh: fh}, &h.out)
+	h.m.Request(&h.ctx, h.now, &fuseproto.Request{Opcode: fuseproto.OpFlush, Unique: u, NodeID: ino, Fh: fh}, &h.out)
 	h.serve()
 	h.ok(u)
 }
@@ -76,7 +77,7 @@ func TestAnAppendResentToAKeptBuffersSuccessor(t *testing.T) {
 		}
 		h.keptSuccessor(ino, tc.keep)
 		if tc.committed {
-			h.resentFsync(ino, fh)
+			h.resentFlush(ino, fh)
 			if a := h.attr(ino); a.Size != 8 {
 				t.Fatalf("the successor committed %d bytes, want 8", a.Size)
 			}
@@ -121,9 +122,9 @@ func TestAKeptAppendOutlivesTheUndoingOfAFailedDirectCall(t *testing.T) {
 
 // A cut of the node's own whose answer the crash took holds, though the entry still names the end of the
 // writes from before it: state in, 8 bytes written and a truncate to 4 stored but not answered; state out,
-// 4 bytes, whether the truncate or another process's fsync, both resent, reaches the successor first.
+// 4 bytes, whether the truncate or another process's close, both resent, reaches the successor first.
 func TestATruncateResentToAKeptBuffersSuccessorHolds(t *testing.T) {
-	for _, syncFirst := range []bool{false, true} {
+	for _, closeFirst := range []bool{false, true} {
 		h := newMount(t, Config{Grants: granted(0, 16), WriteBack: 1 << 20})
 		ino, fh := h.create(meta.RootInode, "f")
 		h.ok(h.write(ino, fh, 0, []byte("aaaabbbb")))
@@ -135,10 +136,10 @@ func TestATruncateResentToAKeptBuffersSuccessorHolds(t *testing.T) {
 		// The entry as the flush before the cut left it.
 		n.wb, n.written, n.wctime, n.wrote, n.lastWrite, n.writes = wbuf{landed: 8}, was.written, was.wctime, true, was.lastWrite, was.writes
 		h.keptSuccessor(ino, true)
-		if syncFirst {
+		if closeFirst {
 			h.m.Drain(&h.ctx, h.ask(ino), &h.out)
 			h.serve()
-			h.resentFsync(ino, fh)
+			h.resentFlush(ino, fh)
 		}
 		r.Unique = u | fuseproto.UniqueResend
 		h.m.Request(&h.ctx, h.now, &r, &h.out)
@@ -146,7 +147,7 @@ func TestATruncateResentToAKeptBuffersSuccessorHolds(t *testing.T) {
 		h.ok(r.Unique)
 		h.ok(h.sync(fuseproto.OpFsync, ino, fh))
 		if a := h.attr(ino); a.Size != 4 {
-			t.Errorf("fsync first %v: the file is %d bytes after its cut to 4", syncFirst, a.Size)
+			t.Errorf("close first %v: the file is %d bytes after its cut to 4", closeFirst, a.Size)
 		}
 	}
 }
