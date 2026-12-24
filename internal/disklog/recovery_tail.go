@@ -58,7 +58,7 @@ type laneScan struct {
 // take puts the next record in LSN order into the chain, or past its end.
 func (r *Recovery) take(ctx *core.Context, d *DecodedRecord, seg, block uint32, merge, torn bool, out *Output) {
 	lsn := d.Record.LSN
-	if lsn > r.expected && !torn && !r.gapped && r.vouched(r.expected) && r.fillHoles(r.expected, lsn) {
+	if lsn > r.expected && !r.gapped && r.vouched(r.expected) && r.fillHoles(r.expected, lsn) {
 		r.lose(r.expected, lsn)
 		r.expected = lsn
 	}
@@ -390,7 +390,7 @@ func (r *Recovery) Headerless() (lsn uint64) {
 // replay cannot miss a record of a segment the table lists without ending before it.
 func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
 	r.dropPastBlanks()
-	for g := r.expected; r.rotted(g) && r.fillHoles(g, g+1); g++ {
+	for g := r.expected; (r.rotted(g) || r.markDurable >= g) && r.fillHoles(g, g+1); g++ {
 		r.lose(g, g+1)
 		r.expected++
 	}
@@ -528,8 +528,10 @@ func (r *Recovery) markProof(l uint64) bool {
 		return false
 	}
 	f := &r.found[i]
+	if f.mark == nil {
+		r.doubted = append(r.doubted, f.ents...)
+	}
 	f.mark = f.proof
-	r.doubted = append(r.doubted, f.ents...)
 	return true
 }
 
