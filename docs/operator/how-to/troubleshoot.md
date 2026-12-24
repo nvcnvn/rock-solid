@@ -284,6 +284,15 @@ node](nodes.md#add-or-replace-a-storage-node), can leave them hung. Abort the mo
 node (`echo 1 > /sys/fs/fuse/connections/<n>/abort`) and restart its pods. Restart mounters while no I/O is
 stuck on their mounts.
 
+### The control plane's leader was cut off itself
+
+`status` shows `leader_cut_off`: the leader lost touch with most of the other voters or storage nodes at once, as when
+a switch fails over, or its machine stood still. It can't tell which of the silent nodes died, so it keeps their disks
+up for 8.5 s more, and the item names them. Nodes that live come back within that time and nothing changes; a dead one
+is marked down when it ends. You see the same, for up to 16 s, when more than half of the storage nodes really died.
+Wait it out. If it comes again and again, look at the network and the load of the leader's machine first, then at the
+nodes named ([why](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/failure-detection.md#a-leader-that-was-cut-off-itself)).
+
 ### A group has no leader for longer than a failover
 
 A failover of the control plane or of a metadata group takes a few seconds; meanwhile `status` reads `electing a
