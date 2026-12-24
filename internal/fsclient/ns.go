@@ -552,7 +552,7 @@ func (m *Machine) setattr(o *op, out *Output) {
 		if o.carry && o.foreign() {
 			m.unanswered(o, trace.FileUnanswered)
 			s.Valid &= fuseproto.AttrMtime | fuseproto.AttrMtimeNow
-			m.rerun(o, EIO, out)
+			m.recommit(o, out)
 			return
 		}
 		cut := s.Valid&fuseproto.AttrSize != 0 && o.attr.Size == s.Size && s.Size < shown(n).Size

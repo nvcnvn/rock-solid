@@ -17,6 +17,14 @@ func (m *Machine) rerun(o *op, errno fuseproto.Errno, out *Output) {
 	m.run(o, out)
 }
 
+// recommit sends o, whose first send committed the file's writes for a daemon that died, from step 0 again under no replay ID, as
+// the mount's own commits go. An ID of its own could hold a record too, of a second daemon that died in this, and
+// fail a call that lost nothing. Its Txn compares what it changes, so it may reach the store twice.
+func (m *Machine) recommit(o *op, out *Output) {
+	o.fs.Req, o.step, o.settled = nil, 0, false
+	m.run(o, out)
+}
+
 // remake has CREATE o, whose name another node's file held and lost, make the name again, under the same
 // replay ID unless its failed check was final, and so recorded.
 func (m *Machine) remake(o *op, out *Output) {

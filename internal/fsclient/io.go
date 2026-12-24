@@ -766,8 +766,8 @@ func (m *Machine) drain(o *op, out *Output) {
 // before it; reading the attributes again, it reads the entry with them and waits only while it
 // finds one. Left with no writes meanwhile, as by a fence, it commits nothing. One whose handle's
 // session the mount left before it builds its Txn fails EIO, as the owner may have purged past its
-// writes without that drain. A resent one whose first send's commit landed commits again under a
-// replay ID of its own: writes acknowledged while that send was in flight need a later mtime, and
+// writes without that drain. A resent one whose first send's commit landed commits again (recommit):
+// writes acknowledged while that send was in flight need a later mtime, and
 // the replayed result is not what its Txn would have set. An FDATASYNC commits the mtime as an FSYNC
 // does, after the bytes landed: another node that cached the file finds them only by it, and the
 // writer may never send another commit. The FLUSH of a handle opened read-only commits nothing, as its
@@ -857,7 +857,7 @@ func (m *Machine) commit(o *op, out *Output) {
 	case -1:
 		if o.foreign() {
 			m.unanswered(o, trace.FileUnanswered)
-			m.rerun(o, EIO, out)
+			m.recommit(o, out)
 			return
 		}
 		m.stored(n, &o.attr)
