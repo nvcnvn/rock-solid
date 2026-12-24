@@ -496,11 +496,13 @@ func (d *Device) OnLog(ctx *core.Context, ev *disklog.Event, out *DeviceOutput) 
 }
 
 // settle moves the start on once recovery or the format ends: an open store serves, StartDevice
-// says to format or fail one that did not recover, and a format that does not serve has failed.
+// says to format or fail one that did not recover, and a format that does not serve has failed. A
+// store serves from the start of its format, whose log ID a crash may still take back, so the disk
+// is opened, and the control plane told of it, only once the format is durable.
 func (d *Device) settle(ctx *core.Context, err error, out *DeviceOutput) {
 	if err == nil && d.st != nil {
 		err = d.st.Err()
-		if err == nil && !d.st.Serving() {
+		if err == nil && (!d.st.Serving() || !d.st.Log().Formatted()) {
 			d.flush(out)
 			return
 		}
