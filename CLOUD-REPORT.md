@@ -1,0 +1,1 @@
+RUNNING: your note of 12:50 is done (c9d32856 picked, 60,000 seeds pass). All commits stand. Passed so far: lint, meta, node fresh seeds, driver, loop, sim, ops, trace, frontend, cmd, models, pathcost, fault-cost. One purge trace of 125 fails, a gap of the spec (purge-truncate-33). Conformance, whole node and fsclient, and fsclient fresh seeds run.
