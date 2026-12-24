@@ -38,5 +38,12 @@ rm -f $T/stops $T/unreachable; touch $T/run $T/vm $T/hang
 HOME=$T/home PATH=$T/bin:$PATH bash "$script" down >>$T/out 2>&1 & a=$!; /bin/sleep 2
 check "down: no stop while a run is in the VM and limactl hangs" "$(stops)" 0
 rm -f $T/hang $T/run; wait $a; check "down: stopped once it answers idle" "$(stops)" 1
+# No room beside the kernel tests, by their script or one of their programs started by hand; pgrep's own, on a table of this test.
+rm $T/bin/limactl; printf '#!/bin/bash\n[ "$1" = -x ] && set -- -x "^$2\\$"; grep -qE -- "$2" "%s"\n' $T/ps >$T/bin/pgrep; chmod +x $T/bin/pgrep
+printf 'rs-test vm 6 14 - -\n' >$T/machines
+room() { printf '%s\n' "$1" >$T/ps; (export HOME=$T/home RS_DEV_MACHINES=$T/machines RS_DEV_STATE=$T/state; . "$(dirname "$script")/env.sh"; PATH=$T/bin:$PATH; eval "$(dev_room rs-test)"; echo "$RES_CPU $RES_MEM_GB"); }
+check "room in the VM" "$(room 'bash -lc a program')" "6 14"
+check "none beside the suite" "$(room fuse-review.sh)" "0 0"
+check "none beside one of its programs" "$(room 'sudo env CI=true RS_FUSE_DIR=/x ../cmd.test -test.run ^TestX$')" "0 0"
 [ $fail = 0 ] || cat $T/out
 rm -rf $T; exit $fail

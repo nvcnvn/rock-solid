@@ -44,7 +44,7 @@ The run names those of its change, except the last item. The gate runs no random
 says so, takes range 0, and is no full pass.
 
 **The kernel tests.** A change that triggers `posix` runs that workflow's first step, `scripts/fuse-review.sh kernel`, with `--full`: real FUSE mounts in the VM `rs-test`, for about 10 minutes,
-with nothing else started there meanwhile (on a cloud machine, on that machine). `rs-test.sh up` starts the VM. When it is stopped, or has had no room for 30 minutes, or the log does
+with nothing else started there meanwhile, and not beside such tests that somebody runs there by hand (on a cloud machine, on that machine). `rs-test.sh up` starts the VM. When it is stopped, or has had no room for 30 minutes, or the log does
 not show every test program to its end, the table and the ledger say `NOT RUN` and why, and the run is no full pass; the same command again then runs these tests alone, with lint.
 
 ## On a cloud machine
