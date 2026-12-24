@@ -53,6 +53,7 @@ func (h *CtlHost) noteGrantors() {
 // before, a grant feeds the holder, a heartbeat runs the holder's step check.
 func (h *CtlHost) leaseMsg(ctx *core.Context, ev *core.Event, out *CtlHostOutput) {
 	defer free(ctx, &ev.Msg)
+	h.beatFrom(ctx, ev.Peer)
 	l, t := &h.leases, lease.Now(ctx)
 	frame, data := chunkstore.Frame(ctx.Pool, &ev.Msg)
 	switch k, _ := chunkstore.Peek(frame); k {
