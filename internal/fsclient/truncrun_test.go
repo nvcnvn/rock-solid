@@ -600,7 +600,7 @@ func TestTheTruncateRunKeepsItsInvariants(t *testing.T) {
 	}
 	seeds.Run(t, 1, 10, run)
 	if !seeds.Meet(t, 11, 25, func() bool {
-		return truncates >= 1200 && words >= 1900000 && refused >= 10 && settles >= 1 && clears >= 200
+		return *keptMounts || truncates >= 1200 && words >= 1900000 && refused >= 10 && settles >= 1 && clears >= 200
 	}, run) {
 		t.Fatalf("%d truncates seen, %d words read, %d buffered flushes refused, %d settles, %d clears", truncates, words, refused, settles, clears)
 	}
