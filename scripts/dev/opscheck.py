@@ -10,7 +10,7 @@
 lane.py listen waits for a finding by listen below, and the watchdog shows the user one that stood 30 minutes with nobody listening.
   opscheck.py checked REPORT    a check is done, its findings in REPORT: appends its line (time, setup, numbers of waits.py, REPORT) to
                                 workflow-check.tsv in the state folder
-What the cases remember is runs/opscheck.json there, each answer of a machine a line of runs/answers.tsv."""
+What the cases remember is runs/opscheck.json there, each answer of a machine, and whether the VM rs-test is up, a line of runs/answers.tsv."""
 import concurrent.futures, contextlib, datetime, glob, os, subprocess, sys, time
 
 import poll
@@ -91,11 +91,15 @@ def cases(env, dry):
             elif text == AWAY and now - s["answered"] > DAY:
                 yield m.name, f"it has not answered for {(now - s['answered']) / DAY:.0f} d: wake it, or take its line out of dev-hosts"
         keep()
-        if not dry and answers:
+        up = {n: a[2] not in (AWAY, REFUSES) for n, a in answers.items()}
+        if "rs-test" in listed:  # waits.py counts its idle time only while it is up
+            with contextlib.suppress(OSError, subprocess.TimeoutExpired):
+                up["rs-test"] = subprocess.run(["limactl", "list", "--format", "{{.Status}}", "rs-test"], capture_output=True, text=True, timeout=30).stdout.strip() == "Running"
+        if not dry and up:
             with open(f"{state}/runs/answers.tsv", "a") as f:
                 if not f.tell():
                     f.write("time\tmachine\tanswers\n")
-                f.writelines(f"{now:.0f}\t{n}\t{a[2] not in (AWAY, REFUSES):d}\n" for n, a in answers.items())
+                f.writelines(f"{now:.0f}\t{n}\t{u:d}\n" for n, u in up.items())
 
     def due(lanes, procs):
         last = (rows(f"{state}/workflow-check.tsv") or [None])[-1]

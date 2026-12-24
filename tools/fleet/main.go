@@ -753,11 +753,6 @@ func (f *fleet) status(w io.Writer, now time.Time) error {
 			return err
 		}
 	}
-	if b, err := os.ReadFile(filepath.Join(f.dir, "pid")); err != nil {
-		fmt.Fprintln(w, "the loop is not running (scripts/fleet.sh start)")
-	} else if pid, _ := strconv.Atoi(strings.TrimSpace(string(b))); syscall.Kill(pid, 0) != nil {
-		fmt.Fprintln(w, "the loop is not running (scripts/fleet.sh start); its pid file is stale")
-	}
 	fmt.Fprintf(w, "%-8s %-7s %5s %4s  %-44s %-6s %10s %9s  %s\n", "host", "arch", "cores", "idle", "runs", "since", "seed-h day", "week", "note")
 	for _, h := range f.hosts {
 		st := f.state[h.name]

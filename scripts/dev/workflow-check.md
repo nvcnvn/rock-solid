@@ -7,7 +7,7 @@ is fine). `S` below is that folder, `scripts/dev/env.sh` prints it as `state=`. 
 
 1. **The numbers.** Run `scripts/dev/waits.py`: it covers the time since the last check and puts the last check's number beside each. Look for
    runs that waited while a machine that fits them stood idle, a machine with few runs or few that passed, gates that failed, the time from a
-   lane's ready to landed, and tokens. A number that got worse by half or more needs its cause, not only its size. Read the rows of
+   commit's author date to main and from a cloud report to the next commit on its work, how many ships went `--unchecked`, and tokens. A number that got worse by half or more needs its cause, not only its size. Read the rows of
    `S/runs/pipeline-health.tsv` for when it happened.
 2. **Failed gates.** For each one listed: a bug of the change, a flaky test, or a fault of the setup? The lane's note in `S/runs/lanes.log`,
    its `S/runs/land-<gate>.log` and the failed run's log say. Count them by cause; a cause that came twice is a finding.

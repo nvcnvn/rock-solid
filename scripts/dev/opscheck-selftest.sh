@@ -118,6 +118,20 @@ run 900 hosted 3; back ran=20; watch; [ -z "$out" ] || bad "a run 20 hours ago"
 back ran=30; watch; has "a day without a run" '^machine\|shed\|it answers and got no boxrun for 1 d, while 1 runs that fit it waited'
 run 5 shed 2; watch; has "it got a run" '^machine\|shed\|cleared'
 [ "$(tail -1 "$T/state/runs/answers.tsv" | cut -f2-)" = "shed	1" ] || bad "its answers are not kept"
+# The VM rs-test's are whether it runs, as nothing counts its idle time while it is off; no ssh asks it.
+cp "$T/machines" "$T/machines.was"; echo 'rs-test vm 6 14 - -' >>"$T/machines"
+for s in Running Stopped; do printf '#!/bin/bash\n[ "${@: -1}" != rs-test ] || echo %s\n' "$s" >"$T/bin/limactl"; watch; done
+[ "$(cut -f2- "$T/state/runs/answers.tsv" | grep rs-test | paste -s -d' ' -)" = "rs-test	1 rs-test	0" ] || bad "whether rs-test runs"
+printf '#!/bin/bash\n' >"$T/bin/limactl"; mv "$T/machines.was" "$T/machines"
+# fleet.sh asks launchd, which runs the loop and writes no pid file, before an old pid file.
+cp "$here/../fleet.sh" "$T/repo/scripts/"; printf '#!/bin/bash\n' >"$T/bin/go"; chmod +x "$T/bin/go"; export FLEET_DIR=$T/fleet FLEET_SSH_KEY=x
+fleet() { out=$("$T/repo/scripts/fleet.sh" "$1" 2>&1); }
+printf '#!/bin/bash\nexit 113\n' >"$T/bin/launchctl"; echo $$ >"$T/fleet/pid"; fleet status; has "started by hand" "^the loop runs, pid $$\$"
+printf '#!/bin/bash\nprintf "\\tstate = running\\n\\tpid = 77\\n"\n' >"$T/bin/launchctl"
+fleet status; has "by launchd" '^the loop runs, pid 77, by launchd$'; fleet stop; has "no stop of a stranger" 'launchd runs it, pid 77.*loops.sh off fleet$'; fleet start; has "no second loop" 'already running, pid 77'
+rm "$T/fleet/pid"; printf '#!/bin/bash\nprintf "\\tstate = not running\\n"\n' >"$T/bin/launchctl"; fleet status; has "loaded and ended" '^the loop is not running, though launchd has it'
+printf '#!/bin/bash\nexit 113\n' >"$T/bin/launchctl"; fleet status; has "nobody runs it" '^the loop is not running [(]'
+printf '#!/bin/bash\n' >"$T/bin/launchctl"; rm "$T/bin/go"; unset FLEET_DIR FLEET_SSH_KEY
 
 # A run that failed on main. on: poll.py's file with the runs named, each ID:WORKFLOW:EVENT:BRANCH:STATUS[:CONCLUSION].
 checked "$(hours 40)" "$setup"; watch

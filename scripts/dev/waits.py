@@ -1,9 +1,10 @@
 #!/usr/bin/env python3
 """waits.py [FROM [TO]]: the numbers of a workflow check (workflow-check.md) between two local times (YYYY-MM-DDTHH:MM; by default since the last
 line of workflow-check.tsv, else 3 days ago): boxrun's waits, what each machine ran and how long it stood idle while a run that fit it waited,
-gates and hosted hours, the time from a lane's ready to landed, tokens; each beside the last check's; then the gates that failed and the
-watchdog's findings that came more than twice. It reads what the tools keep in the state folder and the agents' transcripts, and asks nobody.
-Idle is an upper bound where a GitHub job, the soak or, before runs/answers.tsv began, a lent machine's absence held the room."""
+gates and hosted hours, the time from a commit's author date to main and from a cloud session's report to the next commit on its work, tokens; each beside the last check's; then the gates that failed, each once, and
+the watchdog's other findings that came more than twice. It reads what the tools keep in the state folder and the agents' transcripts, and asks nobody.
+Idle is an upper bound where a GitHub job, the soak or, before runs/answers.tsv began, a lent machine's absence held the room; the VM
+rs-test, up only while somebody needs it, counts from the first pass of the watchdog that found it running."""
 import bisect, datetime, glob, json, os, re, subprocess, sys, time
 from collections import Counter, defaultdict
 
@@ -13,6 +14,7 @@ from opscheck import rows
 ENV = dict(l.split("=", 1) for l in subprocess.run([os.path.join(os.path.dirname(os.path.abspath(__file__)), "env.sh")],
                                                    capture_output=True, text=True, check=True).stdout.splitlines())
 H = ENV["state"]
+REPORT = "CLOUD-REPORT.md"
 PATIENT = 300  # a run that waited less is not held against a machine
 
 
@@ -64,7 +66,8 @@ def boxruns(a, b, out, say):
             continue
         seen, idle, use = away[m.name], 0, used[m.name]
         for i in range(n):
-            if seen and (k := bisect.bisect(seen, (a + 60 * i, True))) and not seen[k - 1][1]:
+            k = bisect.bisect(seen, (a + 60 * i, True))
+            if not (seen[k - 1][1] if k else m.name != "rs-test"):
                 continue
             cpu, gb = m.cpu - use[i][0], m.gb - use[i][1] - 12 * (m.name == "rs-ci")  # boxrun.sh's caps
             idle += any(c <= cpu and g <= gb for c, g in waiting[i])
@@ -89,26 +92,64 @@ def gates(a, b, out, say):
         f"agents' queue {out['agent_q_h']} h")
 
 
+def git(*a):
+    return subprocess.run(["git", "-C", ENV["main"], *a], capture_output=True, text=True, check=True).stdout
+
+
+def landings(a, b, out, say):
+    """landings measures each commit main got, from the date its author first wrote it, which a rebase keeps, by the entries origin/main's reflog has here."""
+    main = [l.split() for l in git("reflog", "show", "--format=%H %gd", "--date=unix", "refs/remotes/origin/main").splitlines()]
+    took = []
+    for (new, when), (old, _) in zip(main, main[1:]):
+        t = int(re.search(r"{(\d+)}", when)[1])
+        if a <= t < b:
+            took += [(t - int(at)) / 3600 for at in git("log", "--no-merges", "--format=%at", f"{old}..{new}").split()]
+    out.update(author_landed_med_h=round(pct(took, .5), 1), author_landed_p90_h=round(pct(took, .9), 1))
+    say(f"landings: a commit's author date to main median {pct(took, .5):.1f} h, p90 {pct(took, .9):.1f} h of {len(took)}")
+
+
 def lanes(a, b, out, say):
-    ready, shipped, whole, gate = {}, {}, [], []
+    shipped, gate, ships = {}, [], []
     with open(f"{H}/runs/lanes.log") as f:
         for l in f:
             m = re.match(r"(\S+) ([\w.-]+): (.*)", l)
             if not m:
                 continue
             t, n, text = at(m[1]), m[2], m[3]
-            if text.startswith("ready={"):
-                ready[n] = t
-            elif text.startswith("shipped "):
+            if text.startswith("shipped "):
                 shipped[n] = t
+                ships += [", unchecked: " in text] if a <= t < b else []
             elif re.fullmatch(r"gate/\S+ landed", text):
                 if a <= t < b:
-                    whole += [(t - ready[n]) / 3600] if n in ready else []
                     gate += [(t - shipped[n]) / 3600] if n in shipped else []
-                ready.pop(n, None), shipped.pop(n, None)
-    out.update(ready_landed_med_h=round(pct(whole, .5), 1), ready_landed_p90_h=round(pct(whole, .9), 1), shipped_landed_med_h=round(pct(gate, .5), 1))
-    say(f"lanes: ready to landed median {pct(whole, .5):.1f} h, p90 {pct(whole, .9):.1f} h of {len(whole)} lanes marked ready; shipped to landed median "
-        f"{pct(gate, .5):.1f} h of {len(gate)}")
+                shipped.pop(n, None)
+    out.update(shipped_landed_med_h=round(pct(gate, .5), 1), ships=len(ships), unchecked=sum(ships))
+    say(f"lanes: shipped to landed median {pct(gate, .5):.1f} h of {len(gate)}; {sum(ships)} of {len(ships)} ships went --unchecked")
+
+
+def cloud(a, b, out, say):
+    """cloud measures how long the work of a cloud session lay after its final report: until the first commit that builds on its last one, or is a copy
+    of it, which has its author date. A report over no commit of its own, a review's, has nothing to build on."""
+    commits = {}  # {commit: (committed, authored, parents)}
+    for l in git("log", "--all", f"--since={int(a) - 7 * 86400}", "--format=%H|%ct|%at|%P").splitlines():
+        c, ct, when, parents = l.split("|")
+        commits[c] = int(ct), when, parents.split()
+    told = git("log", "--remotes=origin/cloud", f"--since={int(a) - 7 * 86400}", "--diff-filter=AM", "--format=%H", "--", REPORT).split()
+    main = set(git("rev-list", f"--since={int(a) - 7 * 86400}", "origin/main").split())
+    took, none = [], 0
+    for c in told:
+        if not a <= commits[c][0] < b or git("show", f"{c}:{REPORT}").startswith("RUNNING"):
+            continue
+        work = c
+        while work in told:
+            work = (commits[work][2] or [""])[0]
+        if work not in commits or work in main:
+            continue
+        after = [ct for x, (ct, when, parents) in commits.items() if commits[c][0] < ct < b and x not in told and (when == commits[work][1] or {c, work} & {*parents})]
+        took += [(min(after) - commits[c][0]) / 3600] if after else []
+        none += not after
+    out.update(report_next_med_h=round(pct(took, .5), 1), report_next_p90_h=round(pct(took, .9), 1), reports_left=none)
+    say(f"cloud: a report to the next commit on its work median {pct(took, .5):.1f} h, p90 {pct(took, .9):.1f} h of {len(took)}; {none} more have none yet")
 
 
 def tokens(a, b, out, say):
@@ -138,10 +179,10 @@ def tokens(a, b, out, say):
 def numbers(a, b):
     """numbers returns {name: number} and the lines that say them."""
     out, lines = {}, []
-    for part in boxruns, gates, lanes, tokens:
+    for part in boxruns, gates, landings, lanes, cloud, tokens:
         try:
             part(a, b, out, lines.append)
-        except (OSError, IndexError) as e:
+        except (OSError, IndexError, subprocess.CalledProcessError) as e:
             lines.append(f"{part.__name__}: not read: {e}")
     return out, lines
 
@@ -156,10 +197,13 @@ def main():
     was = dict(p.split("=") for p in past[-1][2].split()) if past else {}
     print("now (the check of " + (past[-1][0] if past else "none yet") + "): " + " ".join(f"{k}={v}" + (f"({was[k]})" if k in was else "") for k, v in out.items()))
     told = [r for r in rows(f"{H}/findings.tsv") if len(r) > 3 and a <= at(r[0]) < b and not r[3].startswith(("cleared after ", "still, since "))]
+    failed = {}  # {gate: its findings}: a batch's has one for each member
     for r in told:
         if r[1] == "gates" and " FAILED " in r[3]:
-            print(f"failed gate: {r[0][5:16]} {r[2]}: {r[3][:80]}")
-    for (case, who), n in Counter((r[1], r[2]) for r in told).most_common():
+            failed.setdefault(r[3].split()[0], []).append(r)
+    for f in failed.values():
+        print(f"failed gate: {f[0][0][5:16]} {', '.join(dict.fromkeys(r[2] for r in f))}: {f[0][3][:80]}")
+    for (case, who), n in Counter((r[1], r[2]) for r in told if not (r[1] == "gates" and " FAILED " in r[3])).most_common():
         if n > 2:
             print(f"found {n} times: {case}, {who}: {next(r[3] for r in reversed(told) if (r[1], r[2]) == (case, who))[:120]}")
 
