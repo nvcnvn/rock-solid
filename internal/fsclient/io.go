@@ -139,7 +139,11 @@ func (m *Machine) purged(o *op, n *node) bool {
 // SetAttr under extendOverPurge or otherwise.
 func (m *Machine) extend(o *op, ino uint64, a, b *meta.Attr) error {
 	if b.Size > a.Size && !m.plant.extendOverPurge {
-		return o.fs.Extend(ino, a, b)
+		err := o.fs.Extend(ino, a, b)
+		if m.plant.sizeUnchecked {
+			o.fs.Txn.Ops = slices.DeleteFunc(o.fs.Txn.Ops, func(c meta.Op) bool { return c.Kind == meta.OpCheckField && c.Off == meta.AttrSize })
+		}
+		return err
 	}
 	return o.fs.SetAttr(ino, a, b, nil)
 }
@@ -887,6 +891,9 @@ func (m *Machine) commit(o *op, out *Output) {
 		m.sent(o, trace.FileCommit, ino, b.Size, a.Size)
 		if b.Size == a.Size {
 			o.attr.Ctime = a.Ctime
+			if m.plant.coveredKept {
+				n.entry = Entry{Ino: ino}
+			}
 			m.build(o, o.fs.Touch(ino, a.Size, meta.Mtime(0, n.lastWrite, n.reported)), out)
 			return
 		}

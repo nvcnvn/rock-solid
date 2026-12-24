@@ -241,8 +241,19 @@ func TestALossOfAnOlderStateOutlivesTwoSuccessors(t *testing.T) {
 // A mount handed kept entries counts their blocks as buffered at once, sends nothing of them before the storage nodes refuse
 // its predecessor's messages, and then flushes them to the volume's pool its state names, though the volume's record was
 // not read yet: state in, an open file with 5000 bytes kept; events, the session, an owner's ask to drain the file,
-// Settled, and the ask again; state out, one flush of those bytes, after the second ask.
+// Settled, and the ask again; state out, one flush of those bytes, after the second ask. Planted noIncFence, one goes before:
+// the dead daemon's own flush of them, still on its way, could land over whatever the node writes after it.
 func TestAMountFlushesKeptBytesOnlyOnceItsPredecessorIsFenced(t *testing.T) {
+	for _, planted := range []bool{false, true} {
+		if before, after := keptFlushes(t, plants{noIncFence: planted}); planted != (before > 0) || before+after != 1 {
+			t.Errorf("planted %t: %d flushes went before the predecessor was fenced and %d after, want 1 in all", planted, before, after)
+		}
+	}
+}
+
+// keptFlushes counts what the script above flushes before and after Settled.
+func keptFlushes(t *testing.T, p plants) (before, after int) {
+	t.Helper()
 	ctx := &core.Context{Now: 1, Pool: sim.NewPool(64<<20, 1<<16)}
 	a := newArea(t, 16<<20, 16)
 	g := NewMount(Config{Volume: vol, Mount: 1, SlotLimit: 1 << 20, Kept: a}, 1)
@@ -253,6 +264,7 @@ func TestAMountFlushesKeptBytesOnlyOnceItsPredecessorIsFenced(t *testing.T) {
 	}
 	copy(a.Bytes(buf), pattern(5000))
 	e := Entry{Index: 1, Ino: 5, Buf: buf, Size: 8192, Hi: 5000, End: 5000, Ctime: 1}
+	g.plant = p
 	g.Resume(7, 9, fuseproto.Params{}, []Handle{{Fh: 1, Ino: 5, Lost: true}}, nil, 0)
 	g.ResumeKept(1, []Entry{e})
 	grants := &meta.GrantClient{}
@@ -290,15 +302,14 @@ func TestAMountFlushesKeptBytesOnlyOnceItsPredecessorIsFenced(t *testing.T) {
 	}
 	g.SetSession(ctx, 7, meta.SessionLease, out)
 	drain()
-	if n := flushes(); n != 0 {
-		t.Fatalf("%d flushes went before the predecessor was fenced", n)
-	}
+	before = flushes()
 	g.Settled()
 	g.SetSession(ctx, 7, meta.SessionLease, out)
 	drain()
-	if n := flushes(); n != 1 || g.cfg.Pool != 0 {
-		t.Fatalf("%d flushes went once it was, want 1; the mount's pool is %d", n, g.cfg.Pool)
+	if after = flushes(); g.cfg.Pool != 0 {
+		t.Fatalf("the mount's pool is %d", g.cfg.Pool)
 	}
+	return before, after
 }
 
 // A drain whose read fails is answered to nobody, and the owner asks again, so the machine still claims what it wrote, and the entry says
