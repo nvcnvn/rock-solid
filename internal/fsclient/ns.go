@@ -455,7 +455,7 @@ func (m *Machine) setattr(o *op, out *Output) {
 			pending = &p
 		}
 		if o.req.Opcode == fuseproto.OpFallocate {
-			s.Size = max(s.Size, shown(n).Size)
+			s.Size = max(o.req.Offset+o.req.Length, shown(n).Size)
 		}
 		if m.asksCall(o, out) {
 			return

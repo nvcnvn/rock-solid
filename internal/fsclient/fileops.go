@@ -24,6 +24,10 @@ func (m *Machine) fallocate(o *op, out *Output) {
 	n := m.node(ino)
 	off, end := o.req.Offset, o.req.Offset+o.req.Length
 	grows := o.req.OpFlags&fuseproto.FallocKeepSize == 0
+	sized := end
+	if !grows {
+		sized = 0
+	}
 	zero := o.req.OpFlags&^fuseproto.FallocKeepSize == fuseproto.FallocZeroRange
 	punch := zero || o.req.OpFlags == fuseproto.FallocPunchHole|fuseproto.FallocKeepSize
 	switch {
@@ -42,10 +46,14 @@ func (m *Machine) fallocate(o *op, out *Output) {
 	case o.req.OpFlags != 0 && !punch:
 		m.fail(o, EOPNOTSUPP, out)
 	case o.step == fallocPunched:
+		size, wait := m.served(o, n, ino, sized, out)
+		if wait {
+			return
+		}
 		// The bytes are zeroed, so a file truncated meanwhile is not refused for space.
 		o.step, o.sized = 0, true
 		o.req.Setattr = fuseproto.Setattr{Valid: fuseproto.AttrMtimeNow}
-		if grows && end > shown(n).Size {
+		if grows && end > size {
 			o.req.Setattr = fuseproto.Setattr{Valid: fuseproto.AttrSize | fuseproto.AttrMtimeNow, Size: end}
 		}
 		m.setattr(o, out)
@@ -68,6 +76,10 @@ func (m *Machine) fallocate(o *op, out *Output) {
 		if zero && grows && !m.fits(o, n, end, nil, out) {
 			return
 		}
+		size, wait := m.served(o, n, ino, sized, out)
+		if wait {
+			return
+		}
 		a := shown(n)
 		stop := min(end, a.AllocEnd*core.ChunkSize)
 		if !zero || !grows {
@@ -84,7 +96,7 @@ func (m *Machine) fallocate(o *op, out *Output) {
 			}
 		}
 		switch {
-		case grows && end > a.Size && (!punch || off >= stop):
+		case grows && end > size && (!punch || off >= stop):
 			o.step = 0
 			o.req.Setattr = fuseproto.Setattr{Valid: fuseproto.AttrSize, Size: end}
 			m.setattr(o, out)
