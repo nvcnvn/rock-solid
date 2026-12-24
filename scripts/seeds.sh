@@ -4,8 +4,10 @@
 # CPUs, at most 4) of GOMEMLIMIT (default 1GiB) and TIMEOUT (default 30m, 0 for none) each. SEEDS
 # replaces every test's count and SEEDS_FIRST its first seed; SEEDS_RANGE=k runs seeds k*n to k*n+n-1
 # of each test, n its count, so two ranges never share a seed. SEEDS_SCALE=m runs m times each count,
-# from the same first seed. Arguments keep only the tests named,
-# each of which must be a test name in the list, matched whole.
+# from the same first seed. Arguments, [PACKAGE:]TEST[=COUNT], keep only the tests named, each of which must be a
+# test name in the list, matched whole, of PACKAGE alone with one; COUNT is how many seeds of it run, whatever SEEDS and SEEDS_SCALE say.
+# SEEDS_PAST=n has a process that fails at a seed go on after it, until n of its seeds failed, and print how many it left
+# unrun then; it needs SEEDS_RANGE or SEEDS_FIRST, as a test's own first seed is not known here.
 # SHARD=i SHARDS=k (default 0 and 1) run only the i-th of k contiguous parts of each test's seeds, so k
 # runs, one per i, run every seed once.
 # UNITS, lines of "package test i/k [r | first count]" as scripts/gate-plan.sh --seeds plans them, runs
@@ -256,7 +258,9 @@ part=
 only=" ${*:-} "
 unknown=0
 for name in "$@"; do
-	awk -v t="$name" 'NF == 3 && $2 == t { f = 1 } END { exit !f }' <<<"$tests" && continue
+	[[ $name != *=* || $name =~ =[1-9][0-9]*$ ]] || { echo "$name: the count after = is a number from 1" >&2; exit 1; }
+	name=${name%%=*}
+	awk -v t="$name" 'NF == 3 && ($2 == t || $1 ":" $2 == t) { f = 1 } END { exit !f }' <<<"$tests" && continue
 	unknown=1
 	where=$(grep -rlF --include='*_test.go' "func $name(" internal tools cmd 2>/dev/null | head -1 || true)
 	if [[ $name == *" "* ]]; then
@@ -271,32 +275,75 @@ done
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 trap 'kill $(jobs -p) 2>/dev/null; exit 130' INT TERM
+# named PKG TEST: whether the arguments keep it, setting asked to the count they give it.
+named() {
+	local a
+	asked=
+	[ "$only" != "  " ] || return 0
+	for a in $only; do
+		case ${a%%=*} in "$2" | "$1:$2") ;; *) continue ;; esac
+		[[ $a != *=* ]] || asked=${a#*=}
+		return 0
+	done
+	return 1
+}
+# binary FLAG...: the test's process, ended with the shell that waits for it.
+binary() {
+	(cd "$pkg" && exec "$bin" -test.run "^$test\$" -test.timeout "${TIMEOUT:-30m}" "$@") &
+	child=$!
+	wait "$child"
+}
+# process I: the I-th process of a test, into $tmp/out.I.
+process() {
+	local part=$((shard * jobs + $1)) parts=$((shards * jobs)) out=$tmp/out.$1 failures=0 lo hi seed child
+	trap 'kill "$child" 2>/dev/null; exit 143' TERM
+	binary -seeds "$n" ${first:+-seeds.first "$first"} -seeds.shard "$part/$parts" >"$out" 2>&1 && return
+	cp "$out" "$out.last"
+	lo=$((${first:-0} + n * part / parts)) hi=$((${first:-0} + n * (part + 1) / parts))
+	while :; do
+		failures=$((failures + 1))
+		seed=$(sed -n 's/.*replay: go test .* -seed \([0-9][0-9]*\).*/\1/p' "$out.last" | sort -n | head -1)
+		[ -n "$seed" ] || { echo "$pkg $test: process $1 of $jobs failed and named no seed" >>"$out"; return 1; }
+		[ -n "${SEEDS_PAST:-}" ] && [ -n "$first" ] || return 1
+		# A seed of no part of this process says nothing of where it stopped.
+		((seed >= lo && seed < hi)) || seed=$((lo - 1))
+		lo=$((seed + 1))
+		((lo < hi)) || return 1
+		if ((failures >= SEEDS_PAST || seed < first + n * part / parts)); then
+			echo "$pkg $test: left $((hi - lo)) of $n seeds unrun after $failures failures" >>"$out"
+			return 1
+		fi
+		! binary -seeds $((hi - lo)) -seeds.first "$lo" >"$out.last" 2>&1 || return 1
+		cat "$out.last" >>"$out"
+	done
+}
 total=0
 start=$SECONDS
 status=0
 
 while read -r pkg test count; do
 	[ -n "$pkg" ] || continue
-	if [ "$only" != "  " ] && [[ "$only" != *" $test "* ]]; then
-		continue
-	fi
+	named "$pkg" "$test" || continue
 	bin="$tmp/${pkg//\//_}.test"
 	[ -x "$bin" ] || go test -c -o "$bin" "./$pkg"
 	n=${SEEDS:-$count}
 	first=${SEEDS_FIRST:-}
 	[ -z "${SEEDS_RANGE:-}" ] || first=$((SEEDS_RANGE * n))
-	n=$((n * ${SEEDS_SCALE:-1}))
+	n=${asked:-$((n * ${SEEDS_SCALE:-1}))}
 	began=$SECONDS
 	pids=()
 	for ((i = 0; i < jobs; i++)); do
-		(cd "$pkg" && exec "$bin" -test.run "^$test\$" -test.timeout "${TIMEOUT:-30m}" -seeds "$n" \
-			${first:+-seeds.first "$first"} -seeds.shard "$((shard * jobs + i))/$((shards * jobs))" >"$tmp/out.$i" 2>&1) &
+		process "$i" &
 		pids+=($!)
 	done
 	failed=0
 	for ((i = 0; i < jobs; i++)); do
-		if ! wait "${pids[$i]}"; then
+		rc=0
+		wait "${pids[$i]}" || rc=$?
+		if [ $rc != 0 ]; then
 			cat "$tmp/out.$i"
+			# process ends with 1 when it told what failed; anything else ended it before it could.
+			[ $rc = 1 ] || echo "$pkg $test: process $i of $jobs failed and named no seed"
 			failed=1
 		elif grep -q "no tests to run" "$tmp/out.$i"; then
 			failed=2
