@@ -25,11 +25,9 @@ func (l *Log) Space() Space {
 }
 
 // CheckpointRetry reports whether a checkpoint begun now may end though nothing became durable since
-// one failed: that one failed for room and a segment is free, or items wait and leave no round to
-// wait for.
-func (l *Log) CheckpointRetry() bool {
-	return l.cpNoSpace && l.freeCount() > 0 || l.count == 0 && l.Queued() > 0
-}
+// one failed: that one failed for room and a segment is free. Such a try waits for the disk, so it
+// does not fail in the call that begins it.
+func (l *Log) CheckpointRetry() bool { return l.cpNoSpace && l.freeCount() > 0 }
 
 // LaneView is a lane as operators read it: its name, the segment it has open (0 for none) and
 // the blocks left in it, the items queued on it, the kind of the first, and where that item
