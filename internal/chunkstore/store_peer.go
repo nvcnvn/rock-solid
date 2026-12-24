@@ -475,12 +475,27 @@ func (s *Store) noteLost(ev *disklog.Event) {
 			s.ix.LostDecided(e, ev.LSN)
 			if past {
 				s.lost.marks = append(s.lost.marks, *e)
+				s.keepDoubts(e)
 			}
 			if past && s.plant.lostReplayClears {
 				s.lost.decided = append(s.lost.decided, *e)
 			}
 		case past && e.Kind != disklog.EntryBlob:
 			s.lost.after = append(s.lost.after, *e)
+		}
+	}
+}
+
+// keepDoubts takes the chunks of decision marker e's PG that the index keeps in doubt for named after the lost record, before
+// the marker ends that doubt: the decision listed each it kept, but its list is logged before the marker, and the lost record
+// may have held it.
+func (s *Store) keepDoubts(e *disklog.Entry) {
+	if s.plant.markerEndsDoubt {
+		return
+	}
+	for _, d := range s.ix.Doubts(s.ix.Lost(nil)) {
+		if ofPG(&d, e.Pool, e.Owner, uint32(e.Length)) {
+			s.lost.after = append(s.lost.after, d)
 		}
 	}
 }
