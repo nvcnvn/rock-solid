@@ -97,10 +97,10 @@ storageClasses:
 # storage runs a storage daemon on each Kubernetes node listed, with that node's rock-solid node ID,
 # first loop address and devices, in either mode; name is the node's kubernetes.io/hostname label,
 # and its admin port exporter.adminPort on the listen address. A device is a whole drive by its
-# /dev/disk/by-id/ path. The daemon formats a drive only if the first 4 KiB and the 4 KiB below
-# 64 MiB, where its superblocks go, read as zeros; one with a partition table or a filesystem is
-# reported failed and never written. Data elsewhere is not looked for, so name only drives you mean
-# to give it, and zero their first 64 MiB:
+# /dev/disk/by-id/ path. The daemon formats a drive only if its first 64 MiB read as zeros; one
+# with a partition table or a filesystem there is reported failed and never written. Past them it
+# looks only for an old Linux RAID superblock near the end (wipefs -a clears it), so name only
+# drives you mean to give it, and zero their first 64 MiB:
 #   dd if=/dev/zero of=/dev/disk/by-id/<drive> bs=1M count=64 oflag=direct
 storage:
   nodes: []

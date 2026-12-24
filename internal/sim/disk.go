@@ -582,6 +582,16 @@ func (d *Disk) Wipe() {
 	clear(d.bad)
 }
 
+// ClearStart writes zeros over the disk's first n blocks durably, as an operator who gives a used drive to a node does.
+func (d *Disk) ClearStart(n uint64) {
+	zero := make([]byte, core.BlockSize)
+	for lba := range core.LBA(min(n, d.blocks)) {
+		if blk, _ := d.view(lba); blk != nil || d.durable[lba] != nil {
+			d.Put(lba, zero)
+		}
+	}
+}
+
 // Put writes whole blocks at lba durably, as content left on the disk before a test starts.
 func (d *Disk) Put(lba core.LBA, data []byte) {
 	if len(data)%core.BlockSize != 0 || !d.inRange(lba, uint64(len(data)/core.BlockSize)) {

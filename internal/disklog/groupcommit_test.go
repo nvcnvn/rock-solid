@@ -29,8 +29,8 @@ func TestFormatZeroesTrimsThenWritesBothSuperblocks(t *testing.T) {
 	}
 	h.trace = h.trace[len(zeros):]
 	var trims []string
-	for s := uint32(1); s < h.geo.SegmentCount; s++ {
-		trims = append(trims, fmt.Sprintf("trim %d+%d io%d", h.geo.LBA(s, 0), h.geo.SegmentBlocks, f+3+core.IOID(s)))
+	for s := disklog.FirstTrimmed(h.geo); s < h.geo.SegmentCount; s++ {
+		trims = append(trims, fmt.Sprintf("trim %d+%d io%d", h.geo.LBA(s, 0), h.geo.SegmentBlocks, f+4+core.IOID(len(trims))))
 	}
 	h.wantTrace(trims[:disklog.FormatTrims]...)
 	h.step(0)
@@ -65,13 +65,13 @@ func TestFormatZeroesTrimsThenWritesBothSuperblocks(t *testing.T) {
 func TestFormatCountsOnlyItsTrimsCompletions(t *testing.T) {
 	h := newHarness(t, gib, 1<<20, testConfig(0))
 	f := h.formatIO()
-	for range 4 + h.geo.SegmentCount - 2 {
+	for range 4 + h.formatTrims() - 1 {
 		h.step(0)
 	}
 	if len(h.pending) != 1 || h.pending[0].act.Kind != core.ActDiskTrim {
 		t.Fatalf("not one trim pending before the last: %q", h.trace[len(h.trace)-2:])
 	}
-	trimsEnd := f + 3 + core.IOID(h.geo.SegmentCount)
+	trimsEnd := f + 4 + core.IOID(h.formatTrims())
 	for _, io := range []core.IOID{f + 1, f + 3, trimsEnd, trimsEnd + 1} {
 		h.feed(core.Event{Kind: core.EvDiskDone, IO: io})
 	}
