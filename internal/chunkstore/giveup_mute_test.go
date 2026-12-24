@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/disklog/disklogtest"
 )
 
 // giveUpAsLed gives PG 0 up as the leader does on its primary's report, and starts the interval after.
@@ -38,7 +39,7 @@ func restartPast(c *rcluster, d int, ch core.ChunkID) {
 	if !ok || e.Header == 0 {
 		c.t.Fatalf("disk %d maps no record of %v", d, ch)
 	}
-	c.s.Node(uint32(d-1)).Disk(0).FlipBit(e.Header, 24, 0x10)
+	disklogtest.RotHeader(c.s.Node(uint32(d-1)).Disk(0), e.Header, 24, 0x10)
 	c.s.Crash(uint32(d-1), func(int, int, core.LBA) bool { return false })
 	c.s.Restart(uint32(d - 1))
 }
@@ -270,8 +271,8 @@ func TestAGiveUpOfMuteDisksKeepsEveryAcknowledgedWrite(t *testing.T) {
 
 		at1, last1 := headersOn(c, 1)
 		at2, _ := headersOn(c, 2)
-		c.s.Node(0).Disk(0).FlipBit(at1[last1-1], 24, 0x10)
-		c.s.Node(1).Disk(0).FlipBit(at2[yLSN+after], 24, 0x10)
+		disklogtest.RotHeader(c.s.Node(0).Disk(0), at1[last1-1], 24, 0x10)
+		disklogtest.RotHeader(c.s.Node(1).Disk(0), at2[yLSN+after], 24, 0x10)
 		for _, n := range []uint32{0, 1} {
 			c.s.Crash(n, func(int, int, core.LBA) bool { return true })
 			c.s.Restart(n)

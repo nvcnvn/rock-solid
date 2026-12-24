@@ -5,6 +5,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/disklog/disklogtest"
 )
 
 // Both reads of the last acknowledged header come back wrong at one start, which drops the round without a word and
@@ -26,7 +27,7 @@ func TestAHeaderMisreadForAWholeStartCostsNoLaterRound(t *testing.T) {
 		ds := h.eventsOf(disklog.Durable)
 		rec := ds[len(ds)-1]
 		h.disk.Flush()
-		h.disk.FlipBit(rec.LBA, at, 1)
+		disklogtest.RotHeader(h.disk, rec.LBA, at, 1)
 		first := h.reopen()
 		h.disk.FlipBit(rec.LBA, at, 1)
 		h.put(lane, h.write(3, 120, 3))

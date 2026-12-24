@@ -20,15 +20,15 @@ type heldRecord struct {
 	checked int
 }
 
-// unsure reports a record next in the chain, or past missing LSNs that pass as lost, whose data may not have
-// landed: it writes slots or has a bad chunk block, and no header found so far names it durable or lies commit_depth or
+// unsure reports a record next in the chain, or past missing LSNs that pass as lost, that may not have landed whole:
+// it writes slots, has a bad chunk block or a header whose first sector was rebuilt, and no header found so far names it durable or lies commit_depth or
 // more LSNs past it, so its round may have been in flight. A slot freed after its record is
 // held until a header names that record durable, so its data is never checked against a later
 // write.
 func (r *Recovery) unsure(d *DecodedRecord) bool {
 	lsn := d.Record.LSN
-	return !r.gapped && r.passes(lsn) && !(r.trustTorn && lsn > r.expected) && (d.Layout.SlotBlocks > 0 || d.rot) &&
-		lsn > r.maxDurable && lsn+uint64(r.cfg.CommitDepth) > r.maxKnown
+	return !r.gapped && lsn >= r.expected && r.passes(lsn) && !(r.trustTorn && lsn > r.expected) && (d.Layout.SlotBlocks > 0 || d.rot || d.rebuilt) &&
+		lsn > r.maxDurable && lsn > r.manifestPos.LSN && lsn+uint64(r.cfg.CommitDepth) > r.maxKnown
 }
 
 // waits reports a record replay holds to read past it: one unsure, or one past a missing LSN no
@@ -82,7 +82,7 @@ func (r *Recovery) hold(x *laneScan, merge bool) {
 	if err != nil {
 		panic(fmt.Sprintf("disklog: a record that decoded in its window does not decode copied: %v", err))
 	}
-	d.rot, d.unread = x.head.rot, x.head.unread
+	d.rot, d.unread, d.rebuilt = x.head.rot, x.head.unread, x.head.rebuilt
 	r.held = append(r.held, heldRecord{d: d, seg: x.headSeg, block: x.headBlock, merge: merge})
 	x.hasHead = false
 }
@@ -90,7 +90,7 @@ func (r *Recovery) hold(x *laneScan, merge bool) {
 // checkSlots reads each slot a held record writes and checks every block against its checksum;
 // a record with a bad chunk block, which no header named durable, is torn.
 func (r *Recovery) checkSlots(ctx *core.Context, h *heldRecord, out *Output) readState {
-	if h.d.rot {
+	if h.d.rot || h.d.rebuilt {
 		return readBad
 	}
 	w := len(r.lanes)
@@ -240,6 +240,10 @@ const RuleHeadBlocks = "blocks 0 and 1 of a segment failed their reads, and noth
 // before the log opens, as a later start would read it again: the disk took no write there, or no sync after.
 const RuleErase = "a record header past the end of the log or of a lost record, which recovery writes over before the log opens, was not written"
 
+// RuleHeal is the UnreadError rule of a header with a damaged sector, which recovery writes back before the log opens, as one more
+// damaged sector would cost the header: the disk took no write there, or no sync after.
+const RuleHeal = "a header of the log with one damaged sector, which recovery sets right before it opens, was not written back"
+
 // UnreadError is a disk error that failed recovery, with the rule that could not pass it and the
 // block: the first that failed for a block outside any record, else the header of the record.
 type UnreadError struct {
@@ -256,14 +260,18 @@ func (e *UnreadError) Unwrap() error { return e.Err }
 
 // failedIO is the error an I/O recovery cannot pass fails it with: a segment read in full names
 // the window's first block, as a read error there may hide a record past the end of the log, and
-// an erasure the header it was to erase or mark.
+// a write the header it was to erase, mark or set right.
 func (r *Recovery) failedIO(p pendingIO, err core.DiskError) error {
 	switch {
+	case p.kind == ioErase && slices.ContainsFunc(r.healing, func(f foundHeader) bool { return r.sb.LBA(f.segment, f.block) == p.lba }):
+		return &UnreadError{Rule: RuleHeal, LBA: p.lba, Err: err}
 	case p.kind == ioErase:
 		return &UnreadError{Rule: RuleErase, LBA: p.lba, Err: err}
 	case (p.kind == ioMarkSync || p.kind == ioEraseSync) && len(r.erase)+len(r.dead) > 0:
 		f := slices.Concat(r.erase, r.dead)[0]
 		return &UnreadError{Rule: RuleErase, LBA: r.sb.LBA(f.segment, f.block), Err: err}
+	case (p.kind == ioMarkSync || p.kind == ioEraseSync) && len(r.healing) > 0:
+		return &UnreadError{Rule: RuleHeal, LBA: r.sb.LBA(r.healing[0].segment, r.healing[0].block), Err: err}
 	case p.kind != ioWindow || r.phase != recQuarantine:
 		return err
 	}
@@ -292,14 +300,19 @@ func (info *segInfo) hasFirst() bool {
 // record an earlier recovery marked in doubt within commit_depth LSNs before it, whose mark
 // landed before a crash stopped that recovery marking this one: rot and a torn write look alike
 // there, so the record may have been acknowledged, and its owner reports its versions in doubt
-// rather than as never logged. It returns the record's first header block marked in doubt,
-// which endReplay writes in place of the header's erasure, nil for a record not in doubt.
+// rather than as never logged. It returns the record's header marked in doubt,
+// which endReplay writes in place of the header's erasure, nil for a record not in doubt. One with a rebuilt header and no
+// chunk write puts the records within commit_depth after it in doubt, as blobDoubt does, and is erased.
 func (r *Recovery) doubt(d *DecodedRecord, torn bool) []byte {
 	if !torn && len(r.doubted) == 0 && !r.follows(d.Record.LSN) {
 		return nil
 	}
+	if d.rebuilt && len(appendDoubt(nil, d.Entries)) == 0 {
+		r.marks = append(r.marks, d.Record.LSN)
+		return nil
+	}
 	r.doubted = appendDoubt(r.doubted, d.Entries)
-	return d.markBlock(doubtMagic)
+	return d.marked(doubtMagic)
 }
 
 // follows reports whether lsn lies within commit_depth LSNs after a mark found so far.
@@ -453,11 +466,20 @@ func (r *Recovery) erased(ctx *core.Context, slot int, out *Output) {
 	}
 }
 
+// writeMark writes the next mark: the last block of a longer header first, whose parity sector the mark changes, so that the
+// first sector never reads marked beside the parity of the header unmarked, from which its rot would bring back the record dropped.
 func (r *Recovery) writeMark(ctx *core.Context, out *Output) {
-	f := r.markQueue[0]
-	r.markQueue = r.markQueue[1:]
-	copy(ctx.Pool.Bytes(r.one[0]), f.mark)
-	r.issue(ioErase, 1, core.Action{Kind: core.ActDiskWrite, LBA: r.sb.LBA(f.segment, f.block), Buf: r.one[0], Len: core.BlockSize}, out)
+	f := &r.markQueue[0]
+	at := uint32(0)
+	if last := uint32(len(f.mark)/core.BlockSize) - 1; last > 0 && !f.parity {
+		at, f.parity = last, true
+	}
+	seg, block := f.segment, f.block+at
+	copy(ctx.Pool.Bytes(r.one[0]), f.mark[at*core.BlockSize:][:core.BlockSize])
+	if at == 0 {
+		r.markQueue = r.markQueue[1:]
+	}
+	r.issue(ioErase, 1, core.Action{Kind: core.ActDiskWrite, LBA: r.sb.LBA(seg, block), Buf: r.one[0], Len: core.BlockSize}, out)
 }
 
 // Doubted is the chunk writes and punches of the records replay dropped as a torn tail whose
@@ -700,7 +722,8 @@ func (r *Recovery) slotSegment(s uint32) bool {
 func (r *Recovery) Replaying() bool { return r.phase >= recReplay && r.phase <= recDone }
 
 // seek finds the next record header from block pos of segment seg. A lane's search (not anySeq) also stops at a
-// header that fails to decode, or whose place rotted (placeRot), as each may hide a lost record of its own; the
+// header that fails to decode, whose place rotted (placeRot) or whose first sector of a one-block header rebuilds, as each may hide a
+// lost record of its own; the
 // quarantine scan erases one past the end of the log.
 func (r *Recovery) seek(ctx *core.Context, w int, seg, pos uint32, seq uint64, anySeq bool, ents []Entry, out *Output) (uint32, RecordHeader, seekState) {
 	for pos < r.sb.SegmentBlocks {
@@ -712,7 +735,7 @@ func (r *Recovery) seek(ctx *core.Context, w int, seg, pos uint32, seq uint64, a
 		for b := pos; b < end; b++ {
 			blk := img[(b-pos)*core.BlockSize:]
 			p, ok := r.candidate(blk, b, seq, anySeq)
-			if !ok && !anySeq && (slices.Contains(r.unread, r.sb.LBA(seg, b)) || r.placeRot(blk, Place{LogID: r.sb.LogID, Seq: seq, Offset: b}, r.sb.SegmentBlocks-b) != 0) {
+			if !ok && !anySeq && (slices.Contains(r.unread, r.sb.LBA(seg, b)) || r.placeRot(blk, Place{LogID: r.sb.LogID, Seq: seq, Offset: b}, r.sb.SegmentBlocks-b) != 0 || r.rebuilds(blk, b, seq)) {
 				return b, RecordHeader{}, seekBad
 			}
 			if !ok {

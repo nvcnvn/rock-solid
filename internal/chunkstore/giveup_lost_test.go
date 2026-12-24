@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/disklog/disklogtest"
 )
 
 // giveUpOnLostRun is a PG on disks 1, 2 and 3 at min_live 2 whose chunks before, bad and after are acknowledged on all three,
@@ -33,7 +34,7 @@ func giveUpOnLostRun(t *testing.T, rot bool, plant func(*replicaPlants)) (c *rcl
 		if !ok || e.Header == 0 {
 			t.Fatal("disk 1 maps no record of the chunk")
 		}
-		c.s.Node(0).Disk(0).FlipBit(e.Header, 24, 0x10)
+		disklogtest.RotHeader(c.s.Node(0).Disk(0), e.Header, 24, 0x10)
 	}
 	c.s.Crash(0, func(int, int, core.LBA) bool { return false })
 	c.s.Restart(0)

@@ -13,6 +13,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/chunkstore/storetest"
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/disklog/disklogtest"
 	"github.com/nvcnvn/rock-solid/internal/loop/looptest"
 	"github.com/nvcnvn/rock-solid/internal/meta"
 	"github.com/nvcnvn/rock-solid/internal/ops"
@@ -234,10 +235,9 @@ func TestAFailedDeviceSaysWhetherItHeldData(t *testing.T) {
 	}
 	later := bytes.Clone(written.Read(record, 1))
 	later[4]++
-	clear(later[8:12])
-	core.PutCRC32C(later[8:], core.CRC32C(later))
+	disklogtest.Seal(later)
 	written.Put(record, later)
-	if k := held(written, 0); k.State != "failed" || !strings.Contains(k.Error, "a later release wrote") || k.HeldData != "yes" {
+	if k := held(written, 0); k.State != "failed" || !strings.Contains(k.Error, "another release wrote") || k.HeldData != "yes" {
 		t.Errorf("a drive with a record a later release wrote: %+v", k)
 	}
 	disk.Put(0, bytes.Repeat([]byte{0xa5}, core.BlockSize))
@@ -829,7 +829,7 @@ func TestACloneHoldsWhatAStartWaitsForAndGaveUp(t *testing.T) {
 		t.Fatal("no mapping of the chunk's block")
 	}
 	d.writeTo(10, 8)
-	d.disk.FlipBit(x.Header, 60, 1)
+	disklogtest.RotHeader(d.disk, x.Header, 60, 1)
 	r := newDevRun(t, d.disk)
 	r.start(2)
 	r.settle()

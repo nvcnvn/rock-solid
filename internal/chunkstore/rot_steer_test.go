@@ -8,6 +8,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/disklog/disklogtest"
 	"github.com/nvcnvn/rock-solid/internal/sim"
 	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
@@ -64,6 +65,7 @@ func (rr *rotRun) inject() {
 	header := !rr.slots && e.Header != 0 && rr.rng.Chance(1, 4)
 	if header {
 		first, last, effect = e.Header, e.Header, sim.DamageRead
+		rr.spoil(n, e.Header)
 	}
 	c.s.Node(uint32(n)).Disk(0).StickyBad(first, last, effect)
 	c.tape.Record(ch.Hash(), 0, n, "disk %d's block %d of %v at %s goes bad, LBAs %d to %d (header %v): %v", c.ids[n], b, ch, ver(e.Version), first, last, header, effect)
@@ -151,7 +153,8 @@ func (rr *rotRun) restartAnswered() {
 			continue
 		}
 		rr.answered++
-		c.s.Node(uint32(n)).Disk(0).FlipBit(x.Header, 24, 0x10)
+		rr.spoil(n, x.Header)
+		disklogtest.RotHeader(c.s.Node(uint32(n)).Disk(0), x.Header, 24, 0x10)
 		c.tape.Record(ch.Hash(), 0, n, "disk %d's header of %v at %s goes bad after it answered interval %d's peering, LBA %d", disk, ch, ver(x.Version), e.Interval, x.Header)
 		c.noteRot(n, ch, uint64(x.First), x.Version)
 		rr.regions = append(rr.regions, rotRegion{n, x.Header, x.Header, sim.DamageRead, ch, x.Version, rr.recordOf(n, x.Header), disk})
@@ -268,6 +271,7 @@ func (rr *rotRun) tail() {
 		at, effect := x.BlockLBA(e.First), []sim.FaultEffect{sim.FailIO, sim.DamageRead}[rr.rng.Below(2)]
 		if header && x.Header != 0 {
 			at, effect = x.Header, sim.DamageRead
+			rr.spoil(n, x.Header)
 		}
 		c.s.Node(uint32(n)).Disk(0).StickyBad(at, at, effect)
 		c.tape.Record(ch.Hash(), 0, n, "disk %d's block %d of %v at %s goes bad after the writes, LBA %d (header %v): %v", c.ids[n], e.First, ch, ver(x.Version), at, header, effect)
@@ -437,6 +441,15 @@ func (rr *rotRun) unverified(n int, ch core.ChunkID) bool {
 	})
 }
 
+// spoil damages the parity of the record header on node n about to go bad, which would set the damage right, for three headers in four
+// that end in their first sector: of a longer one two damaged sectors read as torn (docs/design/disk-recovery.md, "Rot or a torn write").
+func (rr *rotRun) spoil(n int, header core.LBA) {
+	d, st := rr.r.c.s.Node(uint32(n)).Disk(0), rr.r.c.reps[n].Store()
+	if h, ok := headerOn(d, st, header); ok && h.Layout.HeaderBytes <= sim.SectorSize && header%4 != 0 {
+		disklogtest.SpoilParity(d, header)
+	}
+}
+
 // headerRotted reports whether node n maps block b of ch under a record header the run made bad, which the store checks
 // a read of it against, so it answers unfound but now and then and serves no repair (#322).
 func (rr *rotRun) headerRotted(n int, ch core.ChunkID, b uint16) bool {
@@ -492,21 +505,28 @@ func (rr *rotRun) held(found, err error) error {
 	return err
 }
 
+// headerOn is the record header at lba of st's log on d, if it decodes.
+func headerOn(d *sim.Disk, st *Store, lba core.LBA) (disklog.RecordHeader, bool) {
+	seg, at := uint32(uint64(lba)/uint64(st.sb.SegmentBlocks)), uint32(uint64(lba)%uint64(st.sb.SegmentBlocks))
+	sh, err := disklog.DecodeSegmentHeader(d.Read(st.sb.LBA(seg, 0), 1))
+	if err != nil {
+		return disklog.RecordHeader{}, false
+	}
+	left := st.sb.SegmentBlocks - at
+	h, err := disklog.DecodeHeader(d.Read(lba, uint64(left)), disklog.Place{LogID: st.sb.LogID, Seq: sh.Seq, Offset: at}, left, nil)
+	return h, err == nil
+}
+
 // recordOf is the chunk versions node n logged or maps in the record whose header is at header: a later write in the
 // same record can supersede a version's blocks, leaving it unmapped but in the record.
 func (rr *rotRun) recordOf(n int, header core.LBA) []ChunkVersion {
 	var with []ChunkVersion
 	if header != 0 {
 		st, d := rr.r.c.reps[n].Store(), rr.r.c.s.Node(uint32(n)).Disk(0)
-		seg, at := uint32(uint64(header)/uint64(st.sb.SegmentBlocks)), uint32(uint64(header)%uint64(st.sb.SegmentBlocks))
-		if sh, err := disklog.DecodeSegmentHeader(d.Read(st.sb.LBA(seg, 0), 1)); err == nil {
-			left := st.sb.SegmentBlocks - at
-			if h, err := disklog.DecodeHeader(d.Read(header, uint64(left)), disklog.Place{LogID: st.sb.LogID, Seq: sh.Seq, Offset: at}, left, nil); err == nil {
-				for _, e := range h.Entries {
-					if (e.HasBlocks() || e.Kind == disklog.EntrySlot || e.Kind == disklog.EntryPunch) && e.Version != 0 && !slices.Contains(with, ChunkVersion{e.Chunk, e.Version}) {
-						with = append(with, ChunkVersion{e.Chunk, e.Version})
-					}
-				}
+		h, _ := headerOn(d, st, header)
+		for _, e := range h.Entries {
+			if (e.HasBlocks() || e.Kind == disklog.EntrySlot || e.Kind == disklog.EntryPunch) && e.Version != 0 && !slices.Contains(with, ChunkVersion{e.Chunk, e.Version}) {
+				with = append(with, ChunkVersion{e.Chunk, e.Version})
 			}
 		}
 	}

@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/disklog/disklogtest"
 )
 
 type muteWrite struct {
@@ -51,7 +52,7 @@ func muteDisks(t *testing.T, writes []muteWrite, lost [2]int, members []Member, 
 		}
 	}
 	for d, k := range lost {
-		c.s.Node(uint32(d)).Disk(0).FlipBit(at[d][k], 24, 0x10)
+		disklogtest.RotHeader(c.s.Node(uint32(d)).Disk(0), at[d][k], 24, 0x10)
 		c.s.Crash(uint32(d), func(int, int, core.LBA) bool { return true })
 		c.s.Restart(uint32(d))
 	}
@@ -280,7 +281,7 @@ func TestTheLastDiskKeepsAllButTheLostRecord(t *testing.T) {
 		}
 		cutOff(c, 2)
 		cutOff(c, 3)
-		c.s.Node(0).Disk(0).FlipBit(at[a], 24, 0x10)
+		disklogtest.RotHeader(c.s.Node(0).Disk(0), at[a], 24, 0x10)
 		c.s.Crash(0, func(int, int, core.LBA) bool { return true })
 		c.s.Restart(0)
 		giveUpWindowMembers(c, false, Member{Disk: 1})

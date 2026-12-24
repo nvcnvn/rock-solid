@@ -6,6 +6,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/disklog/disklogtest"
 )
 
 // A write of more blocks than a record holds goes out behind another chunk's write in one round, so the entry naming its writer
@@ -31,7 +32,7 @@ func TestADiskThatLostTheFirstBlocksOfAWriteDoubtsIt(t *testing.T) {
 		t.Fatalf("the write's entries lie otherwise: writer alone %v, blocks 0 and 15 in %d and %d", alone, first.Header, rest.Header)
 	}
 	h.sync(h.numbered(core.ChunkID{Volume: 1, Inode: 7, Index: 3}, 0, 1, MakeVersion(3, 1), 9))
-	h.disk.FlipBit(first.Header, 60, 1)
+	disklogtest.RotHeader(h.disk, first.Header, 60, 1)
 	h.inv.Off(invReplay)
 	h.inv.Off(invReads)
 	h.inv.Off(invAcked)
@@ -78,7 +79,7 @@ func sharedRounds(t *testing.T, c *rcluster, x, last core.ChunkID) (header func(
 }
 
 func restartPastHeader(c *rcluster, d int, header core.LBA) {
-	c.s.Node(uint32(d)).Disk(0).FlipBit(header, 24, 0x10)
+	disklogtest.RotHeader(c.s.Node(uint32(d)).Disk(0), header, 24, 0x10)
 	c.s.Crash(uint32(d), func(int, int, core.LBA) bool { return true })
 	c.s.Restart(uint32(d))
 }

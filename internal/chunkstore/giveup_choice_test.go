@@ -6,6 +6,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/disklog/disklogtest"
 )
 
 // threeMute is PG 0 on disks 1, 2 and 3 with oneChunk's writes acknowledged on each; disk 1 lost the record of 14, disks 2
@@ -28,7 +29,7 @@ func threeMute(t *testing.T) (c *rcluster, x core.ChunkID, refill func()) {
 		}
 	}
 	for d, k := range []int{2, 0, 0} {
-		c.s.Node(uint32(d)).Disk(0).FlipBit(at[d][k], 24, 0x10)
+		disklogtest.RotHeader(c.s.Node(uint32(d)).Disk(0), at[d][k], 24, 0x10)
 		c.s.Crash(uint32(d), func(int, int, core.LBA) bool { return true })
 		c.s.Restart(uint32(d))
 	}
@@ -210,7 +211,7 @@ func TestADiskThatLostItsListingIsListedAgain(t *testing.T) {
 			k, header = k+1, l
 		}
 	}
-	h.disk.FlipBit(header, 60, 1)
+	disklogtest.RotHeader(h.disk, header, 60, 1)
 	h.inv.Off(invReplay)
 	h.inv.Off(invReads)
 	h.inv.Off(invAcked)
