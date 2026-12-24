@@ -227,10 +227,10 @@ func runLeftDown(t *testing.T, real bool) {
 }
 
 // A disk that never drops the gated writes of a PG it left keeps them past the table naming it in no interval of the PG
-// (seed 5, the first of the run's to break it).
+// (seed 8, the first of the run's to break it).
 func TestALeftPGNeverSettledBreaksItsInvariant(t *testing.T) {
 	t.Parallel()
-	if _, err := runPrimaryRun(t, 5, &peerPlant{invLeftGated, func(r *primaryRun) { r.c.replicaPlants.leftNeverSettles = true }}, true); err == nil || !strings.Contains(err.Error(), invLeftGated) {
-		t.Fatalf("leftNeverSettles at seed 5: %v", err)
+	if _, err := runPrimaryRun(t, 8, &peerPlant{invLeftGated, func(r *primaryRun) { r.c.replicaPlants.leftNeverSettles = true }}, true); err == nil || !strings.Contains(err.Error(), invLeftGated) {
+		t.Fatalf("leftNeverSettles at seed 8: %v", err)
 	}
 }

@@ -21,6 +21,9 @@ func (r *Replica) dropLeft(ctx *core.Context) {
 			r.leftDue = true
 		} else {
 			r.leftDropped++
+			if !r.plant.silentAnswer {
+				r.pager.answerNo++
+			}
 		}
 	}
 }

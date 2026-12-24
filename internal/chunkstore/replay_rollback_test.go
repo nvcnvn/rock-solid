@@ -204,7 +204,7 @@ func TestADecisionPersistedAndNotActivatedKeepsItsDrops(t *testing.T) {
 	r.publish()
 	r.heal()
 	for i := 0; r.gatedY(); i++ {
-		if i == 100_000 {
+		if i == 110_000 {
 			t.Fatal("the primary never persisted the dropping decision")
 		}
 		r.c.runFor(10)

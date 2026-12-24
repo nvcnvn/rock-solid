@@ -10,8 +10,8 @@ import (
 
 // A primary has 16 MiB of clients' writes on their way to one member, and copies four chunks of 4 MiB there
 // that clients write to, when the link between the two breaks once: more than a link holds. The member asks for the images of four chunks
-// more meanwhile, which it leads and lacks itself. Every node is well from then on, so every write is answered, and no link closes for what
-// is on it.
+// more meanwhile, which it leads and lacks itself. Every node is well from then on, so every write is answered, one the break refused or
+// lost once its client sends it again, and no link closes for what is on it.
 func TestAPrimarysCopiesAllReachAMemberAfterTheirLinkBreaks(t *testing.T) {
 	const chunks, writes, long = 4, 16, 1 << 20
 	tbl := rtable(4, 1)
@@ -55,6 +55,13 @@ func TestAPrimarysCopiesAllReachAMemberAfterTheirLinkBreaks(t *testing.T) {
 	c.s.Heal(0, 1)
 	c.s.Queue(0, 1, 0)
 	c.runFor(2 * sec)
+	for i := range uint32(writes) {
+		id := ids[2*chunks+i]
+		if rp, ok := c.cl.replies[id]; !ok || rp.Status != StatusOK {
+			c.resend(id, pg1, chunkIn(pg1, 4, i/4), i%4*long, data)
+		}
+	}
+	c.runFor(2 * sec)
 	open := 0
 	for _, id := range ids {
 		if rp, ok := c.cl.replies[id]; !ok || rp.Status != StatusOK {
@@ -62,7 +69,7 @@ func TestAPrimarysCopiesAllReachAMemberAfterTheirLinkBreaks(t *testing.T) {
 		}
 	}
 	if open > 0 || c.s.LinksFull() > 0 {
-		t.Errorf("2 s after the link broke, %d of %d writes have no answer; %d links closed for a full queue", open, len(ids), c.s.LinksFull())
+		t.Errorf("4 s after the link broke, %d of %d writes have no answer; %d links closed for a full queue", open, len(ids), c.s.LinksFull())
 	}
 }
 

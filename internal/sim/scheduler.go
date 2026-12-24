@@ -170,6 +170,7 @@ type Choice struct {
 
 // Scheduler runs simulated nodes, their disks, actors and messages in one goroutine from one seed, in simulated time.
 type Scheduler struct {
+	seed     uint64
 	set      Settings
 	root     *core.Rand
 	rand     *core.Rand
@@ -269,7 +270,7 @@ func New(seed uint64, set Settings) *Scheduler {
 		panic(fmt.Sprintf("sim: pool of %d bytes", set.PoolBytes))
 	}
 	root := core.NewRand(seed)
-	return &Scheduler{set: set, root: root, rand: root.Fork()}
+	return &Scheduler{seed: seed, set: set, root: root, rand: root.Fork()}
 }
 
 // DiskSpec is a disk a node is made with, which outlives its crashes; its seed is drawn from the node's source in place of Settings.Seed.
@@ -301,6 +302,9 @@ func (s *Scheduler) AddNode(c Clock, disks []DiskSpec, boot Boot) *Node {
 
 // Node returns node id.
 func (s *Scheduler) Node(id uint32) *Node { return s.nodes[id] }
+
+// Seed is the seed the scheduler was made from.
+func (s *Scheduler) Seed() uint64 { return s.seed }
 
 // Time is the run's simulated time, which starts at 0 and only steps advance.
 func (s *Scheduler) Time() core.Tick { return s.now }

@@ -17,6 +17,7 @@ func heldReplyCluster(t *testing.T, plant func(p *replicaPlants)) (c *rcluster, 
 	tbl.Pools[0].Replicas = 3
 	tbl.Pools[0].PGs[0].Members = []Member{{Disk: 1}, {Disk: 2}, {Disk: 3}}
 	c = newRCluster(t, tbl)
+	c.cut(twoAPage) // a primary asks for no second page while disk 1, cut off, owes its first
 	if plant != nil {
 		plantAll(c, plant)
 	}
@@ -57,11 +58,11 @@ func heldReplyInterval(c *rcluster, k uint32, members ...Member) {
 // heldReplyHeard runs the cluster until disk 3, peering, holds disk 2's answer.
 func heldReplyHeard(c *rcluster) {
 	c.t.Helper()
-	for {
+	for n := 0; ; n++ {
 		if i := c.reps[2].lead(pg0); i >= 0 && c.reps[2].leads[i].peer != nil && slices.ContainsFunc(c.reps[2].leads[i].peer.replies, func(p peerReply) bool { return p.disk == 2 }) {
 			return
 		}
-		if !c.step() {
+		if n > 1_000_000 || !c.step() {
 			c.t.Fatal("disk 3 never heard disk 2")
 		}
 	}

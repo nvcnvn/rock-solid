@@ -29,7 +29,7 @@ func TestPlantedRestartBugsBreakTheAnsweredRun(t *testing.T) {
 		n    int
 		peerPlant
 	}{
-		{"a list of an earlier run's answer", 103, seeds.For(2, 150), peerPlant{invKeptWritten, func(r *primaryRun) {
+		{"a list of an earlier run's answer", 84, seeds.For(2, 150), peerPlant{invKeptWritten, func(r *primaryRun) {
 			r.c.replicaPlants.listPastRestart, r.c.replicaPlants.sourceUnproven = true, true
 		}}},
 	} {

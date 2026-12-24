@@ -75,6 +75,16 @@ func Run(t *testing.T, first uint64, n int, f func(seed uint64)) {
 	}
 }
 
+// RunOn is Run for a test whose runs should show something together, going on for up to more seeds past its n until shown says
+// they did. A seed flag keeps it to the seeds the flags name.
+func RunOn(t *testing.T, first uint64, n, more int, f func(seed uint64), shown func() bool) {
+	t.Helper()
+	Run(t, first, n, f)
+	for i := 0; i < more && Default() && !t.Failed() && !shown(); i++ {
+		Run(t, first+uint64(n+i), 1, f)
+	}
+}
+
 // part is the i-th of k contiguous parts of [lo, hi), so the k parts together hold each seed once.
 func part(lo, hi, i, k uint64) (uint64, uint64) {
 	n := hi - lo
