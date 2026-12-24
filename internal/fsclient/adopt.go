@@ -169,10 +169,10 @@ func (m *Machine) lost(r *fuseproto.Request) fuseproto.Errno {
 	if r.Opcode == fuseproto.OpFsync {
 		h.owes = 0
 		m.reported(h.ino)
-	} else if h.lost != 0 {
+	} else if h.lost != 0 && !h.gone {
 		h.owes = h.lost
 	}
-	h.lost, h.failed, m.changed = 0, u, true
+	h.lost, h.gone, h.failed, m.changed = 0, false, u, true
 	if m.plant.lossKept {
 		h.lost = e
 	}
