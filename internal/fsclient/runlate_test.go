@@ -84,10 +84,11 @@ func (r *fsRun) lateOwed(pr *runProc) (core.Tick, bool) {
 }
 
 // lossPending reports whether op i, on ino on daemon k's node, may fail with a loss no fsync reported:
-// the machine held one at some time in [from, by], and by the history no fsync had failed with it.
+// the machine held one at some time in [from, by], and by the history no fsync had failed with it. One called at the instant
+// the machine lost the writes may report an older loss, its call having come first.
 func (r *fsRun) lossPending(k int, ino uint64, from, by core.Tick, i int) bool {
 	return slices.ContainsFunc(r.adopt.unreported[k][ino], func(w [2]core.Tick) bool {
-		return overlaps(w, from, by) && !r.syncFailed(k, ino, w[0], from, i, true)
+		return overlaps(w, from, by) && !r.syncFailed(k, ino, w[0]+1, from, i, true)
 	})
 }
 
@@ -133,6 +134,24 @@ func TestARefusalAfterItsDaemonCrashedIsNoLossOfTheNextMount(t *testing.T) {
 	r.lostAgain(0, 6)
 	if got := r.adopt.lossAt[0]; len(got[5]) != 1 || len(got[6]) != 0 {
 		t.Fatalf("losses noted %v, want inode 5's alone, from before the crash", got)
+	}
+}
+
+// An fsync called at the instant its file's writes are lost may fail with an older loss, so a read through a later handle may fail with the new one:
+// state in, a loss no fsync reported since 1000, and an fsync that failed; state out, the read's EIO excused if the fsync was
+// called at 1000, and not if after it.
+func TestAnFsyncAsOldAsALossMayReportAnOlderOne(t *testing.T) {
+	const ino = 5
+	for _, at := range []core.Tick{1000, 1001} {
+		r := &fsRun{s: sim.New(1, sim.DefaultSettings()), nodeOf: []int{0}}
+		r.adopt.unreported[0] = map[uint64][][2]core.Tick{ino: {{1000, 0}}}
+		r.hist = sim.NewHistory(r.s, 1)
+		r.s.Advance(at)
+		i := r.hist.Invoke(0, [sim.OpWords]uint64{sim.FileFsync | ino<<8})
+		r.hist.Complete(i, [sim.OpWords]uint64{uint64(ENOSPC)})
+		if got := r.lossPending(0, ino, 2000, 2000, -1); got != (at == 1000) {
+			t.Errorf("an fsync called at %d: the loss may still be told %t", at, got)
+		}
 	}
 }
 
