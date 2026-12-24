@@ -260,6 +260,7 @@ recall/neg-grant-keeps-attrs	fsclient.lockKeepsAttrs	TestPlantedBugsFailTheMixed
 recall/neg-grant-keeps-size	fsclient.lockKeepsSize	TestAReadUnderTheLockWithNoGetattrSeesThePreviousHoldersRelease
 recall/neg-grant-trunc-held-size	fsclient.truncHeldSize	TestReviewATruncateUnderTheLockCutsThePreviousHoldersBytes
 recall/neg-keep-cache	open	Cache modes under the seeded run
+recall/neg-landed-read	none	The file client cannot read a buffer whose commit landed: a commit first sends the buffer to the disks and frees it (flush, flushDone), and a READ asks the disks, which hold what was stored last.
 recall/neg-late-attrs	fsclient.lateReadTaken	TestALateReadsAttributesTakenCutARead
 recall/neg-late-commit	fsclient.lateTxnTaken	TestALateAnswerOfTheNodesOwnTxnTakenCutsARead
 recall/neg-late-call	fsclient.cutUnmarked	TestACutBroughtUnmarkedLosesTheNextWriteToThePurge

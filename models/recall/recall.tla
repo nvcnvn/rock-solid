@@ -340,9 +340,12 @@ CutDue == cut # NoCut /\ drain.by = "none"
 \* The end of what n wrote past the size, or looked at.
 Reach(n) == SetMax({size, dr[n].cl, dr[n].lk} \cup {r + 1 : r \in {x \in Regions : buf[n][x] # 0}})
 \* What the daemon reads for region r: its buffer until a commit of it landed, else storage, where another
-\* node may have written since, clamped to the size it knows.
+\* node may have written since, clamped to the size it knows. A negative configuration replaces LandedIsStored
+\* with LandedIsHeld, whose buffer lasts until the commit's answer.
+LandedIsStored == TRUE
+LandedIsHeld == FALSE
 DVAt(n, r, s) ==
-    IF buf[n][r] # 0 /\ ~(cm[n].landed /\ buf[n][r] <= cm[n].sn[r]) THEN buf[n][r]
+    IF buf[n][r] # 0 /\ ~(LandedIsStored /\ cm[n].landed /\ buf[n][r] <= cm[n].sn[r]) THEN buf[n][r]
     ELSE IF r < Max(s, dr[n].cl) THEN store[r] ELSE 0
 \* The size it last read of storage: what storage holds, but under LateAttrs.
 Known(n) == IF LateAttrs THEN late[n].known.s ELSE size
