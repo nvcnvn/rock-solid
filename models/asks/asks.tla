@@ -34,7 +34,9 @@
 \* closes it, and the node sends its write first again. The node reads every ask and answers it. So
 \* the owner counts no tick in which it holds the node's connection. Such ticks are left out rather
 \* than starting the count again, so a wedged node whose applications' writes are held now and then
-\* is still evicted.
+\* is still evicted. No configuration has both bars and holds: a count that began before a bar and is
+\* stretched by a hold can end more than Full ticks after the bar, and with a message lost too it
+\* evicts a node that runs, as it does when the held ticks are counted.
 \*
 \* What a node does with the file, and what an answer carries, are models/recall's and
 \* models/purge's; there an eviction may come at any time, so they hold whomever this evicts. One
