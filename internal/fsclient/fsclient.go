@@ -258,6 +258,19 @@ type plants struct {
 	listedLate bool
 	// leftKeepsGeneration leaves a session under the generation of its entries (neg-leave-keeps-generation).
 	leftKeepsGeneration bool
+	// The order of writes of a kept buffer, each rule left out (docs/design/kept-buffers.md): entryFirst sets an entry before
+	// its bytes are in place (neg-entry-before-data), entryNoEnd drops the end of the writes with their bytes
+	// (neg-entry-no-end), clearedAtSend ends the entry as its flush is sent (neg-clear-at-send), clearedUntold before the
+	// state tells of its loss (neg-clear-before-loss), changedCommitClears as a commit's check fails
+	// (neg-commit-changed-clears), and coveredKept leaves one whose size the store had already (neg-covered-kept).
+	entryFirst, entryNoEnd, clearedAtSend, clearedUntold, changedCommitClears, coveredKept bool
+	// closedUnsettled closes a file at its owner with what it owes still buffered (neg-close-unsettled), sizeUnchecked has a
+	// commit compare no size (neg-commit-size-unchecked).
+	closedUnsettled, sizeUnchecked bool
+	// entryNoCtime takes kept writes for newer than any truncate (neg-entry-no-ctime), endedKept those of a session that
+	// ended for the next one's (neg-flush-new-session), and appendForgotten lists no append a predecessor placed
+	// (neg-append-forgotten).
+	entryNoCtime, endedKept, appendForgotten bool
 	// startUnsized leaves the size out of what a mount's start takes from the volume's record, and
 	// overQuota lets a write grow the volume past the room its last sum left.
 	startUnsized, overQuota bool

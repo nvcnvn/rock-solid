@@ -62,7 +62,7 @@ func (m *Machine) release(o *op, out *Output) {
 		m.unheard(h.ino, h.lost)
 		h.unheld = was
 	}
-	owes := file && n.wrote && !m.plant.releaseDropsWrites
+	owes := file && n.wrote && !m.plant.releaseDropsWrites && !m.plant.closedUnsettled
 	if owes && (o.step == 0 && (last || o.req.Flags&openWrites != 0) || last && o.writes != n.writes) {
 		o.step, o.writes = releaseCommits, n.writes
 		if o.req.Unique != 0 && !m.plant.releaseWaits {
@@ -72,7 +72,7 @@ func (m *Machine) release(o *op, out *Output) {
 		m.ownRequest(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: h.ino, Fh: o.req.Fh}, o.now, out)
 		return
 	}
-	if last && (!m.lock(o, n) || !m.flush(o, n, out)) {
+	if last && !m.plant.closedUnsettled && (!m.lock(o, n) || !m.flush(o, n, out)) {
 		return
 	}
 	if file && h.file && !h.released {

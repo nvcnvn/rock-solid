@@ -191,12 +191,15 @@ func (m *Machine) adoptKept(handles []Handle, es []Entry, ended bool, out *Outpu
 		open[a.Ino] = open[a.Ino] || !a.Fenced
 	}
 	for _, e := range es {
-		if none := e.Buf == core.NoBuf && e.End == 0; ended || none || !open[e.Ino] {
+		if none := e.Buf == core.NoBuf && e.End == 0; none || (ended || !open[e.Ino]) && !m.plant.endedKept {
 			drop, broken[e.Ino] = append(drop, e), none
 			continue
 		}
 		n := m.node(e.Ino)
 		n.entry, n.wrote, n.written, n.wctime, n.shift = e, true, e.End, e.Ctime, e.Shift
+		if m.plant.entryNoCtime {
+			n.wctime = 1<<63 - 1
+		}
 		if e.Buf != core.NoBuf {
 			n.wb = wbuf{buf: e.Buf, size: int(e.Size), at: e.At, base: e.Base, hi: e.Hi, charged: blocks(e.Base, e.Hi), kept: e.Base}
 			m.wbBytes += int(e.Size)
