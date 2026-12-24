@@ -298,14 +298,14 @@ func TestALeaderSaysThatItWasCutOffItself(t *testing.T) {
 	r := newCutRun(t, 3, 4)
 	told := func() (doubted int) {
 		c := r.hs[r.controlOf()].Control()
-		_, left, ok := c.CutOff(lease.Time{Boot: r.now, Raw: r.now})
+		co, ok := c.CutOff(lease.Time{Boot: r.now, Raw: r.now})
 		c.EachDisk(func(d DiskEntry) {
 			if c.Detector().Doubted(d.ID, r.now) {
 				doubted++
 			}
 		})
-		if ok != (left > 0) || doubted > 0 && !ok {
-			t.Fatalf("%d silent disks kept up, cut off lately %v, %d us left", doubted, ok, left)
+		if ok != (co.Left > 0) || doubted > 0 && !ok {
+			t.Fatalf("%d silent disks kept up, cut off lately %v, %d us left", doubted, ok, co.Left)
 		}
 		return doubted
 	}
@@ -323,5 +323,79 @@ func TestALeaderSaysThatItWasCutOffItself(t *testing.T) {
 	r.second()
 	if n := told(); n != 0 {
 		t.Fatalf("%d silent disks once every node is heard again", n)
+	}
+}
+
+// Cuts that come back within a minute are one state: the leader says so from the second on, without a gap though every node is back
+// between them, and stops a minute after the last. A cut more than a minute later stands alone.
+func TestALeaderSaysThatItsCutsComeBack(t *testing.T) {
+	r := newCutRun(t, 3, 4)
+	l, s := r.controlOf(), 0
+	told := func() (CutOff, bool) { return r.hs[l].Control().CutOff(lease.Time{Boot: r.now, Raw: r.now}) }
+	run := func(seconds int, stops func() bool, check func(co CutOff, ok bool) bool) {
+		t.Helper()
+		for range seconds {
+			r.down[l] = stops()
+			r.second()
+			s++
+			if r.down[l] {
+				continue
+			}
+			if co, ok := told(); !check(co, ok) {
+				t.Fatalf("%d s in the leader says %v %+v", s, ok, co)
+			}
+		}
+	}
+	never := func() bool { return false }
+	stopped := func() func() bool {
+		n := 0
+		return func() bool { n++; return n <= 3 }
+	}
+	single := func(co CutOff, ok bool) bool { return co.Again == 0 && ok == (co.Left > 0) }
+	run(55, stopped(), single)
+	from := s - 55
+	since := func(co CutOff, ok bool) bool {
+		sec := int(co.Again / 1_000_000)
+		return ok && sec >= s-from-5 && sec <= s-from
+	}
+	for range 5 {
+		run(40, stopped(), since)
+	}
+	run(20, never, since)
+	run(10, never, func(CutOff, bool) bool { return true })
+	run(5, never, func(_ CutOff, ok bool) bool { return !ok })
+	run(20, stopped(), single)
+}
+
+// A disk that stays silent is named without a gap while the leader stands still again and again, until it is down.
+func TestASilentDiskIsNamedThroughoutTheLeadersStops(t *testing.T) {
+	r := newCutRun(t, 3, 4)
+	l, stops := r.controlOf(), stall(8, 3)
+	named := 0
+	for step := 0; len(r.up()) == r.nodes; step++ {
+		s := step / 10
+		if s > 60 {
+			t.Fatal("the dead disk is up after a minute")
+		}
+		if stops(r, l, s); step%10 == 0 {
+			r.reports(func(n int) bool { return n == 0 })
+		}
+		if r.run(StepInterval); r.down[l] || step%10 == 0 {
+			continue
+		}
+		r.hs[l].Control().EachDisk(func(d DiskEntry) {
+			det := r.hs[l].Control().Detector()
+			if m, _ := det.Mark(d.ID); d.Node != 20 || m != chunkstore.MarkUp {
+				return
+			}
+			if det.Doubted(d.ID, r.now) {
+				named++
+			} else if named > 0 && s > 10 {
+				t.Errorf("%d.%d s in the silent disk is no longer named", s, step%10)
+			}
+		})
+	}
+	if named < 80 {
+		t.Errorf("the silent disk was named for %d.%d s", named/10, named%10)
 	}
 }

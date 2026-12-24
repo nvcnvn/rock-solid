@@ -48,7 +48,8 @@ running in the cluster for Prometheus. See [Read why the cluster is not healthy]
 
 ## Failures
 
-A disk or node that stops answering is marked *down* within seconds; its PGs keep serving from the other
+A disk or node that stops answering is marked *down* within seconds, or within 16 when most storage nodes fall
+silent at once, as the control plane first rules out that its own network failed; its PGs keep serving from the other
 copies. It is not *gone*: the cluster waits `refill_after` (10 minutes) for it to return, since a reboot is
 far more common than a dead drive, then rebuilds its copies on other disks. A PG with fewer than its
 `min_live` copies up stops taking writes rather than accept them onto too few copies.

@@ -48,6 +48,8 @@ const (
 	truthGrace = chunkstore.NodeDownAfter + 4*Interval
 	// linkHeld is how long after a link's newest break lossy_link names it (ops/rules.go).
 	linkHeld = 60 * core.Tick(1_000_000)
+	// cutHeld is how long after its latest cut leader_cut_off names a leader whose cuts come back (meta's cutsApart).
+	cutHeld = 60 * core.Tick(1_000_000)
 	// unheardGrace is how long a new leader waits before it marks down as silent a disk it has
 	// not heard from (meta's grace less node_down_after, which truthDetect counts): a collector
 	// that cannot read a node takes the leader's word for its disks, so a disk on an unread node
@@ -436,6 +438,13 @@ func (o *statusOracle) misnamed(now core.Tick, it ops.Item) string {
 	if _, err := fmt.Sscanf(it.Text, "the link from %s to %s", &from, &to); it.Rule == "lossy_link" && err == nil {
 		peer, seen := o.affected["rock-solid explain node "+to]
 		grace, last, ok = linkHeld+truthGrace, max(last, peer), ok || seen
+	}
+	if it.Rule == "leader_cut_off" && strings.HasPrefix(target, "rock-solid explain node ") {
+		// The leader was cut off by its own fault or by those of most other nodes.
+		grace, ok = cutHeld+truthGrace, len(o.affected) > 0
+		for _, at := range o.affected {
+			last = max(last, at)
+		}
 	}
 	if slices.Contains(sessionRules, it.Rule) {
 		holder := "rock-solid explain node " + ops.NodeName(firstStore)
