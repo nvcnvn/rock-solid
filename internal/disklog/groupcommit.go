@@ -1549,10 +1549,10 @@ func (l *Log) target() (target, bool) {
 // at most the one record written with it, the record recovery checks at block 1. Ordinary
 // items wait while twice MaxReplayBytes follow the newest manifest, and never open a segment of
 // the reserve but the lent ones: when none is free outside it, a lane rolling to name the newest
-// manifest, once per manifest while the other lanes wait for that header, or a PG's decision as
-// the first lent, never more than the lentSegments the reserve counts for them until a segment
-// is free outside it again. The checkpoint's and the merges' items may, and an ordinary lane
-// never shares their segments.
+// manifest, once per manifest while the other lanes wait for that header, as does an item with no
+// room, since the cleaner may free segments past it, or a PG's decision as the first lent, never more
+// than the lentSegments the reserve counts for them until a segment is free outside it again. The
+// checkpoint's and the merges' items may, and an ordinary lane never shares their segments.
 func (l *Log) place(i int) (target, placement) {
 	ln := &l.lanes[i]
 	ordinary := ordinaryLane(i)
@@ -1585,10 +1585,10 @@ func (l *Log) place(i int) (target, placement) {
 		return target{lane: i, segment: c.segment, seq: c.seq, offset: c.next}, placeReady
 	}
 	seg, ok := l.firstFree()
-	switch {
-	case !ok && len(l.trims.issued) > 0:
-		return target{}, placeWait
-	case !ok || ordinary && !fromReserve && l.freeCount() <= l.reserve:
+	if !ok || ordinary && !fromReserve && !outside {
+		if !ok && len(l.trims.issued) > 0 || ordinary && l.namingOnItsWay() {
+			return target{}, placeWait
+		}
 		return target{}, placeNoRoom
 	}
 	return target{lane: i, segment: seg, seq: l.nextSeq, offset: 1, roll: true}, placeReady
