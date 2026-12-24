@@ -169,6 +169,17 @@ func (m *Machine) landedEntry(o *op, ino uint64, a *meta.Attr) fuseproto.Entry {
 	return e
 }
 
+// madeEntry is the entry of ino, which o made. Its attributes get no timeout beside a later request that waits for
+// them, as the LOOKUP of a name another node gave the file since: the kernel drops that one's answer, which may show
+// a write of that node's.
+func (m *Machine) madeEntry(o *op, ino uint64, a *meta.Attr) fuseproto.Entry {
+	e := m.entry(ino, a)
+	if m.overtaken(ino, o.seq) {
+		e.AttrValid, e.AttrValidNsec = 0, 0
+	}
+	return e
+}
+
 // current reports whether o, which attrWait names, with its fetch answered, may answer with the
 // attributes it fetched. It first hands them to the requests riding on an earlier fetch of the
 // same attributes. When they are stale, o waits for another's fetch of them sent after its own, or
@@ -592,6 +603,8 @@ func (m *Machine) handOut(o *op, n *node, ino uint64, create bool, out *Output) 
 		e := m.entry(ino, &a)
 		if o.trunc || o.unheard || o.replayed {
 			e = m.landedEntry(o, ino, &a)
+		} else if o.step == createRegistered {
+			e = m.madeEntry(o, ino, &a)
 		}
 		out.Replies = fuseproto.AppendCreate(out.Replies, o.req.Unique, &e, fuseproto.Open{Fh: fh, Flags: flags})
 	} else {
