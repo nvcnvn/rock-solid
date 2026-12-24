@@ -7,6 +7,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/meta"
 	"github.com/nvcnvn/rock-solid/internal/ops"
 )
 
@@ -274,5 +275,44 @@ func TestAPurgerThatLeavesNoFileHoldsUpTheRest(t *testing.T) {
 	t.Parallel()
 	if left, err := deadNodeRun(t, purgePlants{waitsAlways: true}); err != nil || left == 0 {
 		t.Fatalf("planted, %d files are left, %v", left, err)
+	}
+}
+
+// The facts of the node whose purger found a purge entry it can't read name its file and count the entry as pending,
+// though the purger has nothing it can run, so that status and explain group say so.
+func TestTheLeadersFactsNameAnEntryItsPurgerCannotRead(t *testing.T) {
+	t.Parallel()
+	r := newPurgeRun(t, 0, purgePlants{})
+	r.files = 1
+	if err := r.prepare(); err != nil {
+		t.Fatal(err)
+	}
+	key := fsKey(1, meta.Key{Tag: meta.SlotPurge, ID: fileIno(0)})
+	if err := r.commit("the entry that can't be read", 1, func(a *meta.RoundShard) bool { _, ok := get(a, key); return ok }, func(fs *meta.FS, _ *meta.RoundShard) error {
+		fs.Txn.Ops = append(fs.Txn.Ops, meta.Put(key, []byte{1, 2, 3}))
+		return nil
+	}); err != nil {
+		t.Fatal(err)
+	}
+	var p *ops.PurgeFacts
+	r.until(settleWithin, func() bool {
+		dm, a := r.leader()
+		if a == nil {
+			return false
+		}
+		ctx := r.s.Node(dm.sr.id).Context()
+		var f ops.Facts
+		dm.dl.D.Facts(&ctx, &f)
+		i := slices.IndexFunc(f.Replicas, func(rep ops.Replica) bool { return rep.Group == fsGroup })
+		if i >= 0 {
+			p = f.Replicas[i].Purge
+		}
+		return p != nil && p.Unread != nil && p.Unread.ForUs > 0
+	})
+	if p == nil || p.Unread == nil {
+		t.Fatalf("the leader reports its purger as %+v", p)
+	}
+	if u := *p.Unread; p.Pending != 1 || p.Left != nil || u.Volume != 1 || u.Inode != fileIno(0) || u.Files != 1 {
+		t.Errorf("the leader reports %d entries pending, %+v left and %+v unread, want file %d's", p.Pending, p.Left, u, fileIno(0))
 	}
 }

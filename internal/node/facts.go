@@ -210,6 +210,10 @@ func (d *Device) Facts(ctx *core.Context, f *ops.Facts) {
 						p.Left.PG = &ops.PGName{Pool: uint32(w.Pool), PG: core.PGIndexOf(c.Hash(), n)}
 					}
 				}
+				if w, ok := d.sv.OldestUnread(ctx, r.Group); ok {
+					p.Pending = max(p.Pending, uint32(w.Files))
+					p.Unread = &ops.PurgeUnread{Volume: w.Volume, Inode: w.Inode, ForUs: w.For, Files: uint32(w.Files)}
+				}
 				if len(d.purges) < len(d.metas) {
 					d.purges = make([]ops.PurgeFacts, len(d.metas))
 				}
