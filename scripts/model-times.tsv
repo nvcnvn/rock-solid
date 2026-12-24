@@ -46,6 +46,7 @@ epoch/ci-former-left.cfg	121
 epoch/ci-former-lost.cfg	452
 epoch/ci-former-source.cfg	114
 epoch/ci-former-stale.cfg	19
+epoch/ci-former-under-gated.cfg	155
 epoch/ci-former-unproven.cfg	100
 epoch/ci-full-moved.cfg	45
 epoch/ci-full-source-restart.cfg	90
@@ -224,6 +225,7 @@ epoch/neg-forget-doubt.cfg	7
 epoch/neg-forget-image.cfg	80
 epoch/neg-former-forgotten.cfg	5
 epoch/neg-former-gated.cfg	38
+epoch/neg-former-newest-only.cfg	12
 epoch/neg-former-late-report.cfg	123
 epoch/neg-former-lost-no-ask.cfg	5
 epoch/neg-former-lost-no-source.cfg	5
