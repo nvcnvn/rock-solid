@@ -118,6 +118,8 @@ type NodeReport struct {
 	// Unread is set in the report of a control-plane voter that could not read the control record in
 	// its applied state.
 	Unread bool
+	// Formatting is how many of the node's drives are under format: each joins Opened or Failed once its format ends.
+	Formatting uint32
 }
 
 // SweptVolume is a deleting volume a disk of the node swept: the disk, by its ID in the placement

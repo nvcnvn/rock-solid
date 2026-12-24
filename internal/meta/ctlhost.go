@@ -172,11 +172,12 @@ var errHeaderless = errors.New("meta: this voter dropped the end of its log as w
 const ctlOwner = 1
 
 // heardNode is a node heard from: the loop it reported from, when on both clocks, and the loop of each disk its
-// last report opened.
+// last report opened and how many of its drives that report had under format.
 type heardNode struct {
 	at         core.NodeID
 	heard, raw core.Tick
 	loops      []diskLoop
+	formatting uint32
 }
 
 type diskLoop struct {

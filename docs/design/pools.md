@@ -15,7 +15,7 @@ Pools are cluster objects stored under `ctl/pool/` in the control-plane group, a
 **Creating a pool.**
 
 1. The operator names a preset or sets the settings below; every unset one takes its default.
-2. The rules (below) are checked against the disks that have joined, and a refused setting is named in the error.
+2. The rules (below) are checked against the disks that have joined, and a refused setting is named in the error. With no `pg_count` given, a new pool is refused while a node heard from has drives [under format](disk-recovery.md) ([Sizing a pool on new drives](#sizing-a-pool-on-new-drives)).
 3. Creating it through the CLI prints (not wired yet), for every failure domain, its capacity, its load at balance and the room it strands, and how many node failures the pool's copies and shards survive, and asks for confirmation when a domain would strand more than half its capacity ([Confirmation](capacity.md#volume-size-and-capacity)).
 4. The control plane places the pool's PGs on its disks.
 
@@ -68,6 +68,16 @@ Settings, defaults and creation rules are `internal/chunkstore/pool.go`.
 | `write_limit` | Per disk by segment size: 90% on disks of 128 GiB and up, 85% from 64 GiB, 80% from 32 GiB, 65% from 16 GiB, lower below, always under the disk's room | Disk fill past which writes that add data are refused; see [Volume size and capacity](capacity.md#volume-size-and-capacity) |
 | `disk_class` | Any | Only disks of one class, such as NVMe. A disk's class is the one its node reports when the disk joins the [disk record](epochs.md#epoch-changes-and-failure-detection), committed with its entry. A change drains the disks of other classes that hold the pool's members: each member moves off as a [drain](chunkstore.md) moves it, never swapped out in one table. An emptied disk of a class no pool takes is removed with no drain, as no placement can use it |
 | `pg_count` | The smallest power of two that gives each disk at least 100 members | Power of two; see [placement groups](chunkstore.md#data-layer-chunkstore) |
+
+### Sizing a pool on new drives
+
+The default `pg_count` goes by the disks there are as the pool is made, and nothing raises it later but an operator, who can only double it. A new drive becomes a disk once its format is on it, seconds to minutes after its node starts. So a pool made meanwhile would keep too few placement groups for good: 128 rather than 512 with one of four drives ready on each of three nodes.
+
+Each node's report to the control plane therefore counts its drives under format, and `pool` with no `-pg-count` for a pool that does not exist yet is refused while any node's count is above 0. The refusal names the nodes, how many drives each formats, and both ways on: run it again, or give `-pg-count`. Every voter keeps the counts from the reports it hears, so a new leader has them at once. A node silent for `node_down_after` no longer counts. A format that hangs holds the pool back until the operator gives `-pg-count` or takes the drive out, and `status` names it ([node facts](operating.md#node-facts)).
+
+What it does not see: a node that has not started yet, and a drive [something else holds](operating.md#node-facts). Give `-pg-count` when more of the cluster is still to come.
+
+Rejected: counting the drives under format as disks, since one may fail its format, and a pool's layout is checked against disks with a size; holding the command until the formats end, as the command line gives up after 30 s and the operator would see nothing; and raising `pg_count` as disks join, which splits every placement group of the pool, a decision of the operator's.
 
 **Presets.** Names follow `rep<copies>` and `ec<data>-<parity>`; any combination within the rules below is allowed. A preset sets `min_live` to its default with the copies, so a pool changes from any preset to any other, and one set to a preset again loses a `min_live` set by hand.
 

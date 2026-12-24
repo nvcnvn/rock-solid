@@ -1,6 +1,7 @@
 package meta
 
 import (
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -42,6 +43,47 @@ func (c *Control) undrainDoes(id uint32) (string, bool) {
 	return fmt.Sprintf("disk %d: %s", id, strings.Join(did, "; ")), st.Count > 0
 }
 
+// ErrDrivesFormat refuses a new pool with no pg_count while drives still format: its count goes by the disks there are, and
+// only ever doubles from there.
+var ErrDrivesFormat = errors.New("meta: with drives still under format the pool would get too few placement groups for good")
+
+// sized is ErrDrivesFormat, naming the nodes heard from with drives under format, for a pool whose pg_count the disks known
+// now would set. A setting spec may not have is refused for itself.
+func (h *CtlHost) sized(id core.PoolID, spec chunkstore.PoolSpec) error {
+	if _, ok := slices.BinarySearchFunc(h.ctl.pools, id, cmpPool); ok || spec.PGCount != nil {
+		return nil
+	}
+	if _, err := chunkstore.NewPool(spec, 1); err != nil {
+		return err
+	}
+	var nodes []string
+	for _, n := range h.nodes {
+		if n.formatting > 0 {
+			nodes = append(nodes, fmt.Sprintf("%s of node %d", driveCount(n.formatting), n.at.Node))
+		}
+	}
+	if nodes == nil {
+		return nil
+	}
+	return fmt.Errorf("%w: %s; run the command again once they are done, which rock-solid status shows, or give -pg-count", ErrDrivesFormat, strings.Join(nodes, ", "))
+}
+
+// noDisk adds to an ErrUnknownNode that the node has drives under format, if it does.
+func (h *CtlHost) noDisk(err error, node uint32) error {
+	i := slices.IndexFunc(h.nodes, func(n heardNode) bool { return n.at.Node == node && n.formatting > 0 })
+	if i < 0 || !errors.Is(err, ErrUnknownNode) {
+		return err
+	}
+	return fmt.Errorf("%w yet: it has %s under format and holds no data", err, driveCount(h.nodes[i].formatting))
+}
+
+func driveCount(n uint32) string {
+	if n == 1 {
+		return "1 drive"
+	}
+	return fmt.Sprintf("%d drives", n)
+}
+
 // admin hands the Control an operator's command while the leader holds its lease, once per request
 // the command line still waits on. A refusal is answered at once, as a read is, the membership
 // as a node's report gets it; a command taken is answered once nothing of it is staged, by settle.
@@ -68,7 +110,10 @@ func (h *CtlHost) admin(ctx *core.Context, ev *core.Event, request uint64, out *
 		}
 	case w.a.Op == AdminPool:
 		c.begin(ctx.Now)
-		if err = c.SetPool(w.a.Pool, w.a.Spec, c.poolDisks(c.AppendDisks(h.disks[:0]))); err == nil {
+		if err = h.sized(w.a.Pool, w.a.Spec); err == nil {
+			err = c.SetPool(w.a.Pool, w.a.Spec, c.poolDisks(c.AppendDisks(h.disks[:0])))
+		}
+		if err == nil {
 			w.want = c.nextPool(w.a.Pool)
 		}
 		err = wrap(err, "pool %d", w.a.Pool)
@@ -119,7 +164,7 @@ func (h *CtlHost) admin(ctx *core.Context, ev *core.Event, request uint64, out *
 	case nodeAction(w.a.Op) && w.a.DryRun:
 		an := AdminAnswer{Preview: new(chunkstore.Delta)}
 		if *an.Preview, err = c.Preview(ctx.Now, &w.a, c.AppendDisks(h.disks[:0])); err != nil {
-			an = AdminAnswer{Refused: wrap(err, "node %d", w.a.Node).Error()}
+			an = AdminAnswer{Refused: wrap(h.noDisk(err, w.a.Node), "node %d", w.a.Node).Error()}
 		}
 		h.answerAdmin(ctx, &w, &an, out)
 		return
@@ -130,7 +175,7 @@ func (h *CtlHost) admin(ctx *core.Context, ev *core.Event, request uint64, out *
 				note = fmt.Sprintf("forced past: %v: %d PGs, PG %s first", ErrLastCleanCopy, len(pgs), pgName(pgs[0]))
 			}
 		}
-		if err = wrap(c.act(ctx.Now, &w.a, c.AppendDisks(h.disks[:0])), "node %d", w.a.Node); err == nil {
+		if err = wrap(h.noDisk(c.act(ctx.Now, &w.a, c.AppendDisks(h.disks[:0])), w.a.Node), "node %d", w.a.Node); err == nil {
 			c.Audit(&w.a, w.want, note)
 		}
 	default:

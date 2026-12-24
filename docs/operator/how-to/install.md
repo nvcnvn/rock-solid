@@ -97,7 +97,10 @@ helm install rs oci://ghcr.io/nvcnvn/charts/rock-solid --version $(cat CHART_VER
 ```
 
 The install ends once pool 1 exists: a Job creates it, retried until the voters have a leader and
-the drives have joined; `--wait` also waits for every pod to run. Helm prints notes only for a value
+the drives have joined and are all formatted; `--wait` also waits for every pod to run. A node discards a
+whole drive as it formats it, which takes minutes on some large drives, and the Job may notice up to 5
+minutes later. Helm gives up after 5 minutes unless told otherwise, with or without `--wait`, so for such drives add
+`--timeout 30m`, and leave out `--atomic` (`--rollback-on-failure` in Helm 4), which would remove the cluster again. Helm prints notes only for a value
 still missing, so a complete install prints none. If the install fails, see [The install's pool Job never
 finishes](troubleshoot.md#the-installs-pool-job-never-finishes).
 
