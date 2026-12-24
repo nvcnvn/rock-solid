@@ -1,0 +1,12 @@
+# Fix: the kept buffers' first commits (#497, review-keep12)
+Read briefs/common.md on origin/cloud/briefs first (`git show origin/cloud/briefs:briefs/common.md`): it holds the rules for every session. Your NAME is keepfix12. Start your branch cloud/keepfix12 at origin/cloud/base-keep12-b (13 commits on origin/cloud/base-ctl11). Read the review whole: `git show origin/cloud/review-keep12:CLOUD-REPORT.md`; its tests are commits on cloud/review-keep12 (a5cb0ad4, 90257699, 49de8f4a, d502b498). Say so if you disagree with a finding instead of fixing it. Another session, keepbuild2, builds the next steps on the same base: stay inside the findings.
+1. Finding 1, blocking: the one-line fix with its test and the found seed's outcome as a scripted test, not the seed.
+2. Finding 2: the plant's first seed; `go test ./internal/fsclient` passes whole with and without `-kept`.
+3. Findings 3 and 4: code and page as suggested, the review's failing tests pass.
+4. Finding 5: hold `Ent`'s end as the spec does, or change the spec and say why: choose what makes the coming conformance check simplest. The spec's head says how a failed commit is modelled, or a step does. The reviewer's `ci-append` with a fence and another node (6.2 M states, 6 min 40 s) becomes a configuration of its own, with its row in scripts/model-times.tsv (Mac seconds: about half of this machine's).
+5. Finding 6: `resentFlush` in place of the two impossible resends.
+6. Finding 7: take the reviewer's four tests; close the open one in bold (the entry's number stored last) by having `put` go through a list of spans; the small ones: a test, or the line goes, or a word why it stays.
+Not yours: "The base" (gofmt of pool_room_test.go is folded elsewhere: run lint with that file formatted and don't commit it; the two recall traces are looked at by others).
+Fold each fix into the commit it corrects, so the branch stays 13 commits (tests with their code); publish the final form as a new branch cloud/keepfix12-b if cloud/keepfix12 is pushed already.
+CHECKS: internal/fsclient whole both ways, internal/core, frontend/fuse, meta; 100 fresh seeds with and without `-kept` of the 18 seeded runs the review names; every ci and neg configuration of keepbuf and loss; recall and purge traces of seeds 0 to 39 the same bytes as the base's; scripts/lint.sh with MODEL_GATE_BASE at the base.
+REPORT: READY first; per finding what was done and the test that holds it.
