@@ -219,7 +219,8 @@ func (m *Machine) lookDone(o *op, out *Output) {
 
 // settle puts a purge entry that has the owner ask each mount for the end of its writes and the
 // purger zero what lies past the highest. Its Txn has no replay ID, as the request's own names the
-// Txn that answers it.
+// Txn that answers it. If the node's attributes hold no chunk past the size any more, as another
+// node cut the file under the look, o starts again from fresh ones.
 func (m *Machine) settle(o *op, n *node, ino uint64, out *Output) {
 	o.look.settling = true
 	o.attr = n.attr
@@ -228,6 +229,12 @@ func (m *Machine) settle(o *op, n *node, ino uint64, out *Output) {
 	o.fs.Req = nil
 	err := o.fs.Settle(ino, &n.attr, o.now)
 	o.fs.Req = req
+	if err == meta.ErrSettled {
+		o.look = look{}
+		o.step, o.again = 0, true
+		m.run(o, out)
+		return
+	}
 	m.settles(o, ino)
 	m.build(o, err, out)
 }
