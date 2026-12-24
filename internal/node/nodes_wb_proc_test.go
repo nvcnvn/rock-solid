@@ -104,6 +104,12 @@ func (pr *wbProc) took(op sim.Op) bool {
 		w.errnoErr = fmt.Errorf("client %d's %+v passes over the loss of inode %d's writes at %d, which no fsync reported", pr.client, op, pr.ino, w.droppedAt[pr.ino])
 		return false
 	}
+	stopped := w.hist.StoppedShort(pr.op)
+	cut := kind == sim.FileRead && p.Errno == 0 && pr.cut(op, stopped)
+	if stopped && !cut {
+		w.errnoErr = fmt.Errorf("client %d's %+v stopped at a READ that failed with errno %d", pr.client, op, w.hist.StoppedBy(pr.op))
+		return false
+	}
 	switch {
 	case kind == sim.FileOpen && p.Errno == 0:
 		pr.ino = op.Output[1]
@@ -123,7 +129,7 @@ func (pr *wbProc) took(op sim.Op) bool {
 		if p.Errno != 0 && pr.written >= w.sizes[pr.file] {
 			pr.size = pr.written
 		}
-	case kind == sim.FileRead && p.Errno == 0 && cutShort(op, pr.mayEIO(op), w.hist.StoppedShort(pr.op), func(off, n uint64) bool { return w.lostUnheard(pr.ino, off, n) }):
+	case cut:
 		w.cut = append(w.cut, pr.op)
 	case kind == sim.FileFsync && p.Errno != 0:
 		pr.reported = w.s.Time()
@@ -155,9 +161,15 @@ func (pr *wbProc) excused(op sim.Op, kind uint64) bool {
 		slices.ContainsFunc(w.failedAt[pr.ino], func(t core.Tick) bool { return t > since && t <= op.Complete })
 }
 
+// cut is cutShort of op, for a loss of its file the mount held or a chunk lost unheard, each of which excuses a
+// read's EIO.
+func (pr *wbProc) cut(op sim.Op, stopped bool) bool {
+	return cutShort(op, pr.mayEIO(op), stopped, func(off, n uint64) bool { return pr.w.lossHeld(pr.ino, op) || pr.w.lostUnheard(pr.ino, off, n) })
+}
+
 // cutShort reports whether read op, answered without an error, came back short of a failure the run excuses: any
 // once its node took a new session (newSession), or, when the kernel stopped it at a failed READ (stopped), an EIO of
-// the bytes it did not read that lost reports as a chunk lost unheard.
+// the bytes it did not read that lost excuses.
 func cutShort(op sim.Op, newSession, stopped bool, lost func(off, n uint64) bool) bool {
 	off, n, got := op.Input[1], op.Input[2], op.Output[1]
 	return got < n && (newSession || stopped && lost(off+got, n-got))
