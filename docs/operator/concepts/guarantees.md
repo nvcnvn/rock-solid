@@ -66,7 +66,8 @@ line is linked; this page says what to expect.
 - **Writes that were not synced can be lost, and the next `fsync` says so.** A daemon crash, a full pool or a
   node cut off from the cluster can lose writes a program made but had not synced. The program is told at its
   next `fsync` or `close` (`EIO`, or `ENOSPC` for space). Check the result of both, as on any filesystem.
-    - **The first `fsync` of the file on that node fails,** whichever program calls it, so a database whose
+    - **The first `fsync` of the file on that node fails,** whichever program calls it, or the first write
+      through `O_SYNC` or `O_DSYNC`, whose own bytes are then stored all the same. So a database whose
       checkpoint syncs files other processes wrote, such as PostgreSQL, learns of the loss.
     - **Until then every read of the file on that node fails with `EIO`,** and so does `lseek` to its end: the
       stored bytes are older than a write the program was told had worked. Cutting the file to 0 bytes ends it too.

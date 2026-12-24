@@ -6,7 +6,7 @@ A write is lost when its flush is refused for space, when the node's session is 
 
 The rules, for the node that lost the writes:
 
-1. The first `fsync` of the file fails, whichever program calls it.
+1. The first `fsync` of the file, or write that syncs, fails, whichever program calls it.
 2. Until then reads of the file fail with `EIO`, and so does its size where a program asks through a handle.
 3. That `fsync` ends it for its own handle and for handles opened later. Each other handle that was open fails until its own `fsync` has.
 
@@ -18,7 +18,8 @@ The rules, for the node that lost the writes:
 - **A `close` does not count as the report.** Programs ignore its error, and every copy of a descriptor sends a `FUSE_FLUSH` when it closes, one a forked child's exit closes too. So the handle fails its next `fsync` as well, and its reads until then; `nfs_file_flush` leaves the error unseen in the same way.
 - **The loss belongs to the file until an `fsync` fails with it.** The program that syncs a file need not be the one that wrote it: PostgreSQL's checkpointer opens a table's file anew, calls `fsync`, and once that returns 0 recycles the log that could repair the page (issue #494). So a handle opened after the loss, read-only or not, fails its next `fsync` too. That is Linux's rule for an error nobody has seen (`errseq_sample`).
 - **A later handle's `close` does not fail,** as on ext4 and unlike NFS: a `cp` run again after a failed one succeeds.
-- **A write with `O_SYNC` or `O_DSYNC`** is ended by an `FSYNC` only on a cached handle (`fuse_cache_write_iter`; `fuse_direct_write_iter` of 6.18 sends none). So such an open is answered cached even beside a loss, where others are direct ([below](#the-kernels-page-cache)). Open: one write with `RWF_DSYNC`, by `pwritev2` or io_uring, through a handle opened beside a loss without those flags returns with its bytes in the daemon's buffer alone. The change for issue #452, which commits such a write before its answer, closes it.
+- **A write through `O_SYNC` or `O_DSYNC` is told by the `FSYNC` the kernel ends it with,** or, where none follows, by the `WRITE` itself: through a direct handle, or by asynchronous `O_DIRECT` ([Modification time](file-frontend.md#modification-time)). That `WRITE` stores and commits its bytes and then fails with the loss, once, as ext4 reports it to such a write (`iomap_dio_complete`), so a program that never calls `fsync` hears too. Its own bytes are never buffered, so what it loses itself fails it and is owed to no later call.
+- **Through a direct handle such a `WRITE` may fail twice.** The kernel sends the `WRITE`s of a call one by one there, and drops the error of one that follows others: the call returns the bytes before it (`fuse_direct_io`). So for a loss that came while the handle was open, a first `WRITE`'s error counts as a `close`'s does, not as the report, and the next sync through the handle fails too. A loss from before the open meets the first `WRITE` of the handle, whose error the program always gets.
 
 ### What keeps a loss, and what ends it
 
@@ -76,7 +77,7 @@ So the operator is told what ends it. The daemon logs the file at the first read
 
 The cache belongs to the inode, not the handle. A `READ` answered through one handle fills the lost range with committed bytes, which an untold handle then reads with no `READ` the daemon could fail (issue #193). So while a handle of the file on the node is untold, or is one of a session the mount left whose writes it dropped:
 
-- **A new `OPEN` is answered with `FOPEN_DIRECT_IO`,** but for `O_SYNC` and `O_DSYNC`: it reads around the cache, the committed bytes once an `fsync` reported the loss. The handoff state marks such handles, so a successor keeps them reading. A `WRITE` through one shows a new `mtime`, since a kernel before 6.6 keeps the pages it wrote past (`fuse_direct_io`), which the next cached read's attribute fetch then drops.
+- **A new `OPEN` is answered with `FOPEN_DIRECT_IO`:** it reads around the cache, the committed bytes once an `fsync` reported the loss. The handoff state marks such handles, so a successor keeps them reading. A `WRITE` through one shows a new `mtime`, since a kernel before 6.6 keeps the pages it wrote past (`fuse_direct_io`), which the next cached read's attribute fetch then drops.
 - **A `READ` through a cached handle fails `EIO`,** a told one's too, while a cached handle is untold. The writer that keeps the file open is the usual last. An untold direct handle holds nobody up, as it takes no page.
 - **A `READ` through an untold handle fails** with its error, without taking it, a copy's included: the kernel drops its pages for every range a `copy_file_range` wrote (`__fuse_copy_file_range`).
 
@@ -92,6 +93,7 @@ Two reads end short with no error, both answered by the kernel alone. One that c
 
 ## Rejected
 
+- **A write that syncs answering for its own bytes alone,** the loss left to the next `fsync`: a program that only ever writes so hears at `close`, or, through a handle opened after the loss, never.
 - **Serving the stored bytes until the report,** to every handle or to those opened after the loss: a program takes them as data.
 - **Failing reads of the lost range only.** After a refused flush or a session's end the node knows it, but after a crash the handoff state says only that a file had unflushed bytes.
 - **Failing every read until each handle is told, past an `fsync` that reported the loss:** a writer that keeps the file open and never syncs would hold up everyone.
