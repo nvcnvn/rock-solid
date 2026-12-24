@@ -1182,6 +1182,10 @@ TruncatedSizeKept == TRUE
 \* node's own truncate unnoted, a state fewer.
 NotesOwn == FALSE
 NotesOwnTruncate == TRUE
+\* The first replaced with the second, a node also truncates to the size the file has, below its own uncommitted writes, as
+\* when another node's truncate has just set it: it changes the size of nothing stored, and cuts those writes.
+CutsOwnAlone == FALSE
+CutsOwnWrites == TRUE
 
 \* truncate() to s regions through n's daemon: one transaction commits the size, a new mtime
 \* and the purge entry, and truncate returns. It registers nothing with the owner, and waits
@@ -1198,7 +1202,7 @@ NotesOwnTruncate == TRUE
 \* (The trace check has entry FALSE for a file with nothing past s to purge.)
 TruncateTo(n, s, entry) ==
     /\ ~entry => (cut = NoCut /\ \A r \in Regions : r >= s => store[r] = 0)
-    /\ Serving(n) /\ budget.t > 0 /\ s < size /\ dr[n].st = "no" /\ app[n].st = "none" /\ ~cm[n].on
+    /\ Serving(n) /\ budget.t > 0 /\ s <= size /\ s < DSize(n) /\ dr[n].st = "no" /\ app[n].st = "none" /\ ~cm[n].on
     /\ TruncateWaitsAppend => akey = "none"
     /\ budget' = [budget EXCEPT !.t = @ - 1]
     /\ size' = s
@@ -1224,7 +1228,7 @@ TruncateTo(n, s, entry) ==
     /\ UNCHANGED <<sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg, hc, hd,
                    dflags, iw, oq, wq, lease, paused, evicted, fenced, rereg, tier2, held,
                    avars, mp, hdrop>>
-Truncate(n, s) == TruncateTo(n, s, TRUE)
+Truncate(n, s) == (s < size \/ CutsOwnAlone) /\ TruncateTo(n, s, TRUE)
 
 \* A configuration replaces the first with the second to have a truncate below the node's own uncommitted writes, and no
 \* lower than the size stored, land in one step and be answered in a later one (LateAttrs).
