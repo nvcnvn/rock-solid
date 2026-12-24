@@ -1,0 +1,202 @@
+package disklog
+
+import (
+	"bytes"
+	"encoding/binary"
+	"slices"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
+)
+
+const (
+	// rereadFor is how long a start goes on reading blocks whose reads failed, rereadEvery apart, before it takes what lies
+	// there as lost for good: a link error or a busy drive is over by then. It counts from the first such block, for all of
+	// them together, so the time does not grow with their number.
+	rereadFor   = core.Tick(2100 * 1000)
+	rereadEvery = core.Tick(700 * 1000)
+)
+
+// LostFound reports, after every Replayed event, that replay passed LostRecords as lost, the first of LSN LSN, and that
+// recovery wrote nothing to the log yet: PassLost goes on to Recovered, and Close refuses the log.
+const LostFound = RecoveryFailed + 1
+
+// OnlyBlobs reports a lost record whose header shows it held blobs alone, which name no chunk.
+func (l *LostRecord) OnlyBlobs() bool {
+	return l.Entries != nil && !slices.ContainsFunc(l.Entries, func(e Entry) bool { return e.Kind != EntryBlob })
+}
+
+// deadHeader is the first block of a record header that every read finds rotted after it landed, and LSN lsn's
+// (placeRot): a header of no entries at place at whose checksum is inverted. Past its fields it keeps the bytes of
+// was, what lay there, for a person to read.
+func deadHeader(was []byte, at Place, lsn uint64) []byte {
+	b := make([]byte, core.BlockSize)
+	copy(b, was)
+	clear(b[:preludeSize])
+	copy(b, recordMagic)
+	binary.LittleEndian.PutUint16(b[recVersion:], FormatVersion)
+	binary.LittleEndian.PutUint16(b[recHeaderBlocks:], 1)
+	binary.LittleEndian.PutUint32(b[recOffset:], at.Offset)
+	binary.LittleEndian.PutUint64(b[recLogID:], at.LogID)
+	binary.LittleEndian.PutUint64(b[recSeq:], at.Seq)
+	binary.LittleEndian.PutUint64(b[recLSN:], lsn)
+	binary.LittleEndian.PutUint64(b[recDurable:], lsn-1)
+	core.PutCRC32C(b[recCRC:], ^headerCRC(b, recCRC))
+	return b
+}
+
+func isDead(img []byte, at Place) bool {
+	return bytes.Equal(img[:core.BlockSize], deadHeader(img[:core.BlockSize], at, binary.LittleEndian.Uint64(img[recLSN:])))
+}
+
+// again has lane s read block pos of seg from the disk again before its scan believes img, what it read there: once, as
+// past the last header it finds the lane writes over what there is, and every rereadEvery until the start's rereadFor is
+// spent when the read failed (unread) or a second one gave other bytes. The same bad bytes twice are what the disk holds.
+// Past rereadFor only a read from before its end, which another lane's wait may have left, is tried again, and once, as each
+// try of a real drive may take seconds.
+func (r *Recovery) again(ctx *core.Context, s int, seg, pos uint32, img []byte, unread bool, out *Output) bool {
+	st, win, lba, sum := &r.lanes[s], &r.win[s], r.sb.LBA(seg, pos), core.CRC32C(img)
+	first := st.reread != lba
+	wait := unread || !first && sum != st.sum
+	st.reread, st.sum = lba, sum
+	if wait && r.rereadEnd == 0 {
+		r.rereadEnd = ctx.Now + rereadFor
+	}
+	switch {
+	case !wait && !first, wait && win.at >= r.rereadEnd:
+		return false
+	case wait && ctx.Now < r.rereadEnd:
+		st.until = min(ctx.Now+rereadEvery, r.rereadEnd)
+		r.armReread(out)
+	}
+	r.unreadIn(seg, pos, win.start+win.n)
+	win.valid = false
+	return true
+}
+
+// Rereading is a block the start waits to read again, 0 for none.
+func (r *Recovery) Rereading() core.LBA {
+	for i := range r.lanes {
+		if r.lanes[i].until != 0 {
+			return r.lanes[i].reread
+		}
+	}
+	return 0
+}
+
+func (r *Recovery) armReread(out *Output) {
+	var at core.Tick
+	for i := range r.lanes {
+		if u := r.lanes[i].until; u != 0 && (at == 0 || u < at) {
+			at = u
+		}
+	}
+	if at != 0 {
+		out.Actions = append(out.Actions, core.Action{Kind: core.ActSetTimer, Timer: TrimTimer, At: at})
+	}
+}
+
+func (r *Recovery) onTimer(ctx *core.Context, out *Output) {
+	if r.phase != recReplay {
+		return
+	}
+	for i := range r.lanes {
+		if st := &r.lanes[i]; st.until <= ctx.Now {
+			st.until = 0
+		}
+	}
+	r.armReread(out)
+	r.pump(ctx, out)
+}
+
+func (r *Recovery) isUnread(seg, first, end uint32) bool {
+	return slices.ContainsFunc(r.unread, func(l core.LBA) bool { return l >= r.sb.LBA(seg, first) && l < r.sb.LBA(seg, end) })
+}
+
+// badBlob is the first blob block of record img at block pos of seg that failed its read or its checksum, and bytes
+// that fail its checksum: those read, but for a block that failed its read whose checksum is of the zeros it reads as.
+func (r *Recovery) badBlob(h *RecordHeader, img []byte, seg, pos uint32) (block uint32, b []byte) {
+	for i := h.writeBlocks(); i < h.Layout.DataBlocks; i++ {
+		at := h.Layout.HeaderBlocks + i
+		b := img[at*core.BlockSize:][:core.BlockSize]
+		fits := core.CRC32C(b) == h.DataCRC(int(i))
+		if fits && !r.isUnread(seg, pos+at, pos+at+1) {
+			continue
+		}
+		if b = slices.Clone(b); fits {
+			b[0]++
+		}
+		return pos + at, b
+	}
+	return pos, nil
+}
+
+// PassLost goes on after LostFound. A read of a lost record's header may succeed at a later start, and replaying it then
+// would bring back what the owner has told others it does not hold, under writes acknowledged since. So before Recovered,
+// each place that may have hidden a lost record past LSN after gets bytes that every start reads as that record lost: a
+// dead header, or, where the header is sound and a blob block is not, that block as it was read. A record at or before
+// after, the replay LSN of the owner's index, keeps its header, which reads of its blocks still check against, and so does
+// one of blobs alone, whose owner halts for as long as it is lost.
+func (r *Recovery) PassLost(ctx *core.Context, after uint64, out *Output) error {
+	if r.phase != recLost {
+		return r.stepErr()
+	}
+	for i := range r.holes {
+		h := &r.holes[i]
+		k := slices.IndexFunc(r.lost, func(l LostRecord) bool {
+			return l.LSN > after && !l.OnlyBlobs() && h.lo <= l.LSN && l.LSN <= h.hi &&
+				(l.LSN == h.lost || !h.used && (!h.proven || h.rot == l.LSN))
+		})
+		if k < 0 || r.cfg.Plants.LostReturns || !h.used && slices.ContainsFunc(r.erase, func(f foundHeader) bool { return f.segment == h.seg && f.block == h.block }) {
+			continue
+		}
+		b := h.img
+		if h.ents == nil {
+			b = deadHeader(h.img, Place{LogID: r.sb.LogID, Seq: r.segs[h.seg].seq, Offset: h.block}, r.lost[k].LSN)
+			if bytes.Equal(b, h.img) {
+				continue
+			}
+		}
+		r.dead = append(r.dead, foundHeader{segment: h.seg, block: h.block, lsn: r.lost[k].LSN, mark: b})
+	}
+	r.settle(ctx, out)
+	return nil
+}
+
+// settle writes what recovery changes past the end of the log and over lost records, then syncs it.
+func (r *Recovery) settle(ctx *core.Context, out *Output) {
+	r.phase = recErase
+	r.eraseLeft, r.markQueue = len(r.erase)+len(r.dead), append(r.markQueue[:0], r.dead...)
+	if r.eraseLeft == 0 {
+		r.issue(ioEraseSync, 0, core.Action{Kind: core.ActDiskFsync}, out)
+		return
+	}
+	zero := r.hdrBufs[0]
+	clear(ctx.Pool.Bytes(zero))
+	for _, f := range r.erase {
+		if f.mark != nil {
+			r.markQueue = append(r.markQueue, f)
+			continue
+		}
+		r.issue(ioErase, 0, core.Action{Kind: core.ActDiskWrite, LBA: r.sb.LBA(f.segment, f.block), Buf: zero, Len: core.BlockSize}, out)
+	}
+	if len(r.markQueue) > 0 {
+		r.writeMark(ctx, out)
+	}
+}
+
+// Overwritten is the first block of each lost record PassLost wrote over, with the record's LSN.
+func (r *Recovery) Overwritten() (at []LostAt) {
+	for _, f := range r.dead {
+		at = append(at, LostAt{LSN: f.lsn, LBA: r.sb.LBA(f.segment, f.block)})
+	}
+	return at
+}
+
+// GivenUp is Overwritten and every dead header an earlier start left that this one found.
+func (r *Recovery) GivenUp() []LostAt { return append(slices.Clone(r.gone), r.Overwritten()...) }
+
+// LostAt is a block that may have held lost record LSN.
+type LostAt struct {
+	LSN uint64
+	LBA core.LBA
+}

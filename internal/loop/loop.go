@@ -580,12 +580,18 @@ func (l *Loop) turn(p, rest Pending) {
 		}
 		if id == disklog.TrimTimer && len(l.logs) > 0 {
 			l.record(trace.EventRecord(&l.ev, l.cfg.MsgType))
+			recovering := false
 			for _, lg := range l.logs {
 				if lg.log != nil {
 					lg.onDisk(&l.ev)
+				} else {
+					recovering = true
 				}
 			}
-			continue
+			if !recovering {
+				continue
+			}
+			l.ev = core.Event{Kind: core.EvTimer, Timer: id}
 		}
 		l.Deliver(&l.ev)
 	}

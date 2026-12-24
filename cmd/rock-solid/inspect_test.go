@@ -13,6 +13,8 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/chunkstore/storetest"
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/ops"
+	"github.com/nvcnvn/rock-solid/internal/sim"
 )
 
 func init() { heldWait = 0 }
@@ -94,6 +96,49 @@ func TestInspectNeverWrites(t *testing.T) {
 	}
 }
 
+// badBlock is an image whose block at every read fails.
+type badBlock struct {
+	*bytes.Reader
+	at int64
+}
+
+func (b badBlock) ReadAt(p []byte, off int64) (int, error) {
+	if off <= b.at && b.at < off+int64(len(p)) {
+		return 0, unix.EIO
+	}
+	return b.Reader.ReadAt(p, off)
+}
+
+// An inspect opens a disk with an unreadable record header, as a node does: past the lost record.
+func TestInspectOpensPastAnUnreadableHeader(t *testing.T) {
+	t.Parallel()
+	d := storetest.NewSimDiskOf(1, 128<<20)
+	r := storetest.NewRig(t, d, storetest.Config())
+	for i := range uint32(6) {
+		r.OK(r.Write(storetest.Chunk(i+1), 0, storetest.Fill(core.BlockSize, byte(i+1)), 0))
+	}
+	e, ok := r.S.Index().Lookup(storetest.PoolID, storetest.Chunk(3), 0)
+	if !ok || e.Header == 0 {
+		t.Fatal("no record of chunk 3")
+	}
+	b, err := os.ReadFile(image(t, d))
+	if err != nil {
+		t.Fatal(err)
+	}
+	m := &memWrites{f: badBlock{bytes.NewReader(b), int64(e.Header) * core.BlockSize}, blocks: d.Blocks(), pool: sim.NewPool(64<<20, 0), written: map[core.LBA][]byte{}}
+	st, err := m.recover(storetest.Config())
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer st.Close()
+	if st.LostLSN() == 0 {
+		t.Error("the unreadable record is not lost")
+	}
+	if got := gaveUp(st); len(got) != 1 || got[0] != (ops.InspectLost{LSN: st.LostLSN(), Block: uint64(e.Header)}) {
+		t.Errorf("inspect names %+v as given up; want record %d at block %d", got, st.LostLSN(), e.Header)
+	}
+}
+
 // An inspect reads a disk too small for its log at the scaled default config, which a node refuses
 // to open, so an operator can read the disk a node turned away.
 func TestInspectReadsADiskTooSmallForItsLog(t *testing.T) {
@@ -167,4 +212,33 @@ func TestOpenExclusiveWaitsOutABriefHold(t *testing.T) {
 		t.Fatalf("opening a disk held for 300 ms: %v", err)
 	}
 	_ = f.Close()
+}
+
+// The operator's guide says `rock-solid inspect` names the record a disk gave up and its block. inspect runs with the node
+// stopped, so after the start that gave the record up.
+func TestInspectNamesARecordTheNodeGaveUp(t *testing.T) {
+	d := storetest.NewSimDiskOf(1, 128<<20)
+	r := storetest.NewRig(t, d, storetest.Config())
+	for i := range uint32(6) {
+		r.OK(r.Write(storetest.Chunk(i+1), 0, storetest.Fill(core.BlockSize, byte(i+1)), 0))
+	}
+	e, ok := r.S.Index().Lookup(storetest.PoolID, storetest.Chunk(3), 0)
+	if !ok || e.Header == 0 {
+		t.Fatal("no record of chunk 3")
+	}
+	d.D.FlipBit(e.Header, 24, 0x10)
+	r.Reopen()
+	if at := r.S.Overwritten(); len(at) != 1 || at[0].LBA != e.Header {
+		t.Fatalf("the start gave up %+v; want block %d", at, e.Header)
+	}
+	in, err := inspect(image(t, d), uint32(storetest.PoolID))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if in.LostLSN == 0 || in.LostLSN != r.S.LostLSN() {
+		t.Errorf("inspect says record %d is lost; the start lost %d", in.LostLSN, r.S.LostLSN())
+	}
+	if len(in.GaveUp) != 1 || in.GaveUp[0].Block != uint64(e.Header) {
+		t.Errorf("after the start that gave record %d up at block %d, inspect names %+v", r.S.LostLSN(), e.Header, in.GaveUp)
+	}
 }
