@@ -807,7 +807,9 @@ func TestTheMixedClientsRunKeepsItsInvariants(t *testing.T) {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
 		appended, ranged, increments, holds = appended+r.mix.appended, ranged+r.mix.ranged, increments+r.mix.increments, holds+len(r.mix.holds)
-		if fewest < 0 || r.mix.ranged < fewest {
+		// Where a crash loses buffered writes, a file it hit is unreadable on that node until an fsync, which these clients
+		// never make: the range file can be lost on every node early, by chance.
+		if !(r.adopting && r.writeBack) && (fewest < 0 || r.mix.ranged < fewest) {
 			fewest = r.mix.ranged
 		}
 	})
