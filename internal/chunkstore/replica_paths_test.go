@@ -31,7 +31,8 @@ func (c *rcluster) next(edit func(t *Table)) Table {
 		}
 	}
 	for _, r := range c.recovered {
-		if _, e := t.entry(r.PG); e != nil && r.Interval == e.Interval {
+		if _, e := t.entry(r.PG); e != nil && r.Interval == e.Interval &&
+			!slices.ContainsFunc(c.asks, func(a PGFields) bool { return a.PG == r.PG && a.Interval == r.Interval }) {
 			e.Recovered, e.Left = true, nil
 		}
 	}
