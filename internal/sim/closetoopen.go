@@ -15,6 +15,35 @@ type Break struct {
 	Holes         [][2]uint64
 }
 
+// session is what one open of a file wrote: the ID of its words, the offset they are whole from, and the
+// writes a sync since may still answer for, those a failed one lost being holes.
+type session struct {
+	ino      uint64
+	open     core.Tick
+	id, from uint64
+	cut      bool
+	writes   []int
+	holes    [][2]uint64
+}
+
+// lose takes from ss the writes that failed, a sync of it, may have reported lost.
+func (ss *session) lose(failed Op, ops []Op, excused func(failed, write Op) bool) {
+	kept := ss.writes[:0]
+	for _, w := range ss.writes {
+		if excused != nil && !excused(failed, ops[w]) {
+			kept = append(kept, w)
+		} else {
+			ss.holes = append(ss.holes, [2]uint64{ops[w].Input[1], ops[w].Input[1] + ops[w].Output[1]})
+		}
+	}
+	if ss.writes = kept; len(kept) == 0 {
+		ss.id, ss.from, ss.cut, ss.holes = 0, ^uint64(0), true, nil
+	}
+}
+
+// Syncs reports whether op is a write that syncs (Process.WriteSynced) and returned.
+func Syncs(op Op) bool { return op.Input[0]&0xff == FileWrite && op.Done && op.Output[3] == 1 }
+
 // CloseToOpen checks file operations recorded as a Mount's processes record them for close-to-open
 // consistency: a read in a handle opened after a close of a handle that wrote the file returns
 // the bytes that close covers, none older. A close that failed promises nothing, and an fsync of
@@ -39,14 +68,6 @@ func CloseToOpen(ops []Op, excused func(failed, write Op) bool) (Break, bool) {
 		id, end, from uint64
 		holes         [][2]uint64
 	}
-	type session struct {
-		ino      uint64
-		open     core.Tick
-		id, from uint64
-		cut      bool
-		writes   []int
-		holes    [][2]uint64
-	}
 	var sessions []session
 	held := map[uint32]int{}
 	closes := map[uint64][]closed{}
@@ -62,19 +83,22 @@ func CloseToOpen(ops []Op, excused func(failed, write Op) bool) (Break, bool) {
 	for i, op := range ops {
 		s, ok := held[op.Client]
 		switch op.Input[0] & 0xff {
-		case FileOpen:
+		case FileOpen, FileCreate:
 			if op.Done && op.Output[0] == 0 {
 				held[op.Client] = len(sessions)
 				sessions = append(sessions, session{ino: op.Output[1], open: op.Invoke})
 			}
 		case FileWrite:
+			if ok && Syncs(op) && op.Output[0] != 0 {
+				sessions[s].lose(op, ops, excused)
+			}
 			if ok && op.Done && op.Output[0] == 0 {
 				sessions[s].id = op.Input[3] >> 32
 				if sessions[s].cut {
 					sessions[s].from = min(sessions[s].from, op.Input[1])
 				}
 				sessions[s].writes = append(sessions[s].writes, i)
-				if op.Output[3] == 1 {
+				if Syncs(op) {
 					syncs[sessions[s].ino] = append(syncs[sessions[s].ino], closed{op.Complete, i, sessions[s].id, op.Input[1] + op.Output[1], op.Input[1], nil})
 				}
 			}
@@ -89,17 +113,7 @@ func CloseToOpen(ops []Op, excused func(failed, write Op) bool) (Break, bool) {
 				}
 				break
 			}
-			kept := ss.writes[:0]
-			for _, w := range ss.writes {
-				if excused != nil && !excused(op, ops[w]) {
-					kept = append(kept, w)
-				} else {
-					ss.holes = append(ss.holes, [2]uint64{ops[w].Input[1], ops[w].Input[1] + ops[w].Output[1]})
-				}
-			}
-			if ss.writes = kept; len(kept) == 0 {
-				ss.id, ss.from, ss.cut, ss.holes = 0, ^uint64(0), true, nil
-			}
+			ss.lose(op, ops, excused)
 		case FileClose:
 			if ok && op.Done && op.Output[0] == 0 && sessions[s].id != 0 {
 				closes[sessions[s].ino] = append(closes[sessions[s].ino], covers(i, op, &sessions[s]))

@@ -1,6 +1,8 @@
 # Failed direct writes
 
-When an `O_DIRECT` call past the size the kernel holds fails, the kernel truncates the file to that size, to take back what a part of the call may have added (`fuse_direct_IO`, `fuse_do_truncate`, Linux 5.15 to 7.3), and drops the answer. It does so even when it failed the call before it sent a `WRITE`, as for a bad buffer. Three things make this truncate dangerous on a shared file:
+When an `O_DIRECT` call past the size the kernel holds fails, the kernel truncates the file to that size, to take back what a part of the call may have added (`fuse_direct_IO`, `fuse_do_truncate`, Linux 5.15 to 7.3), and drops the answer. It does so even when it failed the call before it sent a `WRITE`, as for a bad buffer. Since Linux 6.13 it does the same after a failed call without `O_DIRECT` by io_uring or `libaio` through a handle the daemon opened for direct I/O (`fuse_direct_write_iter`), as it opens one while the file has a [loss](lost-writes.md#lost-writes) to report; a synced write that reports the loss is a failed call to the kernel. No truncate follows a `pwrite` through that handle, or any such call before Linux 6.13, but they look the same, so the daemon takes each failed write through such a handle for one the kernel may undo.
+
+Three things make this truncate dangerous on a shared file:
 
 - **The size can be old.** The kernel fetches none first, so another node may have committed bytes past it.
 - **A truncate reaches every node.** Its [drain](freeing-space.md#freeing-space) ends the claim of each node on what it wrote past the new size and has not synced, with no error, as it should for a program's.
@@ -39,7 +41,7 @@ A call that failed promises nothing about its own range. Nothing acknowledged go
 
 An io_uring's write and truncate both show `io_uring_enter`, or in a worker of its own a program counter of 0 and an older call's number. A 32-bit program's write has a number of another table. A thread outside the mount's PID namespace arrives as PID 0. And the read can be [refused](#the-right-to-read-it).
 
-Such a truncate fails with `EIO` if its handle is `O_DIRECT` and it would cut the file, and either cut bytes the kernel was not told of, or follow a failed direct write of the file, or was resent after a restart. The kernel drops that answer to its own; a program reads the file's size, which tells the kernel, and asks again. Otherwise it cuts as asked, since refusing more would stop programs that did nothing wrong. That leaves one loss, whose steps are in [Guarantees](../operator/concepts/guarantees.md#what-does-not-yet).
+Such a truncate fails with `EIO` if its handle is `O_DIRECT` or was opened for direct I/O, and it would cut the file, and either cut bytes the kernel was not told of, or follow a failed direct write of the file, or was resent after a restart. The kernel drops that answer to its own; a program reads the file's size, which tells the kernel, and asks again. Otherwise it cuts as asked, since refusing more would stop programs that did nothing wrong. That leaves one loss, whose steps are in [Guarantees](../operator/concepts/guarantees.md#what-does-not-yet).
 
 ## The right to read it
 
