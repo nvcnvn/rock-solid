@@ -59,6 +59,15 @@ type mount struct {
 	kreads int
 	// peers are the mounts a settle's purge drains, which runs once one of them polls the entry.
 	peers []*mount
+	// point, if set, is called before each thing the world sees of the daemon, a store to its kept area among them, and
+	// between what a call did and its answer: a test ends the daemon there (crashAt).
+	point func()
+}
+
+func (h *mount) at() {
+	if h.point != nil {
+		h.point()
+	}
 }
 
 func newMount(t testing.TB, cfg Config) *mount {
@@ -142,6 +151,7 @@ func (h *mount) answerTxn(s TxnSend) {
 	} else if err != nil {
 		h.t.Fatal(err)
 	}
+	h.at()
 	h.m.TxnDone(&h.ctx, s.Token, &r, nil, &h.out)
 }
 
@@ -174,6 +184,7 @@ func (h *mount) serve() {
 		o := h.out
 		h.out = Output{}
 		for b := o.Replies; len(b) > 0; b = b[binary.LittleEndian.Uint32(b):] {
+			h.at()
 			h.replies = append(h.replies, bytes.Clone(b[:binary.LittleEndian.Uint32(b)]))
 		}
 		for _, buf := range o.Data {
@@ -216,9 +227,11 @@ func (h *mount) serve() {
 			h.answerRead(rd)
 		}
 		for _, s := range o.Txns {
+			h.at()
 			h.answerTxn(s)
 		}
 		for _, c := range o.Chunks {
+			h.at()
 			h.answerChunk(c)
 		}
 	}

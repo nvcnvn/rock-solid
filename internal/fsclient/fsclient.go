@@ -760,7 +760,7 @@ func (m *Machine) failed(o *op, out *Output) {
 		return
 	}
 	if o.req.Opcode == opSize {
-		m.internalDone(o, out)
+		m.sizeEnded(o, out)
 		return
 	}
 	if o.req.Opcode == opReadFree {

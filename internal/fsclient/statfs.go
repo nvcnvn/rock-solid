@@ -36,13 +36,16 @@ func (m *Machine) fresh() bool { return m.use.summed && m.tick-m.use.at < Statfs
 // sum starts a read of the volume's usage, the shard's s key, unless one is in flight, and of its
 // record, unless one is in flight, each an op of its own, as the record may sit in another group.
 // The mount's growth since the last sum counts in used until this one ends.
+// Of a file whose kept writes a successor took, it reads the size first, by which it counts what they grow the file by.
 func (m *Machine) sum(out *Output) {
 	if !m.use.summing {
-		m.use.used += m.use.grown
-		m.use.summing, m.use.acc, m.use.grown, m.use.at = true, m.uncommitted(), 0, m.tick
-		o := m.newOp()
-		o.req.Opcode = opSum
-		m.get(o, 0, 0, meta.SlotSum, nil, out)
+		m.use.summing = true
+		for _, ino := range m.held {
+			if n := m.nodes[ino]; n.written > 0 && n.attr.Mode == 0 {
+				m.size(ino, out)
+			}
+		}
+		m.sumSized(out)
 	}
 	if !m.use.recording {
 		o := m.newOp()
@@ -56,6 +59,18 @@ func (m *Machine) sum(out *Output) {
 		m.use.recording = true
 		m.getAt(o, 0, start, out)
 	}
+}
+
+// sumSized goes on with a sum once no size is being read.
+func (m *Machine) sumSized(out *Output) {
+	if slices.ContainsFunc(m.ops, func(o *op) bool { return o.req.Opcode == opSize || o.req.Opcode == opSum }) {
+		return
+	}
+	m.use.used += m.use.grown
+	m.use.acc, m.use.grown, m.use.at = m.uncommitted(), 0, m.tick
+	o := m.newOp()
+	o.req.Opcode = opSum
+	m.get(o, 0, 0, meta.SlotSum, nil, out)
 }
 
 // recordStep ends a read of the volume's record: its size becomes the mount's if larger, as a
@@ -122,7 +137,14 @@ func (m *Machine) sizeStep(o *op, out *Output) {
 		return
 	}
 	m.took(o, o.req.NodeID)
+	m.sizeEnded(o, out)
+}
+
+func (m *Machine) sizeEnded(o *op, out *Output) {
 	m.internalDone(o, out)
+	if m.use.summing {
+		m.sumSized(out)
+	}
 }
 
 // fits checks once that o, growing n to end, stays within the volume's size, counting the growth,
