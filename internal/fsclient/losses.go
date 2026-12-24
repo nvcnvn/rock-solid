@@ -28,7 +28,9 @@ func (m *Machine) commitLost(o *op, errno fuseproto.Errno, out *Output) {
 	if !told {
 		m.tellLoss(o, errno)
 	}
-	m.tellNow()
+	if !m.plant.clearedUntold {
+		m.tellNow()
+	}
 	if n != nil {
 		lower(n, o.req.NodeID, 0, out)
 		n.wrote = false
