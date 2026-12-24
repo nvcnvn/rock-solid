@@ -23,6 +23,9 @@
 #            the change adds or edits; for a model whose .tla it changes also the two quickest ci ones, and the negative ones of
 #            the rules it touches (touched()), quickest first up to TOUCHED_CAP (60) cpu-minutes
 #          + every other one of a model the change touches, unless they come to more than MODELS_CAP (240) cpu-minutes
+#   kernel + scripts/fuse-review.sh kernel, the first step of the posix workflow, when the change triggers that: in the VM rs-test, 4 cpu and 8 GB and nothing
+#            else started there meanwhile (on a cloud machine there), about 10 minutes. It passes only by its log, once each test program in it ended with PASS. With the
+#            VM stopped, or no room there for 30 minutes, it is "not run", also in the ledger (kernel-not-run, commit, time, why), and the run no full pass
 # and names what only the gate runs: the posix, maelstrom and getting-started workflows the change triggers, a workflow
 # change. Everything starts at once; one table follows (pregate-run.sh): check, where it ran, seconds, and ok, FAIL with
 # a replay line, or "lost, not run" with its command when its runner was lost.
@@ -232,6 +235,15 @@ if matches all 'models/*' scripts/models.sh; then
 		END { for (i = 1; i <= n; i++) print row[i], ((id[i] in q) ? "" : (rest > cap * 60) ? "gate" : "full") }' "$t/short" "$t/models" >>"$t/checks"
 fi
 
+triggers() { # triggers WORKFLOW: the paths whose push starts it
+	awk '/^  push:/ { p = 1 } p && /^    paths:/ { q = 1; next } q && /^      - / { print $2; next } q { exit }' ".github/workflows/$1.yml"
+}
+# shellcheck disable=SC2046
+if (set -f; matches all $(triggers posix)); then
+	s=$(awk -F'\t' '$6 == "pass" && $5 ~ /fuse-review[.]sh kernel$/ { s = $7 * 4 } END { print s }' "$dev_state/runs/boxrun-results.tsv")
+	printf 'kernel\tkernel\t%s\tfull\n' "${s:-2400}" >>"$t/checks"
+fi
+
 touch "$t/guessed" "$t/past"
 
 # Skip a check whose last pass is at an ancestor of HEAD whose diff to HEAD leaves its inputs alone.
@@ -256,6 +268,8 @@ while IFS=$'\t' read -r id group est mode; do
 				r=$(reached "$k")
 				[ "$r" = all ] || grep -qxF "${p#./}" <<<"$r" || need= ;;
 			conform\ *) grep -qx conform=true "$t/$k.kind" || need= ;;
+			kernel) # shellcheck disable=SC2046
+				(set -f; matches "$k" $(triggers posix)) || need= ;;
 			model\ *) # shellcheck disable=SC2046
 				(set -f; matches "$k" $(modelglobs "${id#model }")) || need= ;;
 			esac
@@ -282,6 +296,11 @@ while read -r g; do
 			add "seeds-$i" "$s" "BOXRUN_RUNNER='$off_mac' $boxrun KEEP_GOING=1 SEEDS_RANGE=$r scripts/seeds.sh $(tr '|' '\n' <<<"$b" | cut -d' ' -f3 | sort -u | paste -s -d' ' -)" "$b"
 		done ;;
 	conform\ *) add "${g/ /-}" "$est" "$boxrun TLC_SECONDS=1200 scripts/conform-part.sh gate sweep ${g#* }" "$ids" ;;
+	kernel)
+		cmd="BOXRUN_CPU=4 BOXRUN_MEM=8 BOXRUN_WAIT=${KERNEL_WAIT:-1800} $boxrun CI=true scripts/fuse-review.sh kernel"
+		if [ -n "$dev_cloud" ]; then cmd="BOXRUN_RUNNER=local $cmd"
+		else cmd="case \$(limactl list --format '{{.Status}}' rs-test 2>/dev/null) in '' | Stopped) echo 'kernel: the VM rs-test is stopped: $H/rs-test.sh up'; exit 255 ;; esac; BOXRUN_RUNNER=rs-test $cmd"; fi
+		add kernel "$est" "$cmd" "$ids" ;;
 	models) awk -F'\t' '$2 == "models" { print $3 / 4 "\t" $1 }' "$t/run" | model_runs ;;
 	esac
 done < <(cut -f2 "$t/run" | awk '!seen[$0]++')
@@ -294,9 +313,8 @@ gate_only+=$(awk -F'\t' '{ n[$1]++; s[$1] += $2 } sub(/^test /, "", $3) { p = p 
 past=$(awk -F'\t' 'NR == FNR { p[$1]; next } $3 in p { sub(/^model /, "", $3); print $3 }' "$t/past" "$t/left" | paste -s -d' ' -)
 [ -z "$past" ] || gate_only+=" among them rules the change touches, past TOUCHED_CAP ${TOUCHED_CAP:-60}: $past;"
 for w in posix maelstrom getting-started; do
-	globs=$(awk '/^  push:/ { p = 1 } p && /^    paths:/ { q = 1; next } q && /^      - / { print $2; next } q { exit }' ".github/workflows/$w.yml")
-	# shellcheck disable=SC2086
-	if (set -f; matches all $globs); then gate_only+=" $w workflow;"; fi
+	# shellcheck disable=SC2046
+	if (set -f; matches all $(triggers $w)); then gate_only+=" $w workflow$([ "$full:$w" != 1:posix ] || echo ' but for its kernel tests');"; fi
 done
 matches all '.github/workflows/*' && gate_only+=" a workflow change (the gate runs the branch's workflows);"
 

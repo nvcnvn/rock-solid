@@ -273,6 +273,14 @@ touch "$T/full"; rc=0; BOXRUN_RUNNER=rs-test bash "$script" JOBS=4 scripts/seeds
 check "a full VM's waiters take no place on the Mac, and seeds take its free cpu" "$rc $(xargs <"$T/booked") $(tail -1 "$T/cmd")" "0 3 env JOBS=3 scripts/seeds.sh"
 echo 1 >"$T/free"; : >"$T/booked"; BOXRUN_RUNNER=rs-test bash "$script" JOBS=4 scripts/seeds.sh TestA >"$T/out" 2>&1 </dev/null
 check "but under half of what they want not at once" "$(xargs <"$T/booked")" 4
+# A VM nobody booked books the run's memory on the Mac. With BOXRUN_WAIT a run that finds no room gives up, and says it did not run.
+cp "$HOME/.claude/bin/res" "$T/res.was"
+printf '#!/bin/bash\n[ "$1" != ls ] || { echo free 9 cpu 9 GB; cat "%s"; exit 0; }\necho "$6" >>"%s"\nwhile [ "$1" != -- ]; do shift; done; shift; exec "$@"\n' "$T/holds" "$T/booked" >"$HOME/.claude/bin/res"
+: >"$T/booked"; : >"$T/holds"; BOXRUN_MEM=8 BOXRUN_RUNNER=rs-test bash "$script" true >"$T/out" 2>&1 </dev/null
+echo "running 1 cpu 16 GB rock-solid: lima rs-test" >"$T/holds"; BOXRUN_MEM=8 BOXRUN_RUNNER=rs-test bash "$script" true >"$T/out" 2>&1 </dev/null; check "a VM started by hand has its run's memory booked on the Mac" "$(xargs <"$T/booked")" "8 1"
+printf '#!/bin/bash\n' >"$T/bin/sleep"; touch "$T/full"; rc=0; BOXRUN_WAIT=1 BOXRUN_RUNNER=rs-test bash "$script" true >"$T/out" 2>&1 </dev/null || rc=$?; rm "$T/full"
+check "a run gives up after BOXRUN_WAIT" "$rc $(tail -1 "$T/out")" "75 boxrun: not run: no room for 1 s on rs-test"
+cp "$T/res.was" "$HOME/.claude/bin/res"
 # rs-ci lends a run the memory of one of its GitHub runners while they are idle and no gate plans; m is what the VM keeps back.
 cat >"$T/bin/ssh" <<EOF
 #!/bin/bash

@@ -36,12 +36,16 @@ a link to `cloud-res.py`.
 one run shows them all. After it passed, a gate can still fail on:
 
 - the conformance plants;
-- the `posix`, `maelstrom` and `getting-started` workflows, and a change of a workflow;
+- the `posix` workflow's suites and kills, `maelstrom`, `getting-started`, and a change of a workflow;
 - the model configurations past `MODELS_CAP`, when a changed model has more than 240 cpu-minutes of them;
 - a regression range main passed after the run, and what the change meets when it is rebased.
 
 The run names those of its change, except the last item. The gate runs no random seeds: those are `round.sh`'s, before it. A seed that fails here and at main's tip too does not fail the gate. When the sweep's ledger can't be fetched, the run
 says so, takes range 0, and is no full pass.
+
+**The kernel tests.** A change that triggers `posix` runs that workflow's first step, `scripts/fuse-review.sh kernel`, with `--full`: real FUSE mounts in the VM `rs-test`, for about 10 minutes,
+with nothing else started there meanwhile (on a cloud machine, on that machine). `rs-test.sh up` starts the VM. When it is stopped, or has had no room for 30 minutes, or the log does
+not show every test program to its end, the table and the ledger say `NOT RUN` and why, and the run is no full pass; the same command again then runs these tests alone, with lint.
 
 ## On a cloud machine
 

@@ -118,6 +118,8 @@ dev_room() {
 		pgrep -f 'actions-runner/bin/Runner[.]Worker' >/dev/null && t=$((t + 4)) m=$((m + 10))
 		pgrep -f 'actions-runner-gate/bin/Runner[.]Worker' >/dev/null && t=$((t + 2)) m=$((m + 4))
 	E
+	# The kernel tests time a mount's answers, and the coordinator may have started them by hand: nothing beside them.
+	rs-test) echo "! pgrep -x fuse-review.sh >/dev/null || t=$(dev_machine rs-test cpu) m=$(dev_machine rs-test gb)" ;;
 	# Its runners' jobs come at any time and book no memory here, so theirs counts always (MemoryMax 7 GiB each).
 	rs-ci) echo 'j=$(pgrep -cx Runner.Worker); t=$((t + 4 * j)) m=12' ;;
 	esac

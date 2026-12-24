@@ -16,6 +16,7 @@
 # seeded test, or package with its -run filter, in runs/mem-peak.tsv (the run's largest process, from GNU time: in a run
 # of several, a new high counts for the one with the largest record, never for the others);
 # a run its scope stopped for memory prints "OOM at N GB" and records a quarter more than it booked.
+# BOXRUN_WAIT=SECONDS gives up, exit 75, when no runner had room for that long; without it a run waits as long as it takes.
 # BOXRUN_DRY=1 prints each runner's booking and whether its ledger admits it now, and runs nothing.
 # A runner admits runs while they fit beside what runs there, in its own ledger (~/runs/res, a copy of the
 # Mac's res). The runners, their caps and their order are the list in the file machines; what is particular to one:
@@ -302,7 +303,7 @@ find ~/soak -maxdepth 1 -name 'kept.*' -mtime +1 -exec rm -rf {} + 2>/dev/null |
 
 # attempt <runner> <waited s> <command...> runs the command if it fits on the runner now, else exits 75 at once.
 attempt() {
-	local r=$1 waited=$2 res=() room lock="\$HOME/.cache/rock-solid/heavy.lock" wait=''
+	local r=$1 waited=$2 res=() room room_mac lock="\$HOME/.cache/rock-solid/heavy.lock" wait=''
 	shift 2
 	[ "$r" != local ] || { local_run "$waited"; return; }
 	room=$(dev_room "$r")
@@ -316,7 +317,9 @@ attempt() {
 		# to end, whichever of the two came first: so once the run fits, the job is cancelled, below, even while it only waits.
 		wait='t=0; while pgrep -x Runner.Worker >/dev/null; do [ $t -lt 120 ] || { echo "boxrun: the night sweep job did not end" >&2; exit 75; }; sleep 5; t=$((t + 5)); done; ' ;;
 	rs-test,*)
-		res=(~/.claude/bin/res run --now --cpu "$cpu" --mem 1 --name "rock-solid boxrun in rs-test: ${*:1:6}" --) ;;
+		# rs-test.sh books the VM's memory in the Mac's ledger; one started by hand has booked none, so the run books its own.
+		~/.claude/bin/res ls 2>/dev/null | grep -F 'lima rs-test' >/dev/null && room_mac=1 || room_mac=$mem
+		res=(~/.claude/bin/res run --now --cpu "$cpu" --mem "$room_mac" --name "rock-solid boxrun in rs-test: ${*:1:6}" --) ;;
 	rs-ci,*)
 		# Its memory is booked in the Mac's ledger while it runs (rs-ci.sh), and its runners' jobs book their cpu there.
 		res=(~/.claude/bin/res run --now --cpu "$cpu" --mem 0 --name "rock-solid boxrun in rs-ci: ${*:1:6}" --) ;;
@@ -608,6 +611,7 @@ while :; do
 	[ -n "$said" ] || { r=${ready# }; r="${r:-none reached}${spill:+, then local}"
 		[ -z "$dev_cloud" ] || r=$(runners)
 		echo "boxrun: no runner has room ($r); waiting" >&2; said=1; }
+	[ -z "${BOXRUN_WAIT:-}" ] || (($(date +%s) - start < BOXRUN_WAIT)) || { echo "boxrun: not run: no room for $BOXRUN_WAIT s on $(runners | xargs)" >&2; exit 75; }
 	sleep 10
 done
 }

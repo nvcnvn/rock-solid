@@ -32,6 +32,20 @@ while IFS=$'\t' read -r name _ cmd ids; do
 	[ ! -s "$logs/$name.rc" ] || read -r rc secs <"$logs/$name.rc"
 	log=$logs/$name.log
 	where=$(sed -nE 's/^boxrun: ([a-z0-9-]+) \(.*/\1/p; s/^tryrun: run [0-9]+ on .* on ([a-z0-9-]+):.*/\1/p' "$log" | tail -1)
+	# The kernel suite's exit code came through a pipe of its own, ssh and boxrun, and once through a grep that dropped the log: the log is the verdict. Each of its
+	# test programs ends with PASS; a run whose log neither says so nor names a failure did not run.
+	if [ "$name" = kernel ]; then
+		n=$(grep -c '^PASS$' "$log") of=$(grep -c '^go test -c ' scripts/fuse-review.sh)
+		if grep -qE '^(--- FAIL|FAIL$|panic: |fuse-review: )' "$log"; then
+			[ "$rc" != 0 ] || rc=1
+		elif [ "$rc" != 0 ] || [ "$n" -lt "$of" ] || [ "$of" = 0 ]; then
+			fail=1 why=$(grep -E '^(boxrun|kernel): ' "$log" | tail -1)
+			[ "$n" = 0 ] && [ "$rc" != 0 ] && [ -n "$why" ] || why="its log ends after $n of $of test programs (exit $rc)"
+			printf 'kernel-not-run\t%s\t%s\t%s\n' "$head" "$now" "$why" >>"$ledger"
+			printf '%-18s %-8s %6s  %s\n' "$name" "${where:-?}" "$secs" "NOT RUN: $why; $log"
+			continue
+		fi
+	fi
 	[ "$name" != lint ] || where=${dev_cloud:+local} where=${where:-mac}
 	if [ "$rc" = 255 ]; then
 		fail=1

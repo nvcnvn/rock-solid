@@ -62,6 +62,14 @@ NO_LEDGER=1 PLAN='[{"units": "./internal/a TestX 0/1"}]' full; line 'nothing to 
 PREGATE_BASE=$(git rev-parse HEAD^) full; line 'nothing to run'
 [ "$(whole)" = 0 ] || { echo "pregate-plan-selftest: a full pass without the ledger, or from a base main lacks" >&2; exit 1; }
 full; line 'nothing to run'; [ "$(whole)" = 1 ] || { echo "pregate-plan-selftest: all of --full passed and is not recorded:" >&2; cat "$t/out" >&2; exit 1; }
+# The kernel tests run with --full when the change triggers posix, and a pass of them holds until a file of posix's paths changes.
+kernels() { grep -c '^  kernel .*BOXRUN_RUNNER=rs-test .*boxrun[.]sh CI=true scripts/fuse-review[.]sh kernel$' "$t/out"; }
+[ "$(kernels)" = 0 ] || { echo "pregate-plan-selftest: kernel tests for a change that does not trigger posix" >&2; exit 1; }
+sed -i.bak 's/- none/- internal\/a\/**/' .github/workflows/posix.yml; rm .github/workflows/*.bak; git commit -qam 'posix reads package a'
+full --dry; [ "$(kernels)" = 1 ] || { echo "pregate-plan-selftest: no kernel tests:" >&2; cat "$t/out" >&2; exit 1; }; line 'left to the gate:.* posix workflow but for its kernel tests;'
+TESTS_PLAN=internal/a scripts/dev/pregate.sh --dry >"$t/out" 2>&1; [ "$(kernels)" = 0 ] || { echo "pregate-plan-selftest: kernel tests without --full" >&2; exit 1; }; line 'left to the gate:.* posix workflow;'
+p=$(git rev-parse HEAD); passed kernel; echo new >scripts/new; git add -A; git commit -qm 'a script'; full --dry; [ "$(kernels)" = 0 ] || { echo "pregate-plan-selftest: a pass of the kernel tests does not hold" >&2; exit 1; }
+echo '// new' >>internal/a/a.go; git commit -qam 'package a'; full --dry; [ "$(kernels)" = 1 ] || { echo "pregate-plan-selftest: the kernel tests' pass holds over a change they read" >&2; exit 1; }
 rm "$t/state/runs/pregate/lane.tsv"
 # A protocol change: test TestMine edited, TestReached only reached; the spec's Merge edited, which holds the plants of two rules (one named in Bugs, one
 # a switch), and its comment and list of constants name a third; Go's plant of a fourth in an edited function, of a fifth in another.
