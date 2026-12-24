@@ -84,8 +84,8 @@ printf '#!/bin/bash\nexit 1\n' >"$hook"; chmod +x "$hook"
 lane batch b4 "bu:$(tip bu)" "bv:$(tip bv)" && bad "a refused push shipped"; has "it is said" 'the push of gate/b4 failed'; rm "$hook"
 lane; has "a member as it was" '^bu +review +[0-9]+m .* - +bu '; has "the batch as it was" '^b4 +review '
 # A commit that landed with a change of its own folded in: its patch differs, so it is picked, and the pick, which changes nothing, is dropped.
-branch cx; change cx internal/cx/x.go one; change cx internal/cx/b.go one; lanes cx
-mkdir -p "$T/repo/internal/cx"; echo one >"$T/repo/internal/cx/x.go"; echo fix >"$T/repo/internal/cx/y.go"
+branch cx; change cx internal/cx/x.txt one; change cx internal/cx/b.go one; lanes cx
+mkdir -p "$T/repo/internal/cx"; echo one >"$T/repo/internal/cx/x.txt"; echo fix >"$T/repo/internal/cx/y.txt"
 r add internal/cx; r commit -qm "cx x, landed with a fix"; r push -q origin main
 lane batch b5 "cx:$(tip cx)" || bad "a pick that changes nothing stopped the batch"
 [ "$(r log --format=%s "$(tip main)..b5" | tr '\n' '|')" = "internal/cx/b.go: one|" ] || bad "b5's commits: $(r log --oneline "$(tip main)..b5")"

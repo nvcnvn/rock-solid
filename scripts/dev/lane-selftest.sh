@@ -119,7 +119,7 @@ has "stacked" 'rebasing delta onto gate/gamma'
 [ "$(r rev-parse delta^)" = "$(tip gamma)" ] && [ "$(tail -1 "$T/landers")" = "delta x $(tip gamma) True" ] || bad "delta is not on gate/gamma: $(tail -1 "$T/landers")"
 branch hand; change hand internal/h.go one; r push -q origin hand:gate/hand
 runs 9 "$(tip gamma)" in_progress '' gate/gamma 10 "$(tip hand)" queued '' gate/hand
-branch eps; change eps internal/e.go one
+branch eps; change eps internal/eps/e.go one
 lane set eps stage=review
 refused "two gates side by side" 'gate/delta and gate/hand are in flight' eps --reviewed "$(tip eps)"
 # A second try after a failed gate: a new name, the first branch as it was, and no base from the failed gate. gamma landed meanwhile.
@@ -188,10 +188,10 @@ lane ship next --reviewed "$(tip next)"; has "it goes on the gate that runs" 'on
 runs 21 "$(tip again)" completed failure gate/again 22 "$(tip again)" in_progress '' gate/again-2
 branch next2; change next2 next2.go one; lane set next2 stage=review
 lane ship next2 --reviewed "$(tip next2)"; has "the first try's failed gate does not count against the second" 'on gate/next:$'
-# A rebase that loses a merge's own change is refused, and the branch stays where it was.
+# A merge, whose own change a rebase loses, is refused, and the branch stays where it was.
 rm "$T/state/lanes.json"; branch twig; change twig twig.go one; branch knot; change knot knot.go one; w knot merge -q --no-ff -m merge twig
 echo post >"$T/repo/blogs/3.md"; r add -A; r commit -qm post3; r push -q origin main
-lane set knot stage=review; refused "a reviewed merge that a rebase flattens" 'knot at .*' knot --reviewed "$(tip knot)" --on main
+lane set knot stage=review; refused "a reviewed merge that a rebase flattens" 'knot holds a merge.*' knot --reviewed "$(tip knot)" --on main
 # A gate on a gate that failed can't land: nothing goes on it.
 rm "$T/state/lanes.json"; branch first; change first first.go one; branch second first; change second second.go one
 r push -q origin first:gate/first second:gate/second; runs 61 "$(tip first)" completed failure gate/first 62 "$(tip second)" in_progress '' gate/second
@@ -280,22 +280,61 @@ lane; has "one reason, once" 'seen; unchecked: they run in the gate$'
 branch pn pm; change pn models/n/n.tla '---- MODULE n ---- two'; lane set pn stage=review; lane ready pn "$(tip pn)"; has "a lane on it" 'and 1 configurations'; has "its own" '^  n/ci.cfg$'
 lane ship pn --reviewed "$(tip pn)" --on pm --unchecked "a reason" || bad "ship --unchecked did not go past it"
 lane; has "ship's reason" 'unchecked: a reason$'; rm "$T/passed"
-# A lane that changes Go code, or holds another lane's commits, goes nowhere without a pregate.sh --full pass at the reviewed commit or its tip.
+# A lane that changes Go code, or holds another lane's commits, goes nowhere without a pregate.sh --full pass at the reviewed commit or its tip, nor one
+# that changes what seeded tests run without a round.sh that counts for it.
 rm "$T/state/lanes.json"; runs 1 0 completed success main; touch "$T/unproved"; passes=$T/state/runs/pregate/other.tsv
 proved() { printf 'full\t%s\t1\n' "$1" >"$passes"; }
+rounded() { printf 'round\t%s\t1\t2147483700\t2\n' "$1" >>"$passes"; }
 branch go1; change go1 docs/go1.md one; lane set go1 stage=review
 lane ready go1 "$(tip go1)" || bad "a lane of documents was asked for a full pregate"
 change go1 internal/go1.go one; : >"$T/state/runs/pregate/x.tsv"; printf 'lint\t%s\t1\n' "$(tip go1)" >"$passes"
-lane ready go1 "$(tip go1)" && bad "Go code is ready with no full pregate"; has "why" '^lane: stopped: go1 changes Go code, and no pregate.sh --full passed at '
-has "how to run it" "^Run it first: cd $T/wt/go1 && $T/repo/scripts/dev/pregate.sh --full$"
+lane ready go1 "$(tip go1)" && bad "Go code is ready with no full pregate"; has "why" '^lane: stopped: go1 changes Go code, and no pregate.sh --full passed and '
+has "how to run it" "^  cd $T/wt/go1 && $T/repo/scripts/dev/pregate.sh --full$"
+has "that the round is missing too" 'pregate.sh --full passed and no round.sh is recorded [(]at '; has "how to run that" "^  cd $T/wt/go1 && $T/repo/scripts/dev/round.sh$"
 refused "a ship of it" 'go1 changes Go code' go1 --reviewed "$(tip go1)" --on main
 lane batch gb "go1:$(tip go1)" --dry && bad "a batch of it"; has "a batch names the lane" 'stopped: go1 changes Go code'
 proved "$(tip go1^)"; refused "a pass at another commit" 'go1 changes Go code' go1 --reviewed "$(tip go1)" --on main
-proved "$(tip go1)"; lane ready go1 "$(tip go1)" || bad "a pass at the commit did not make it ready"
+proved "$(tip go1)"; rounded "$(tip go1^)"
+lane ready go1 "$(tip go1)" && bad "Go code is ready with no round"; has "only the round" 'go1 changes Go code, and no round.sh is recorded [(]at '; hasnt "a full pregate that passed" 'pregate.sh'
+refused "a ship with no round" 'go1 changes Go code, and no round.sh' go1 --reviewed "$(tip go1)" --on main
+lane batch gb "go1:$(tip go1)" --dry && bad "a batch with no round"; has "a batch names the round" 'stopped: go1 changes Go code, and no round.sh'
+branch go2 go1; change go2 internal/go2.go one; proved "$(tip go1)"; rounded "$(tip go2)"
+lane ready go1 "$(tip go1)" && bad "the round of a stack's top counts for the lane under it"; r worktree remove "$T/wt/go2"; r branch -qD go2
+rounded "$(tip go1)"; lane ready go1 "$(tip go1)" || bad "a pass at the commit did not make it ready"
 echo post >"$T/repo/blogs/8.md"; r add -A; r commit -qm post8; r push -q origin main
-lane ship go1 --reviewed "$(tip go1)" --on main || bad "the pass did not hold over ship's own rebase"
+lane ship go1 --reviewed "$(tip go1)" --on main || bad "the passes did not hold over ship's own rebase"
+# go.mod alone asks for both; testdata, an embedded file and the list of scripts/seeds.sh for a round when the gate plans a seeded test for them.
+: >"$passes"; branch mod1; change mod1 go.mod 'module x'; lane set mod1 stage=review
+lane ready mod1 "$(tip mod1)" && bad "go.mod alone goes with nothing"; has "both" 'mod1 changes Go code, and no pregate.sh --full passed and no round.sh is recorded'
+n=0; for f in internal/a/testdata/read.txt cmd/x/ui/read.js scripts/seeds.sh; do
+	n=$((n + 1)); branch dat$n; change dat$n $f one; lane set dat$n stage=review; lane ready dat$n "$(tip dat$n)" && bad "$f goes with no round"
+	has "why" "dat$n changes what seeded tests read, and no round.sh is recorded"; hasnt "a full pregate" 'pregate.sh'
+done
+branch dat4; change dat4 internal/a/testdata/other.txt one; lane set dat4 stage=review; lane ready dat4 "$(tip dat4)" || bad "testdata of no seeded test was asked for a round"
+# A round counts for a later commit of its branch while nothing a seeded test may read differs, and until a later one finds a failure of the change's.
+own=$T/state/runs/pregate/keep.tsv; full() { printf 'full\t%s\t1\n' "$(tip "$1")" >>"$passes"; }
+branch keep; change keep internal/k/k.go one; lane set keep stage=review; printf 'round\t%s\t1\t2147483700\t2\n' "$(tip keep)" >"$own"; full keep
+lane ready keep "$(tip keep)" || bad "a round of the branch's own file"
+change keep docs/keep.md one; w keep commit -q --amend -m 'other words'; full keep; lane ready keep "$(tip keep)" || bad "a commit of documents after the round asks for another"
+branch keep2 keep; full keep2; lane set keep2 stage=review; lane set keep stage=stopped; lane ready keep2 "$(tip keep2)" && bad "another branch's round counts for a later commit"
+lane set keep stage=review; change keep internal/k/k.go two; full keep; lane ready keep "$(tip keep)" && bad "Go code after the round goes with it"; has "why" 'no round.sh is recorded'
+w keep reset -q --hard HEAD^; printf 'round-failed\t%s\t1\t9\t2\t1\t0\nround-owes\t%s\t1\t9\t2\tinternal:TestX\t9\t5\tgo test\n' "$(tip keep)" "$(tip keep)" >>"$own"
+lane ready keep "$(tip keep)" && bad "a round counts after a later one failed"; printf 'round\t%s\t1\t2147483700\t2\n' "$(tip keep)" >>"$own"
+# Main's new Go code of another package leaves the round; of a package the lane touches, it asks for a new one: by ship's rebase, a batch or by hand.
+onmain() { mkdir -p "$(dirname "$T/repo/$1")"; echo "$2" >"$T/repo/$1"; r add -A; r commit -qm "$1: $2"; r push -q origin main; }
+onmain internal/other/o.go one; onmain internal/k/notes.md one; lane batch gk "keep:$(tip keep)" --dry || bad "new Go code of another package asks for a round"
+w keep rebase -q main; full keep; lane ready keep "$(tip keep)" || bad "a rebase by hand over another package asks for a round"
+onmain internal/k/new.go one; lane ready keep "$(tip keep)" || bad "ready asks before the rebase"
+lane batch gk "keep:$(tip keep)" --dry && bad "a batch over new Go code of the lane's package"; has "which" 'main has new Go code in internal/k since the round at '
+hand=$(tip keep); lane ship keep --reviewed "$hand" --on main && bad "ship's rebase over it"; has "why" 'main has new Go code in internal/k since the round at '
+[ "$(tip keep~2)" = "$(tip main)" ] || bad "the branch is not left where the round is due"; full keep; lane ready keep "$(tip keep)" && bad "a rebase by hand over it"
+printf 'round\t%s\t1\t2147483700\t2\n' "$(tip keep)" >>"$own"; lane ready keep "$(tip keep)" || bad "a round after the rebase"
+# What was edited in a merge is in no commit's files.
+branch mg1; change mg1 docs/mg1.md one; branch mg2; change mg2 docs/mg2.md one; w mg2 merge -q --no-ff --no-commit mg1; mkdir -p "$T/wt/mg2/internal"; echo x >"$T/wt/mg2/internal/mg.go"; w mg2 add -A; w mg2 commit -qm merge
+lane set mg2 stage=review; lane ready mg2 "$(tip mg2)" && bad "a merge is ready"; has "why" 'mg2 holds a merge'; refused "a merge shipped" 'mg2 holds a merge' mg2 --reviewed "$(tip mg2)" --on main
+rm "$own"; : >"$passes"
 branch md1; change md1 docs/md1.md one; lane set md1 stage=review; branch md2 md1; change md2 docs/md2.md one; lane set md2 stage=review
-lane ready md2 "$(tip md2)" && bad "a stack is ready with no full pregate"; has "whose commits" 'md2 holds the commits of md1 too, and no pregate'
+lane ready md2 "$(tip md2)" && bad "a stack is ready with no full pregate"; has "whose commits" 'md2 holds the commits of md1 too, and no pregate'; hasnt "a round of documents" 'round.sh'
 lane set md1 stage=stopped; refused "a stack of an ended lane" 'md2 holds the commits of md1 too' md2 --reviewed "$(tip md2)" --on main
 lane ready md2 "$(tip md2)" --unchecked "the gate is idle" || bad "--unchecked did not go past it"; lane; has "that reason" ' unchecked: the gate is idle$'
 lane ship md2 --reviewed "$(tip md2)" --on main || bad "the reason did not hold for ship"
