@@ -69,7 +69,8 @@ func wireCases() []wireCase {
 		{"report_empty", &Report{ID: 9}, 0},
 		{"report", &Report{ID: 9, Activations: []PGReport{wireReport}, Recovered: []PGReport{wireReport}, Latencies: []Latency{{Disk: 3, Latency: 250}},
 			Disks: []DiskState{{Log: 0x0123456789abcdef, Fill: 1000, Oldest: 40, Pools: []PoolLive{{Pool: 1, Live: 600}}}, {Log: 2, Fill: 5, Oldest: 1_500_000, Failed: true}},
-			Leads: []LeadState{{PG: wirePG.PG, PGCount: 64, Interval: 41, Active: true, Unfound: 2, Lacking: 7, Short: 5, Chunks: []core.ChunkID{{Volume: 1, Index: 2}, {Volume: 1, Index: 5}}}, {PG: core.PGID{Pool: 1, Index: 18}, PGCount: 64, Interval: 3}}}, 0},
+			Leads: []LeadState{{PG: wirePG.PG, PGCount: 64, Interval: 41, Active: true, Unfound: 2, Lacking: 7, Short: 5, Chunks: []core.ChunkID{{Volume: 1, Index: 2}, {Volume: 1, Index: 5}}}}}, 0},
+		{"report_lost", &Report{ID: 9, Leads: []LeadState{{PG: core.PGID{Pool: 1, Index: 18}, PGCount: 64, Interval: 3, Lost: []uint32{3, 5}}}}, 0},
 		{"report_full", &Report{ID: 9, Disks: []DiskState{{Log: 2, Fill: 5, Oldest: 40, Full: true}}}, 0},
 		{"member_timeout", &MemberTimeout{ID: 10, PG: wirePG, Disk: 3}, 0},
 		{"probe", &Probe{ID: 11, Disk: 3}, 0},
@@ -652,6 +653,8 @@ func TestWireReportLeads(t *testing.T) {
 	mustMalformed(t, "a lead with no pg_count", AppendReport(nil, &Report{Leads: []LeadState{{PG: wirePG.PG, Interval: 1}}}), 0)
 	mustMalformed(t, "a lead past its pg_count", AppendReport(nil, &Report{Leads: []LeadState{{PG: wirePG.PG, PGCount: 16, Interval: 1}}}), 0)
 	mustMalformed(t, "an inactive lead with a count", AppendReport(nil, &Report{Leads: []LeadState{{PG: wirePG.PG, PGCount: 64, Interval: 1, Unfound: 1}}}), 0)
+	mustMalformed(t, "an active lead with disks answering lost", AppendReport(nil, &Report{Leads: []LeadState{{PG: wirePG.PG, PGCount: 64, Interval: 1, Active: true, Lost: []uint32{1}}}}), 0)
+	mustMalformed(t, "a lead naming disks answering lost out of order", AppendReport(nil, &Report{Leads: []LeadState{{PG: wirePG.PG, PGCount: 64, Interval: 1, Lost: []uint32{2, 1}}}}), 0)
 	mustMalformed(t, "a lead lacking copies with no member short", AppendReport(nil, &Report{Leads: []LeadState{{PG: wirePG.PG, PGCount: 64, Interval: 1, Active: true, Lacking: 1}}}), 0)
 	mustMalformed(t, "a lead with a member short and no copy lacking", AppendReport(nil, &Report{Leads: []LeadState{{PG: wirePG.PG, PGCount: 64, Interval: 1, Active: true, Short: 1}}}), 0)
 	two := []core.ChunkID{{Volume: 1, Index: 2}, {Volume: 1, Index: 5}}

@@ -7,7 +7,7 @@ import (
 )
 
 // giveUpOnLostRun is a PG on disks 1, 2 and 3 at min_live 2 whose chunks before, bad and after are acknowledged on all three,
-// in that order. Disk 1 then misses interval 2, whose members 2 and 3 are lost for good, and restarts past bad's record. An
+// in that order, then a second block of bad. Disk 1 then misses interval 2, whose members 2 and 3 are lost for good, and restarts past the record of bad's first write. An
 // operator gives interval 2 up, and disk 1 goes on with disk 4, which is new.
 func giveUpOnLostRun(t *testing.T, rot bool, plant func(*replicaPlants)) (c *rcluster, before, bad, after core.ChunkID) {
 	t.Helper()
@@ -21,6 +21,7 @@ func giveUpOnLostRun(t *testing.T, rot bool, plant func(*replicaPlants)) (c *rcl
 	for i, ch := range []core.ChunkID{before, bad, after} {
 		heldReplyWrite(c, ch, byte(7+i))
 	}
+	lostDroppedWrite(c, bad, 1, 18)
 	c.publish(c.next(func(t *Table) {
 		setInterval(t, pg0, 2)
 		_, e := t.entry(pg0)
@@ -64,9 +65,9 @@ func giveUpOnLostRun(t *testing.T, rot bool, plant func(*replicaPlants)) (c *rcl
 	return c, before, bad, after
 }
 
-// What the disk left holds is read as it was acknowledged. Past a lost record it can prove no write it logged after that
-// record: such a chunk is unfound, never zeros, until a second give-up takes what the disk maps. The write the record held is
-// gone from every disk, and nothing tells of it (#399).
+// What the disk left holds is read as it was acknowledged, also a chunk logged after the lost record whose versions run
+// unbroken. One it cannot prove is unfound, never zeros, until a second give-up takes what the disk maps: the write the record
+// held is gone from every disk, and its block reads as zeros (#399).
 func TestAGiveUpKeepsWhatADiskPastALostRecordHolds(t *testing.T) {
 	t.Parallel()
 	for _, rot := range []bool{false, true} {
@@ -79,14 +80,14 @@ func TestAGiveUpKeepsWhatADiskPastALostRecordHolds(t *testing.T) {
 			}
 		}
 		want(before, StatusOK, 7)
+		want(after, StatusOK, 9)
 		if !rot {
 			want(bad, StatusOK, 8)
-			want(after, StatusOK, 9)
 			continue
 		}
-		want(after, StatusUnfound, 0)
+		want(bad, StatusUnfound, 0)
 		_, e := c.table.entry(pg0)
-		lead := &LeadState{PG: pg0, Interval: e.Interval, Active: true, Unfound: 1, Chunks: []core.ChunkID{after}}
+		lead := &LeadState{PG: pg0, Interval: e.Interval, Active: true, Unfound: 1, Chunks: []core.ChunkID{bad}}
 		g, err := CheckGiveUp(pg0, e, func(d uint32) bool { return d == 2 || d == 3 }, lead)
 		if err != nil {
 			t.Fatalf("the leader refuses the second give-up: %v", err)
@@ -98,6 +99,10 @@ func TestAGiveUpKeepsWhatADiskPastALostRecordHolds(t *testing.T) {
 		}), true)
 		want(before, StatusOK, 7)
 		want(after, StatusOK, 9)
+		want(bad, StatusOK, 0)
+		if b := copyByte(c, 0, bad, 1); b != 18 {
+			t.Errorf("the second block of the chunk given up holds %d; want 18", b)
+		}
 	}
 }
 

@@ -29,7 +29,7 @@ func (v *view) items(st *Status) {
 			if r.id == "pg_peering" {
 				what += st.logFull(pgs)
 			}
-			what += st.givenUpWait(pgs)
+			what += st.givenUpWait(pgs) + st.lostWait(pgs)
 			st.Now = append(st.Now, item(r.id, fmt.Sprintf("%s %s", count(len(pgs), "PG"), what), "rock-solid explain pg "+pgs[0]))
 		}
 	}
@@ -155,7 +155,7 @@ func (v *view) items(st *Status) {
 			st.Now = append(st.Now, item("disk_rebuilding", fmt.Sprintf("disk %d (%s) %s", d.Disk, NodeName(d.Node), rebuildingText(d.Store)), explainDisk(d.Disk)))
 		}
 		if len(d.Floor.LostPGs) > 0 {
-			text := fmt.Sprintf("disk %d (%s) passed a record it could not read; %s answer peering as lost, each waiting for another member up in every interval the disk was", d.Disk, NodeName(d.Node), count(len(d.Floor.LostPGs), "PG"))
+			text := fmt.Sprintf("disk %d (%s) passed a record it could not read; %s", d.Disk, NodeName(d.Node), st.lostPGsText(d.Floor.LostPGs))
 			st.Now = append(st.Now, item("disk_lost_record", text, explainDisk(d.Disk)))
 		}
 	}

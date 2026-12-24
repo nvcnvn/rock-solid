@@ -433,6 +433,8 @@ type Member struct {
 	PeerAsked   uint32   `json:"peering_asked"`
 	PeerPersist bool     `json:"peering_persist"`
 	PeerGivenUp bool     `json:"peering_given_up"`
+	// PeerLost is the disks that answered an undecided peering as past a lost record, so that none can say what the PG keeps.
+	PeerLost []uint32 `json:"peering_lost,omitempty"`
 	// DownReplied is the places of an active primary's down members whose peering reply its decision
 	// counted, and FullGone those that refused a recovery read at its table and interval: formatted again.
 	DownReplied uint8 `json:"down_replied"`
