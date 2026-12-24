@@ -259,10 +259,7 @@ func (d *Device) sweepClient(ctx *core.Context, out *DeviceOutput) {
 	h.base = ph.ids
 	ph.ids += purgeIDs
 	h.inc = d.st.Sessions().Version
-	h.cl = chunkstore.NewClient(chunkstore.ClientConfig{Session: chunkstore.SweeperSession(d.rep.Disk()), Incarnation: h.inc, IDBase: h.base, Timer: SweepTimer, Unfound: !h.always})
-	for _, a := range ph.addrs {
-		h.cl.SetAddr(a.Disk, a.At)
-	}
+	h.cl = ph.newClient(chunkstore.ClientConfig{Session: chunkstore.SweeperSession(d.rep.Disk()), Incarnation: h.inc, IDBase: h.base, Timer: SweepTimer, Unfound: !h.always})
 	h.out.Reset()
 	h.cl.SetTable(ctx, *d.rep.Table(), &h.out)
 	d.sweepOut(ctx, out)

@@ -450,6 +450,9 @@ func (g *Mount) take(ctx *core.Context, session uint64) {
 		base = old.LastID()
 	}
 	g.cl = chunkstore.NewClient(chunkstore.ClientConfig{Session: session, Incarnation: g.start(session), IDBase: base})
+	if old != nil {
+		g.cl.InheritMade(old)
+	}
 	g.cl.SetFloor(g.floor)
 	g.setAddrs()
 	if g.table.Epoch != 0 {

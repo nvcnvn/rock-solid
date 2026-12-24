@@ -125,7 +125,11 @@ uses it.
   and if a disk is failing, replace it once the PG has its copies back.
 - **UNAVAILABLE:** some data can't be read or written. A PG below `min_live` stops its writes until a
   member returns or a rebuild adds one; its down members are refilled after `degraded_refill_after`
-  (1 minute) rather than 10. A metadata group without a majority, or the control plane without a leader
+  (1 minute) rather than 10. Writes to the pool's other PGs go on. The exception is a pool whose `pg_count`
+  was raised: a mount started since then, or whose node daemon restarted since, stops all its writes to that pool
+  once 4,096 chunk writes were sent after one that waits for the stopped PG. Bring that PG back, and the writes go
+  on by themselves. Don't remount: the new mount has the same limit, and the writes that wait may be lost.
+  A metadata group without a majority, or the control plane without a leader
   for longer than a failover, pauses every mount's writes.
 - **A metadata replica stopped** with "the log it saved on this disk can't be read back whole": it serves
   nothing, and its disk and the rest of the node keep working. While most of its group is up, the
