@@ -42,10 +42,16 @@ func (h *CtlHost) hearing(ctx *core.Context) {
 			}
 		}
 	}
+	since := ctx.Now - min(h.judged, ctx.Now)
 	stood := h.judged != 0 && !lately(ctx.Now, h.judged)
 	h.judged = ctx.Now
 	if stood || !h.inTouch(ctx) || 2*near < all {
 		h.cutOff(ctx)
+	} else {
+		h.calm += since
+		if h.ctl != nil && h.ctl.det != nil {
+			h.ctl.det.Calm(h.calm)
+		}
 	}
 }
 

@@ -34,8 +34,17 @@ func newCutRun(t *testing.T, voters, nodes int) *cutRun {
 // second has each node that is not silent report to every voter it reaches and runs a second.
 func (r *cutRun) second() {
 	r.t.Helper()
+	r.reports(r.silent)
+	for range core.Tick(1_000_000) / raftshard.TickInterval {
+		r.run(raftshard.TickInterval)
+	}
+}
+
+// reports has each node that is not silent report once to every voter it reaches.
+func (r *cutRun) reports(silent func(node int) bool) {
+	r.t.Helper()
 	for n := range r.nodes {
-		if r.silent(n) {
+		if silent(n) {
 			continue
 		}
 		at := core.NodeID{Node: 20 + uint32(n), Loop: 1}
@@ -55,9 +64,6 @@ func (r *cutRun) second() {
 			r.recvAt(i, at, beat)
 			r.dropDisks()
 		}
-	}
-	for range core.Tick(1_000_000) / raftshard.TickInterval {
-		r.run(raftshard.TickInterval)
 	}
 }
 

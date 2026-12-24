@@ -71,6 +71,7 @@ type watched struct {
 	stallFrom, stallIO                core.Tick
 	// judged is set once its last stall was weighed against its pool.
 	judged bool
+	calmAt core.Tick
 	// full is set while its heartbeats say its log is full.
 	full bool
 }
@@ -87,6 +88,7 @@ type Detector struct {
 	grace    *Grace
 	raw      core.Tick
 	doubt    Grace
+	calm     core.Tick
 	changes  uint64
 	slowKept []uint32
 	rep      Report
@@ -132,6 +134,19 @@ func (d *Detector) Spoke(id uint32, now core.Tick) {
 // Doubt marks no disk down for a silence of node_down_after within g, as the leader was cut off itself lately and cannot
 // tell who fell silent; a probe unanswered for member_timeout, which a live primary asked for, marks its disk all the same.
 func (d *Detector) Doubt(g Grace) { d.doubt = g }
+
+// calmFor is how long in all a leader in touch hears nothing of a disk before no later cut keeps it up.
+const calmFor = 17_000_000
+
+// Calm says how long in all this leader was in touch.
+func (d *Detector) Calm(t core.Tick) {
+	if d.calm == 0 {
+		for i := range d.disks {
+			d.disks[i].calmAt = t
+		}
+	}
+	d.calm = t
+}
 
 // Doubted reports whether disk id is up only as Doubt says so.
 func (d *Detector) Doubted(id uint32, now core.Tick) bool {
@@ -264,7 +279,7 @@ func (d *Detector) Slow() []uint32 { return d.slowKept }
 // sync watches every disk the record gained, heard from at now, down since the record's time if the record has it down.
 func (d *Detector) sync(now core.Tick) {
 	for len(d.disks) < len(d.rec.Disks()) {
-		w := watched{heard: now}
+		w := watched{heard: now, calmAt: d.calm}
 		w.inherit(&d.rec.Disks()[len(d.disks)], now)
 		d.disks = append(d.disks, w)
 	}
@@ -353,7 +368,7 @@ func (d *Detector) report(now core.Tick, peer core.NodeID, rp *Report) {
 		if w == nil {
 			continue
 		}
-		w.heard, w.addr, w.known = now, peer, true
+		w.heard, w.addr, w.known, w.calmAt = now, peer, true, d.calm
 		w.full = s.Full && !d.noFullFail
 		if s.Failed || s.Oldest >= MemberTimeoutAfter || w.full {
 			cause := DownStalled
@@ -506,6 +521,9 @@ func (d *Detector) check(now core.Tick, out []core.Action) []core.Action {
 			}
 		}
 		due := max(w.heard+NodeDownAfter, doubt)
+		if d.calm-w.calmAt >= calmFor {
+			due = w.heard + NodeDownAfter
+		}
 		switch {
 		case w.known:
 		case w.quiet:

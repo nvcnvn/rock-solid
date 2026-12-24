@@ -114,6 +114,8 @@ type CtlHost struct {
 	cut   lease.Time
 	// judged is when hearing last looked.
 	judged core.Tick
+	// calm is how long in all this voter was in touch.
+	calm core.Tick
 	// starting are the session starts handed to the Control and not yet answered, each with the
 	// loop that asked.
 	starting []starter
