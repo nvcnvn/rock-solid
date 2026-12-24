@@ -97,7 +97,7 @@ LostOrder ==
     /\ run' = run \/ \E d \in 1..2 : dlog'[d] # dlog[d]
 SpecFormerLost == Init /\ [][Next /\ LostOrder]_vars
 
-\* ci-former-unproven: one order of deep-former-lost. Two writes are whole on the three disks of the move. Disks 1 and 2 restart
+\* ci-former-unproven: one order of heavy-former-lost. Two writes are whole on the three disks of the move. Disks 1 and 2 restart
 \* past the first one's lost record, the interval decides, and disk 3, which the PG left, restarts past the second one's. Blocks
 \* of both are left, but no disk can prove the second over the first.
 UnprovenOrder ==
