@@ -1,0 +1,8 @@
+# symlink() fails with ENOENT after a mount's daemon was killed and restarted (#540)
+Read briefs/common.md on origin/cloud/briefs first (`git show origin/cloud/briefs:briefs/common.md`): it holds the rules for every session. Your NAME is symlink540. Start your branch cloud/symlink540 at origin/main. Read issue #540.
+1. Read how internal/fsclient answers a SYMLINK, its resend after an adoption, and what differs from MKDIR, MKNOD, CREATE and LINK, in the daemon, the state it leaves, and the metadata Txn's replay. Then what came to main between ccf83c7cc (the nightly of 12-23 passed) and 6524ac58a (this one failed): `git log ccf83c7cc..6524ac58a -- internal/fsclient internal/meta internal/frontend/fuse`. The kernel's side counts too: which errno does a resent SYMLINK get when the parent, the name or the target's frame is gone.
+2. Reproduce it: a scripted Go test that crashes the daemon at every step of a symlink, with the answer lost, the Txn landed or not, the parent's entry evicted, another call of the same parent beside it. The seeded adoption runs may lack symlinks: if so, add them there, as the run's invariants would have caught this.
+3. Is the link there after the failure? A call that did its work and says it did not is the worse half: say which it is.
+4. Fix the cause with the scripted test. Look for the same in the other calls that make a name.
+CHECKS: scripts/lint.sh with MODEL_GATE_BASE at your base; internal/fsclient, internal/meta, internal/sim whole; 500 fresh seeds of each adoption run; the recall and purge recordings of seeds 0 to 39; if your machine has /dev/fuse, the kill test's `short` rounds as posix.yml runs them, before and after.
+REPORT: READY first; the cause in plain words; what you did not check.
