@@ -730,7 +730,7 @@ func (m *Machine) drain(o *op, out *Output) {
 		if m.plant.markHeld {
 			rd.Mark = max(rd.Mark, n.attr.Size)
 		}
-		m.note(o, trace.FileDrain, ino, o.ask.Term|o.ask.ID<<32)
+		m.notedDrain(o, n)
 		o.step = drainAnswer
 	case drainAnswer:
 		was := shown(n).Size

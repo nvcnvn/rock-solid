@@ -29,7 +29,7 @@ VARIABLES line, ask,
 
 tvs == <<line, ask, took>>
 
-Idle == [tx |-> "no", s |-> 0, c |-> 0, free |-> FALSE, dr |-> "no", cut |-> FALSE, sz |-> 0, fly |-> 0, asks |-> 0, opens |-> 0,
+Idle == [tx |-> "no", s |-> 0, c |-> 0, free |-> FALSE, dr |-> "no", settle |-> FALSE, cut |-> FALSE, sz |-> 0, fly |-> 0, asks |-> 0, opens |-> 0,
          key |-> FALSE, late |-> FALSE, buffered |-> FALSE, syncs |-> {}]
 
 \* The spec's frames of the steps used here.
@@ -175,7 +175,7 @@ Line(l) ==
         \* Every write sent before the answer ended.
         \/ /\ l.k = "drain"
            /\ a.fly = 0 /\ ~a.buffered /\ a.dr = "no" /\ Same
-           /\ Ask(n, [a EXCEPT !.dr = "asked"]) /\ took' = "stutter"
+           /\ Ask(n, [a EXCEPT !.dr = "asked", !.settle = l.settle]) /\ took' = "stutter"
         \/ /\ l.k = "drained"
            /\ a.dr = "answered" /\ a.cut = l.cut /\ a.sz = l.v /\ Same
            /\ Ask(n, [a EXCEPT !.dr = "no"]) /\ took' = "stutter"
@@ -237,7 +237,16 @@ DrainLands(n) ==
         /\ \/ ~Open(n) /\ dr[n].st = "no" /\ Same /\ answered /\ took' = "stutter"
            \/ DrainTake(n) /\ Rest /\ UNCHANGED ask /\ took' = "DrainTake"
            \/ DrainFlushed(n) /\ Rest /\ UNCHANGED ask /\ took' = "DrainFlushed"
-           \/ /\ DrainAnswer(n) /\ Rest /\ answered /\ took' = "DrainAnswer"
+           \/ /\ a.settle => cut = NoCut
+              /\ DrainAnswer(n) /\ Rest /\ answered /\ took' = "DrainAnswer"
+           \* A settle's ask that a truncate since overtook: the node cuts nothing, and as the owner asks anew
+           \* for the truncate, it does not count this answer.
+           \/ /\ a.settle /\ cut # NoCut /\ dr[n].st = "held" /\ Serving(n)
+              /\ dr' = [dr EXCEPT ![n].st = "no"]
+              /\ UNCHANGED <<store, size, sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg, hc, hd, pc, attr,
+                             kvars, dflags, buf, iw, oq, wq, lease, paused, evicted, fenced, rereg, tier2, held, avars,
+                             mp, budget, hist, cut, drain, stale, hdrop, tf>>
+              /\ Rest /\ answered /\ took' = "stutter"
 
 Lands ==
     \/ \E n \in Nodes : \/ CommitLand(n) /\ UNCHANGED ask /\ took' = "CommitLand"

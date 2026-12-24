@@ -52,6 +52,19 @@ func TestAWriteOverAShorterOnesEndIsOneOfEachRegion(t *testing.T) {
 	}
 }
 
+// An answer to a drain says whether a settle asked for it, which cuts no write, or a truncate.
+func TestADrainNamesASettlesAsk(t *testing.T) {
+	m, err := module("m", []trace.Record{rec(7, trace.FileDrain, 1, 1), rec(7, trace.FileDrained, 100, 0), rec(7, trace.FileDrain, 2, 3), rec(7, trace.FileDrained, 100, 1)})
+	want := `[k |-> "drain", n |-> "s7", settle |-> FALSE, dirty |-> TRUE],
+[k |-> "drained", n |-> "s7", v |-> 2, cut |-> FALSE, dirty |-> TRUE],
+[k |-> "drain", n |-> "s7", settle |-> TRUE, dirty |-> TRUE],
+[k |-> "drained", n |-> "s7", v |-> 2, cut |-> TRUE, dirty |-> TRUE]
+`
+	if err != nil || !strings.Contains(m, want) {
+		t.Errorf("%v\n%s", err, m)
+	}
+}
+
 func TestALockTheSpecDoesNotHaveCutsTheTrace(t *testing.T) {
 	for name, r := range map[string]trace.Record{
 		"a shared lock":  rec(7, trace.FileLocked, uint64(meta.LockShared), 0),

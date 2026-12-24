@@ -44,6 +44,18 @@ func (m *Machine) noted(o *op, step trace.FileStep, ino, v uint64, w bool) {
 	m.record(o, step, ino, v, b)
 }
 
+// notedDrain records the answer o sends to its drain of n.
+func (m *Machine) notedDrain(o *op, n *node) {
+	var w uint64
+	if n.wrote || o.under != m.cfg.Session {
+		w = 1
+	}
+	if !o.ask.Cuts {
+		w |= 2
+	}
+	m.record(o, trace.FileDrain, o.req.NodeID, o.ask.Term|o.ask.ID<<32, w)
+}
+
 func (m *Machine) record(o *op, step trace.FileStep, ino, v, w uint64) {
 	if m.cfg.Trace != nil {
 		m.cfg.Trace(trace.Record{Name: trace.OutFile, Fields: [trace.MaxFields]uint64{ino, o.under, uint64(step), v, w}})

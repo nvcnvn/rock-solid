@@ -170,6 +170,9 @@ func lines(r *trace.Record, s sizes, syncs map[uint64]int) ([]string, error) {
 		}
 		l += fmt.Sprintf(", id |-> %d", syncs[v])
 	}
+	if step == trace.FileDrain {
+		l += ", settle |-> " + boolTLA(w&2 != 0)
+	}
 	if step == trace.FileDrained {
 		l += ", cut |-> " + boolTLA(w != 0)
 	}
