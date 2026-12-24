@@ -138,7 +138,7 @@ func (s *Store) itemFailed(ctx *core.Context, oi, ii int32, err error, out *Outp
 		o.err = err
 	}
 	s.memberFailed(o)
-	if o.req.Gated && !o.req.Recover && !o.unsent {
+	if o.req.Gated && !o.req.Recover {
 		// Members may hold the version, and other records of it may still be in a round.
 		s.chunks[o.chunk].versionFailed(o.version)
 	}
@@ -158,7 +158,7 @@ func (s *Store) itemDone(oi int32, out *Output) bool {
 	if o.req.Recover {
 		s.copyEnded(o)
 	}
-	if o.req.Gated && !o.unsent {
+	if o.req.Gated {
 		out.Logged = append(out.Logged, Reply{ID: o.req.ID, Version: o.version, Err: o.err})
 	}
 	cs := &s.chunks[o.chunk]
