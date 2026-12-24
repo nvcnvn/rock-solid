@@ -526,8 +526,9 @@ func (o *statusOracle) truth(now core.Tick) {
 	if r.unsettled() != "" {
 		o.affected[controlPlane] = now
 	}
-	// A leader paused or without its lease hears no heartbeat, and marks every disk down silent
-	// once it leads again past node_down_after: each storage target is affected. A new leader
+	// While no voter leads, no down mark is taken back. A leader paused or without its lease hears no
+	// heartbeat, and marks every disk down silent once it leads again past node_down_after: each
+	// storage target is affected. A new leader
 	// waits out the detector's grace first, and a node still talking to the old one moves only
 	// MoveAfter past its last answer (Node.OnEvent), so until then each storage target on such a
 	// node is too: its PGs may peer, a primary waiting on a replica that has not fetched the new
@@ -551,7 +552,7 @@ func (o *statusOracle) truth(now core.Tick) {
 		return !v.Up() || v.Paused()
 	}
 	if l := r.leader(); l < 0 {
-		broken[controlPlane] = "control plane: no leader"
+		broken[controlPlane], stale, pstale = "control plane: no leader", true, true
 	} else {
 		n := r.s.Node(uint32(l) + firstVoter)
 		ctx := n.Context()
