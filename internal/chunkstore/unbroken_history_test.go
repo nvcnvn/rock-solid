@@ -8,6 +8,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/disklog/disklogtest"
 	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
 
@@ -148,7 +149,7 @@ func wholePastLoss(t *testing.T, seed uint64, rechosen bool) (proven int, bad st
 	}
 	for range 1 + r.IntN(3) {
 		k := r.IntN(len(heads))
-		h.disk.FlipBit(heads[k], 60, 1)
+		disklogtest.RotHeader(h.disk, heads[k], 60, 1)
 		log += fmt.Sprintf(" LOSE%d/%d", k, len(heads))
 	}
 	for range 1 + r.IntN(2) {

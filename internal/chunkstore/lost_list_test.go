@@ -6,6 +6,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/disklog/disklogtest"
 )
 
 // A disk lost the record of an acknowledged write under a newer one of chunk b, and a checkpoint has passed the record since. The
@@ -23,7 +24,7 @@ func TestAChunkStaysInDoubtPastADecisionWhoseListIsLost(t *testing.T) {
 		h.sync(h.numbered(b, 0, 1, MakeVersion(3, 2), 2))
 		x, _ := h.s.Index().Lookup(testPool, b, 0)
 		h.sync(h.numbered(b, 1, 1, v, 3))
-		h.disk.FlipBit(x.Header, 60, 1)
+		disklogtest.RotHeader(h.disk, x.Header, 60, 1)
 		h.inv.Off(invReplay)
 		h.inv.Off(invReads)
 		h.inv.Off(invAcked)
@@ -49,7 +50,7 @@ func TestAChunkStaysInDoubtPastADecisionWhoseListIsLost(t *testing.T) {
 		if i < 0 {
 			t.Fatal("the list shares its record")
 		}
-		h.disk.FlipBit(heads[2], 60, 1)
+		disklogtest.RotHeader(h.disk, heads[2], 60, 1)
 		for start := range 2 {
 			restart(h)
 			if h.s.Err() != nil || h.s.LostLSN() != h.records[i].lsn {

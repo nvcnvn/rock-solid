@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/disklog/disklogtest"
 )
 
 // A primary holds 2.1, a whole chunk in a slot, over 1.1. Its decision of interval 3 keeps 2.1, but interval 3 never activates, so 2.1 stays held; the
@@ -64,7 +65,7 @@ func TestASlotWaitsAfterAStartDroppedItsWriteForAnotherOnesLoss(t *testing.T) {
 		h.sync(h.persist(pg, 2, 3, nil))
 		h.settleChunk(a, MakeVersion(2, 2))
 		h.sync(h.write(chunk(1), 0, fill(core.BlockSize, 1), 0))
-		h.disk.FlipBit(torn, 60, 1)
+		disklogtest.RotHeader(h.disk, torn, 60, 1)
 		restart(h)
 		if err := h.s.CheckSlots(); err != nil {
 			t.Fatalf("reuse %v: after the first start: %v", reuse, err)

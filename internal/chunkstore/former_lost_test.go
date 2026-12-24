@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/disklog/disklogtest"
 	"github.com/nvcnvn/rock-solid/internal/sim"
 	"github.com/nvcnvn/rock-solid/internal/sim/clock"
 )
@@ -137,7 +138,7 @@ func TestADiskPastItsRefillsLostRecordRepairsNoBlock(t *testing.T) {
 			t.Fatalf("disk 2 holds byte %d after its refill", b)
 		}
 		refill, _ := c.reps[1].Store().Index().Lookup(testPool, ch, 0)
-		c.s.Node(1).Disk(0).FlipBit(refill.Header, 24, 0x10)
+		disklogtest.RotHeader(c.s.Node(1).Disk(0), refill.Header, 24, 0x10)
 		c.s.Crash(1, func(int, int, core.LBA) bool { return false })
 		c.s.Restart(1)
 		c.runFor(RetryAfter)

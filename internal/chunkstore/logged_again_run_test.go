@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/disklog/disklogtest"
 	"github.com/nvcnvn/rock-solid/internal/sim"
 	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
@@ -144,11 +145,11 @@ func loggedAgainLoss(t *testing.T, seed uint64, refilled bool) (proven, needless
 			if r.IntN(2) == 0 {
 				it = slices.MaxFunc(its, func(a, b item) int { return cmp.Compare(a.lsn, b.lsn) })
 			}
-			x.disk.FlipBit(it.lba, 60, 1)
+			disklogtest.RotHeader(x.disk, it.lba, 60, 1)
 			log += fmt.Sprintf(" LOSE lsn %d (%v first %d of %x)", it.lsn, it.entry.Kind, it.entry.First, it.entry.Version)
 		}
 		if e, ok := x.s.Index().Lookup(testPool, chunk(1), uint16(r.IntN(64))); ok && e.Header != 0 && r.IntN(3) == 0 {
-			x.disk.FlipBit(e.Header, 60, 1)
+			disklogtest.RotHeader(x.disk, e.Header, 60, 1)
 			log += " LOSE another chunk's"
 		}
 		restart(x.harness)

@@ -94,7 +94,8 @@ func deadHeader(was []byte, at Place, lsn uint64) []byte {
 	binary.LittleEndian.PutUint64(b[recSeq:], at.Seq)
 	binary.LittleEndian.PutUint64(b[recLSN:], lsn)
 	binary.LittleEndian.PutUint64(b[recDurable:], lsn-1)
-	core.PutCRC32C(b[recCRC:], ^headerCRC(b, recCRC))
+	core.PutCRC32C(b[recCRC:], ^recordCRC(b))
+	setParity(b, core.BlockSize-sectorSize)
 	return b
 }
 
@@ -173,6 +174,7 @@ func (r *Recovery) again(ctx *core.Context, s int, seg, pos uint32, img []byte, 
 		r.armReread(out)
 	}
 	r.unreadIn(seg, pos, win.start+win.n)
+	r.unjudge(seg, pos)
 	win.valid = false
 	return true
 }
@@ -291,7 +293,8 @@ func (r *Recovery) PassLost(ctx *core.Context, after uint64, out *Output) error 
 // a power cut that landed one of these alone would leave the record to read well beside a dead header naming it (strayDead).
 func (r *Recovery) settle(ctx *core.Context, sure int, out *Output) {
 	r.phase = recErase
-	r.markQueue = append(r.markQueue[:0], r.dead...)
+	r.healing = r.healHeaders()
+	r.markQueue = append(append(r.markQueue[:0], r.healing...), r.dead...)
 	r.eraseLeft = 0
 	for _, f := range r.erase {
 		if f.mark != nil {
@@ -301,6 +304,7 @@ func (r *Recovery) settle(ctx *core.Context, sure int, out *Output) {
 		}
 	}
 	if sure > 0 && sure < len(r.dead) {
+		sure += len(r.healing)
 		r.markQueue, r.marksLeft = r.markQueue[:sure:sure], r.markQueue[sure:]
 	}
 	r.writeMarks(ctx, out)
@@ -330,7 +334,7 @@ func (r *Recovery) eraseRest(ctx *core.Context, out *Output) {
 	clear(ctx.Pool.Bytes(zero))
 	for _, f := range r.erase {
 		if f.mark == nil {
-			r.overwrite(0, f, zero, out)
+			r.overwrite(0, f.segment, f.block, zero, out)
 		}
 	}
 }

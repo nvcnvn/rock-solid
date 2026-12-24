@@ -7,6 +7,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/disklog/disklogtest"
 	"github.com/nvcnvn/rock-solid/internal/sim"
 	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
@@ -233,10 +234,10 @@ func TestABadBlockBehindTheLastOfSeveralRecordsReadInFullIsNamed(t *testing.T) {
 			h.disk.Put(at[3], zero)
 			h.disk.Put(at[3]+1, zero)
 		case "the second rotted, the third bad":
-			h.disk.FlipBit(at[3], 40, 1)
+			disklogtest.RotHeader(h.disk, at[3], 40, 1)
 			bad = at[4]
 		case "the second's magic rotted, the third bad":
-			h.disk.FlipBit(at[3], 0, 1)
+			disklogtest.RotHeader(h.disk, at[3], 0, 1)
 			bad = at[4]
 		}
 		h.failReads(bad)

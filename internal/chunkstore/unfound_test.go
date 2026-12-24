@@ -7,6 +7,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/disklog/disklogtest"
 	"github.com/nvcnvn/rock-solid/internal/sim"
 )
 
@@ -89,7 +90,9 @@ func (c unfoundRig) top(d uint32, ch core.ChunkID) Extent {
 }
 
 // loseTop has the header of the record e is in rot on disk d, which its next replay passes as a lost record.
-func (c unfoundRig) loseTop(d uint32, e Extent) { c.s.Node(d-1).Disk(0).FlipBit(e.Header, 24, 0x10) }
+func (c unfoundRig) loseTop(d uint32, e Extent) {
+	disklogtest.RotHeader(c.s.Node(d-1).Disk(0), e.Header, 24, 0x10)
+}
 
 // interval starts interval k with members, cutting disk heard, if any, off from the primary once its peering heard that disk
 // until the leader recorded the activation.

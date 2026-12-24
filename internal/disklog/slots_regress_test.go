@@ -9,6 +9,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/disklog/disklogtest"
 )
 
 // Regression (review of Chunk slots): at commit_depth 4 a slot freed and written again within
@@ -151,7 +152,7 @@ func TestADamagedHeaderOfASlotSegmentOpenedForRecordsIsCorruption(t *testing.T) 
 	if got := h.segmentHeader(2); got.Stream != disklog.Cold {
 		t.Fatalf("segment 2 not opened for the cold records: %+v", got)
 	}
-	h.disk.FlipBit(h.geo.LBA(2, 0), 20, 0x10)
+	disklogtest.RotHeader(h.disk, h.geo.LBA(2, 0), 20, 0x10)
 	h.crashLanding()
 	res := h.recover(disklog.ModeOpen)
 	if res.err == nil {

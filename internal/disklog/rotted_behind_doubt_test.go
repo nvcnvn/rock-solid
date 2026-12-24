@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/disklog/disklogtest"
 )
 
 // commit_depth 1 and 2, acknowledged writes. The data of the last but one, LSN 3, rots, and so does the header of the newest, LSN 4, in its
@@ -19,7 +20,7 @@ func TestARottedNewestHeaderBehindBadDataIsNotSilent(t *testing.T) {
 					t.Run(fmt.Sprintf("%d/%s/raft %d/byte %d", depth, lanes, raft, at), func(t *testing.T) {
 						p := placesLog{depth: depth, lanes: lanes, rotted: 3, raft: raft}
 						h, _ := p.build(t)
-						h.disk.FlipBit(p.at[4], at, 1)
+						disklogtest.RotHeader(h.disk, p.at[4], at, 1)
 						res := h.reopen()
 						if !slices.Equal(res.lsns(), []uint64{1, 2}) || !slices.Equal(lostLSNs(res), []uint64{3, 4}) {
 							t.Fatalf("start 1: %v; want 3 and 4 lost", res)
@@ -48,8 +49,8 @@ func TestARottedNewestHeaderBehindATornOneIsNotSilent(t *testing.T) {
 	h.put(disklog.Hot, h.chunkWrite(3, 0, 1, 4))
 	at := placesOf(h)
 	h.crashLanding()
-	h.disk.FlipBit(at[3], 700, 1)
-	h.disk.FlipBit(at[4], 60, 1)
+	disklogtest.RotHeader(h.disk, at[3], 700, 1)
+	disklogtest.RotHeader(h.disk, at[4], 60, 1)
 	h.wantLost(4, 3, 4)
 }
 
@@ -70,8 +71,8 @@ func TestAFarDurableLSNInARottedHeaderProvesNothing(t *testing.T) {
 			}
 			durable := h.log.DurableLSN()
 			h.crashLanding()
-			h.disk.FlipBit(at, 60, 1)
-			h.disk.FlipBit(at, lsnByte+16+high, 5)
+			disklogtest.RotHeader(h.disk, at, 60, 1)
+			disklogtest.RotHeader(h.disk, at, lsnByte+16+high, 5)
 			t.Logf("behind the replay point %v, byte %d", passed, high)
 			startsLosing(t, h, 3, durable, lost...)
 		}

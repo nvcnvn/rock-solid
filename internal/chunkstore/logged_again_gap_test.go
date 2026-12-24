@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/disklog/disklogtest"
 )
 
 // loggedAgainInPart is an undecided write of z in a record for its writer's entry and one for each of its parts, that the store
@@ -44,7 +45,7 @@ func (r *relogRun) reportsNotWhole(lost *item) {
 func TestAMiddlePartLoggedAgainAndLostIsNotWhole(t *testing.T) {
 	t.Parallel()
 	r, its := loggedAgainInPart(t, 0, 3)
-	r.disk.FlipBit(its[2].lba, 60, 1)
+	disklogtest.RotHeader(r.disk, its[2].lba, 60, 1)
 	r.reportsNotWhole(&its[2])
 }
 
@@ -53,7 +54,7 @@ func TestAMiddlePartLoggedAgainAndLostIsNotWhole(t *testing.T) {
 func TestTheFirstBlocksLoggedAgainAndLostAreNotWhole(t *testing.T) {
 	t.Parallel()
 	r, its := loggedAgainInPart(t, 16, 2)
-	r.disk.FlipBit(its[1].lba, 60, 1)
+	disklogtest.RotHeader(r.disk, its[1].lba, 60, 1)
 	r.reportsNotWhole(&its[1])
 }
 
@@ -74,7 +75,7 @@ func TestTheFirstBlocksLoggedAgainAfterTheRestAndLostAreNotWhole(t *testing.T) {
 	if its[0].lsn == first || its[1].lsn < its[0].lsn || its[2].lsn > its[0].lsn {
 		t.Fatalf("the write's entries lie otherwise: %+v", its)
 	}
-	r.disk.FlipBit(its[0].lba, 60, 1)
+	disklogtest.RotHeader(r.disk, its[0].lba, 60, 1)
 	restart(r.harness)
 	if r.s.Err() != nil || r.s.LostLSN() == 0 {
 		t.Fatalf("the store opens with %v, lost LSN %d", r.s.Err(), r.s.LostLSN())
@@ -83,7 +84,7 @@ func TestTheFirstBlocksLoggedAgainAfterTheRestAndLostAreNotWhole(t *testing.T) {
 	r.settle()
 	r.checkpoint()
 	blocks := r.items(v)[1]
-	r.disk.FlipBit(blocks.lba, 60, 1)
+	disklogtest.RotHeader(r.disk, blocks.lba, 60, 1)
 	r.reportsNotWhole(&blocks)
 }
 
@@ -112,7 +113,7 @@ func TestAMiddlePartLostBeforeTheDecisionThatKeptItIsNotWhole(t *testing.T) {
 	r, its := loggedAgainInPart(t, 0, 3)
 	middle := its[2]
 	r.decide()
-	r.disk.FlipBit(middle.lba, 60, 1)
+	disklogtest.RotHeader(r.disk, middle.lba, 60, 1)
 	r.reportsNotWhole(&middle)
 }
 
@@ -144,7 +145,7 @@ func (r *relogRun) reportPastALaterLoss() ChunkPeer {
 	if !ok || x.Header == 0 {
 		r.t.Fatal("no record of another chunk to lose")
 	}
-	r.disk.FlipBit(x.Header, 60, 1)
+	disklogtest.RotHeader(r.disk, x.Header, 60, 1)
 	return r.reportPastLoss()
 }
 
@@ -202,7 +203,7 @@ func TestAWriteWithoutItsEndLeavesTheVersionBeforeWhole(t *testing.T) {
 		r.other()
 		r.settle()
 	}
-	r.disk.FlipBit(end.lba, 60, 1)
+	disklogtest.RotHeader(r.disk, end.lba, 60, 1)
 	if p := r.reportPastLoss(); p.Whole != before || p.Logged != newest || p.Doubt != 0 {
 		t.Errorf("the disk holds version %#x whole and part of %#x, and reports %+v", before, newest, p)
 	}
@@ -229,7 +230,7 @@ func TestAWriteWithoutItsEndUnderANewerOneLeavesTheChunkInDoubt(t *testing.T) {
 	if !end.entry.Last || end.lsn <= its[last-1].lsn || end.lsn <= above[len(above)-1].lsn {
 		t.Fatalf("the writes' entries lie otherwise: %+v, %+v", its, above)
 	}
-	r.disk.FlipBit(end.lba, 60, 1)
+	disklogtest.RotHeader(r.disk, end.lba, 60, 1)
 	if p := r.reportPastLoss(); p.Whole != 0 || p.Doubt != newer {
 		t.Errorf("the disk lost the end of %#x and reports %+v", older, p)
 	}
@@ -261,7 +262,7 @@ func TestARefillPastWhichALaterWriteWasLostHoldsWhatItReports(t *testing.T) {
 		r.sync(r.memberWrite(r.z, 5, 1, MakeVersion(2, 2), 2))
 		e, _ := r.s.Index().Lookup(testPool, r.z, 5)
 		r.checkpoint()
-		r.disk.FlipBit(e.Header, 60, 1)
+		disklogtest.RotHeader(r.disk, e.Header, 60, 1)
 		restart(r.harness)
 		if r.s.Err() != nil || r.s.LostLSN() == 0 {
 			t.Fatalf("mapped %v: the store opens with %v, lost LSN %d", mapped, r.s.Err(), r.s.LostLSN())
@@ -297,7 +298,7 @@ func TestARefillReplayedOverALostLaterWriteTakesItsBlocksBack(t *testing.T) {
 	lba := r.items(r.s.Newest(testPool, r.z))[0].lba
 	r.commitAll()
 	r.checkpoint()
-	r.disk.FlipBit(lba, 60, 1)
+	disklogtest.RotHeader(r.disk, lba, 60, 1)
 	restart(r.harness)
 	if r.s.Err() != nil || r.s.LostLSN() == 0 {
 		t.Fatalf("the store opens with %v, lost LSN %d", r.s.Err(), r.s.LostLSN())

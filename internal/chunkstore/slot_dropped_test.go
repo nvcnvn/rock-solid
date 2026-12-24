@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/disklog/disklogtest"
 )
 
 // takeSlot has other chunks' whole writes at interval take chunk slots until one takes slot, or the disk gave none of them up.
@@ -262,7 +263,7 @@ func TestAStartPastAGiveUpOverATornWriteDropsASlotWrite(t *testing.T) {
 	torn := o.items[len(o.items)-1].lba
 	h.gated(a, 0, fill(core.ChunkSize, 0xaa), 2)
 	h.settle()
-	h.disk.FlipBit(torn, 60, 1)
+	disklogtest.RotHeader(h.disk, torn, 60, 1)
 	restart(h)
 	if got := h.s.newestWhole(testPool, a); !h.s.Serving() || got != MakeVersion(1, 1) {
 		t.Fatalf("after the first start the chunk is whole at %#x, want 1.1: %v", got, h.s.Err())

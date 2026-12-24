@@ -17,14 +17,18 @@ type foundHeader struct {
 	repeat  bool
 	// headerless is set for a record under no segment header of its own.
 	headerless, unread bool
-	// mark is the first block of the record's header marked, which recovery writes in place of erasing it.
+	// mark is the record's header marked, which recovery writes in place of erasing it.
 	mark []byte
-	// proof is the header's first block marked in doubt, once a record is lost: endReplay writes it when the
+	// proof is the header marked in doubt, once a record is lost: endReplay writes it when the
 	// header names a lost LSN durable that nothing else the log keeps proves.
 	proof []byte
-	// later is the header's first block marked in doubt, of a record replay dropped with no doubt: endReplay writes
+	// later is the header marked in doubt, of a record replay dropped with no doubt: endReplay writes
 	// it when a mark the scan of a segment read in full finds puts the record in doubt after all (doubtLater).
 	later []byte
+	// head is the header's block, of a header block to write back that a lane's scan judged.
+	head uint32
+	// parity reports that the mark's parity sector, in the last block of a header longer than one, is written.
+	parity bool
 	// ents is the record's writes.
 	ents []Entry
 }
@@ -65,13 +69,14 @@ func (r *Recovery) take(ctx *core.Context, d *DecodedRecord, seg, block uint32, 
 	switch {
 	case torn && !r.gapped && lsn == r.expected && r.gaveUp(lsn):
 		// In doubt, it would end the log before a record that an earlier start's dead header hides.
-		r.holes = append(r.holes, hole{seg: seg, block: block, img: d.markBlock(recordMagic), lo: lsn, hi: lsn, used: true, lost: lsn, own: true})
+		r.holes = append(r.holes, hole{seg: seg, block: block, img: d.marked(recordMagic)[:core.BlockSize], lo: lsn, hi: lsn, used: true, lost: lsn, own: true})
 		r.leaveSlots(d)
 		r.lose(lsn, lsn+1)
 		r.expected++
 		return
 	case torn || r.gapped:
 	case lsn == r.expected:
+		r.keepRebuilt(seg, block)
 		r.keep(d)
 		r.count(d, seg)
 		if !merge {
@@ -79,10 +84,14 @@ func (r *Recovery) take(ctx *core.Context, d *DecodedRecord, seg, block uint32, 
 		}
 		r.expected++
 		return
+	case lsn < r.expected && d.rebuilt:
+		r.disown(d, seg, block)
+		return
 	case lsn < r.expected:
 		r.fail(ctx, &CorruptError{LSN: lsn}, out)
 		return
 	case r.pastGaps:
+		r.keepRebuilt(seg, block)
 		r.keep(d)
 		r.count(d, seg)
 		if !merge {
@@ -99,10 +108,10 @@ func (r *Recovery) take(ctx *core.Context, d *DecodedRecord, seg, block uint32, 
 	r.gapped = !r.pastGaps
 	f := foundHeader{segment: seg, block: block, lsn: lsn, mark: mark, ents: appendDoubt(nil, d.Entries)}
 	if len(r.lost) > 0 {
-		f.proof = d.markBlock(doubtMagic)
+		f.proof = d.marked(doubtMagic)
 	}
 	if mark == nil && !r.cfg.Plants.DoubtInMemory {
-		f.later = d.markBlock(doubtMagic)
+		f.later = d.marked(doubtMagic)
 	}
 	r.found = append(r.found, f)
 }
@@ -163,6 +172,11 @@ func (r *Recovery) lose(g, lsn uint64) {
 		l := LostRecord{LSN: g}
 		if i := slices.IndexFunc(r.holes, func(h hole) bool { return h.lo == g && h.hi == g && h.ents != nil }); i >= 0 {
 			l.Entries = r.holes[i].ents
+			for _, f := range r.found {
+				if f.lsn == g && f.segment == r.holes[i].seg {
+					r.keepRebuilt(f.segment, f.block)
+				}
+			}
 		}
 		r.lost = append(r.lost, l)
 	}
@@ -202,7 +216,7 @@ func provenLSN(hdr []byte, depth uint64) (lsn, durable uint64) {
 	checks := func(lsn, durable uint64) bool {
 		binary.LittleEndian.PutUint64(c[recLSN:], lsn)
 		binary.LittleEndian.PutUint64(c[recDurable:], durable)
-		return core.GetCRC32C(c[recCRC:]) == headerCRC(c, recCRC)
+		return core.GetCRC32C(c[recCRC:]) == recordCRC(c)
 	}
 	lsn, durable = binary.LittleEndian.Uint64(hdr[recLSN:]), binary.LittleEndian.Uint64(hdr[recDurable:])
 	for n := uint64(1); n <= depth; n++ {
@@ -217,9 +231,12 @@ func provenLSN(hdr []byte, depth uint64) (lsn, durable uint64) {
 }
 
 // decodeHeader is DecodeHeader where a header that fails its checksum is judged by its first
-// sector (decodeSectorHeader); rot is its LSN when that sector rotted after it landed.
+// sector (decodeSectorHeader), which it does not rebuild; rot is its LSN when that sector rotted after it landed.
 func decodeHeader(img []byte, at Place, blocksLeft uint32, entries []Entry) (h RecordHeader, rot uint64, err error) {
-	h, err = DecodeHeader(img, at, blocksLeft, entries)
+	b, err := soundHeader(img, func(h []byte) bool { return placeOf(h) == at }, true)
+	if err == nil {
+		h, err = parseHeader(b, at, blocksLeft, entries)
+	}
 	if err == nil && slices.ContainsFunc(h.Entries, func(e Entry) bool { return e.BlobKind > BlobManifestPiece }) {
 		err = ErrBadVersion
 	}
@@ -258,8 +275,10 @@ func (r *Recovery) placeRot(img []byte, at Place, blocksLeft uint32) uint64 {
 	binary.LittleEndian.PutUint32(c[recOffset:], at.Offset)
 	binary.LittleEndian.PutUint64(c[recLogID:], at.LogID)
 	binary.LittleEndian.PutUint64(c[recSeq:], at.Seq)
-	if h, err := DecodeHeader(c, at, blocksLeft, nil); err == nil {
-		return h.Record.LSN
+	if _, err := checkedHeader(c); err == nil {
+		if h, err := parseHeader(c, at, blocksLeft, nil); err == nil {
+			return h.Record.LSN
+		}
 	}
 	return 0
 }
@@ -382,7 +401,7 @@ func (r *Recovery) fill(g uint64, own bool, asked []bool) bool {
 // sign of damage.
 func wasHeader(b []byte, logID uint64, index uint32) bool {
 	return binary.LittleEndian.Uint64(b[sgLogID:]) == logID || binary.LittleEndian.Uint32(b[sgIndex:]) == index &&
-		(string(b[:len(segmentMagic)]) == segmentMagic || isZero(b[segmentHeaderSize:core.BlockSize]))
+		(string(b[:len(segmentMagic)]) == segmentMagic || isZero(b[segmentHeaderSize:core.BlockSize-sectorSize]))
 }
 
 // Quarantined is the segments the manifest's table quarantines, or whose damaged header covers records before the replay point; group commit does not open them.

@@ -75,10 +75,17 @@ func TestAChunkThatReadsAsAHeaderTakesNoSlot(t *testing.T) {
 	for _, c := range []struct {
 		magic string
 		block int
-	}{{"RSOLIDSG", 0}, {"RSRC", 1}, {"RSRC", 500}, {"RSRD", 1023}, {"RSRH", 2}} {
+		// rebuilt has the block begin so only once its first sector is made from the others.
+		rebuilt bool
+	}{{"RSOLIDSG", 0, false}, {"RSRC", 1, false}, {"RSRC", 500, false}, {"RSRD", 1023, false}, {"RSRH", 2, false}, {"RSOLIDSG", 0, true}, {"RSRC", 1, true}, {"RSRD", 700, true}} {
 		h := newHarnessOn(t, testConfig(), slotGeometry)
 		data := pattern(1, core.ChunkSize)
-		copy(data[c.block*core.BlockSize:], c.magic)
+		at := c.block * core.BlockSize
+		if c.rebuilt {
+			clear(data[at+512 : at+core.BlockSize])
+			at += core.BlockSize - 512
+		}
+		copy(data[at:], c.magic)
 		h.sync(h.write(chunkC, 0, data, 0))
 		for _, when := range []string{"written", "restarted"} {
 			h.wantSlots()

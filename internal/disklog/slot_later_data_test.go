@@ -19,8 +19,8 @@ func TestAChunkThatReadsAsALaterHeaderNeverRefusesItsDisk(t *testing.T) {
 		blocks  []uint32
 		segment byte
 	}{
-		{"segment version", nil, 2},
-		{"record kind", []uint32{1}, 1},
+		{"segment version", nil, byte(disklog.FormatVersion) + 1},
+		{"record kind", []uint32{1}, byte(disklog.FormatVersion)},
 		{"record kind alone", []uint32{1}, 0},
 		{"record kind deep in the chunk", []uint32{500}, 0},
 	} {
