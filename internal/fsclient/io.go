@@ -48,10 +48,12 @@ const (
 	writeClear
 )
 
-// The open flags the kernel sends in each WRITE's flags: O_APPEND, and O_DIRECT, as x86 and as arm64
-// number it, where the other bit is O_DIRECTORY, which no file open for writing has.
+// The open flags the kernel sends in each WRITE's flags: O_APPEND, O_DSYNC, which O_SYNC and
+// RWF_DSYNC set too, and O_DIRECT, as x86 and as arm64 number it, where the other bit is
+// O_DIRECTORY, which no file open for writing has.
 const (
 	openAppend = 0o2000
+	openDsync  = 0o10000
 	openDirect = 0o40000 | 0o200000
 )
 
@@ -189,7 +191,7 @@ func (m *Machine) write(o *op, data []byte, out *Output) {
 	if !m.fits(o, n, end, data, out) {
 		return
 	}
-	if m.buffer(o, n, data) {
+	if !m.mustSync(o) && m.buffer(o, n, data) {
 		m.buffered(o, n, out)
 		return
 	}
@@ -344,6 +346,10 @@ func (m *Machine) raised(o *op, out *Output) {
 // at scattered offsets would go one at a time.
 func (m *Machine) landed(o *op, n *node, out *Output) {
 	if o.step == writeLanded || m.plant.raiseAfterWrite && o.data == nil {
+		if m.mustSync(o) {
+			m.syncWrite(o, out)
+			return
+		}
 		out.Replies = fuseproto.AppendWrite(out.Replies, o.req.Unique, o.req.Size)
 		m.end(o, out)
 		return
@@ -352,7 +358,7 @@ func (m *Machine) landed(o *op, n *node, out *Output) {
 		m.fail(o, EIO, out)
 		return
 	}
-	if len(n.queue) == 0 && m.buffer(o, n, o.data) {
+	if len(n.queue) == 0 && !m.mustSync(o) && m.buffer(o, n, o.data) {
 		m.buffered(o, n, out)
 		return
 	}
@@ -365,6 +371,26 @@ func (m *Machine) landed(o *op, n *node, out *Output) {
 	o.wctime = n.attr.Ctime
 	m.chunks(o, ChunkCall{Off: o.req.Offset, Data: o.data}, out)
 	m.unlock(o, out)
+}
+
+// mustSync reports a WRITE that must be durable at its answer and that no FSYNC follows: O_DSYNC
+// through a direct handle (fuse_direct_write_iter), or by asynchronous O_DIRECT (fuse_aio_complete),
+// which looks as the synchronous one does. After any other the kernel sends an FSYNC. It is sent
+// through, never buffered, so that its error is its own: the kernel fails an O_DIRECT call when any
+// of its WRITEs fails (fuse_get_res_by_io), and one through a direct handle returns the bytes before
+// it (fuse_direct_io), so the program hears of each and nothing is owed to a later call.
+func (m *Machine) mustSync(o *op) bool {
+	h := m.handles[o.req.Fh]
+	return !o.copy && o.req.Flags&openDsync != 0 && (o.req.Flags&openDirect != 0 || h != nil && h.direct)
+}
+
+// syncWrite goes on with o, a WRITE whose bytes the node counts, as the FSYNC no kernel sends for it.
+// Its Txn has no replay record, as the WRITE's own raise may have left one under the request's ID.
+func (m *Machine) syncWrite(o *op, out *Output) {
+	o.req.Opcode, o.write, o.step, o.again, o.fs.Req = fuseproto.OpFsync, true, 0, false, nil
+	m.synced(o, trace.FileSync)
+	m.wroteFile(o.req.NodeID, out)
+	m.commit(o, out)
 }
 
 // wrote takes a WRITE's chunk completions. One whose handle's session the mount left since is
@@ -775,7 +801,7 @@ func (m *Machine) drain(o *op, out *Output) {
 				cuts = pending
 			}
 			if cuts && !m.plant.noCut {
-				n.written = 0
+				n.written, n.acked = 0, 0
 			}
 			m.keep(n)
 			m.noted(o, trace.FileDrained, ino, n.attr.Size, pending)
@@ -866,7 +892,7 @@ func (m *Machine) commit(o *op, out *Output) {
 			return
 		}
 		a := n.attr
-		if m.plant.datasyncUnstamped && n.written <= a.Size && o.req.Opcode == fuseproto.OpFsync && o.req.OpFlags&fuseproto.FsyncFdatasync != 0 {
+		if m.plant.datasyncUnstamped && n.written <= a.Size && !o.write && o.req.Opcode == fuseproto.OpFsync && o.req.OpFlags&fuseproto.FsyncFdatasync != 0 {
 			m.empty(o, out)
 			return
 		}
@@ -908,7 +934,7 @@ func (m *Machine) commit(o *op, out *Output) {
 // all.
 func (m *Machine) committed(o *op, n *node) {
 	if (n.writes == o.writes || m.plant.answerClearsLater) && n.written <= o.attr.Size {
-		n.wrote, n.written, m.changed = false, 0, true
+		n.wrote, n.written, n.acked, m.changed = false, 0, 0, true
 		m.keep(n)
 	}
 }
