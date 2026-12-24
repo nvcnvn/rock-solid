@@ -167,20 +167,21 @@ func runSweepKill(t *testing.T, seed uint64, p plants) (*sweepKill, error) {
 func TestEveryFreedChunkIsInAStoppedDisksList(t *testing.T) {
 	t.Parallel()
 	zeros, data := 0, 0
-	seeds.Run(t, killFirst, 5, func(seed uint64) {
+	shown := func() bool { return zeros > 0 && data > 0 }
+	seeds.RunOn(t, killFirst, 5, 40, func(seed uint64) {
 		l, err := runSweepKill(t, seed, plants{})
 		if err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
 		zeros, data = zeros+l.zeros, data+l.data
-	})
-	if seeds.Default() && (zeros == 0 || data == 0) {
+	}, shown)
+	if seeds.Default() && !shown() {
 		t.Fatalf("%d chunks read zeros and %d data: the runs prove nothing", zeros, data)
 	}
 }
 
 // killFirst is a seed whose kill leaves a freed chunk known only from what replay holds back.
-const killFirst = 1
+const killFirst = 6
 
 // A list without the writes and punches that replay holds back for a decision misses freed chunks.
 func TestAListOfMappedChunksAloneMissesFreedOnes(t *testing.T) {
