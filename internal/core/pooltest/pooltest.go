@@ -32,6 +32,7 @@ func Run(t *testing.T, newPool func(t *testing.T, capacity, maxLive int) Pool) {
 		{"LiveLimit", liveLimit},
 		{"FreedAndStaleHandlesPanic", freedAndStale},
 		{"AKeptBufferOutlivesItsFree", keptOutlivesFree},
+		{"ABufferSplitsInAFullPool", splits},
 		{"ExhaustionIsAnOrdinaryOutcome", exhaustion},
 	}
 	for _, c := range cases {
@@ -217,6 +218,39 @@ func keptOutlivesFree(t *testing.T, newPool func(int, int) Pool) {
 	p.Free(kept)
 	if p.Live() != 0 {
 		t.Fatalf("kept and released before its Free: live %d", p.Live())
+	}
+}
+
+func splits(t *testing.T, newPool func(int, int) Pool) {
+	p := newPool(3*core.BlockSize, 1)
+	b := mustAlloc(t, p, 3*core.BlockSize)
+	for i := range p.Bytes(b) {
+		p.Bytes(b)[i] = byte(i / core.BlockSize)
+	}
+	for _, n := range []int{0, 1, core.BlockSize + 1, 3 * core.BlockSize} {
+		if msg := MustPanic(t, func() { p.Split(b, n) }); !strings.Contains(msg, "splitting") {
+			t.Fatalf("splitting 3 blocks after %d bytes: %q", n, msg)
+		}
+	}
+	p.Keep(b)
+	if msg := MustPanic(t, func() { p.Split(b, core.BlockSize) }); !strings.Contains(msg, "keeps") {
+		t.Fatalf("splitting a kept buffer: %q", msg)
+	}
+	p.Release(b)
+	rest := p.Split(b, core.BlockSize)
+	if one, two := p.Bytes(b), p.Bytes(rest); len(one) != core.BlockSize || len(two) != 2*core.BlockSize || one[0] != 0 || two[0] != 1 || two[len(two)-1] != 2 {
+		t.Fatalf("split into %d and %d bytes, the second from %d to %d", len(one), len(two), two[0], two[len(two)-1])
+	}
+	if p.Live() != 2 || p.Used() != 3*core.BlockSize {
+		t.Fatalf("live %d used %d", p.Live(), p.Used())
+	}
+	p.Free(b)
+	if p.Used() != 2*core.BlockSize || p.Bytes(rest)[0] != 1 {
+		t.Fatalf("the first part freed: used %d, the second begins with %d", p.Used(), p.Bytes(rest)[0])
+	}
+	p.Free(rest)
+	if p.Live() != 0 || p.Used() != 0 {
+		t.Fatalf("live %d used %d", p.Live(), p.Used())
 	}
 }
 

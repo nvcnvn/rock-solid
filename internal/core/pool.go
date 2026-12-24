@@ -276,6 +276,30 @@ func (p *Pool) Shrink(b IOBuf, n int) {
 	p.low = min(p.low, int(b.Slot)+want)
 }
 
+// Split cuts b after its first n bytes, whole blocks and fewer than it holds, and hands out the rest as a buffer of its
+// own. It takes no blocks, so neither a full pool nor its cap on buffers refuses it; no driver may keep b.
+func (p *Pool) Split(b IOBuf, n int) IOBuf {
+	s := p.slot(b)
+	at := n / BlockSize
+	switch {
+	case n%BlockSize != 0 || at <= 0 || at >= int(s.run):
+		panic(fmt.Sprintf("pool: splitting a buffer of %d blocks after %d bytes", s.run, n))
+	case s.kept > 0:
+		panic(fmt.Sprintf("pool: splitting buffer slot %d generation %d, which a driver keeps", b.Slot, b.Gen))
+	}
+	start := b.Slot + uint32(at)
+	t := &p.blocks[start]
+	t.gen++
+	t.run, t.write = s.run-uint32(at), s.write
+	s.run = uint32(at)
+	p.live++
+	rest := IOBuf{Slot: start, Gen: t.gen}
+	if slices.Contains(p.held, b) {
+		p.held = append(p.held, rest)
+	}
+	return rest
+}
+
 // Keep takes a reference on b, which keeps its blocks out of the pool past its owner's Free until
 // Release drops it.
 func (p *Pool) Keep(b IOBuf) { p.slot(b).kept++ }

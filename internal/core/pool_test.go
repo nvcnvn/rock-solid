@@ -9,7 +9,7 @@ import (
 )
 
 // TestPoolIsFirstFit checks the pool's slots against a plain first-fit scan over the same
-// allocations, shrinks and frees, with buffers that never cross a region, only AllocReserved's
+// allocations, shrinks, splits and frees, with buffers that never cross a region, only AllocReserved's
 // reaching the recovery reserve, which it tries first, only AllocCleaning's the cleaning reserve past it, which it tries last, and none crossing either's edge, and quarantined buffers whose blocks stay taken, a shrink leaving them
 // whole; and its use, inside the reserve and out, as facts report it and as Alloc can reach it.
 func TestPoolIsFirstFit(t *testing.T) {
@@ -60,6 +60,15 @@ func TestPoolIsFirstFit(t *testing.T) {
 					held[b] = true
 				}
 				run := int(p.blocks[b.Slot].run)
+				if run > 1 && r.Chance(1, 2) {
+					at := 1 + int(r.Below(uint64(run-1)))
+					rest := p.Split(b, at*BlockSize)
+					if int(rest.Slot) != int(b.Slot)+at || !p.Valid(b) || !p.Valid(rest) {
+						t.Fatalf("step %d: slot %d split after %d blocks gives slot %d", step, b.Slot, at, rest.Slot)
+					}
+					live, held[rest] = append(live, rest), held[b]
+					continue
+				}
 				keep := 1 + int(r.Below(uint64(run)))
 				p.Shrink(b, keep*BlockSize-int(r.Below(BlockSize)))
 				for j := keep; j < run && !held[b]; j++ {
@@ -188,9 +197,6 @@ func TestAllocForLeavesWhatIsKeptFromEachUse(t *testing.T) {
 	fill(1, UseWork, blocks-4)
 	if p.Use().Refused != 0 {
 		t.Fatal("a refusal for what is kept counts as a pool that ran dry")
-	}
-	if _, err := p.AllocFor(BlockSize, UseStored); err != nil {
-		t.Fatalf("a write already taken in finds no buffer for the log: %v", err)
 	}
 	if _, err := p.Alloc(BlockSize); err != nil {
 		t.Fatalf("a read finds no buffer beside the writes: %v", err)

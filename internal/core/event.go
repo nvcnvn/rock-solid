@@ -65,6 +65,9 @@ type BufPool interface {
 	Bytes(b IOBuf) []byte
 	// Shrink cuts a buffer to its first n bytes, rounded up to whole blocks, and returns the rest.
 	Shrink(b IOBuf, n int)
+	// Split cuts a buffer after its first n bytes, whole blocks, and returns the rest as a buffer of its own: in place, so
+	// however full the pool, it is not refused.
+	Split(b IOBuf, n int) IOBuf
 	// Free returns a buffer; freeing twice or freeing a stale handle is a fatal error. A buffer a
 	// driver keeps goes back once the driver releases it.
 	Free(b IOBuf)
@@ -94,8 +97,6 @@ const (
 	// UseCopy is a member's copy of a write as it arrives. It may take room clients' writes may not: those wait for copies on
 	// other loops, so two loops full of them would otherwise keep each other's copies out for good.
 	UseCopy
-	// UseStored is a long write cut up for the log, which takes the place of the buffer it came in: no limit refuses it, only a pool with no room left.
-	UseStored
 	useEnd
 )
 
