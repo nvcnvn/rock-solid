@@ -46,15 +46,10 @@ func TestReviewAWriteWhoseFirstBlocksAreLostIsNotWhole(t *testing.T) {
 	}
 }
 
-// What a client reads. A write of a whole chunk is acknowledged on disks 1 and 2, sent with another chunk's. Disk 1 loses the
-// record of its first blocks alone, disk 2 a record of a third chunk. The PG stops, and an operator gives it up once. No
-// second give-up takes a copy as it is, so the write reads whole, or as unfound.
-func TestReviewAnAcknowledgedWriteIsNotServedInPartAfterOneGiveUp(t *testing.T) {
-	tbl := rtable(1, 1)
-	tbl.Pools[0].Replicas = 2
-	tbl.Pools[0].PGs[0].Members = upMembers(1, 2)
-	c := newRCluster(t, tbl)
-	x, last := chunkIn(pg0, 1, 0), chunkIn(pg0, 1, 60)
+// reviewSharedRounds writes chunk x whole on every member over an older write of block 0, among writes of other chunks that
+// share its rounds, all acknowledged, then a chunk after it. It returns the header of disk d's record of block b of ch.
+func reviewSharedRounds(t *testing.T, c *rcluster, x, last core.ChunkID) (header func(d int, ch core.ChunkID, b uint16) core.LBA) {
+	t.Helper()
 	lostDroppedWrite(c, x, 0, 5)
 	var ids []core.RequestID
 	for i := range uint32(48) {
@@ -72,18 +67,48 @@ func TestReviewAnAcknowledgedWriteIsNotServedInPartAfterOneGiveUp(t *testing.T) 
 	c.settle()
 	lostDroppedWrite(c, last, 0, 9)
 	lostDroppedWrite(c, chunkIn(pg0, 1, 61), 0, 9)
-	header := func(d int, ch core.ChunkID, b uint16) core.LBA {
+	return func(d int, ch core.ChunkID, b uint16) core.LBA {
 		e, ok := c.reps[d].Store().Index().Lookup(testPool, ch, b)
 		if !ok || e.Header == 0 {
 			t.Fatalf("disk %d maps no record of block %d", d+1, b)
 		}
 		return e.Header
 	}
-	for d, l := range []core.LBA{header(0, x, 0), header(1, last, 0)} {
-		c.s.Node(uint32(d)).Disk(0).FlipBit(l, 24, 0x10)
-		c.s.Crash(uint32(d), func(int, int, core.LBA) bool { return true })
-		c.s.Restart(uint32(d))
+}
+
+func reviewLose(c *rcluster, d int, header core.LBA) {
+	c.s.Node(uint32(d)).Disk(0).FlipBit(header, 24, 0x10)
+	c.s.Crash(uint32(d), func(int, int, core.LBA) bool { return true })
+	c.s.Restart(uint32(d))
+}
+
+// One bad sector on one of three disks, and nothing given up: disk 1 restarts past the record of the first blocks of an
+// acknowledged write. Disks 2 and 3 hold the write, so disk 1 is to be refilled before anyone reads its copy.
+func TestReviewADiskThatLostPartOfAWriteIsRefilledBeforeItServes(t *testing.T) {
+	c := newRCluster(t, rtable(1, 2))
+	x, last := chunkIn(pg0, 1, 0), chunkIn(pg0, 1, 60)
+	header := reviewSharedRounds(t, c, x, last)
+	reviewLose(c, 0, header(0, x, 0))
+	lostDroppedInterval(c, 2, upMembers(1, 2, 3)...)
+	c.runFor(60 * RetryAfter)
+	st, b := readBlock(c, x)
+	if st == StatusOK && b[0] != 8 {
+		t.Errorf("block 0 reads %d with no error from disk 1; the acknowledged write put 8 there, and disks 2 and 3 hold %d and %d", b[0], copyByte(c, 1, x, 0), copyByte(c, 2, x, 0))
 	}
+}
+
+// Two disks, a write of a whole chunk acknowledged on both. Disk 1 loses the record of its first blocks, disk 2 a record of
+// a third chunk. The PG stops, and an operator gives it up once. No second give-up takes a copy as it is, so the write reads
+// whole, or as unfound.
+func TestReviewAnAcknowledgedWriteIsNotServedInPartAfterOneGiveUp(t *testing.T) {
+	tbl := rtable(1, 1)
+	tbl.Pools[0].Replicas = 2
+	tbl.Pools[0].PGs[0].Members = upMembers(1, 2)
+	c := newRCluster(t, tbl)
+	x, last := chunkIn(pg0, 1, 0), chunkIn(pg0, 1, 60)
+	header := reviewSharedRounds(t, c, x, last)
+	reviewLose(c, 0, header(0, x, 0))
+	reviewLose(c, 1, header(1, last, 0))
 	c.publish(c.next(func(t *Table) {
 		setInterval(t, pg0, 2)
 		_, e := t.entry(pg0)

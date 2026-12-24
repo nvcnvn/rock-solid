@@ -1,1 +1,1 @@
-RUNNING: review of the two top commits of cloud/base-lostrecord3; two failing repros so far, both of the rule "one copy wins".
+RUNNING, and already FIX FIRST: with #419, one bad sector on one of three disks makes a client read old bytes with no error, with nothing given up (`TestReviewADiskThatLostPartOfAWriteIsRefilledBeforeItServes`, `Store.unbroken`; it passes on the parent of the two commits). Two more findings in `chosen` (keep.go), see `review_copies_test.go`.
