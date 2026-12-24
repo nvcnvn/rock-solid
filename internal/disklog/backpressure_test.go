@@ -63,6 +63,36 @@ func TestCheckpointBackpressure(t *testing.T) {
 	h.close()
 }
 
+// Rewrites (Item.Rewrite) of many replay windows make no checkpoint due and hold no item, while ordinary
+// items do both at the sizes they do without any: writes held for bytes that make no checkpoint due would
+// wait for ever. A restart, which cannot tell a rewrite, counts it.
+func TestARewriteMakesNoCheckpointDue(t *testing.T) {
+	cfg := testConfig(0)
+	cfg.MaxReplayBytes = 8 * core.BlockSize
+	h := formatted(t, gib, cfg)
+	for i := range uint64(40) {
+		it := h.blob(disklog.BlobRaftState, 5, 3000, i)
+		it.Rewrite = true
+		h.put(disklog.Hot, it)
+	}
+	if h.log.CheckpointDue() || h.log.ReplayBytes() != 0 {
+		t.Fatalf("40 rewrites make a checkpoint due, with %d bytes to replay", h.log.ReplayBytes())
+	}
+	for i := range 4 {
+		if h.log.CheckpointDue() != (i >= 2) {
+			t.Fatalf("after %d writes of 4 blocks a checkpoint is due: %v", i, h.log.CheckpointDue())
+		}
+		h.put(disklog.Hot, h.write(uint32(i), 3, uint64(i)))
+	}
+	if n := len(h.eventsOf(disklog.Durable)); n != 44 {
+		t.Fatalf("%d records durable, want 44: a write was held", n)
+	}
+	h.submit(disklog.Hot, h.write(4, 1, 4))
+	if h.log.Queued() != 1 {
+		t.Fatal("a write past twice the replay window was not held")
+	}
+}
+
 func TestStalledCheckpointBoundsReplay(t *testing.T) {
 	t.Parallel()
 	var holds int
