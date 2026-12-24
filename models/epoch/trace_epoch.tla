@@ -86,6 +86,7 @@ RestartLost(l) ==
 TLostRecords(d) ==
     IF lost[d] # PG /\ \A p \in PG : Trace[line].lost[p] < 1 THEN {NoLost}
     ELSE {NoLost, OtherRecord} \cup UNION {{[c |-> c, v |-> v] : v \in dlog[d][c]} : c \in Chunk}
+             \cup {ListRecord(c) : c \in {x \in Chunk : miss[d][x] # NoMiss}}
 
 \* On a chunk the disk lists, the store's replay may drop fewer of the versions
 \* it logged than Held does: ReplayDrops gates every version past the disk's
@@ -129,7 +130,7 @@ ListsMatch(l) ==
     LET up == [d : UpIn(l.p, l.iv), c : ChunksOf(l.p)]
         ims(c) == {d \in UpIn(l.p, l.iv) : Newest(Held(d, c)) # l.kept[c] /\ IsImage(d, l.p, l.iv, c, l.kept[c])}
         off(c) == {d \in UpIn(l.p, l.iv) : Lists(d, c, l.kept[c], ims(c), {}) = NoMiss}
-        ls(x) == Lists(x.d, x.c, l.kept[x.c], ims(x.c), Unchosen(l.p, l.iv, ep[l.n], x.c, off(x.c)))
+        ls(x) == Lists(x.d, x.c, l.kept[x.c], ims(x.c), Unchosen(l.p, l.iv, ep[l.n], x.c, l.kept[x.c], l.j, Vouching(l.p, l.j), off(x.c)))
         replayed(x) == x.d \in ims(x.c) /\ \E g \in gat[x.d] : g.c = x.c /\ g.v > l.kept[x.c] /\ g.v \in dlog[x.d][x.c]
                        /\ \E r \in l.rep : r.d = x.d /\ r.c = x.c /\ r.mapped > l.kept[x.c]
         code(x) == {y \in l.listed : y.d = x.d /\ y.c = x.c}
