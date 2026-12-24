@@ -13,11 +13,11 @@ import (
 // its area as the state it wrote last counts them, else by one that finds them void.
 func (h *mount) keptSuccessor(keep bool) {
 	h.t.Helper()
-	st := stateOf(h.m)
 	if keep {
-		h.takeOver(st)
+		st := h.m.cfg.Kept.(*area).stateNow()
+		h.takeOver(st, st.session)
 	} else {
-		h.successor(st.handles, st.locks)
+		h.successor(h.m.Handles(nil), h.m.Locks(nil))
 	}
 }
 

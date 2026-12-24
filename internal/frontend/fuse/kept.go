@@ -98,6 +98,13 @@ var noEntry fsclient.Entry
 // WriteState is fsclient.Kept's.
 func (k *Kept) WriteState() { k.state() }
 
+// NewGeneration is fsclient.Kept's: one more than the last. A daemon that makes the area draws its start time in
+// microseconds, and none leaves a session once a microsecond, so that stays below every later start's.
+func (k *Kept) NewGeneration() { k.generation++ }
+
+// Generation is the one the next state is to name.
+func (k *Kept) Generation() uint64 { return k.generation }
+
 // put writes e over the older copy of the entry at place i, the copy's number last: a crash before it
 // leaves a copy whose checksum fails, and the other as it was.
 func (k *Kept) put(i uint32, e *fsclient.Entry) {
