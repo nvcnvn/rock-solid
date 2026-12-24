@@ -130,6 +130,9 @@ type heldSend struct {
 	ev   core.Event
 	recv bool
 	at   core.Tick
+	// reg is how the Read sent registers, and file the start of its range, which names the file.
+	reg  byte
+	file string
 	// again marks a copy of an owner's ask taken again, outside its connection's order.
 	again bool
 }
@@ -339,13 +342,24 @@ func (d *daemon) flush() {
 	}
 }
 
-// act makes action a, holding a Read's send for up to readLatency, and notes the inodes a Txn
-// creates and the chunks a write goes to.
+// act makes action a, holding a Read's send for up to readLatency, and notes the inodes a Txn creates
+// and the chunks a write goes to. One that registers goes behind those of its file held to its peer,
+// as the owner relies on their connection's order, unless both are opens, which may cross.
 func (d *daemon) act(a *core.Action) {
 	if a.Kind == core.ActNetSend {
 		switch _, kind, _, ok := meta.Peek(&a.Msg); {
 		case ok && kind == meta.KindRead && a.Msg.Buf == core.NoBuf:
-			d.hold(heldSend{a: *a, at: d.ctx.Now + core.Tick(d.r.rng.Below(uint64(readLatency)))})
+			h := heldSend{a: *a, at: d.ctx.Now + core.Tick(d.r.rng.Below(uint64(readLatency)))}
+			var rd meta.Read
+			if meta.DecodeRead(d.ctx.Pool, &a.Msg, &rd) == nil && rd.Reg != meta.RegNone {
+				h.reg, h.file = rd.Reg, string(rd.Start)
+				for i := range d.held {
+					if p := &d.held[i]; p.reg != meta.RegNone && p.file == h.file && p.a.Peer == a.Peer && (p.reg != meta.RegOpen || h.reg != meta.RegOpen) {
+						h.at = max(h.at, p.at)
+					}
+				}
+			}
+			d.hold(h)
 			return
 		case ok && kind == meta.KindTxn:
 			d.created(&a.Msg)
