@@ -1,0 +1,8 @@
+# A new connection fails at once while the sender's buffer pool is full (#539)
+Read briefs/common.md on origin/cloud/briefs first (`git show origin/cloud/briefs:briefs/common.md`): it holds the rules for every session. Your NAME is hello539. Start your branch cloud/hello539 at origin/cloud/base-batch1225h-2 (it holds the bound on what a link carries, which touches the same sends). Read issue #539, finding 1 and 4 of `git show origin/cloud/review-batchf-b:CLOUD-REPORT.md`, its tests in internal/driver/tcp/reviewbatchf_test.go, commit 149f27953, and docs/design/modularity.md on dials and a full pool (#22).
+1. The dial's hello must not need a buffer of the pool: no allocation per operation on the data path, but a dial is none. Prefer the smallest change: a hello of the connection's own, written inline. What waits behind the hello waits as on a link that is up. A recovery's image, which has a reserve, goes out with the pool full.
+2. The acceptor's hello: does it need the pool too? The same then.
+3. Finding 4: a dial that is never answered stays open while the peer's kernel answers keepalives. Say what holds in modularity.md, or make the dial end after the bound whatever is queued, if that is a few lines.
+Take the review's tests under names that say the rule. Say in the commit whether an older build is spoken to as before.
+CHECKS: scripts/lint.sh with MODEL_GATE_BASE at your base; internal/driver/tcp, internal/loop, internal/node, internal/chunkstore whole; the hot-path benchmarks of the driver report zero allocations; scripts/fuse-review.sh kernel if your machine has /dev/fuse.
+REPORT: READY first; per point what was done; what you did not check.
