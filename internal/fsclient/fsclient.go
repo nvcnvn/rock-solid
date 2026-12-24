@@ -436,8 +436,10 @@ type op struct {
 	settled, replayed, copied bool
 	// traced is the file of its Txn in flight that a trace has a record of, 0 for none, and
 	// tracedAs that record's step; under is the session a trace has o's steps under, the mount's
-	// when o came or, later, when it last sent a Txn or an open.
+	// when o came or, later, when it last sent a Txn or an open. twice is set once that Txn, having no
+	// replay key, went again: the first copy may be what fails the second's check.
 	traced, under uint64
+	twice         bool
 	tracedAs      trace.FileStep
 	// opening is the file whose open of o's in flight a trace has a record of, 0 for none.
 	opening uint64
