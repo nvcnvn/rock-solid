@@ -21,6 +21,10 @@ import (
 // rcluster is replicas on simulated nodes, disk d on node d − 1, a client on the last node, and the test as the control plane: it publishes tables and ends peering.
 type rcluster struct {
 	t *testing.T
+	// sizes cut each replica's peering messages; tiny ones by default, so most PGs take several.
+	sizes peerSizes
+	// paged is the answers wholePages checked.
+	paged map[pagedAnswer]bool
 	// filled is set once a store refused a write for want of a free segment or past write_limit, or failed to log a decision for room.
 	filled bool
 	s      *sim.Scheduler
@@ -271,6 +275,8 @@ func newRClusterOnDisks(t *testing.T, tbl Table, s *sim.Scheduler, edit func(*Co
 	c.inv.Register(invSendOrder, func() error { return c.orderErr })
 	c.inv.Register(invNoZeroSend, func() error { return c.zeroErr })
 	c.inv.Register(invOneHeldCopy, c.oneHeldCopy)
+	c.sizes, c.paged = peerSizes{page: 2, part: 2, window: 3, pgs: 1}, map[pagedAnswer]bool{}
+	c.inv.Register(invWholePages, c.wholePages)
 	s.PoolAtLeast(storePoolBytes)
 	s.PoolCleaningAtLeast(CleaningReserve(testConfig()))
 	disks := 0
@@ -360,7 +366,7 @@ func newRClusterOnDisks(t *testing.T, tbl Table, s *sim.Scheduler, edit func(*Co
 				st.plant = c.storePlants
 				st.SetSessions(c.sessions)
 				c.reps[d] = NewReplica(ReplicaConfig{Disk: c.ids[d], Seed: seed, Start: lease.Now(ctx), Log: c.logs[d], Restarted: !fresh}, st)
-				c.reps[d].plant = c.replicaPlants
+				c.reps[d].plant, c.reps[d].pager.peerSizes = c.replicaPlants, c.sizes
 				if c.tight {
 					c.reps[d].room = tightRoom
 				}
@@ -553,11 +559,29 @@ func (c *rcluster) settle() {
 	c.t.Fatal("the cluster did not settle")
 }
 
-// quiet reports whether every step pending is a periodic timer: a replica asking the control plane again.
+// quiet reports whether every step pending is a periodic timer: a replica asking the control plane again, or a disk that left peering unanswered.
 func (c *rcluster) quiet() bool {
+	again := c.peersAgain()
 	return c.s.Idle(func(id core.TimerID) bool {
-		return id == RetryTimer || id == LeaseTimer || id == ReportTimer || id == DetectTimer || id == ControlTimer || id == ScrubTimer
+		return id == PeerTimer && again || id == RetryTimer || id == LeaseTimer || id == ReportTimer || id == DetectTimer || id == ControlTimer || id == ScrubTimer
 	})
+}
+
+// peersAgain reports whether each PeerTimer armed only asks a disk again for what it left unanswered before.
+func (c *rcluster) peersAgain() bool {
+	for n, r := range c.reps {
+		if r == nil || r.peerAt == 0 || !c.s.Node(uint32(n)).Up() {
+			continue
+		}
+		asks := func(out, late bool, since core.Tick) bool { return out && late && since+RetryAfter == r.peerAt }
+		if len(r.pager.asks) > 0 || !slices.ContainsFunc(r.leads, func(l lead) bool {
+			return l.peer != nil && (slices.ContainsFunc(l.peer.gathers, func(g gather) bool { return asks(g.out, g.late, g.since) }) ||
+				slices.ContainsFunc(l.peer.replies, func(rp peerReply) bool { return asks(rp.out, rp.late, rp.since) }))
+		}) {
+			return false
+		}
+	}
+	return true
 }
 
 func (c *rcluster) step() bool {

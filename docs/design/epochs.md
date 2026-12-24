@@ -19,10 +19,10 @@ sequenceDiagram
     participant M as Members of each interval since the last activated one
     L->>P: table with interval k
     L->>M: table with interval k
-    P->>M: peer: adopt interval k, send what you hold
+    P->>M: peer: adopt interval k, send what you hold, page by page
     M-->>P: newest version and missing list of each chunk
     Note over P: keep rule: which version of each chunk survives
-    P->>M: missing lists (the kept versions each member lacks)
+    P->>M: missing lists, in parts (the kept versions each member lacks)
     M-->>P: lists persisted
     Note over P: activate: take writes, serve reads under leases
     P->>L: heartbeat reports interval k activated
@@ -66,6 +66,28 @@ A primary takes a client's write while its interval number is at least the one i
 - If no member of an interval to stop can be reached, or all that can are past a lost record, the PG waits, as in Ceph's `down` state, until one that can answer returns or an operator [gives it up](give-up.md). Rejected: Ceph's `up_thru`, which records each activation in the map first so peering can skip intervals that never activated, at a map change per peering; at 3 to 10 nodes waiting is enough.
 
 **Missing lists.** The primary collects, from each member it reaches, the newest version of every chunk and its *missing list*. That exchange grows with the chunks the PG holds, not with the writes a member missed, which RADOS's per-PG log of recent writes avoids for short outages (Weil et al., "RADOS: A Scalable, Reliable Storage Service for Petabyte-scale Storage Clusters", §3.4.1); whether it fits within a peering's pause is an [open question](roadmap.md#roadmap-and-open-questions). Before the primary activates, every member persists, with the interval number, for each chunk it lacks or holds a dropped version of, the kept version it must receive, as Ceph's members keep a missing set. A member never serves a chunk on its list, and only recovery removes an entry: a later peering may raise it but never clears it, because a write to another block can land on a dropped version's bytes before recovery arrives, and clearing the entry would make those torn bytes a recovery source. A member logs a decision's list once, and only that of the newest peering it heard an ask of (`replica_heard.go`): a list may wait at it for a table while writes go on, and a replay of one logged behind them would drop them (`neg-list-twice`, `neg-older-list` of `models/peerpages`).
+
+**Answers in pages, lists in parts.** What a member holds of a PG and what it lacks are one entry a chunk, so neither has a bound, while a message carries 16 MiB and a link closes at 32 MiB queued. Sent whole, all PGs' answers meet on one link, close it and are lost, and so is each repeat: from about 685,000 live chunks a member, every PG would stay stopped after a restart. So:
+
+- The primary asks for a member's chunks 800 at a time, about 64 KiB, each page behind the last chunk of the one before, and decides once it has whole answers from the members the rules above name. A member that stops answering midway counts for nothing, as one that never answered.
+- The member keeps nothing between pages: each is read from its index at the page's place, one a pass of its loop, so other PGs' reads and writes wait for one page at most.
+- A page names the run of the member's store and a number that changes when the answer does without a restart: when a disk its PG left drops gated writes, when a primary's own copy from the last interval counts, or when the member logs a list, as one a primary sent before it restarted may land between two pages. The number counts each PG's lists apart, so a list of one PG has no other PG's answer start again. Pages under two of either are not put together: that member's answer starts again.
+- A missing list goes out 2,600 chunks a part, each acknowledged. The member puts it together in memory and logs it whole with its decision marker, so its log never holds part of a list, nor parts of two decisions. A restart loses the parts, and the list is refused then anyway.
+- A loop has at most 16 pages and parts under way with a disk, 1 MiB, for all the PGs it leads. First pages and lists go before later pages, so a small PG does not wait for a large one; what went unanswered goes last, so a member that cannot answer for some PGs yet holds up no other; and PGs go in order, so the first is served early.
+- A loop asks for later pages of 4 PGs at a time, since it holds what they said until each is decided, and all its PGs peer at once after a full restart. A PG takes a place only once each up member of its own answered a first page, since it cannot decide without them and would hold the others' chunks meanwhile, and leaves it while it waits only for what went unanswered. So an up disk that does not answer stops only the PGs it is in. Places make no circle between nodes: a member answers whatever places its own loop's PGs hold or wait for, so no place waits for another.
+- A page or part is asked for again once it went unanswered for a second. A slow member is asked again, never given up: only the detector marks a disk down.
+
+The sizes are constants (`defaultPeerSizes`): larger ones save round trips, but a page holds its member's loop while it reads. Rejected: larger limits on the link and the message, which move the count of chunks at which PGs stop; a member that pushes its pages, which needs a flow control of its own; logging each part of a list, which leaves parts of a decision given up in the log, and lets a checkpoint pass a list's first parts before its marker.
+
+Peering still reads every chunk at each interval, and the primary keeps every member's answer until it decides. Measured in the simulator on the M4 Pro, for one primary of 32 PGs, three copies and all chunks clean:
+
+| chunks it leads | held while peering, 32 PGs at once | 4 at once | stays while the interval lasts |
+|---|---|---|---|
+| 1 million | 328 MB | 82 MB | 45 MB |
+| 5 million | 1,478 MB | 327 MB | 220 MB |
+| 1 million, one member an empty replacement disk | 422 MB | 79 MB | 45 MB |
+
+Garbage comes on top: at 5 million chunks the heap grew by 2.3 GB and 1.2 GB. The bound of 4 fails when every PG must hear one disk of a past interval and that disk is silent: a PG that waits only for it gives up its place and keeps the other answers, so all are held at once. For 128 PGs that is 372 MB at a million chunks and 1.9 GB at five, 0.6 GB and 3.3 GB with garbage, until that disk answers. Reading and deciding 5 million takes about nine seconds of one core with the index in memory. [Peering only what changed](../checklist/later.md) would end both.
 
 **The keep rule** (`keep` in `keep.go`) decides which version of each chunk survives:
 
@@ -161,6 +183,7 @@ Each class, the mechanism that handles it, and the property and configurations o
 | A table reaches nodes at different times | [Interval check](#intervals); split epoch | `NoLateCompletion`, `UnchangedIntervalAccepts` | `ci-peering`, `ci-split`, `ci-split-report` |
 | A primary changes while writes are in flight | [Peering](#peering) stops every interval since the last activated; keep rule | `NothingCommittedDropped`, `DropsAreSuffix` | `ci-peering`, `ci-faults`, `ci-faults-more`, `ci-tears` |
 | A member misses writes, or holds a dropped or torn version | Missing lists; [recovery](#recovery) as an ordered write | `ReadsAcked`, `MergesOnKept` | `ci-sources*`, `ci-recovery-dropped`, `ci-twice-back`, `ci-former-source` |
+| A PG has more chunks than a message or a link carries | [Pages and parts](#peering), put together only from one state of the member | `AnswerWhole`, `ListWhole` of `models/peerpages` | its `ci` |
 | A write lands while a member lists its chunk | [The hold](#writes-to-a-listed-chunk) | `AckedOnMinLive`, `PrimarySource`, `HeldWritesOrdered` | `ci-held*`, `ci-lone-clean*` |
 | A node restarts, its writes possibly still in sockets | [New interval](#restarts); gated versions; image entries; restart wait | `GatesSettle`, `LeftGatesSettle`, `PrimarySource` | `ci-restarts-*`, `ci-late-ask`, `ci-gates*`, `ci-image*`, `deep-replay-drops` |
 | A node restarts beside a control-plane leader cut off from the other voters | [Tables only under its lease](#restarts) | None (no spec checks this yet): the model's restart keeps the node's table, as the rule promises | Go: `TestALeaderLeftBehindSendsNoOlderTable`, and `leaveBehind` in the nodes and write-back runs |
@@ -175,8 +198,8 @@ Each class, the mechanism that handles it, and the property and configurations o
 
 ## Map
 
-- **Spec:** `models/epoch/epoch.tla`, its configurations and the trace checks `trace_epoch` and `trace_lease`; [From spec to code](protocol-models.md#protocol-models) for how they are run.
-- **Code:** `internal/chunkstore`: peering in `replica_peer.go` and `keep.go`, recovery in `replica_recover.go` and `recover.go`, the give-up in `giveup.go`, disk identity in `disks.go`, the lease arithmetic in `internal/lease`.
+- **Spec:** `models/epoch/epoch.tla`, which takes a member's answer and a list as one step each, as `models/peerpages/peerpages.tla` shows their pieces give; its configurations and the trace checks `trace_epoch` and `trace_lease`; [From spec to code](protocol-models.md#protocol-models) for how they are run.
+- **Code:** `internal/chunkstore`: peering in `replica_peer.go`, `replica_pages.go` and `keep.go`, recovery in `replica_recover.go` and `recover.go`, the give-up in `giveup.go`, disk identity in `disks.go`, the lease arithmetic in `internal/lease`.
 - **Settings:**
 
 | Setting or constant | Default | What it sets |
