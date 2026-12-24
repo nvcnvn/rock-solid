@@ -33,7 +33,7 @@ const MetaTimer core.TimerID = 0x6d657461 << 32
 // manifest names, under the group, replica ID and owner the disk records, with the rest of the
 // settings of its group's entry here, or closed if none (Unmapped); and Meta the settings Plans
 // gives a new replica its own on, its tree's and the leases of the device's loop, which every
-// replica the device hosts and its chunk replica share.
+// replica the device hosts and its chunk replica share. Unread is its server's (meta.Server.Unread).
 type DeviceConfig struct {
 	Device uint64
 	Blocks uint64
@@ -48,6 +48,7 @@ type DeviceConfig struct {
 	Rounds *loop.Log
 	Metas  []meta.RoundConfig
 	Meta   meta.RoundConfig
+	Unread func(core.NodeID) bool
 }
 
 // DeviceOutput is what a call into a Device asks of its loop and of the node's machine: actions;
@@ -192,6 +193,7 @@ type removedMeta struct {
 func NewDevice(ctx *core.Context, cfg DeviceConfig, out *DeviceOutput) *Device {
 	d := &Device{cfg: cfg, rng: core.NewRand(cfg.Seed), start: lease.Now(ctx), auth: cfg.Ctl, hasAuth: cfg.Ctl != core.NodeID{},
 		groups: map[uint64]int{}, sv: meta.NewServer()}
+	d.sv.Unread = cfg.Unread
 	d.cfg.Store.Replicas, d.cfg.Store.Log = d.restore, cfg.Store.Log.ScaledTo(cfg.Blocks*core.BlockSize)
 	err := cfg.Err
 	if err == nil {
