@@ -412,21 +412,23 @@ func TestALostStoreRebuildingItsIndexClaimsNothingWhole(t *testing.T) {
 
 // A store hosting a Raft shard fails to open past a lost record, as on a corrupt log, at every
 // restart: the record may hold a Raft entry or vote its replica acknowledged, so the replica never
-// starts again under its ID to vote on a log short of it.
+// starts again under its ID to vote on a log short of it. The record is mid-log or the last.
 func TestAStoreHostingRaftFailsOpenPastALostRecord(t *testing.T) {
-	r := newRaftRig(t, raftConfig(), raftGeometry, 7)
-	rep := disklog.Replica{Group: 10, ID: 2}
-	r.s.AddRemote(9, 2, 4, rep)
-	for i := range uint32(3) {
-		r.chunkWrite(chunk(i), fill(core.BlockSize, byte(i+1)))
-		r.settle()
+	for _, lost := range []uint32{1, 2} {
+		r := newRaftRig(t, raftConfig(), raftGeometry, 7)
+		rep := disklog.Replica{Group: 10, ID: 2}
+		r.s.AddRemote(9, 2, 4, rep)
+		for i := range uint32(3) {
+			r.chunkWrite(chunk(i), fill(core.BlockSize, byte(i+1)))
+			r.settle()
+		}
+		x, ok := r.s.Index().Lookup(testPool, chunk(lost), 0)
+		if !ok || x.Header == 0 {
+			t.Fatalf("no mapping of chunk %d's block", lost)
+		}
+		r.disk.FlipBit(x.Header, 60, 1)
+		r.failsOpenAtTwoRestarts(t, func() { r.s.AddRemote(9, 2, 4, rep) })
 	}
-	x, ok := r.s.Index().Lookup(testPool, chunk(1), 0)
-	if !ok || x.Header == 0 {
-		t.Fatal("no mapping of chunk 1's block")
-	}
-	r.disk.FlipBit(x.Header, 60, 1)
-	r.failsOpenAtTwoRestarts(t, func() { r.s.AddRemote(9, 2, 4, rep) })
 }
 
 // A store hosting a shard whose record of one of the shard's rounds is lost mid-log, rounds and
@@ -480,9 +482,11 @@ func failsOpenPastALostRoundRecord(t *testing.T, blob bool) {
 }
 
 // failsOpenAtTwoRestarts restarts the store twice, host adding its shards before replay, and
-// fails unless each open fails as on a corrupt log.
+// fails unless each open fails as on a corrupt log and leaves the disk as it was, so that a start that reads the record
+// well still opens it.
 func (r *raftRig) failsOpenAtTwoRestarts(t *testing.T, host func()) {
 	t.Helper()
+	wrote := r.wrote
 	for restart := range 2 {
 		r.s.Close()
 		r.queue, r.timerAt, r.out, r.held = nil, 0, Output{}, nil
@@ -499,6 +503,9 @@ func (r *raftRig) failsOpenAtTwoRestarts(t *testing.T, host func()) {
 		var corrupt *disklog.CorruptError
 		if !errors.As(err, &corrupt) {
 			t.Fatalf("restart %d: the store hosting a shard opened past a lost record: %v", restart, err)
+		}
+		if r.wrote != wrote {
+			t.Fatalf("restart %d: a store that refused its log wrote %d bytes", restart, r.wrote-wrote)
 		}
 	}
 }

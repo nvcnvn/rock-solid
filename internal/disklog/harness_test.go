@@ -93,10 +93,12 @@ type harness struct {
 	crashed crashedRounds
 	// trims is every TRIM the log issued, trimAt the time it issued each, and timerAt the time its
 	// TRIM timer was last armed for.
-	trims     []core.Action
-	trimAt    []core.Tick
-	timerAt   core.Tick
-	holdTrims bool
+	trims   []core.Action
+	trimAt  []core.Tick
+	timerAt core.Tick
+	// refuseLost has the next recovery's owner refuse a log past a lost record.
+	refuseLost bool
+	holdTrims  bool
 }
 
 func newHarness(t testing.TB, diskBytes uint64, poolBytes int, cfg disklog.Config) *harness {
@@ -153,7 +155,11 @@ func (m logMachine) OnEvent(ctx *core.Context, ev *core.Event, out []core.Action
 	h.ctx = *ctx
 	h.inPass, h.passOut = true, out
 	if ev.Kind == core.EvTimer {
-		h.log.OnEvent(ctx, ev, &h.out)
+		if h.rec != nil {
+			h.rec.OnEvent(ctx, ev, &h.out)
+		} else {
+			h.log.OnEvent(ctx, ev, &h.out)
+		}
 		h.absorb()
 		h.inPass = false
 		return h.passOut
