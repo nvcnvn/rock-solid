@@ -911,3 +911,11 @@ func (m *Machine) committed(o *op, n *node) {
 		n.wrote, n.written, m.changed = false, 0, true
 	}
 }
+
+// sizeStored ends n's claim on the size once o's Txn, a call that set it, stored one no smaller than the end of each write
+// acknowledged before: a smaller size since is another node's cut of them. The mtime those writes owe stays owed.
+func (m *Machine) sizeStored(o *op, n *node) {
+	if n.writes == o.writes && n.written <= o.attr.Size && !m.plant.truncKeepsClaim {
+		n.written, m.changed = 0, true
+	}
+}
