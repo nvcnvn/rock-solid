@@ -29,6 +29,25 @@ func TestAReadStoppedShortOfAChunkLostUnheardIsCut(t *testing.T) {
 	}
 }
 
+// A read that the kernel stopped at a READ of a file that lost writes is excused while the mount holds the loss, as its
+// EIO is when no byte came before it, and not once an fsync reported the loss.
+func TestAReadStoppedShortByALossHeldIsCut(t *testing.T) {
+	w := newWbRun(t, 1)
+	pr := w.procs[0]
+	pr.ino, pr.openAt = 5, 200
+	w.takenAt = []core.Tick{1, 100}
+	w.lossIn = map[uint64][][2]core.Tick{5: {{250, 300}}, 6: {{100, 0}}}
+	for _, c := range []struct {
+		invoke, complete core.Tick
+		stopped, want    bool
+	}{{240, 260, true, true}, {240, 260, false, false}, {301, 310, true, false}} {
+		op := sim.Op{Input: [sim.OpWords]uint64{sim.FileRead | 5<<8, 0, 65536}, Output: [sim.OpWords]uint64{0, 4096}, Invoke: c.invoke, Complete: c.complete, Done: true}
+		if got := pr.cut(op, c.stopped); got != c.want {
+			t.Errorf("a read from %d to %d, stopped at a failed READ: %v, is cut: %v, want %v", c.invoke, c.complete, c.stopped, got, c.want)
+		}
+	}
+}
+
 // TestLostUnheardExcusesOnlyAWipedUnacknowledgedVersion: seed 171798692198's read of chunk {1 2 2}, kept at 1.227 after
 // a wipe took its only copy and no write was answered with it, is excused; the same read with a disk still holding
 // 1.227, or with 1.227 acknowledged, or with no disk wiped, is not.
