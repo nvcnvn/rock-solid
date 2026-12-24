@@ -1,6 +1,6 @@
 # Failure detection
 
-How the control plane decides that a disk has failed, part of [epoch changes](epochs.md#epoch-changes-and-failure-detection); a disk whose log is full is [there](epochs.md#a-disk-whose-log-is-full).
+How the control plane decides that a disk has failed, part of [epoch changes](epochs.md#epoch-changes-and-failure-detection); a disk whose log is full is [there](full-log.md#a-disk-whose-log-is-full).
 
 Only the control plane changes membership, and its leader runs the failure detector, a sans-IO machine (`chunkstore.Detector`) the control-plane group hosts. A mark changes liveness, never safety, which leases and peering carry: the model marks disks down and up at will, so no detector rule below can break a promise, only delay or hasten a failover. The detector counts on the leader's `CLOCK_BOOTTIME`, and after a failover, for a disk it has not heard from yet, on `CLOCK_MONOTONIC_RAW` too, whichever is slower ([below](#how-long-a-write-waits)); a node's measurements, such as its oldest I/O, travel as ages, never as times of its clock.
 
