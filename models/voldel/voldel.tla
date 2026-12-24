@@ -16,9 +16,9 @@
 \* from a lost disk. A metadata restore may bring the volume back while it is swept: the nodes were
 \* stopped for it, but some disks' nodes may only have stood still, and come back holding the table
 \* and the metadata replicas of before. A placement group has a member that took the newer table, so
-\* what a disk that stood still orders by itself is dropped (the epoch model's intervals).
-\* A restore brings back single files deleted since the export too, whose purger may have stood still
-\* with its punches unanswered (Purges). Each rule the design states is a BOOLEAN constant: the ci configurations set
+\* what a disk that stood still orders by itself is dropped (SessionsFirst, and the epoch model's
+\* intervals). A restore brings back single files deleted since the export too, whose purger may have
+\* stood still with its punches unanswered (Purges). Each rule the design states is a BOOLEAN constant: the ci configurations set
 \* every rule TRUE, and each negative configuration changes one.
 \*
 \* Taken as one step, though the code takes several, and why that is safe or what checks it:
@@ -60,9 +60,13 @@ CONSTANTS
 \* stopped still counts on the lease it had. So a primary orders the punches of no group a restore
 \* dropped (DroppedRefused); a negative configuration replaces that with Not. A store that restarted
 \* and holds no table yet orders no purger's punch either, which Go tests check.
+\* The control plane sends a node a placement table only behind a session table as new as its own
+\* (SessionsFirst), so a disk that stood still leads no placement group's new interval before it heard of
+\* the restore; what it orders in an old one is dropped. A negative configuration replaces it with Not.
 Purges == FALSE
 Purging == TRUE
 DroppedRefused == TRUE
+SessionsFirst == TRUE
 Not == FALSE
 
 VARIABLES
@@ -272,6 +276,9 @@ Punch(d, c) ==
             /\ UNCHANGED <<nv, msgs>>
     /\ UNCHANGED <<up, lost, record, swept, active, found, Writes, writes, downs, crashes, losses, Restored>>
 
+\* Disk p may order punches as a primary.
+Orders(p) == p \in up /\ (SessionsFirst => p \notin old)
+
 \* The primary, on up disk p, refuses a punch of a volume its table does not list.
 Refuse(p, c) ==
     /\ c \in msgs /\ p \in up \ old /\ SweepListed /\ record # "deleting"
@@ -280,7 +287,7 @@ Refuse(p, c) ==
 
 \* The primary, on up disk p, orders the punch above every version of c.
 Arrive(p, c) ==
-    /\ c \in msgs /\ p \in up \ old /\ (SweepListed => record # "live")
+    /\ c \in msgs /\ Orders(p) /\ (SweepListed => record # "live" \/ p \in old)
     /\ msgs' = msgs \ {c}
     /\ ver' = [ver EXCEPT ![p][c] = nv + 1]
     /\ live' = [live EXCEPT ![p][c] = FALSE]
@@ -299,9 +306,9 @@ Purge(c) ==
 \* The primary, on up disk p, takes the purger's punch: it orders it, or refuses that of a group its
 \* table says a restore dropped.
 PurgeArrive(p, c) ==
-    /\ c \in purges /\ p \in up \ old
+    /\ c \in purges /\ Orders(p)
     /\ purges' = purges \ {c}
-    /\ IF restores > 0 /\ DroppedRefused
+    /\ IF restores > 0 /\ DroppedRefused /\ p \notin old
        THEN UNCHANGED <<ver, live, nv>>
        ELSE /\ ver' = [ver EXCEPT ![p][c] = nv + 1]
             /\ live' = [live EXCEPT ![p][c] = FALSE]

@@ -454,3 +454,69 @@ func TestTheSessionTableNamesTheLowestDataGroup(t *testing.T) {
 		t.Errorf("with no data group purgers of groups below %d are ended", got)
 	}
 }
+
+// A node behind the committed session table, as one that stood still through a restore is, is sent that table
+// ahead of any placement table: at its fetch, whether the leader heard its heartbeat or not, and with the
+// delta of a commit. One that holds it is sent the placement table alone.
+func TestANodeIsSentNoPlacementTableAheadOfTheSessionTable(t *testing.T) {
+	for _, planted := range []bool{false, true} {
+		r := newHostRun(t)
+		r.lead()
+		c := r.h.Control()
+		c.plant.tableFirst = planted
+		if s := r.start(core.NodeID{Node: 9}, 5); len(s) != 1 {
+			t.Fatalf("the client's start answered %+v", s)
+		}
+		r.run(DeadWait + leaderGrace)
+		if c.SessionTable().Version == 0 {
+			t.Fatal("the client's session was not fenced")
+		}
+		kinds := func(to core.NodeID) (ks []byte) {
+			for _, a := range r.sent {
+				if _, k, _, _ := Peek(&a.Msg); a.Peer == to && (k == KindSessions || k == KindTable || k == KindDelta) {
+					ks = append(ks, k)
+				}
+				free(&core.Context{Pool: r.pool}, &a.Msg)
+			}
+			r.sent = r.sent[:0]
+			return ks
+		}
+		fetch := func(from core.NodeID) []byte {
+			var m core.Msg
+			if err := EncodeTableFetch(r.pool, hostGroup, &m); err != nil {
+				t.Fatal(err)
+			}
+			r.recv(from, m)
+			return kinds(from)
+		}
+		first := []byte{KindSessions, KindTable}
+		if planted {
+			first = first[1:]
+		}
+		if ks := fetch(core.NodeID{Node: 77}); !slices.Equal(ks, first) {
+			t.Errorf("planted %v: the fetch of a node not heard is answered with kinds %#x, want %#x", planted, ks, first)
+		}
+		r.report(&NodeReport{Node: hostNode.Node, Opened: []OpenedDisk{{Device: 1, Log: 0x77, Blocks: 1 << 20}}})
+		if ks := kinds(hostNode); len(ks) == 0 || ks[0] != KindSessions {
+			t.Errorf("planted %v: the heartbeat of a node behind is answered with kinds %#x", planted, ks)
+		}
+		if ks := fetch(hostNode); !slices.Equal(ks, first) {
+			t.Errorf("planted %v: the fetch of a node behind is answered with kinds %#x, want %#x", planted, ks, first)
+		}
+		r.run(StepInterval * 3)
+		if err := c.SetPool(1, spec(1, 1), []chunkstore.Disk{{ID: 1, Node: hostNode.Node, Blocks: 1 << 20}}); err != nil {
+			t.Fatal(err)
+		}
+		kinds(hostNode)
+		r.run(StepInterval * 3)
+		ks := kinds(hostNode)
+		if delta := slices.Index(ks, KindDelta); delta < 0 || slices.Contains(ks[:delta], KindSessions) == planted {
+			t.Errorf("planted %v: with a commit's delta a node behind is sent kinds %#x", planted, ks)
+		}
+		r.report(&NodeReport{Node: hostNode.Node, Sessions: c.SessionTable().Version, Opened: []OpenedDisk{{Device: 1, Log: 0x77, Blocks: 1 << 20}}})
+		kinds(hostNode)
+		if ks := fetch(hostNode); !slices.Equal(ks, []byte{KindTable}) {
+			t.Errorf("planted %v: the fetch of a node that holds the session table is answered with kinds %#x", planted, ks)
+		}
+	}
+}

@@ -132,6 +132,13 @@ func (c *Control) storageTable() chunkstore.SessionTable {
 	return s
 }
 
+// sessionsBehind reports whether node's latest heartbeat shows a session table older than the committed
+// one, or none was heard.
+func (c *Control) sessionsBehind(node uint32) bool {
+	i, ok := slices.BinarySearchFunc(c.nodes, node, func(n nodeState, id uint32) int { return cmp.Compare(n.id, id) })
+	return (!ok || c.nodes[i].sessV < c.sess.Version) && !c.plant.tableFirst
+}
+
 // SessionStart is a daemon's request to start a session on Node, and the ID it got once committed.
 type SessionStart struct {
 	Node        uint32
@@ -414,6 +421,9 @@ type sessionPlants struct {
 	// a metadata restore leaves the volumes listed as being deleted, or a node that holds a replica of a
 	// group a restore dropped lists the volumes it names.
 	restoreKeepsListing, oldNames bool
+	// tableFirst is voldel's neg-restore-table-first: a node behind the session table is sent a placement
+	// table without it.
+	tableFirst bool
 	// noHeadCheck is not the model's: a session Txn without its check of the table's head.
 	noHeadCheck bool
 	// lateGrace is not the model's: a new leader's failover grace runs 5 s late.
