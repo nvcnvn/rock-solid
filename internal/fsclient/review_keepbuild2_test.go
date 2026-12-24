@@ -3,6 +3,7 @@ package fsclient
 import (
 	"bytes"
 	"fmt"
+	"math/rand/v2"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -325,4 +326,123 @@ func TestReviewEachCallResentAcrossTwoCrashesSucceeds(t *testing.T) {
 			}
 		})
 	}
+}
+
+// Review: random calls on three files of a volume of 256 KiB, alone or three at once, with restarts of the daemon between them, its buffers
+// kept or its files synced before: no call that fits is refused, and what the files hold never passes the volume's size.
+func TestReviewAVolumesSizeHoldsAcrossRestarts(t *testing.T) {
+	const size = 256 << 10
+	refused, restarts := 0, 0
+	for seed := range uint64(400) {
+		r := rand.New(rand.NewPCG(seed, 9))
+		cfg := Config{Size: size}
+		kept, stale := seed%2 == 0, seed%4 > 1
+		if kept {
+			cfg = keptConfig(t)
+			cfg.Size = size
+		}
+		h := newMount(t, cfg)
+		h.ctx.Now = 1
+		var inos, fhs, sizes [3]uint64
+		for i := range inos {
+			inos[i], fhs[i] = h.create(meta.RootInode, fmt.Sprint("f", i))
+		}
+		total := func() uint64 { return sizes[0] + sizes[1] + sizes[2] }
+		one := func() (fuseproto.Request, int, uint64) {
+			i, n := r.IntN(3), uint64(1+r.IntN(48<<10))
+			q := fuseproto.Request{NodeID: inos[i], Fh: fhs[i]}
+			var end uint64
+			switch r.IntN(6) {
+			case 0:
+				end = uint64(r.IntN(100 << 10))
+				q.Opcode, q.Setattr = fuseproto.OpSetattr, fuseproto.Setattr{Valid: handleSize, Fh: fhs[i], Size: end}
+				return q, i, end
+			case 1:
+				q.Opcode, q.Length = fuseproto.OpFallocate, n
+				end = max(sizes[i], n)
+			case 2:
+				j := (i + 1) % 3
+				if n = min(n, sizes[j]); n == 0 {
+					return one2(q, i, sizes[i])
+				}
+				q = fuseproto.Request{Opcode: fuseproto.OpCopyFileRange, NodeID: inos[j], Fh: fhs[j], OutNodeID: inos[i], OutFh: fhs[i], OutOffset: sizes[i] / 2, Length: n}
+				end = max(sizes[i], sizes[i]/2+n)
+			default:
+				q.Opcode, q.Size, q.Data = fuseproto.OpWrite, uint32(n), pattern(int(n))
+				q.Offset = min(sizes[i], uint64(r.IntN(100<<10)))
+				end = max(sizes[i], q.Offset+n)
+			}
+			return q, i, end
+		}
+		for step := range 40 {
+			switch r.IntN(4) {
+			case 0:
+				for i := range inos {
+					if !kept || r.IntN(2) == 0 {
+						h.ok(h.sync(fuseproto.OpFsync, inos[i], fhs[i]))
+					}
+				}
+				restarts++
+				if kept {
+					h.keptSuccessor(true)
+				} else {
+					h.successor(h.m.Handles(nil), h.m.Locks(nil))
+				}
+			case 1:
+				// Three appends at once, one to each file, before the daemon knows a thing.
+				h.held = true
+				var us [3]uint64
+				n := uint64(1 + r.IntN(40<<10))
+				for i := range us {
+					us[i] = h.send(fuseproto.Request{Opcode: fuseproto.OpWrite, NodeID: inos[i], Fh: fhs[i], Offset: sizes[i], Size: uint32(n), Data: pattern(int(n))})
+				}
+				h.finish()
+				short := false
+				for i := range us {
+					if errno, _ := h.reply(us[i]); errno == 0 {
+						sizes[i] += n
+					} else if errno != int32(ENOSPC) {
+						t.Fatalf("seed %d, step %d: errno %d", seed, step, errno)
+					} else {
+						refused++
+						short = true
+					}
+				}
+				if short && !stale && total()+n <= size {
+					t.Fatalf("seed %d, step %d: one of three writes of %d refused with %d of %d used", seed, step, n, total(), size)
+				}
+			default:
+				q, i, end := one()
+				errno, _ := h.reply(h.send(q))
+				h.punch(inos[i], h.m.key(nil, inos[i], meta.SlotPurge, nil))
+				fits := end <= sizes[i] || total()-sizes[i]+end <= size
+				switch {
+				case errno == 0:
+					sizes[i] = end
+				case errno == int32(ENOSPC):
+					if refused++; fits && !stale {
+						t.Fatalf("seed %d, step %d: %v to %d of a file of %d refused with %d of %d used", seed, step, q.Opcode, end, sizes[i], total(), size)
+					}
+				default:
+					t.Fatalf("seed %d, step %d: %v fails with %d", seed, step, q.Opcode, errno)
+				}
+			}
+			if total() > size {
+				t.Fatalf("seed %d, step %d: %d bytes in a volume of %d", seed, step, total(), size)
+			}
+			// The usage may be StatfsCache old, so that a call after a truncate can be refused though it fits.
+			if !stale || r.IntN(3) == 0 {
+				h.ctx.Now += StatfsCache
+			}
+		}
+	}
+	t.Logf("%d calls refused, %d restarts", refused, restarts)
+	if refused == 0 || restarts == 0 {
+		t.Error("nothing tried")
+	}
+}
+
+func one2(q fuseproto.Request, i int, end uint64) (fuseproto.Request, int, uint64) {
+	q.Opcode, q.Length = fuseproto.OpFallocate, max(end, 1)
+	return q, i, max(end, 1)
 }
