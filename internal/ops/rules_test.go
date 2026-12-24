@@ -71,6 +71,12 @@ var scenarios = map[string]func(c *cluster){
 	"failed_device": func(c *cluster) { c.node(1).Disks = append(c.node(1).Disks, usedDrive) },
 	"drive_busy":    func(c *cluster) { c.node(1).Disks = append(c.node(1).Disks, heldDrive(2_000_000)) },
 	"drive_held":    func(c *cluster) { c.node(1).Disks = append(c.node(1).Disks, heldDrive(heldTooLong)) },
+	"drive_formatting": func(c *cluster) {
+		c.node(1).Disks = append(c.node(1).Disks, startingDrive("formatting", 90_000_000, 0))
+	},
+	"drive_start_stuck": func(c *cluster) {
+		c.node(1).Disks = append(c.node(1).Disks, startingDrive("recovering", 90_000_000, startStuck))
+	},
 	"export_failed": func(c *cluster) {
 		c.node(10).Ctl.Export = Export{At: 1795835820, LastVerified: 1795749420, Every: 86400}
 	},
