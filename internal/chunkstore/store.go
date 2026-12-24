@@ -246,9 +246,9 @@ type loadingRun struct {
 type plants struct {
 	// writeAfterDeleting orders every write of a volume its table lists as being deleted,
 	// strayLanded a member's replicated one; ackBeforeAnswered acknowledges a listing at once, copyLanded without
-	// waiting for the recovery copies taken before it, passBeforeOwnAck sweeps once the table alone acknowledges, sweepsUnlisted orders a sweeper's punch of a volume not listed, purgesDropped a purger's of a shard group a restore dropped
-	// (models/voldel's neg-write-after-deleting, neg-stray-landed, neg-ack-before-answered, neg-copy-landed, neg-pass-before-own-ack, neg-restore-old-punch and neg-restore-old-purge).
-	writeAfterDeleting, strayLanded, ackBeforeAnswered, copyLanded, passBeforeOwnAck, sweepsUnlisted, purgesDropped bool
+	// waiting for the recovery copies taken before it, passBeforeOwnAck sweeps once the table alone acknowledges, sweepsUnlisted orders a sweeper's punch of a volume not listed, purgesDropped a purger's of a shard group a restore dropped, endedCompletes leaves a punch ordered for either before the table ended it to peering
+	// (models/voldel's neg-write-after-deleting, neg-stray-landed, neg-ack-before-answered, neg-copy-landed, neg-pass-before-own-ack, neg-restore-old-punch, neg-restore-old-purge, neg-restore-old-interval and neg-restore-old-sweep).
+	writeAfterDeleting, strayLanded, ackBeforeAnswered, copyLanded, passBeforeOwnAck, sweepsUnlisted, purgesDropped, endedCompletes bool
 	// writerAtLog puts a gated version's writer into the resend table once logged rather than once
 	// mapped, and removes no entry where its version goes, so a version peering drops keeps its
 	// entry (the epoch change model's KeepDroppedIds).

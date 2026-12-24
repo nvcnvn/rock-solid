@@ -209,6 +209,7 @@ func (r *Replica) answerPeers(ctx *core.Context, out *ReplicaOutput) {
 			i++
 			continue
 		}
+		r.st.DropEnded(ctx, a.pg.Pool, a.pg.Index, uint32(len(p.PGs)), &r.sout)
 		chunks, decided, err := r.st.PeerState(a.pg.Pool, a.pg.Index, uint32(len(p.PGs)), r.peerChunks[:0])
 		r.peerChunks = chunks
 		if err != nil {
