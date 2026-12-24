@@ -156,6 +156,9 @@ var scenarios = map[string]func(c *cluster){
 	"purge_stalled": func(c *cluster) {
 		c.node(1).Replicas[0].Purge = &PurgeFacts{HasTable: true, Running: true, Pending: 3, StalledUs: 90_000_000}
 	},
+	"sweep_stalled": func(c *cluster) {
+		c.node(1).Disks[0].SweepLeft = &SweepLeft{Volume: 3, Inode: 0x2a, Chunk: 4, PG: &PGName{Pool: 1, PG: 7}, ForUs: 90_000_000, Chunks: 1}
+	},
 	"worn_out": func(c *cluster) { c.node(1).Disks[0].Health = DiskHealth{WearPercent: 100, WrittenBytes: 2 << 40} },
 	"wear": func(c *cluster) {
 		c.node(1).Disks[0].Health = DiskHealth{WearPercent: 50, WrittenBytes: 2 << 40, WrittenDayBytes: 1 << 40}
