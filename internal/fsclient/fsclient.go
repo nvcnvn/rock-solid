@@ -521,7 +521,7 @@ func (m *Machine) newOp() *op {
 	} else {
 		o = &op{buf: core.NoBuf, src: core.NoBuf}
 	}
-	o.since, o.under = m.tick, m.cfg.Session
+	o.since, o.under, o.session = m.tick, m.cfg.Session, m.cfg.Session
 	m.ops = append(m.ops, o)
 	return o
 }
