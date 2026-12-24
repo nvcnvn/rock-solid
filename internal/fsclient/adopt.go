@@ -21,10 +21,13 @@ import (
 // one whose release the mount began, the kernel's RELEASE or its own of one the kernel never
 // took, which a successor ends, Lost or Wrote too while its file has such writes, which the
 // successor commits first, as no FLUSH will. Direct is set on one its open answered with direct I/O, which
-// the kernel reads around its page cache.
+// the kernel reads around its page cache. Untold is set on one that has a loss of the past to report, which a
+// successor that takes its file's unsaved writes back must not clear with Lost, and Unkept on one whose
+// file's writes no entry of the kept area holds, as its index was full.
 type Handle struct {
 	Fh, Ino, Open, Failed, AttrLost     uint64
 	Lost, Wrote, Fenced, Unheld, Direct bool
+	Untold, Unkept                      bool
 }
 
 // Sleep is where a host's suspends had brought its clocks: Slept, CLOCK_BOOTTIME less
@@ -55,7 +58,7 @@ func (m *Machine) Handles(dst []Handle) []Handle {
 			continue
 		}
 		lost := !fenced && (h.lost != 0 || n != nil && unsaved(n))
-		a := Handle{Fh: fh, Ino: h.ino, Open: h.open, Failed: h.failed, Fenced: fenced, Lost: lost, Wrote: !fenced && !lost && n != nil && n.wrote, Direct: h.direct}
+		a := Handle{Fh: fh, Ino: h.ino, Open: h.open, Failed: h.failed, Fenced: fenced, Lost: lost, Wrote: !fenced && !lost && n != nil && n.wrote, Direct: h.direct, Untold: !fenced && h.lost != 0}
 		if n != nil && !fenced {
 			a.AttrLost = n.attrLost
 		}
