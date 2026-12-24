@@ -1,5 +1,5 @@
 #!/bin/bash
-# pregate.sh [--full] [--dry] | --models MODEL/CONFIG... [--dry]: run once from your worktree before review, and again after each fix round. At the committed HEAD it
+# pregate.sh [--full] [--dry | --left] | --models MODEL/CONFIG... [--dry] | --passes: run once from your worktree before review, and again after each fix round. At the committed HEAD it
 # runs the part of the gate's checks that the change itself is most likely to fail, for the change since origin/main
 # (PREGATE_BASE=<rev> sets another base), and ends with what it left to the gate. --full adds the lines marked +, and then
 # only these are left to the gate, which runs no random seeds (round.sh does, before it): the conformance plants, the models past MODELS_CAP, the workflows named below, a
@@ -31,8 +31,12 @@
 # a replay line, or "lost, not run" with its command when its runner was lost.
 # Each pass (per package, seeded test and range, configuration) goes to runs/pregate/<branch>.tsv with its commit, and "full" once a --full
 # run ends with all of it passed, which lane.py ready and ship ask for: not with a PREGATE_BASE that main lacks, or without the ledger. A rerun skips
-# a check whose inputs the commits since its pass leave alone: a package or seeded test they don't reach (reached()), no
-# conform path, no file of the configuration's key; lint reruns on any change. Logs: runs/pregate/<branch>-logs/<time>/.
+# a check whose inputs are the same as at its pass: a package or seeded test that what changed since doesn't reach (reached()), no
+# conform path, no path of posix, no file of the configuration's key; lint reruns on any change. After a rebase, what main brought does not count, as round.sh's passes have it,
+# but for a configuration's key; with new Go code of main in a package the change touches, no pass holds. Logs: runs/pregate/<branch>-logs/<time>/.
+# --left runs nothing and prints a line for each check but lint that a run would not skip: none means that the passes so far are a full pass of HEAD, which
+# lane.py takes for one, as ship runs lint. --passes prints the passes of this branch, round.sh's too, as the lines "PASS check commit [range scale]" that a cloud
+# session ends its report with: lane.py reports and fetch write them in the ledger of its lane.
 # --dry prints the plan, each check's estimated cpu-minutes, the size with and without --full, how many configurations have no
 # recorded time (they count as 600 s), and what a rerun skips, and runs nothing. Each run adds its minutes on the clock, its waits
 # for a machine included, to runs/pregate/wall.tsv.
@@ -42,10 +46,10 @@
 set -euo pipefail
 H=$(cd "$(dirname "$0")" && pwd)
 . "$H/env.sh"
-dry='' full='' only='' configs=()
-for a; do case $only$a in *--dry) dry=1 ;; --full) full=1 ;; --models) only=1 ;; 1*/*.cfg) configs+=("${a#models/}") ;; *) only=x; break ;; esac; done
-[ "$only" != x ] && [ "${only:-0}${full:-0}" != 11 ] && { [ -z "$only" ] || [ ${#configs[@]} -gt 0 ]; } ||
-	{ echo "usage: $0 [--full] [--dry] | --models MODEL/CONFIG... [--dry]" >&2; exit 2; }
+dry='' left='' full='' only='' configs=()
+for a; do case $only$a in *--dry) dry=1 ;; --left) left=1 dry=1 full=1 ;; --passes) only=passes ;; --full) full=1 ;; --models) only=1 ;; 1*/*.cfg) configs+=("${a#models/}") ;; *) only=x; break ;; esac; done
+[ "$only" != x ] && [ "${only:-0}${full:-0}" != 11 ] && { [ -z "$only" ] || [ "$only$dry$full$#" = passes1 ] || [ ${#configs[@]} -gt 0 ]; } ||
+	{ echo "usage: $0 [--full] [--dry | --left] | --models MODEL/CONFIG... [--dry] | --passes" >&2; exit 2; }
 cd "$(git rev-parse --show-toplevel)"
 [ -x scripts/gate-test.sh ] || { echo "pregate: this branch is from before scripts/gate-test.sh: rebase it on origin/main" >&2; exit 2; }
 [ -n "$dry" ] || git diff --quiet HEAD -- || { echo "pregate: uncommitted changes: commit first, the runs test HEAD" >&2; exit 2; }
@@ -57,6 +61,11 @@ ledger=$dev_state/runs/pregate/$branch.tsv
 logs=$dev_state/runs/pregate/$branch-logs
 mkdir -p "$logs"
 touch "$ledger" "$dev_state/runs/boxrun-results.tsv"
+if [ "$only" = passes ]; then
+	awk -F'\t' '$1 == "round-owes" { for (l in r) delete out[l]; split("", r); next } $1 ~ /-not-run$|^round-/ { next }
+		{ l = "PASS " $1 " " $2 ($1 == "round" ? " " $4 " " $5 : ""); out[l]; if ($1 == "round") r[l] } END { for (l in out) print l }' "$ledger" | sort
+	exit 0
+fi
 t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
 
@@ -110,10 +119,7 @@ if [ -n "$only" ]; then
 fi
 
 diffs() { # diffs REV NAME: NAME.changed, NAME.seeds and NAME.kind, what scripts/gate-changes.sh says changed from REV to HEAD
-	mkdir "$t/$2"
-	scripts/gate-changes.sh "$t/$2" "$1" >"$t/$2.kind"
-	mv "$t/$2/changed" "$t/$2.changed"
-	mv "$t/$2/seeds.diff" "$t/$2.seeds"
+	mkdir "$t/$2" && scripts/gate-changes.sh "$t/$2" "$1" >"$t/$2.kind" && mv "$t/$2/changed" "$t/$2.changed" && mv "$t/$2/seeds.diff" "$t/$2.seeds"
 }
 # reached NAME: the packages with tests NAME's change reaches, one a line, or "all"; 1 when the gate's planner fails. Call it in an
 # assignment, which ends the script then: inside [ ] its failure reads as a change that reaches nothing.
@@ -125,6 +131,29 @@ reached() {
 		sed -n 's/^packages with tests the change reaches: //p' "$t/sum" | tr ' ' '\n' | grep . >"$t/$1.reached" || true
 	}
 	cat "$t/$1.reached"
+}
+# since COMMIT NAME: NAME's files, what differs between a pass at COMMIT and HEAD; 1 when that pass says nothing of HEAD. For a commit that HEAD does not hold, as
+# after a rebase, NAME.changed is without what main brought, and NAME.whole has it all.
+since() {
+	local from onto
+	[ -e "$t/$2.whole" ] || {
+		: >"$t/$2.whole"
+		git cat-file -e "$1^{commit}" 2>/dev/null || { touch "$t/$2.void"; return 1; }
+		# Called in a condition, where a failed command ends nothing.
+		diffs "$1" "$2" && cp "$t/$2.changed" "$t/$2.whole" || { touch "$t/$2.void"; return 1; }
+		if ! git merge-base --is-ancestor "$1" HEAD; then
+			from=$(git merge-base origin/main "$1") onto=$(git merge-base origin/main HEAD)
+			git diff --no-renames --name-only "$from" "$onto" >"$t/brought"
+			git diff --no-renames --name-only "$onto" HEAD >"$t/own" || touch "$t/$2.void"
+			! git merge-base --is-ancestor "$from" "$onto" || ! awk '{ d = $0; if (!sub(/\/[^\/]*$/, "", d)) d = $0 } NR == FNR { own[d]; next }
+				/[.]go$|(^|\/)go[.](mod|sum)$/ && d in own { f = 1 } END { exit !f }' "$t/own" "$t/brought" || touch "$t/$2.void"
+			git merge-base --is-ancestor "$from" "$onto" || touch "$t/$2.void"
+			grep -vxFf "$t/own" "$t/brought" >"$t/main" || true
+			grep -vxFf "$t/main" "$t/$2.whole" >"$t/$2.changed" || true
+			grep -qx scripts/seeds.sh "$t/$2.changed" || : >"$t/$2.seeds"
+		fi
+	}
+	[ ! -e "$t/$2.void" ]
 }
 matches() { # matches NAME GLOB...: whether a file NAME's change holds matches a GLOB
 	local g f
@@ -254,10 +283,11 @@ touch "$t/guessed" "$t/past"
 while IFS=$'\t' read -r id group est mode; do
 	c=$(awk -F'\t' -v id="$id" '$1 == id { c = $2 } END { print c }' "$ledger")
 	need=1
-	if [ -n "$c" ] && git merge-base --is-ancestor "$c" HEAD 2>/dev/null; then
-		k=d${c:0:12}
-		[ "$c" = "$head" ] || [ -e "$t/$k.changed" ] || diffs "$c" "$k"
-		if [ "$c" = "$head" ] || [ ! -s "$t/$k.changed" ]; then
+	k=d${c:0:12}
+	if [ "$c" = "$head" ]; then
+		need=
+	elif [ -n "$c" ] && since "$c" "$k"; then
+		if [ ! -s "$t/$k.whole" ]; then
 			need=
 		else
 			case $id in
@@ -265,13 +295,16 @@ while IFS=$'\t' read -r id group est mode; do
 			"test ./third_party/raft") grep -qE '^(third_party/raft/|scripts/(raft|gate)-tests?\.sh$)' "$t/$k.changed" || need= ;;
 			test\ * | seed\ *)
 				p=$(cut -d' ' -f2 <<<"$id")
-				r=$(reached "$k")
+				r=$([ ! -s "$t/$k.changed" ] || reached "$k")
 				[ "$r" = all ] || grep -qxF "${p#./}" <<<"$r" || need= ;;
-			conform\ *) grep -qx conform=true "$t/$k.kind" || need= ;;
+			conform\ *) # shellcheck disable=SC2046
+				(set -f; matches "$k" $(cat scripts/conform-paths)) || need= ;;
 			kernel) # shellcheck disable=SC2046
 				(set -f; matches "$k" $(triggers posix)) || need= ;;
-			model\ *) # shellcheck disable=SC2046
-				(set -f; matches "$k" $(modelglobs "${id#model }")) || need= ;;
+			model\ *)
+				cp "$t/$k.whole" "$t/whole.changed"
+				# shellcheck disable=SC2046
+				(set -f; matches whole $(modelglobs "${id#model }")) || need= ;;
 			esac
 		fi
 	fi
@@ -280,6 +313,12 @@ while IFS=$'\t' read -r id group est mode; do
 		case $full:$mode in *:gate | :full) printf '%s\t%s\t%s\n' "$group" "$est" "$id" >>"$t/left" ;; *) printf '%s\t%s\t%s\n' "$id" "$group" "$est" >>"$t/run" ;; esac
 	else printf '%s\t%s\n' "$id" "${c:0:9}" >>"$t/skip"; fi
 done <"$t/checks"
+
+if [ -n "$left" ]; then
+	cut -f1 "$t/run" | grep -vx lint || true
+	[ -n "$whole" ] || echo "the seeds at the gate's range: ${seeds_note:-the change was not taken from main}"
+	exit 0
+fi
 
 while read -r g; do
 	ids=$(awk -F'\t' -v g="$g" '$2 == g { print $1 }' "$t/run" | paste -s -d'|' -)

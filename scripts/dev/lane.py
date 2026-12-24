@@ -22,7 +22,8 @@
                                 or differs from it by a rebase alone (an empty range-diff), or when it holds commits of a lane that has not shipped,
                                 or changes models/ and a ci or negative configuration it affects has no pass the gate would skip on: it names them
                                 and the pregate.sh command that runs them; or when it changes Go code or holds another lane's commits, and
-                                pregate.sh --full has not passed at COMMIT, or at the tip before or after ship's rebase; or when it changes Go
+                                pregate.sh --full has not passed at COMMIT, or at the tip before or after ship's rebase, and the passes on record
+                                leave a check of it open at the tip (pregate.sh --left), those a cloud session's report names among them; or when it changes Go
                                 code, or testdata, an embedded file or scripts/seeds.sh that a seeded test is planned for, and no round.sh, the random
                                 seeds the gate does not run, counts for it: one recorded at one of those, or at a commit of its branch that
                                 differs in no such path, and not once main has new Go code in a package it touches. A round of a stack's top
@@ -549,6 +550,23 @@ def passes(what):
     return out
 
 
+def left(path):
+    """left returns the checks but lint of pregate.sh --full that the passes on record leave open at a worktree's HEAD, or None when it cannot say."""
+    rc, out = run(f"{DEV}/pregate.sh", "--left", cwd=path, timeout=600)
+    return None if rc else [l for l in out.splitlines() if not l.startswith("pregate: no change")]
+
+
+def cloud_pass(config, tip):
+    """cloud_pass says whether a cloud session's report has a pass of a model configuration, at a commit with the files its check reads as they are at tip."""
+    reads = [f"models/{config.split('/')[0]}/*.tla", f"models/{config}", "scripts/models.sh"]
+    for p in glob.glob(f"{STATE}/runs/pregate/*.tsv"):
+        with open(p) as f:
+            for l in (l.rstrip("\n").split("\t") for l in f if l.startswith(f"model {config}\t")):
+                if len(l) > 5 and l[5].startswith("cloud/") and run("git", "diff", "--quiet", l[1], tip, "--", *reads)[0] == 0:
+                    return True
+    return False
+
+
 def is_go(path):
     return path.endswith(".go") or os.path.basename(path) in ("go.mod", "go.sum")
 
@@ -630,7 +648,12 @@ def checked(name, tip, commits, unchecked, was=(), base=None):
         return
     path = path or "its worktree"
     # Both in one message, as each takes most of an hour and they can run side by side.
-    missing = [("pregate.sh --full", "no pregate.sh --full passed")] if why and not passes("full").keys() & {tip, *was} else []
+    missing = []
+    if why and not passes("full").keys() & {tip, *was}:
+        open_ = left(path) if os.path.isdir(path) and git("rev-parse", "HEAD", cwd=path) == tip else None
+        if open_ is None or open_:
+            missing = [("pregate.sh --full", "no pregate.sh --full passed" + (f", {len(open_)} of its checks are open, which alone it runs: {', '.join(open_[:4])}"
+                                                                             + ", ..." * (len(open_) > 4) if open_ else ""))]
     if go and (none := no_round(name, lane["branch"], tip, files, was, base)):
         missing.append(("round.sh", none))
     if missing:
@@ -639,12 +662,15 @@ def checked(name, tip, commits, unchecked, was=(), base=None):
     if not gated_alone(files):
         return
     try:
-        left = modelpass.unchecked(MAIN, REPO, tip, files)
+        none = modelpass.unchecked(MAIN, REPO, tip, files)
     except (modelpass.Unknown, OSError, ValueError, subprocess.TimeoutExpired) as e:
         stop(f"which models of {name} are checked cannot be told: {e}\nTry again later, or go past it with --unchecked REASON")
-    if left:
-        stop(f"{name} changes models/, and {len(left)} configurations it affects have no pass at {tip[:9]} that the gate would skip on:\n  "
-             + "\n  ".join(left) + f"\nRun them first: cd {path} && {DEV}/pregate.sh --models {' '.join(left)}\nor go past it with --unchecked REASON")
+    cloud = [c for c in none if cloud_pass(c, tip)]
+    if cloud:
+        print(f"lane: {len(cloud)} configurations passed in a cloud session alone, so the gate runs them again")
+    if none := [c for c in none if c not in cloud]:
+        stop(f"{name} changes models/, and {len(none)} configurations it affects have no pass at {tip[:9]} that the gate would skip on, nor one of a cloud "
+             "session:\n  " + "\n  ".join(none) + f"\nRun them first: cd {path} && {DEV}/pregate.sh --models {' '.join(none)}\nor go past it with --unchecked REASON")
 
 
 def ship(name, reviewed, on, pushed=None, unchecked=None):
@@ -704,6 +730,7 @@ def ship(name, reviewed, on, pushed=None, unchecked=None):
         check(tip, base, before)
     if ancestor(tip, base):
         stop(f"{under} holds all of {l['branch']} already")
+    reasons = [r for r in [unchecked or kept_reason(l, full)] + [kept_reason(read()["lanes"].get(n, {}), c) for n, c in members.items()] if r]
     checked(name, tip, must("rev-list", f"{base}..{tip}").split(), unchecked or kept_reason(l, full), was, base)
     res = [f"{HOME}/.claude/bin/res", "run", "--first", "--cpu", "4", "--mem", "4", "--minutes", "5", "--name", f"rock-solid {name}: lint", "--"]
     for what, cmd in ("the private check", [f"{DEV}/../private-check.sh"]), ("lint", res + ["scripts/lint.sh"]):
@@ -728,7 +755,7 @@ def ship(name, reviewed, on, pushed=None, unchecked=None):
                 t["lanes"] |= {name: l} | was
             stop(f"the push of gate/{to} failed: {out}")
     must("update-ref", f"refs/remotes/origin/gate/{to}", tip)
-    log(f"{name}: shipped {tip[:9]} as gate/{to} on {under} {base[:9]}, reviewed at {full[:9]}")
+    log(f"{name}: shipped {tip[:9]} as gate/{to} on {under} {base[:9]}, reviewed at {full[:9]}" + f", unchecked: {'; '.join(reasons)}" * bool(reasons))
     print(f"lane: pushed gate/{to} at {tip[:9]} on {under}:\n{git('log', '--format=%h %s', f'{base}..{tip}')}", flush=True)
     if pushed:
         pushed(to)

@@ -343,6 +343,13 @@ lane ready md2 "$(tip md2)" && bad "a stack is ready with no full pregate"; has 
 lane set md1 stage=stopped; refused "a stack of an ended lane" 'md2 holds the commits of md1 too' md2 --reviewed "$(tip md2)" --on main
 lane ready md2 "$(tip md2)" --unchecked "the gate is idle" || bad "--unchecked did not go past it"; lane; has "that reason" ' unchecked: the gate is idle$'
 lane ship md2 --reviewed "$(tip md2)" --on main || bad "the reason did not hold for ship"
+grep -qE ' md2: shipped .*, unchecked: the gate is idle$' "$T/state/runs/lanes.log" && ! grep -qE ' go1: shipped .*unchecked' "$T/state/runs/lanes.log" || bad "the log does not say which ship went unchecked"
+# Passes that leave no check open at the tip are a full pass, asked of the worktree at that tip; those left open are named.
+p=$T/repo/scripts/dev/pregate.sh; cp "$p" "$T/pregate.was"; printf '#!/bin/bash\necho "$* $PWD" >>"$T/asked"; cat "$T/undone"\n' >"$p"; : >"$T/undone"; rm -f "$T/asked"
+branch car; change car internal/car/a.go one; lane set car stage=review; rounded "$(tip car)"; lane ready car "$(tip car)" || bad "passes that leave nothing open are no full pass"
+[ "$(cat "$T/asked")" = "--left $T/wt/car" ] || bad "what pregate.sh was asked: $(cat "$T/asked")"
+printf 'kernel\ntest ./internal/car\n' >"$T/undone"; lane set car stage=review; lane ready car "$(tip car)" && bad "a check left open"; has "which" 'no pregate.sh --full passed, 2 of its checks are open, which alone it runs: kernel, test ./internal/car [(]at '
+cp "$T/pregate.was" "$p"; lane set car stage=stopped
 rm "$T/unproved" "$passes"
 # A push that is refused leaves the table as it was; a ship killed before its push took is done over; without the private file none starts.
 hook=$T/origin.git/hooks/pre-receive

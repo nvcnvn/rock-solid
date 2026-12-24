@@ -28,6 +28,33 @@ session part origin/main; wrote internal/part/a.go one; lane fetch cloud/part; r
 rm "$T/state/runs/cloud-reports"; c switch -q cloud/part; reports "more"; lane watch --dry; has "no record" '^NOT READ .* reported: OSError: [0-9]+ reports, and no record of what was taken in'; : >"$T/state/runs/cloud-reports"
 for n in told sum part; do lane set $n stage=stopped; done
 
+# The passes a report names are written in the ledger of its lane: those that name a commit of the session, the check and, of seeds, their range.
+p=$T/repo/models/m; mkdir -p "$p"; printf -- '---- MODULE m ----\n====\n' >"$p/m.tla"; echo 'INVARIANT I' | tee "$p/ci.cfg" >"$p/neg-a.cfg"; r add -A; r commit -qm models; r push -q origin main
+session prove origin/main; wrote models/m/m.tla 'two'; wrote internal/prove/a.go one; at=$(c rev-parse HEAD); other=$(r rev-parse main)
+reports "READY
+PASS full $at
+\`PASS model m/ci.cfg $at\`
+PASS seed ./internal/prove TestX 900 $at
+PASS seed ./internal/prove TestY $at
+PASS round $at 2147483700 2
+PASS round $at 5 2
+PASS kernel $other
+PASS test ./internal/prove ${at:0:9}
+The run said PASS lint $at"
+touch "$T/unproved"; rm -rf "$T/state/runs/pregate"; lane fetch cloud/prove; ledger=$T/state/runs/pregate/prove.tsv
+[ "$(cut -f1,2,4- "$ledger" | tr '\t' ' ')" = "full $at   cloud/prove
+model m/ci.cfg $at   cloud/prove
+seed ./internal/prove TestX 900 $at   cloud/prove
+round $at 2147483700 2 cloud/prove" ] || bad "the passes taken in: $(cat "$ledger")"
+lane fetch cloud/prove; [ "$(grep -c . "$ledger")" = 4 ] || bad "a second fetch wrote them again"
+# lane.py takes them for its own: the gate alone still checks what no pass is cached of.
+: >"$T/passed"; lane ready prove "$(tip prove)" && bad "a configuration nobody checked"; has "that one alone" '^lane: stopped: prove changes models/, and 1 configurations'; has "which" '^  m/neg-a.cfg$'; hasnt "the pregate and the round of the session" 'pregate.sh --full|round.sh'
+has "the gate runs the other again" '^lane: 1 configurations passed in a cloud session alone'
+printf 'model m/neg-a.cfg\t%s\t1\n' "$at" >>"$ledger"; lane ready prove "$(tip prove)" && bad "a pass on the Mac alone, which leaves none at GitHub"
+printf 'model m/neg-a.cfg\t%s\t1\t\t\tcloud/prove\n' "$at" >>"$ledger"; lane ready prove "$(tip prove)" || bad "the session's passes are not taken"
+echo three >"$T/repo/.claude/worktrees/prove/models/m/m.tla"; git -C "$T/repo/.claude/worktrees/prove" commit -qam three; printf 'full\t%s\t1\nround\t%s\t1\t2147483701\t2\n' "$(tip prove)" "$(tip prove)" >>"$ledger"; lane ready prove "$(tip prove)"; has "another spec since" 'and 2 configurations'
+rm "$T/unproved" "$T/passed"; lane set prove stage=stopped
+
 # A brief goes on cloud/briefs with those before it, and no private value does.
 brief() { echo "$2" >"$T/brief"; out=$("$T/repo/scripts/dev/cloudbrief.sh" "$1" "$T/brief" ${3:-} 2>&1); }
 there() { git -C "$T/origin.git" show "cloud/briefs:$1" 2>&1; }

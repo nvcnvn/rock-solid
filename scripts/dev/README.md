@@ -7,7 +7,7 @@ your own worktree, whose committed HEAD they check.
 | Script | What for |
 | --- | --- |
 | `lane.py` (`lanecloud.py`) | the table of the work under way: each lane's stage, last sign of life, gate and next step; decides which reviewed lanes gate alone or together, and sends them; takes in what cloud sessions push; looks for what is stuck |
-| `pregate.sh` (`pregate-run.sh`) | the part of the gate's checks a change is most likely to fail, once before review and after each fix round; its last line names what it left to the gate, `--full` runs that too, but for [what only the gate runs](#what-only-the-gate-runs), `--models` runs only the model configurations named, on hosted, `--dry` prints the plan and both sizes |
+| `pregate.sh` (`pregate-run.sh`) | the part of the gate's checks a change is most likely to fail, once before review and after each fix round; its last line names what it left to the gate, `--full` runs that too, but for [what only the gate runs](#what-only-the-gate-runs), `--models` runs only the model configurations named, on hosted, `--dry` prints the plan and both sizes, `--left` the checks of `--full` without a pass that still holds, `--passes` the passes, for a cloud session's report |
 | `round.sh` | the random seeds of a change, which the gate does not run: every seeded test it reaches over a fresh range, those of the packages it touches for 10 minutes each, past every failure, each failing seed judged at main's tip; what it found runs first next time; stopped early, it cancels its runs at GitHub, as `tryrun.sh` and `boxrun.sh` do theirs; `--dry` prints the plan |
 | `boxrun.sh` | one heavy command on the first Linux machine with room: the Mac's VMs, the laptop, the server, GitHub's hosted runners; while none has room it asks each again every 10 s |
 | `tryrun.sh`, `deeprun.sh` (`ghrun.sh`) | a wide seed or test run, or a deep TLC configuration, on GitHub's runners |
@@ -134,13 +134,19 @@ required runs that are missing, or were cancelled with no job of them failed. Wh
 
 A lane that changes `models/` is taken by `ready` and `ship` only once each ci and negative configuration its own commits affect (it checks a module
 or is a file they change) has a pass at that content which the gate's plan would skip on, so no gate is the first to run it. Such a pass is one cached at GitHub,
-which only a run on GitHub's runners leaves: one on the Mac or the server, as `pregate.sh` may place it, does not count. The refusal lists the
+which only a run on GitHub's runners leaves: one on the Mac or the server, as `pregate.sh` may place it, does not count, but one that a cloud
+session's report names does, though the gate runs that configuration again. The refusal lists the
 configurations and the `pregate.sh --models` command that runs just those on the hosted runners. `ship` looks again after its rebase, as a base that changes the same
 spec makes a new one. `--unchecked REASON` goes past it, for `plan --go` too when `ready` got it, and the lane's note keeps the reason.
 
 A lane that changes Go code, or that holds another lane's commits, is taken by `ready`, `ship` and `batch` only once `pregate.sh --full` passed, as
-this Mac's state folder records, at the reviewed commit or the lane's tip. A rebase that `ship` makes itself asks for no new one, and neither does a batch, whose
-lanes were each asked. A pass on a cloud machine is not seen here. The same `--unchecked REASON` goes past it.
+this Mac's state folder records, at the reviewed commit or the lane's tip, or when `pregate.sh --left` there says that nothing is left to run: each check
+passed at that commit, or at an earlier one or one before a rebase with the same inputs. A refusal names the checks still open, and `pregate.sh --full` runs just those. A rebase
+that `ship` makes itself asks for no new one, and neither does a batch, whose lanes were each asked. The same `--unchecked REASON` goes past it; the log of the
+ship says so, and `waits.py` counts them.
+
+A pass on a cloud machine counts once its report was taken in: a line `PASS check commit`, with the range and scale of a round, as
+`pregate.sh --passes` prints them there, is written to the ledger of the report's lane when it names a commit of that session's branch.
 
 A lane that changes Go code also needs a `round.sh` that counts for it, and so does one that changes testdata, an embedded file or `scripts/seeds.sh`
 when the gate's plan has a seeded test for it. It counts at those commits, and at a later one of the branch while nothing a seeded test may
@@ -227,7 +233,8 @@ the machine. Add commits, no merge and no rebase of what was pushed. A pushed me
 comment; no workflow started but by tryrun.sh, boxrun.sh and deeprun.sh <or: none at all>. Use none of the account's connectors. Keep the session busy until
 you are done: the machine is paused while it is idle.
 AT THE END: commit messages in plain words: what was missing, what is there now, what came out. Then CLOUD-REPORT.md as a last commit of its
-own: what was done, checks run with their times, what was not checked, what the machine lacked, what you waited for. A report pushed before the end starts with
+own: what was done, checks run with their times, what was not checked, what the machine lacked, what you waited for, and the lines that
+scripts/dev/pregate.sh --passes prints, as they are: a pass that is not in them has to run again. A report pushed before the end starts with
 the word RUNNING. Your last message: the
 same in under 20 lines, with the branch's tip. No tokens, keys, host names or e-mail addresses in either.
 ```

@@ -1,7 +1,7 @@
 """lanecloud.py: lane.py's commands for work that moves between the Mac and cloud sessions, which share nothing with it but the branches on origin:
 fetch takes a session's cloud/<name> in as a lane, reports takes in the reports nobody has read, publish gives a session a lane to start on, restack moves a lane after the one under it changed.
 A branch on origin is never forced or deleted: each publish that differs from the last has a name of its own."""
-import contextlib, re, subprocess
+import contextlib, os, re, subprocess, time
 from collections import Counter
 
 import lane
@@ -51,9 +51,34 @@ def held(branch, lanes):
     return False
 
 
-def take(branch, said):
-    """take saves the report of the commit said beside the table and records that it was taken in; it returns the file's name."""
+PASSED = re.compile(r"PASS (?:(round) ([0-9a-f]{40}) (\d+) (\d+)|(full|lint|kernel|test \S+|seed \S+ \S+ \d+|conform \S+|model \S+) ([0-9a-f]{40}))")
+
+
+def passes(branch, said, text, local):
+    """passes writes the passes a session's report names, as pregate.sh --passes prints them there, where pregate.sh, round.sh and lane.py look for
+    their own: in the ledger of the branch's lanes, or of the branch when it has none, with the cloud branch as the last column. A line names the commit, which
+    must be one of the session's branch, the check, and for seeds their range; a round only counts as round.sh records it."""
+    rows = []
+    for m in filter(None, (PASSED.fullmatch(l.strip().strip("`")) for l in text.splitlines())):
+        kind, at, first, scale = (m[1], m[2], m[3], m[4]) if m[1] else (m[5], m[6], "", "")
+        if kind == "round" and not (1 << 31 <= int(first) < 1 << 32 and int(scale) >= 2):
+            continue
+        if ancestor(at, said) and not ancestor(at, "origin/main"):
+            rows.append(f"{kind}\t{at}\t{int(time.time())}\t{first}\t{scale}\t{branch}\n")
+    for local in {local} if local else {l["branch"] for l in lane.read()["lanes"].values() if l.get("cloud") == branch} or {branch}:
+        os.makedirs(f"{lane.STATE}/runs/pregate", exist_ok=True)
+        path = f"{lane.STATE}/runs/pregate/{local.replace('/', '-')}.tsv"
+        with open(path, "a+") as f:
+            f.seek(0)
+            had = {tuple(l.rstrip("\n").split("\t")[i] for i in (0, 1, 5)) for l in f if l.count("\t") == 5}
+            f.writelines(r for r in dict.fromkeys(rows) if (r.split("\t")[0], r.split("\t")[1], branch) not in had)
+
+
+def take(branch, said, local=None):
+    """take saves the report of the commit said beside the table, its passes too (local is the lane's branch, when fetch makes it), and records that it was
+    taken in; it returns the file's name."""
     report = branch.replace("/", "-") + ".md"
+    passes(branch, said, must("show", f"{said}:{REPORT}"), local)
     with open(f"{lane.STATE}/{report}", "w") as f:
         f.write(must("show", f"{said}:{REPORT}") + "\n")
     with open(TAKEN, "a") as f:
@@ -181,7 +206,7 @@ def fetch(branch):
     pairs = {"branch": local, "cloud": branch, "fetched": {"at": tip, "from": start}, "reported": done}
     if on and on != "main":
         pairs["on"] = {"name": on, "at": start}
-    report = take(branch, said) if said else ""
+    report = take(branch, said, local) if said else ""
     if new or not had:
         pairs |= {"stage": "review" if done else l["stage"] if l.get("stage") in ("building", "fixing") else "building",
                   "next": f"read {report}, then review" if done else "its cloud session works"}

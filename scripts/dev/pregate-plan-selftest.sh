@@ -70,7 +70,23 @@ full --dry; [ "$(kernels)" = 1 ] || { echo "pregate-plan-selftest: no kernel tes
 TESTS_PLAN=internal/a scripts/dev/pregate.sh --dry >"$t/out" 2>&1; [ "$(kernels)" = 0 ] || { echo "pregate-plan-selftest: kernel tests without --full" >&2; exit 1; }; line 'left to the gate:.* posix workflow;'
 p=$(git rev-parse HEAD); passed kernel; echo new >scripts/new; git add -A; git commit -qm 'a script'; full --dry; [ "$(kernels)" = 0 ] || { echo "pregate-plan-selftest: a pass of the kernel tests does not hold" >&2; exit 1; }
 echo '// new' >>internal/a/a.go; git commit -qam 'package a'; full --dry; [ "$(kernels)" = 1 ] || { echo "pregate-plan-selftest: the kernel tests' pass holds over a change they read" >&2; exit 1; }
-rm "$t/state/runs/pregate/lane.tsv"
+# --left names what a run would not skip, lint apart; none is left over a rebase that brought other packages, but with main's new code in the change's own all is.
+rm "$t/state/runs/pregate/lane.tsv"; SEEDS_PLAN='[]'; export SEEDS_PLAN
+left() { TESTS_PLAN=${REACH:-internal/a internal/b} scripts/dev/pregate.sh --left >"$t/out" 2>"$t/err" || { cat "$t/err" >&2; exit 1; }; paste -s -d, "$t/out"; }
+wants() { [ "$2" = "$3" ] || { echo "pregate-plan-selftest: left $1: '$2', want '$3'" >&2; exit 1; }; }
+wants "with no pass" "$(left)" "test ./internal/a,test ./internal/b,kernel"
+p=$(git rev-parse HEAD); for c in kernel 'test ./internal/a' 'test ./internal/b'; do passed "$c"; done; wants "after them" "$(left)" ""
+wants "without the ledger" "$(NO_LEDGER=1 left)" "the seeds at the gate's range: NO SWEEP LEDGER: the seeds run at range 0, not at the gate's, which is no --full pass"
+onmain() { git checkout -q main; mkdir -p "$(dirname "$1")"; echo "$2" >>"$1"; git add -A; git commit -qm "main: $1"; git push -q origin main; git checkout -q lane; git rebase -q main; }
+onmain internal/z/z.go 'package z'; wants "after a rebase over another package" "$(left)" ""
+echo '// more' >>internal/a/a.go; git commit -qam 'a again'; wants "after a new commit" "$(REACH=internal/a left)" "test ./internal/a,kernel"
+git reset -q --hard HEAD^; onmain internal/a/new.go 'package a'; wants "after a rebase over the change's own package" "$(left)" "test ./internal/a,test ./internal/b,kernel"
+git reset -q --hard "$p"
+# --passes prints them as a report holds them, less a round before one that found a failure.
+printf 'round\tr1\t1\t2147483700\t2\nround-owes\tr1\t1\t2147483700\t2\tx\nround\tr2\t1\t2147483701\t3\nkernel-not-run\tr2\t1\twhy\n' >>"$t/state/runs/pregate/lane.tsv"
+wants "passes" "$(scripts/dev/pregate.sh --passes | sed "s/$p/P/" | paste -s -d, -)" "PASS kernel P,PASS round r2 2147483701 3,PASS test ./internal/a P,PASS test ./internal/b P"
+! scripts/dev/pregate.sh --passes --full >"$t/out" 2>&1 || { echo "pregate-plan-selftest: --passes --full is taken" >&2; exit 1; }
+unset SEEDS_PLAN; rm "$t/state/runs/pregate/lane.tsv"
 # A protocol change: test TestMine edited, TestReached only reached; the spec's Merge edited, which holds the plants of two rules (one named in Bugs, one
 # a switch), and its comment and list of constants name a third; Go's plant of a fourth in an edited function, of a fifth in another.
 git checkout -q main; git checkout -qb proto
