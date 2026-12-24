@@ -69,7 +69,8 @@ func twoDisksDownSweep(t *testing.T, seed uint64, p purgePlants) (left int, err 
 	const away = 60 * Interval
 	back := r.s.Time() + away
 	r.s.CrashFor(r.ns[0].id, away)
-	silent := r.ns[1].dms[0]
+	// Which of its two drives is disk 2 is the order their formats ended in.
+	silent := r.ns[1].dms[slices.IndexFunc(r.ns[1].dms, func(dm *devMachine) bool { return dm.dl.D.Replica().Disk() == down[1] })]
 	r.hold = func(dm *devMachine, _ *core.Action) bool { return dm == silent }
 	r.until(away/3, func() bool { return false })
 	r.s.Reboot(r.ns[2].id)
