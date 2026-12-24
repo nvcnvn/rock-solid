@@ -821,9 +821,10 @@ DrainStart(i) ==
 
 \* The owner asks a node again until it counts its answer, and an ask may arrive long after its drain
 \* ended: so a node may take one twice, or first once it closed the file, opened it again and wrote.
+\* One an owner sent before it failed may come before the node registered with the next.
 \* It answers its mark once the chunk writes it sent have returned.
 DrainAnswer(k) ==
-    /\ k \in purger.asks /\ k.n \in reg[k.i] /\ Ready(k.n) /\ Free(k.n, k.i) /\ NodeDrained(k.n, k.i)
+    /\ k \in purger.asks /\ (k.n \in reg[k.i] \/ k.i \in opens[k.n]) /\ Ready(k.n) /\ Free(k.n, k.i) /\ NodeDrained(k.n, k.i)
     /\ purger' = [purger EXCEPT !.at[k.n][k.i] = k,
                     !.answers = IF k.late THEN @ ELSE @ \cup {[n |-> k.n, i |-> k.i, mark |-> Mark(k.n, k.i)]}]
     /\ UNCHANGED <<size, alloc, aver, linked, orphan, gone, data, exists, seen, entry, writes, punches,

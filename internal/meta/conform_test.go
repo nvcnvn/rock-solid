@@ -264,6 +264,33 @@ var purgeScripts = []struct {
 			o.release(s + 1)
 		}
 	}},
+	// A mount answers the drain of an owner that failed before it registered its open with the next, which drains anew.
+	{"drainInGrace", regPlants{drainInGrace: true}, purgePlants{}, func(o *owner, p regPlants) {
+		o.begin()
+		o.open(1)
+		o.cut(0, 3)
+		o.file.AllocEnd = 0
+		o.pass()
+		old := o.draining()
+		o.failover(p)
+		o.table(twoLive)
+		o.answers(1, old)
+		o.conform.file(regFile, 1, trace.FileDrained)
+		o.pass()
+		o.reg(RegReclaimed, 2)
+		o.reg(RegReopen, 1)
+		o.reg(RegReclaimed, 1)
+		o.pass()
+		if o.pendingPurge() != nil {
+			o.answers(1, o.draining())
+			o.reg(RegDrained, 1)
+			o.conform.file(regFile, 1, trace.FileDrained)
+		}
+		o.unlink()
+		o.pass()
+		o.pass()
+		o.release(1)
+	}},
 }
 
 // purges has the purger run n times, every punch answered but one stuck reports, which its host gives up.
