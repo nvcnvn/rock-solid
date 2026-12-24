@@ -1,0 +1,1 @@
+RUNNING: all commits stand and lint passes; meta, driver, loop, sim, ops, trace, frontend, cmd/rock-solid, the models, pathcost and fault-cost pass; meta passed its fresh round; conformance, whole node and fsclient, and the rest of the fresh round run.
