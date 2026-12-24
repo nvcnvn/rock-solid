@@ -87,4 +87,26 @@ StaleOrder ==
     /\ run'[2] = run[2] \/ rot[2] # {}
     /\ run'[1] = run[1] \/ run[2] > 1
 SpecFormerStale == Init /\ [][Next /\ StaleOrder]_vars
+
+\* ci-former-lost and its negatives: the write is taken in the interval that has the disk to come beside the one to leave,
+\* once every node is in it; the disk that leaves never restarts; each restart passes a lost record. The write may still
+\* be on its way as the member goes, and every order of the losses and the reports after that stays in.
+LostOrder ==
+    /\ vers' = vers \/ \A n \in Node : IvAt(n, 2) = 2
+    /\ run'[3] = run[3]
+    /\ run' = run \/ \E d \in 1..2 : dlog'[d] # dlog[d]
+SpecFormerLost == Init /\ [][Next /\ LostOrder]_vars
+
+\* ci-former-unproven: one order of deep-former-lost. Two writes are whole on the three disks of the move. Disks 1 and 2 restart
+\* past the first one's lost record, the interval decides, and disk 3, which the PG left, restarts past the second one's. Blocks
+\* of both are left, but no disk can prove the second over the first.
+UnprovenOrder ==
+    LET left(d, v) == Cardinality(dlog[d][2]) = 2 /\ dlog'[d][2] = {v}
+    IN /\ vers' = vers \/ \A n \in Node : IvAt(n, 2) = 2
+       /\ step # 2 \/ step' = 2 \/ \A i \in 1..2 : wst[i] = 2
+       /\ rot' = rot
+       /\ run'[1] = run[1] \/ left(1, Max(dlog[1][2]))
+       /\ run'[2] = run[2] \/ (run[1] = 2 /\ left(2, Max(dlog[2][2])))
+       /\ run'[3] = run[3] \/ (run[2] = 2 /\ (\E x \in dec : x.k = 3) /\ left(3, Min(dlog[3][2])))
+SpecFormerUnproven == Init /\ [][Next /\ UnprovenOrder]_vars
 =============================================================================
