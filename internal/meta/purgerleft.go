@@ -14,6 +14,8 @@ const (
 	PurgeRetry = core.Tick(10_000_000)
 	// purgeLeft bounds the left entries a purger remembers: one past it is tried again on every pass.
 	purgeLeft = 4096
+	// purgeUnread bounds the entries a purger remembers that do not decode.
+	purgeUnread = 256
 )
 
 // leftKey names a purge entry in its group.
@@ -52,8 +54,18 @@ type leftPurge struct {
 	since, due, saw core.Tick
 }
 
-func (p *purger) leftAt(at leftKey) (int, bool) {
-	return slices.BinarySearchFunc(p.left, at, func(l leftPurge, at leftKey) int { return l.at.compare(at) })
+func searchLeft(left []leftPurge, at leftKey) (int, bool) {
+	return slices.BinarySearchFunc(left, at, func(l leftPurge, at leftKey) int { return l.at.compare(at) })
+}
+
+func (p *purger) leftAt(at leftKey) (int, bool) { return searchLeft(p.left, at) }
+
+// dropLeft returns left without the entry at, if it holds it.
+func dropLeft(left []leftPurge, at leftKey) []leftPurge {
+	if i, ok := searchLeft(left, at); ok {
+		return slices.Delete(left, i, i+1)
+	}
+	return left
 }
 
 func (p *purger) inFlight(token uint64) int {
@@ -90,10 +102,22 @@ func (p *purger) leave(now core.Tick, remember int) {
 	p.step, p.leaving = 0, false
 }
 
-// forget drops the left entries that a whole pass, and PurgeRetry before it, did not read: they are gone from
+// cannotRead remembers at, an entry that does not decode, which stays on the list, and what it frees is not known.
+// It is no longer the one p may have left for a chunk.
+func (p *purger) cannotRead(now core.Tick, at leftKey) {
+	p.left = dropLeft(p.left, at)
+	if i, ok := searchLeft(p.unread, at); ok {
+		p.unread[i].saw = now
+	} else if len(p.unread) < purgeUnread {
+		p.unread = slices.Insert(p.unread, i, leftPurge{at: at, since: now, saw: now})
+	}
+}
+
+// forget drops the left and unread entries that a whole pass, and PurgeRetry before it, did not read: they are gone from
 // the list by another way than a purge, as with their volume.
 func (p *purger) forget() {
-	p.left = slices.DeleteFunc(p.left, func(l leftPurge) bool { return l.saw+PurgeRetry < p.passAt })
+	gone := func(l leftPurge) bool { return l.saw+PurgeRetry < p.passAt }
+	p.left, p.unread = slices.DeleteFunc(p.left, gone), slices.DeleteFunc(p.unread, gone)
 }
 
 // PunchLeft tells the purger that its host gave up the punch sent under token, and will not send it again, for
@@ -140,14 +164,26 @@ type PurgeLeft struct {
 	Files         int
 }
 
-// OldestLeft is the file whose purge the purger of group left waiting the longest; false when it left none.
+// OldestLeft is the file whose purge the purger of group left waiting the longest for a chunk; false when it left none.
 func (sv *Server) OldestLeft(ctx *core.Context, group uint64) (PurgeLeft, bool) {
+	return sv.oldest(ctx, group, func(p *purger) []leftPurge { return p.left })
+}
+
+// OldestUnread is the file whose purge entry the purger of group has found the longest that it cannot read.
+func (sv *Server) OldestUnread(ctx *core.Context, group uint64) (PurgeLeft, bool) {
+	return sv.oldest(ctx, group, func(p *purger) []leftPurge { return p.unread })
+}
+
+func (sv *Server) oldest(ctx *core.Context, group uint64, list func(*purger) []leftPurge) (p PurgeLeft, ok bool) {
 	i := slices.IndexFunc(sv.purgers, func(p purger) bool { return p.group == group })
-	if i < 0 || len(sv.purgers[i].left) == 0 {
-		return PurgeLeft{}, false
+	if i < 0 {
+		return p, false
 	}
-	left := sv.purgers[i].left
-	l := slices.MinFunc(left, func(a, b leftPurge) int { return cmp.Compare(a.since, b.since) })
-	return PurgeLeft{Volume: l.at.volume, Inode: l.at.inode, Chunk: l.chunk, Pool: l.pool, Why: l.why,
-		For: ctx.Now - min(l.since, ctx.Now), Files: len(left)}, true
+	left := list(&sv.purgers[i])
+	if len(left) == 0 {
+		return p, false
+	}
+	old := slices.MinFunc(left, func(a, b leftPurge) int { return cmp.Compare(a.since, b.since) })
+	return PurgeLeft{Volume: old.at.volume, Inode: old.at.inode, Chunk: old.chunk, Pool: old.pool, Why: old.why,
+		For: ctx.Now - min(old.since, ctx.Now), Files: len(left)}, true
 }
