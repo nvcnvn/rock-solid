@@ -723,6 +723,10 @@ func (l *Log) writeFormat(buf core.IOBuf, lba core.LBA, out *Output) {
 // Superblock is the log's identity and geometry.
 func (l *Log) Superblock() Superblock { return l.sb }
 
+// Formatted reports whether the log's format ended: its superblock and the copy are durable, or, with Err, it failed. A log
+// recovery opened was formatted. Until then a crash may leave the disk blank, so its log ID names no disk yet.
+func (l *Log) Formatted() bool { return l.phase == formatDone }
+
 // Reserve is the free segments only checkpoints may open, and the ordinary rounds naming the newest manifest or logging a decision, sized for a checkpoint, the merge steps, a cleaner pass and those lent segments.
 func (l *Log) Reserve() uint32 { return l.reserve }
 
