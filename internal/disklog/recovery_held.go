@@ -20,14 +20,15 @@ type heldRecord struct {
 	checked int
 }
 
-// unsure reports a record next in the chain whose data may not have landed: it writes slots or
-// has a bad chunk block, and no header found so far names it durable or lies commit_depth or
+// unsure reports a record next in the chain, or past missing LSNs that pass as lost, whose data may not have
+// landed: it writes slots or has a bad chunk block, and no header found so far names it durable or lies commit_depth or
 // more LSNs past it, so its round may have been in flight. A slot freed after its record is
 // held until a header names that record durable, so its data is never checked against a later
 // write.
 func (r *Recovery) unsure(d *DecodedRecord) bool {
 	lsn := d.Record.LSN
-	return !r.gapped && lsn == r.expected && (d.Layout.SlotBlocks > 0 || d.rot) && lsn > r.maxDurable && lsn+uint64(r.cfg.CommitDepth) > r.maxKnown
+	return !r.gapped && (lsn == r.expected || lsn > r.expected && r.vouched(r.expected)) && (d.Layout.SlotBlocks > 0 || d.rot) &&
+		lsn > r.maxDurable && lsn+uint64(r.cfg.CommitDepth) > r.maxKnown
 }
 
 // waits reports a record replay holds to read past it: one unsure, or one past a missing LSN no
