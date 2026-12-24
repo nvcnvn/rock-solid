@@ -190,6 +190,7 @@ func TestALossTheFileWasCutOfIsToldOnce(t *testing.T) {
 		h.crash()
 		h.m.handles[fh].direct = write
 		h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrSize}}))
+		h.purgeEnds(ino)
 		if write {
 			h.errno(h.syncedAt(ino, fh, 0, []byte("anew"), 0), EIO)
 		} else {
