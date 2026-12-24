@@ -204,6 +204,10 @@ Looking == /\ line <= Len(Trace)
            /\ \/ Trace[line].k = "txn" /\ \E i \in Inodes : Settles(Trace[line], i)
               \/ LateTxns(Trace[line]) # {}
 
+\* A truncate up that finds the file as long, or longer, ends, or cuts it: before a Txn of its node's that cuts the
+\* file, or grows it once more.
+EndedUps(l) == {w \in writes : w.st = "up" /\ w.n = l.n /\ w.b < size[w.i] /\ (l.f[w.i].size < size[w.i] \/ l.up)}
+
 FirstChunks(i) == TCreated[i]
 \* Purge.tla has a raise add any set of chunks, 2^17 of them in a file of 18: only the set the line shows can leave it.
 RaisedChunks(w, h) ==
@@ -259,6 +263,7 @@ Between(l) ==
     \/ l.k = "txn" /\ \E i \in Inodes, n \in Nodes : l.f[i].gone /\ n \notin reg[i] /\ Unheard(n, i)
     \/ l.k = "txn" /\ TWriters # <<>> /\ WritesAside(l) /\ UNCHANGED kept
     \/ l.k = "txn" /\ l.n \in Nodes /\ ClientAside(l, l.n) /\ UNCHANGED kept
+    \/ l.k = "txn" /\ (\E w \in EndedUps(l) : CommitUp(w)) /\ took' = "CommitUp" /\ UNCHANGED kept
     \* The owner's look that found a node gone, which only its open anew makes tell: it waits for it no more.
     \/ /\ l.k = "open" /\ purger.drain[l.i] # None /\ l.n \in Leavers(l.i)
        /\ DrainForgets(l.i) /\ took' = "DrainForgets" /\ UNCHANGED kept
