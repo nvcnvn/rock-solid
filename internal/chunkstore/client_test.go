@@ -25,8 +25,11 @@ type tclient struct {
 	ids *idRules
 }
 
-func newTClient(t testing.TB, tbl Table) *tclient {
+func newTClient(t testing.TB, tbl Table) *tclient { return newPlantedTClient(t, tbl, clientPlants{}) }
+
+func newPlantedTClient(t testing.TB, tbl Table, plant clientPlants) *tclient {
 	h := &tclient{t: t, c: NewClient(ClientConfig{Session: 3, Incarnation: 2}), ctx: core.Context{Now: 1, Raw: 1, Pool: sim.NewPool(64<<20, 0)}}
+	h.c.plant = plant
 	for d := uint32(1); d <= 3; d++ {
 		h.c.SetAddr(d, core.NodeID{Node: d - 1})
 	}
@@ -458,13 +461,18 @@ func TestAClientReadsCommittedBytesFromThePrimary(t *testing.T) {
 }
 
 // idRules holds a client's writes to the rules of request IDs: every send names its own ID at most
-// RequestWindow past an oldest at or below it, no ID below the oldest lacks a final answer, a write
+// RequestWindow past an oldest at or below it, no ID below the oldest that a write of the same PG, as
+// the pool was made, took lacks a final answer, a write
 // goes again only under its request ID, and never once it has a final answer. It also holds what the
 // client tells its caller: a write completes once, on its first final answer, as answered.
 type idRules struct {
 	pool  core.BufPool
 	final map[core.RequestID]bool
-	low   core.RequestID
+	// made is the PG count the pool was made with, open the made PG of each write sent and without a
+	// final answer, and named the newest oldest ID a send of each made PG named.
+	made  uint32
+	open  map[core.RequestID]uint32
+	named map[uint32]uint64
 	idOf  map[core.IOBuf]core.RequestID
 	bufOf map[core.RequestID]core.IOBuf
 	// due is whether the answer being given is its write's first final answer.
@@ -472,8 +480,8 @@ type idRules struct {
 	err error
 }
 
-func newIDRules(pool core.BufPool) *idRules {
-	return &idRules{pool: pool, final: map[core.RequestID]bool{}, low: 1, idOf: map[core.IOBuf]core.RequestID{}, bufOf: map[core.RequestID]core.IOBuf{}}
+func newIDRules(pool core.BufPool, made uint32) *idRules {
+	return &idRules{pool: pool, final: map[core.RequestID]bool{}, made: made, open: map[core.RequestID]uint32{}, named: map[uint32]uint64{}, idOf: map[core.IOBuf]core.RequestID{}, bufOf: map[core.RequestID]core.IOBuf{}}
 }
 
 // final reports whether a write's answer is final: its client never sends it again.
@@ -488,10 +496,13 @@ func (r *idRules) send(a *core.Action) {
 		r.err = fmt.Errorf("write %d names oldest outside its window: %v", le.Uint64(a.Msg.Body[2:]), err)
 		return
 	}
-	for r.final[r.low] {
-		r.low++
+	id, buf, pg := u.ID, a.Msg.Buf, core.PGIndexOf(u.Chunk.Hash(), r.made)
+	low := id
+	for o, at := range r.open {
+		if at == pg {
+			low = min(low, o)
+		}
 	}
-	id, buf := u.ID, a.Msg.Buf
 	switch {
 	case u.Oldest > uint64(id) || uint64(id)-u.Oldest > RequestWindow:
 		r.err = fmt.Errorf("write %d names oldest %d", id, u.Oldest)
@@ -499,18 +510,21 @@ func (r *idRules) send(a *core.Action) {
 		r.err = fmt.Errorf("write %d sent again after its final answer", id)
 	case r.idOf[buf] != 0 && r.idOf[buf] != id:
 		r.err = fmt.Errorf("write %d sent again as %d", r.idOf[buf], id)
-	case u.Oldest > uint64(r.low):
-		r.err = fmt.Errorf("write %d names oldest %d past %d, which has no final answer", id, u.Oldest, r.low)
+	case u.Oldest > uint64(low):
+		r.err = fmt.Errorf("write %d names oldest %d past %d, which has no final answer", id, u.Oldest, low)
+	case uint64(id) < r.named[pg]:
+		r.err = fmt.Errorf("a write named oldest %d past %d, which has no final answer", r.named[pg], id)
 	case r.bufOf[id] != core.NoBuf && r.bufOf[id] != buf:
 		r.err = fmt.Errorf("request %d names two writes", id)
 	}
-	r.idOf[buf], r.bufOf[id] = id, buf
+	r.idOf[buf], r.bufOf[id], r.open[id], r.named[pg] = id, buf, pg, max(r.named[pg], u.Oldest)
 }
 
 func (r *idRules) answered(rp Response) {
 	r.due = rp.Kind == KindReply && final(rp.Status) && !r.final[rp.ID]
 	if rp.Kind == KindReply && final(rp.Status) {
 		r.final[rp.ID] = true
+		delete(r.open, rp.ID)
 		delete(r.idOf, r.bufOf[rp.ID])
 	}
 }
@@ -524,12 +538,17 @@ func (r *idRules) completed(rp Response, done []Completion) {
 // clientRun drives a client against replicas the run plays: writes of up to 3 blocks to 8 chunks
 // of 4 PGs, answered OK, refused for space, refused (naming a newer table, given later, half the
 // time), answered unfound or left unanswered; lost connections; and tables that move a PG's primary
-// or leave it with none. It then answers everything OK and checks that every byte written completes.
+// or leave it with none, or split the pool, which one seed in four finds already split. It then
+// answers everything OK and checks that every byte written completes.
 func clientRun(t *testing.T, seed uint64, plant clientPlants) error {
 	rng := core.NewRand(seed ^ 0xc11e)
-	tbl := rtable(4, 2)
-	h := newTClient(t, tbl)
-	h.ids, h.c.plant = newIDRules(h.ctx.Pool), plant
+	splits := core.NewRand(seed ^ 0x5b117)
+	tbl, made := rtable(4, 2), uint32(4)
+	if seed%4 == 3 {
+		tbl.Pools[0].Split, made = tbl.Epoch, 1
+	}
+	h := newPlantedTClient(t, tbl, plant)
+	h.ids = newIDRules(h.ctx.Pool, made)
 	var inflight []core.Action
 	written := map[uint64]uint64{}
 	var token uint64
@@ -543,9 +562,14 @@ func clientRun(t *testing.T, seed uint64, plant clientPlants) error {
 		h.sent = h.sent[:0]
 	}
 	edit := func() {
+		if len(tbl.Pools[0].PGs) < 16 && splits.Chance(1, 20) {
+			tbl = cloneTable(split(tbl))
+			return
+		}
 		tbl = cloneTable(tbl)
 		tbl.Epoch++
-		e := &tbl.Pools[0].PGs[rng.Below(4)]
+		halves := uint64(len(tbl.Pools[0].PGs) / 4)
+		e := &tbl.Pools[0].PGs[rng.Below(4)*halves+splits.Below(halves)]
 		e.Interval++
 		switch rng.Below(3) {
 		case 0:
@@ -646,48 +670,68 @@ func TestAClientKeepsItsRequestIDRules(t *testing.T) {
 	})
 }
 
-// windowRun writes to a PG with no primary, its write left with an ID and unsent, and then 2
-// windows of writes to another PG, each answered OK as it is sent: the client takes no ID past
-// RequestWindow over the first, and sends the first once the PG has a primary again.
-func windowRun(t *testing.T, plant clientPlants) error {
+// stopped is rtable(2, 2) with every member of PG 0 down.
+func stopped() Table {
 	tbl := rtable(2, 2)
 	for i := range tbl.Pools[0].PGs[0].Members {
 		tbl.Pools[0].PGs[0].Members[i].Mark = MarkDown
 	}
-	h := newTClient(t, tbl)
-	h.ids, h.c.plant = newIDRules(h.ctx.Pool), plant
-	chunk := func(pg uint32) uint64 {
-		return uint64(chunkIn(core.PGID{Pool: testPool, Index: pg}, 2, 0).Index) * core.ChunkSize
+	return tbl
+}
+
+// offIn is the offset in testFile of a chunk of PG pg of 2.
+func offIn(pg uint32) uint64 {
+	return uint64(chunkIn(core.PGID{Pool: testPool, Index: pg}, 2, 0).Index) * core.ChunkSize
+}
+
+// ok answers every write sent so far OK, and reports how many.
+func (h *tclient) ok() int {
+	_, as := h.updates()
+	for _, a := range as {
+		h.answer(a, Response{Kind: KindReply, Version: MakeVersion(1, 1)})
 	}
-	h.write(1, chunk(0), []byte("stuck"))
+	return len(as)
+}
+
+// A mount writes to two files. The PG of the first has no primary, as its disks are held down, so its
+// write waits. Every write to the second, whose PG is healthy, is answered as it is sent, and completes.
+func TestAWriteThatWaitsHoldsUpNoOtherPGsWrites(t *testing.T) {
+	h := newTClient(t, stopped())
+	h.write(1, offIn(0), []byte("stuck"))
+	const writes = RequestWindow + 100
+	for i := range writes {
+		h.write(uint64(i+2), offIn(1), []byte("x"))
+		h.ok()
+	}
+	if n := len(h.done); n != writes {
+		t.Fatalf("%d of %d writes to a healthy PG completed beside one that waits", n, writes)
+	}
+}
+
+// windowRun writes to a PG with no primary, its write left with an ID and unsent, then 2 windows of
+// writes to another PG, each answered OK as it is sent, and a second write to the first PG: that one
+// takes no ID, RequestWindow over the first, until the PG has a primary again and the first is answered.
+func windowRun(t *testing.T, plant clientPlants) error {
+	h := newPlantedTClient(t, stopped(), plant)
+	h.ids = newIDRules(h.ctx.Pool, 2)
+	h.write(1, offIn(0), []byte("stuck"))
 	for i := range 2 * RequestWindow {
-		h.write(uint64(i+2), chunk(1), []byte("x"))
-		if h.ids.err != nil {
-			return h.ids.err
-		}
-		_, as := h.updates()
-		for _, a := range as {
-			h.answer(a, Response{Kind: KindReply, Version: MakeVersion(1, 1)})
-		}
-		if h.ids.err != nil {
+		h.write(uint64(i+2), offIn(1), []byte("x"))
+		if h.ok(); h.ids.err != nil {
 			return h.ids.err
 		}
 	}
-	if n := len(h.done); n != RequestWindow {
-		return fmt.Errorf("%d writes completed past a write with no primary, want %d", n, RequestWindow)
+	h.write(2*RequestWindow+2, offIn(0), []byte("behind"))
+	if n := len(h.done); n != 2*RequestWindow || h.c.Pending() != 2 {
+		return fmt.Errorf("%d writes completed beside a PG with no primary, %d pending, want %d and 2", n, h.c.Pending(), 2*RequestWindow)
 	}
-	tbl = cloneTable(tbl)
+	tbl := rtable(2, 2)
 	tbl.Epoch++
-	tbl.Pools[0].PGs[0] = rtable(2, 2).Pools[0].PGs[0]
 	h.c.SetTable(&h.ctx, tbl, &h.out)
 	h.take()
 	for h.c.Pending() > 0 && h.ids.err == nil {
-		us, as := h.updates()
-		if len(us) == 0 {
+		if h.ok() == 0 {
 			return fmt.Errorf("%d writes pending, none sent", h.c.Pending())
-		}
-		for _, a := range as {
-			h.answer(a, Response{Kind: KindReply, Version: MakeVersion(1, 1)})
 		}
 	}
 	return h.ids.err
@@ -714,6 +758,8 @@ func TestPlantedClientBugsBreakItsRequestIDRules(t *testing.T) {
 		{"a write sent again after its final answer", clientPlants{keepAnswered: true}, "after its final answer"},
 		{"IDs taken past the window", clientPlants{pastWindow: true}, "names oldest"},
 		{"a refused write completed OK", clientPlants{refusedOK: true}, "answered 2 at 0x0 completed"},
+		{"the oldest counted over a half of a split PG", clientPlants{oldestInHalf: true}, "which has no final answer"},
+		{"a split pool taken as made with the PGs it has", clientPlants{madeAsFound: true}, "which has no final answer"},
 	} {
 		var err error
 		for seed := uint64(0); seed < 20 && err == nil; seed++ {
