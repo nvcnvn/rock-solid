@@ -8,40 +8,58 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/core"
 )
 
+// host runs the purger as a device does, up to turns turns at one time, then has what it proposed commit and answered.
+func (r *leftRig) host(turns int) {
+	r.call(r.l, func(ctx *core.Context, out *Output) {
+		for range turns {
+			for _, p := range purgeHeld(ctx, r.sv, r.n[r.l].s, out) {
+				if r.stuck(p) {
+					r.sv.PunchLeft(p.Token, true)
+				} else {
+					r.sv.Punched(p.Token, true)
+				}
+			}
+		}
+	})
+	r.settle()
+	for _, pt := range slices.Clone(r.sv.pending) {
+		if a, ok := r.n[r.l].answers[pt.token]; ok {
+			r.sv.purgeAnswered(&a)
+		}
+	}
+	r.renewLeases()
+}
+
 // The purger remembers purgeLeft entries it left; a stuck one past that is tried on every pass. One such ahead of a
 // long entry of its slot starts every run there, which stops before the long one, so that is never purged though its
 // chunks all serve.
 func TestReviewALongEntryBehindAStuckOneNotRememberedIsPurged(t *testing.T) {
 	for _, stuck := range []uint64{10, purgeLeft + 10} {
-		es := map[uint64]Purge{}
-		for i := range stuck {
-			es[leftSlot|i+1] = Purge{End: 1}
-		}
 		const slot = 2 * leftSlot
-		es[slot|1], es[slot|2] = Purge{End: 1}, Purge{End: PurgeProgress + 10}
-		r := newLeftRig(t, func(p PurgePunch) bool { return p.Inode != slot|2 }, nil)
-		put := func(from, to uint64, seq uint64) {
+		r := newLeftRig(t, func(p PurgePunch) bool { return p.Inode != slot|2 && p.Inode != slot|3 }, nil)
+		for i := uint64(0); i < stuck; i += 500 {
 			ops := []Op{}
-			for i := from; i < to; i++ {
-				ops = append(ops, Put(leftEntry(leftSlot|i+1), AppendPurge(nil, Purge{End: 1})))
+			for j := i; j < min(i+500, stuck); j++ {
+				ops = append(ops, Put(leftEntry(leftSlot|j+1), AppendPurge(nil, Purge{End: 1})))
 			}
-			r.txn(r.l, Txn{Ops: ops}, seq)
+			r.txn(r.l, Txn{Ops: ops}, 10+i)
 			r.settle()
 		}
-		seq := uint64(10)
-		for i := uint64(0); i < stuck; i += 500 {
-			put(i, min(i+500, stuck), seq)
-			seq++
+		r.host(3 * int(stuck))
+		if p, _ := r.oldest(); p.Files != int(min(stuck, purgeLeft)) {
+			t.Fatalf("the purger remembers %d of %d stuck entries", p.Files, stuck)
 		}
-		for r.sv.purgers == nil || len(r.sv.purgers[0].left) < int(min(stuck, purgeLeft)) {
-			r.turns(100, 1000)
-		}
-		r.txn(r.l, Txn{Ops: []Op{Put(leftEntry(slot|1), AppendPurge(nil, es[slot|1])), Put(leftEntry(slot|2), AppendPurge(nil, es[slot|2]))}}, seq)
+		r.txn(r.l, Txn{Ops: []Op{Put(leftEntry(slot|1), AppendPurge(nil, Purge{End: 1})), Put(leftEntry(slot|2), AppendPurge(nil, Purge{End: PurgeProgress + 10})),
+			Put(leftEntry(slot|3), AppendPurge(nil, Purge{End: 1}))}}, 9000)
 		r.settle()
-		r.turns(3000, 1000)
-		e, ok := r.entry(slot | 2)
-		t.Logf("%d stuck: after 3000 turns the long entry is pending %v (%+v)", stuck, ok, e)
-		if ok {
+		from := r.now
+		for range 10 {
+			r.host(3 * purgeLeft)
+		}
+		_, long := r.entry(slot | 2)
+		_, short := r.entry(slot | 3)
+		t.Logf("%d stuck: after %d s the long entry is pending %v, a short one after it %v", stuck, (r.now-from)/1_000_000, long, short)
+		if long {
 			t.Errorf("with %d stuck entries the long entry, every chunk of which serves, is still pending", stuck)
 		}
 	}
@@ -236,5 +254,53 @@ func TestReviewAPunchAnsweredWithAnErrorHoldsUpOnlyItsFile(t *testing.T) {
 		if _, ok := r.entry(ino); ok {
 			t.Errorf("after %d s entry %#x is still pending behind the one whose punch fails", 300*PurgeIdle/1_000_000, ino)
 		}
+	}
+}
+
+// In that state the purger never idles, and each turn reads past every entry that waits: the time a device's loop spends
+// in one call, 64 turns (node's purgeTurns), which it makes for every metadata message, beside that of a purger that has
+// no long entry to run.
+func TestReviewACallOfAStarvedPurger(t *testing.T) {
+	for _, c := range []struct {
+		stuck uint64
+		long  bool
+	}{{purgeLeft + 10, false}, {purgeLeft + 10, true}, {20000, true}} {
+		const slot = 2 * leftSlot
+		r := newLeftRig(t, func(p PurgePunch) bool { return p.Inode != slot|2 }, nil)
+		for i := uint64(0); i < c.stuck; i += 500 {
+			ops := []Op{}
+			for j := i; j < min(i+500, c.stuck); j++ {
+				ops = append(ops, Put(leftEntry(leftSlot|j+1), AppendPurge(nil, Purge{End: 1})))
+			}
+			r.txn(r.l, Txn{Ops: ops}, 10+i)
+			r.settle()
+		}
+		r.host(3 * int(c.stuck))
+		ops := []Op{Put(leftEntry(slot|1), AppendPurge(nil, Purge{End: 1}))}
+		if c.long {
+			ops = append(ops, Put(leftEntry(slot|2), AppendPurge(nil, Purge{End: PurgeProgress + 10})))
+		}
+		r.txn(r.l, Txn{Ops: ops}, 90000)
+		r.settle()
+		r.host(3 * int(c.stuck))
+		const calls = 200
+		var worst, sum time.Duration
+		r.call(r.l, func(ctx *core.Context, out *Output) {
+			for range calls {
+				from := time.Now()
+				for range 64 {
+					ps := purgeHeld(ctx, r.sv, r.n[r.l].s, out)
+					for _, p := range ps {
+						r.sv.PunchLeft(p.Token, true)
+					}
+					if len(ps) == 0 {
+						break
+					}
+				}
+				took := time.Since(from)
+				worst, sum = max(worst, took), sum+took
+			}
+		})
+		t.Logf("%d stuck, a long entry behind them %v: a call takes %v, the longest %v", c.stuck, c.long, sum/calls, worst)
 	}
 }
