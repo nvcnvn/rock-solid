@@ -1,0 +1,7 @@
+# #533: a read of 64 KiB is answered with 4 KiB
+Read briefs/common.md on origin/cloud/briefs first (`git show origin/cloud/briefs:briefs/common.md`): it holds the rules for every session. Your NAME is shortread. Start your branch cloud/shortread at origin/cloud/base-batch1225f, where the seed fails as on main:
+    go test ./internal/node -run '^TestTheSwarmRunKeepsItsInvariants$' -seed 93524631663 -seeds.first=93524631650
+Find what the program was entitled to see and what happened in the 14 s: which calls made the file longer, on which mount, did their answers come before the read was sent, did the mount pass its lease, change its session or lose its daemon meanwhile (batch f has a fix near it: a read whose look was answered past the lease is held)? Product or the run's rule?
+If it is the product: what a user sees (a short read with no error is silent wrong data), how likely, a scripted test (a valid state and events in, the outcome checked), the fix, its rule in models/recall or models/purge if the spec could say it. If it is the run: correct the rule without making it blind, and plant a fault that it still catches.
+CHECKS for a fix: scripts/lint.sh with MODEL_GATE_BASE at your base; internal/fsclient and internal/node whole; 500 fresh seeds of the swarm run; 200 of each seeded test of internal/fsclient; recall and purge recordings of seeds 0 to 19.
+REPORT: READY first; the cause in plain words; does main have it; what you did not check.
