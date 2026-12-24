@@ -265,7 +265,8 @@ func (r *fsRun) besideUntold(pr *runProc, op sim.Op) bool {
 // opened for direct I/O, as it does while a handle of the file holds a loss; EIO or ENOENT on a file
 // unlinked since its open while the replicas may hold a fence its daemon has not taken, as its
 // owner may free the file while the daemon still serves it; EIO while a process of its mount
-// relies on a lock of a session the mount left, as the mount then changes nothing; and, for daemon 1, which runs no
+// relies on a lock of a session the mount left, as the mount then changes nothing, one whose unlock
+// failed before that session was left included; and, for daemon 1, which runs no
 // setup, ENOENT from an open overlapping a gap of the name it opened, or ESTALE where its walk
 // again met another gap, as the kernel walks once more only; ENOSPC from any call but
 // an open or a write under a flush of its file refused since the handle's open or last report;
@@ -286,7 +287,7 @@ func (r *fsRun) excused(pr *runProc, op sim.Op, errno int32) bool {
 		faulted = r.readFaulted
 	}
 	syncs := kind == sim.FileFsync || kind == sim.FileClose
-	if errno == int32(EIO) && (faulted(k, op.Invoke, op.Complete) || r.fenced(pr, op) || reads && faulted(k, since, op.Complete) || r.leftLocked(k, op) ||
+	if errno == int32(EIO) && (faulted(k, op.Invoke, op.Complete) || r.fenced(pr, op) || reads && faulted(k, since, op.Complete) || r.leftLocked(k, op) || r.leftUnlocked(k, op) ||
 		(syncs || reads) && r.letGoLost(k, pr.ino, since, op.Complete) || kind == sim.FileWrite && r.sizing && faulted(k, r.sumFrom(k, op.Invoke), op.Complete) ||
 		pr.p.AttrErrno == int32(EIO) && within(r.adopt.resumed[k], op.Invoke, op.Complete) && within(r.adopt.woke[k], op.Invoke, op.Complete)) {
 		return true

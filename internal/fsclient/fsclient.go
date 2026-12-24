@@ -218,7 +218,7 @@ type plants struct {
 	// lockUnacked frees a fenced session's lock keys before its fence is acknowledged, lockLocal
 	// grants over a conflicting owner of the mount, locksDropped adopts no predecessor's lock, and
 	// lockNoWriter writes lock keys that name no daemon, and leftForgotten keeps no lock of a
-	// session the mount left, flockReleaseLost lets go of no flock at its open file's RELEASE, and
+	// session the mount left, leftSticks never forgets one, flockReleaseLost lets go of no flock at its open file's RELEASE, and
 	// lockFloorLost takes no lock floor from a lock request's scan, floorHandoffLost none from a
 	// predecessor, and releaseFloorLost raises none when it unlocks a predecessor's lock, and
 	// releaseFloorEarly raises it to the node's acknowledged version as its scan returns, and
@@ -227,7 +227,7 @@ type plants struct {
 	// settleLost never lowers a key a request left stronger than its owners need, and carriesOnce
 	// lowers a key once one commit ended, without the writes other owners let go of meanwhile, and
 	// releaseForgetsLoss lets go after a failed commit with the node's claim on its writes kept.
-	lockUnacked, lockLocal, locksDropped, lockNoWriter, leftForgotten, flockReleaseLost, lockFloorLost, floorHandoffLost,
+	lockUnacked, lockLocal, locksDropped, lockNoWriter, leftForgotten, leftSticks, flockReleaseLost, lockFloorLost, floorHandoffLost,
 	releaseFloorLost, releaseFloorEarly, downgradeFloorLost, foundKeyOwned, settleLost, carriesOnce, releaseForgetsLoss bool
 	// succeedsUnseen serves before the node's session table shows the mount's predecessor gone, and
 	// names no version that does.
