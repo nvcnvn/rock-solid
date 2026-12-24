@@ -37,7 +37,7 @@ named. A preset sets the copies and `min_live` together.
 | write_limit | `-write-limit` | by disk size | Percent fill past which writes that add data are refused, above 10; `NearFull` warns 10 points below |
 | flicker_limit | `-flicker-limit` | 10 | A disk of the pool that stalls, loses its log or turns slow this many times within `flicker_window` is taken out of use until you [take it back](../how-to/disks.md#a-disk-that-keeps-flickering); 0 for never, at most 20. A disk in several pools goes by the pool that puts up with the most |
 | flicker_window | `-flicker-window` | 24h | How far back a disk's flickers count, 10 minutes to 30 days |
-| pg_count | `-pg-count` | by disk count | Placement groups the pool's data is spread over |
+| pg_count | `-pg-count` | by disk count | Placement groups the pool's data is spread over, a power of two. On an existing pool it can only be doubled, and not taken back. From then on, a mount started after the change may stop all its writes to the pool while one PG is [stopped](../how-to/troubleshoot.md#other-states) |
 | overcommit | `-overcommit` | true | Admit volumes whose sizes add up past the pool's capacity |
 | disk_class | `-disk-class` | | Use only disks of this class (a storage node's `-class`, `ssd` by default). Changed on a pool holding data, the disks of other classes drain: their members move off, copy first, and `disk remove` then takes an emptied one with no `disk drain` while no pool uses its class |
 | locality | `-locality` | `node` for 1 copy, else `spread` | `node` keeps a one-copy pool's data on the writing node |

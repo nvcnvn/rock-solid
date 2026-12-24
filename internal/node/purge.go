@@ -31,12 +31,13 @@ type purgeClient struct {
 }
 
 // purgeHost is how a device hosts its replicas' purgers: a client per purger term, the request IDs
-// they took, the disks' loops and the device's own, the punches a purger asked for, a client's
-// output, and the sends between a client and the device's own chunk replica, which never leave
-// the loop.
+// they took, the last chunk client the device made, the disks' loops and the device's own, the
+// punches a purger asked for, a client's output, and the sends between a client and the device's own
+// chunk replica, which never leave the loop.
 type purgeHost struct {
 	clients []purgeClient
 	ids     core.RequestID
+	last    *chunkstore.Client
 	addrs   []meta.DiskAddr
 	self    core.NodeID
 	punches []meta.PurgePunch
@@ -115,6 +116,19 @@ func (d *Device) leaveLate(ctx *core.Context, pc *purgeClient, out *DeviceOutput
 	}
 }
 
+// newClient makes a chunk client that reaches the disks known and keeps what the last one knew of the pools.
+func (ph *purgeHost) newClient(cfg chunkstore.ClientConfig) *chunkstore.Client {
+	cl := chunkstore.NewClient(cfg)
+	if ph.last != nil {
+		cl.InheritMade(ph.last)
+	}
+	ph.last = cl
+	for _, a := range ph.addrs {
+		cl.SetAddr(a.Disk, a.At)
+	}
+	return cl
+}
+
 // purgeClient is the client of p's term on the replica in slot, made if there is none.
 func (d *Device) purgeClient(ctx *core.Context, slot int, p *meta.PurgePunch) *purgeClient {
 	ph := &d.ph
@@ -126,10 +140,7 @@ func (d *Device) purgeClient(ctx *core.Context, slot int, p *meta.PurgePunch) *p
 	if !ph.plants.sameIDs {
 		ph.ids += purgeIDs
 	}
-	pc.cl = chunkstore.NewClient(chunkstore.ClientConfig{Session: p.Session, Incarnation: p.Incarnation, IDBase: pc.base, Timer: PurgeTimer + core.TimerID(slot), Unfound: !ph.plants.waitsAlways})
-	for _, a := range ph.addrs {
-		pc.cl.SetAddr(a.Disk, a.At)
-	}
+	pc.cl = ph.newClient(chunkstore.ClientConfig{Session: p.Session, Incarnation: p.Incarnation, IDBase: pc.base, Timer: PurgeTimer + core.TimerID(slot), Unfound: !ph.plants.waitsAlways})
 	ph.out.Reset()
 	pc.cl.SetTable(ctx, *d.rep.Table(), &ph.out)
 	ph.clients = append(ph.clients, pc)

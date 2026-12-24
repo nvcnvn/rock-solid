@@ -155,8 +155,8 @@ func (x *Index) forgetOlderTerms(e *disklog.Entry) {
 
 // trim removes writer entry e's session's entries in its PG and its ancestors below its oldest
 // outstanding request, the watermark at each, wm before, rising to the one before it. The oldest
-// ID is the session's, so an ancestor's watermark holds for the PG's split sibling too, and the
-// client heard every request below it, so the trim holds whatever becomes of e's version.
+// ID is counted over the PG as its pool was made, so an ancestor's watermark holds for the PG's split
+// sibling too, and the client heard every request of theirs below it, so the trim holds whatever becomes of e's version.
 func (x *Index) trim(e *disklog.Entry, wm uint64) {
 	pgs := uint32(e.Length)
 	oldest := e.Oldest

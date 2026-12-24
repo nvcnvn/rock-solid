@@ -2288,19 +2288,34 @@ Stale(n, x) ==
 \* write's answer: the disk removes the write's entries and raises the
 \* session's watermark past it. TrimOnAnswer trims once the write is answered,
 \* heard or not; NoWatermark removes the entries and keeps no watermark.
+\* A step trims one write its client heard and no other, so an update may name
+\* the oldest of any group of writes as long as the watermark it raises covers
+\* that group alone. The disk raises it in the update's PG and in every PG that
+\* one split from, so the group is the PG as its pool was made. A client that
+\* counts over the PG in its table instead covers an earlier write of the other
+\* half it has not heard of: TrimCountsHalf, where the pool split since, chunks
+\* of one PG being in its two halves; TrimCountsFirst, where it had split
+\* before the client's first table, PGs 1 and 2 being the halves.
+Unheard(i) ==
+    LET c == Writes[i].c
+        p == ChunkPG[c]
+        half(x) == Bug("TrimCountsHalf") /\ ChunkPG[x] = p /\ x # c /\ Sp(p) > 0
+        first(x) == Bug("TrimCountsFirst") /\ ChunkPG[x] # p
+    IN {j \in 1..(i - 1) : half(Writes[j].c) \/ first(Writes[j].c)}
 Trim(d, i) ==
-    /\ "trim" \in plan.f
-    /\ dnode[d] # 0
-    /\ \/ wst[i] = 2
-       \/ Bug("TrimOnAnswer") /\ \E y \in ackd : WOf(y.c, y.v) = i
-    /\ IF Bug("NoWatermark")
-       THEN /\ \E g \in ids[d] : g.w = i
-            /\ UNCHANGED wm
-       ELSE /\ i \notin wm[d]
-            /\ wm' = [wm EXCEPT ![d] = @ \cup {i}]
-    /\ ids' = [ids EXCEPT ![d] = {g \in @ : g.w # i}]
-    /\ UNCHANGED <<rot, fix, ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, dlog, rcv, miss, persIv, drp, rdrp, ahd, ldrp, dbt, lost, mrecv,
-                   gat, failed, priVars, dataVars, leaseVars, clockVars, raftVars>>
+    LET W == {i} \cup Unheard(i)
+    IN /\ "trim" \in plan.f
+       /\ dnode[d] # 0
+       /\ \/ wst[i] = 2
+          \/ Bug("TrimOnAnswer") /\ \E y \in ackd : WOf(y.c, y.v) = i
+       /\ IF Bug("NoWatermark")
+          THEN /\ \E g \in ids[d] : g.w = i
+               /\ UNCHANGED wm
+          ELSE /\ i \notin wm[d]
+               /\ wm' = [wm EXCEPT ![d] = @ \cup W]
+       /\ ids' = [ids EXCEPT ![d] = {g \in @ : g.w \notin W}]
+       /\ UNCHANGED <<rot, fix, ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, dlog, rcv, miss, persIv, drp, rdrp, ahd, ldrp, dbt, lost, mrecv,
+                      gat, failed, priVars, dataVars, leaseVars, clockVars, raftVars>>
 
 \* The primary refuses a write it may not order; the client retries.
 Refuse(n, x) ==
@@ -4863,5 +4878,15 @@ SplitPlans == WithFlags({Plan(<<SplitM>>, <<Partial[1], Partial2[1]>>, {"restart
 Nodes2 == {1, 2}
 MemPool2 == [p \in PGs |-> IF p = 1 THEN <<1, 2>> ELSE <<2, 1>>]
 SplitReportPlans == WithFlags({Plan(<<Mark(2, "down"), Mark(2, "up"), SplitM>>, <<Partial[1]>>, {})}, {"past", "late"})
+\* ci-trim-split: a write to each half of PG 1, each sent up to twice with
+\* answers that may be lost, trimmed as it is heard, and the split at any point
+\* among them. The halves keep one set of members and one primary here.
+Resend2 == <<Resend[1], [Resend[1] EXCEPT !.c = 2]>>
+TrimSplitPlans == {Plan(<<SplitM>>, Resend2, {"lose", "trim"})}
+\* ci-trim-halves: PGs 1 and 2 are the halves of a PG that split before, on the
+\* same two disks, which trim both; PG 1's primary changes, or it moves to node 3,
+\* which leads it at once and holds none of the trims until it is copied to.
+TrimPrimaryPlans == {Plan(<<Rot(1)>>, Resend2, {"lose", "trim"})}
+TrimRefillPlans == {Plan(<<Tab(1, <<3, 1, 2>>, <<"up", "up", "up">>, {1}), RemoveM(1)>>, Resend2, {"lose", "trim"})}
 
 =============================================================================

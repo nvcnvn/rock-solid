@@ -2,6 +2,7 @@ package chunkstore
 
 import (
 	"errors"
+	"math/bits"
 	"slices"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -39,7 +40,7 @@ func ClientRead(frame []byte) bool {
 var ErrClientRange = errors.New("chunkstore: client request of no bytes or past a file's last chunk")
 
 // ClientConfig names a client's session and incarnation, and IDBase the request ID below its
-// first. A session incarnation has one Client: its request IDs and the resend table's trim by the
+// first. A session incarnation has one Client: its request IDs and the resend table's trims by the
 // oldest outstanding are the incarnation's, so IDBase sets apart clients that share an address:
 // of different incarnations, or of different starts of a process, whose late answers arrive at
 // the next. Timer is the timer its resends go on, ClientTimer if 0. With Unfound, an update answered
@@ -92,6 +93,7 @@ type clientOp struct {
 	kind    Kind
 	pool    core.PoolID
 	chunk   core.ChunkID
+	hash    uint64
 	off, n  uint32
 	file    uint64
 	buf     core.IOBuf
@@ -106,6 +108,8 @@ type clientOp struct {
 	wait    uint64
 	// interval is the PG's when op was last sent.
 	interval uint32
+	// made is the place in Client.made of a write's pool; prev and next are its neighbors' links in its madePG's list.
+	made, prev, next int32
 }
 
 // clientPlants are bugs planted in a client, each breaking one rule of its request IDs.
@@ -114,15 +118,34 @@ type clientPlants struct {
 	// the oldest outstanding; oldestSent names the lowest sent one, past IDs assigned and not yet
 	// sent; refusedFinal takes a refusal as a write's final answer; keepAnswered sends a write
 	// again after its final answer; pastWindow assigns IDs past RequestWindow over the oldest;
-	// refusedOK completes a refused write OK and sends it again, completing it no more.
-	resendNewID, oldestOwn, oldestSent, refusedFinal, keepAnswered, pastWindow, refusedOK bool
+	// refusedOK completes a refused write OK and sends it again, completing it no more; oldestInHalf
+	// counts the oldest over the PG of the table it holds, and madeAsFound over that of its first
+	// table, though the pool split since or before.
+	resendNewID, oldestOwn, oldestSent, refusedFinal, keepAnswered, pastWindow, refusedOK, oldestInHalf, madeAsFound bool
+}
+
+// madePG is the unanswered writes of one PG of a pool as it was made, a list in the order they were
+// asked for: links to the oldest, the newest and the first with no ID yet, each a slot of Client.ops
+// plus 1, or 0 for none.
+type madePG struct{ oldest, newest, queued int32 }
+
+// madePool is a pool's made PGs: shift is how far a chunk's hash shifts right to give its place in
+// pgs, 64 for one PG, as every pool has until a table names it. pgs is nil until the pool's first write.
+type madePool struct {
+	id    core.PoolID
+	shift uint8
+	named bool
+	pgs   []madePG
 }
 
 // Client is the client side of chunk I/O for one session incarnation, its only one: it sends each chunk's
 // writes, punches and reads to the primary the table it holds names for the chunk's PG, after a
 // hello naming the session and incarnation on each connection. Writes take request IDs in order,
-// each named by every send of its write; a write names the lowest ID with no final answer, and no
-// ID is taken more than RequestWindow past it, so a write waits for an ID rather than run ahead.
+// each named by every send of its write; a write names the lowest ID with no final answer among the
+// writes of its made PG, its chunk's PG as its pool was made, and no ID is taken more than
+// RequestWindow past it, so a write waits for an ID rather than run ahead, and holds up its made PG
+// alone. A disk raises the watermark a write names in its PG and in every PG that one split from,
+// so the lowest ID of a smaller group would have it answer a split sibling's unheard write Stale.
 // A refused request goes again once the client holds the table the refusal names, or after
 // ClientRetryAfter, and one unanswered after ClientResendAfter, or after its connection is lost.
 // A write sent again and answered at the ctx.Now of its latest send keeps its buffer until a call
@@ -134,12 +157,20 @@ type Client struct {
 	addrs   []core.NodeID
 	known   []bool
 	greeted []core.NodeID
-	// next is the last request ID a write took and nextRead a read's or hello's count; writes holds
-	// the writes with an ID and no final answer in ID order, queued those waiting for one.
+	// next is the last request ID a write took and nextRead a read's or hello's count.
 	next, nextRead uint64
-	writes, queued []clientOp
-	reads          []clientOp
-	armed          core.Tick
+	// ops holds every part with no final answer, free its empty slots. writes is the slots of the
+	// writes with an ID, in ID order, and reads those of the reads; waiting counts the writes with
+	// none, which their made PGs' lists alone hold. fresh is one call's new or dropped slots.
+	ops           []clientOp
+	free          []int32
+	writes, reads []int32
+	waiting       int
+	fresh         []int32
+	made          []madePool
+	// looks counts the ops reached through a made PG's list, for tests of what an event costs.
+	looks uint64
+	armed core.Tick
 	// spent holds the buffers of writes answered at spentAt, the Now of their latest send.
 	spent   []core.IOBuf
 	spentAt core.Tick
@@ -169,7 +200,7 @@ func (c *Client) SetAddr(disk uint32, addr core.NodeID) {
 func (c *Client) Epoch() uint64 { return c.table.Epoch }
 
 // Pending is the parts of requests with no final answer.
-func (c *Client) Pending() int { return len(c.writes) + len(c.queued) + len(c.reads) }
+func (c *Client) Pending() int { return len(c.writes) + c.waiting + len(c.reads) }
 
 // LastID is the highest request ID the client has taken, without the read bit: a client that
 // replaces it on the same connections takes it as its IDBase, so no answer to this one matches
@@ -182,13 +213,26 @@ func (c *Client) LastID() core.RequestID {
 // it, as for a fenced session, whose writes can no longer land, and frees the buffers kept for
 // answered writes. Every send must have been executed, as the actions of an earlier output are.
 func (c *Client) Abandon(ctx *core.Context, out *ClientOutput) {
-	for _, ops := range [][]clientOp{c.writes, c.queued, c.reads} {
-		for _, op := range ops {
-			out.Done = append(out.Done, Completion{Token: op.token, Off: op.file, Len: op.n, Status: StatusMissing, Buf: core.NoBuf})
-			freeBuf(ctx, op.buf)
-		}
+	missing := func(op *clientOp) {
+		out.Done = append(out.Done, Completion{Token: op.token, Off: op.file, Len: op.n, Status: StatusMissing, Buf: core.NoBuf})
+		freeBuf(ctx, op.buf)
 	}
-	c.writes, c.queued, c.reads = c.writes[:0], c.queued[:0], c.reads[:0]
+	for _, s := range c.writes {
+		missing(&c.ops[s])
+	}
+	for i := range c.made {
+		pgs := c.made[i].pgs
+		for j := range pgs {
+			for l := pgs[j].queued; l != 0; l = c.op(l).next {
+				missing(c.op(l))
+			}
+		}
+		clear(pgs)
+	}
+	for _, s := range c.reads {
+		missing(&c.ops[s])
+	}
+	c.ops, c.free, c.writes, c.reads, c.waiting = c.ops[:0], c.free[:0], c.writes[:0], c.reads[:0], 0
 	c.reap(ctx, true)
 }
 
@@ -196,8 +240,21 @@ func (c *Client) Abandon(ctx *core.Context, out *ClientOutput) {
 // primary orders a later request of the client, which names an oldest one above it: whoever drops a punch
 // sends another of the chunk before it relies on what the chunk holds.
 func (c *Client) DropPunch(token uint64) {
-	is := func(op clientOp) bool { return op.token == token && op.kind == KindPunch }
-	c.writes, c.queued = slices.DeleteFunc(c.writes, is), slices.DeleteFunc(c.queued, is)
+	c.fresh = c.fresh[:0]
+	for s := range c.ops {
+		if op := &c.ops[s]; op.token == token && op.kind == KindPunch {
+			c.leave(int32(s))
+			c.fresh = append(c.fresh, int32(s))
+		}
+	}
+	c.writes = slices.DeleteFunc(c.writes, func(s int32) bool { return c.ops[s].token == token && c.ops[s].kind == KindPunch })
+	// Only once all are gone: an ID given to one of them would use up the other writes' windows.
+	for _, s := range c.fresh {
+		c.number(c.madePG(&c.ops[s]))
+	}
+	for _, s := range c.fresh {
+		c.empty(s)
+	}
 }
 
 // SetFloor raises the session-table version every read, write and punch the client sends names as
@@ -212,9 +269,10 @@ func (c *Client) SetTable(ctx *core.Context, t Table, out *ClientOutput) {
 		return
 	}
 	c.table = t
-	for _, ops := range [][]clientOp{c.writes, c.reads} {
-		for i := range ops {
-			op := &ops[i]
+	c.learnMade()
+	for _, slots := range [][]int32{c.writes, c.reads} {
+		for _, s := range slots {
+			op := &c.ops[s]
 			if op.wait != 0 && op.wait <= t.Epoch {
 				op.wait, op.at = 0, 0
 			}
@@ -227,6 +285,150 @@ func (c *Client) SetTable(ctx *core.Context, t Table, out *ClientOutput) {
 		}
 	}
 	c.pump(ctx, out)
+}
+
+// learnMade notes the PG count each pool the table is the first to name was made with: the table's
+// if the pool never split, and one PG, which holds whatever the count was, if it did, as the table
+// does not say.
+func (c *Client) learnMade() {
+	for i := range c.table.Pools {
+		p := &c.table.Pools[i]
+		if len(p.PGs) == 0 {
+			continue
+		}
+		m := &c.made[c.madePool(p.ID)]
+		if m.named && !c.plant.oldestInHalf {
+			continue
+		}
+		m.named = true
+		if p.Split == 0 || c.plant.madeAsFound || c.plant.oldestInHalf {
+			c.regroup(m, uint8(64-bits.TrailingZeros(uint(len(p.PGs)))))
+		}
+	}
+}
+
+// InheritMade has a client that replaces old, as at a new session, count its writes over the PGs old
+// knew the pools were made with, which a table of a pool that split since no longer tells. It comes
+// before the client's first table and write.
+func (c *Client) InheritMade(old *Client) {
+	for _, m := range old.made {
+		if m.named {
+			m.pgs = nil
+			c.made = append(c.made, m)
+		}
+	}
+}
+
+// madePool is the place in c.made of pool.
+func (c *Client) madePool(pool core.PoolID) int32 {
+	i := slices.IndexFunc(c.made, func(m madePool) bool { return m.id == pool })
+	if i < 0 {
+		i = len(c.made)
+		c.made = append(c.made, madePool{id: pool, shift: 64})
+	}
+	return int32(i)
+}
+
+// madePG is the made PG of write op.
+func (c *Client) madePG(op *clientOp) *madePG {
+	m := &c.made[op.made]
+	if m.pgs == nil {
+		m.pgs = make([]madePG, 1<<(64-m.shift))
+	}
+	return &m.pgs[op.hash>>m.shift]
+}
+
+// regroup divides m's writes, each PG's in its order, over the PGs that shift gives, each of which
+// is part of one m had.
+func (c *Client) regroup(m *madePool, shift uint8) {
+	old := m.pgs
+	m.shift, m.pgs = shift, nil
+	for i := range old {
+		for l := old[i].oldest; l != 0; {
+			op := c.op(l)
+			s := l - 1
+			l = op.next
+			c.join(s)
+			c.number(c.madePG(op))
+		}
+	}
+}
+
+// op is the write that link l of a made PG's list names.
+func (c *Client) op(l int32) *clientOp {
+	c.looks++
+	return &c.ops[l-1]
+}
+
+// join puts the write in slot s last in its made PG.
+func (c *Client) join(s int32) {
+	op := &c.ops[s]
+	g := c.madePG(op)
+	op.prev, op.next = g.newest, 0
+	if g.newest != 0 {
+		c.op(g.newest).next = s + 1
+	} else {
+		g.oldest = s + 1
+	}
+	g.newest = s + 1
+	if op.id == 0 && g.queued == 0 {
+		g.queued = s + 1
+	}
+}
+
+// leave takes the write in slot s out of its made PG.
+func (c *Client) leave(s int32) {
+	op := &c.ops[s]
+	g := c.madePG(op)
+	if op.id == 0 {
+		c.waiting--
+	}
+	if g.queued == s+1 {
+		g.queued = op.next
+	}
+	if op.prev != 0 {
+		c.op(op.prev).next = op.next
+	} else {
+		g.oldest = op.next
+	}
+	if op.next != 0 {
+		c.op(op.next).prev = op.prev
+	} else {
+		g.newest = op.prev
+	}
+}
+
+// number gives the writes of g that wait for an ID theirs, in their order, up to its window's end.
+func (c *Client) number(g *madePG) {
+	for g.queued != 0 {
+		if g.oldest != g.queued && c.next+1-uint64(c.op(g.oldest).id-c.cfg.IDBase) > RequestWindow && !c.plant.pastWindow {
+			return
+		}
+		op := c.op(g.queued)
+		c.next++
+		op.id = c.cfg.IDBase + core.RequestID(c.next)
+		c.writes = append(c.writes, g.queued-1)
+		c.waiting--
+		g.queued = op.next
+	}
+}
+
+// fill puts op in an empty slot.
+func (c *Client) fill(op clientOp) int32 {
+	if n := len(c.free); n > 0 {
+		s := c.free[n-1]
+		c.free = c.free[:n-1]
+		c.ops[s] = op
+		return s
+	}
+	c.ops = append(c.ops, op)
+	return int32(len(c.ops) - 1)
+}
+
+// empty gives slot s back.
+func (c *Client) empty(s int32) {
+	c.ops[s] = clientOp{}
+	c.free = append(c.free, s)
 }
 
 // Write writes data at off of file f, one write per chunk it covers, each completing on its own;
@@ -250,18 +452,19 @@ func (c *Client) update(ctx *core.Context, token uint64, f File, off, n uint64, 
 	if !inFile(off, n) {
 		return ErrClientRange
 	}
-	first := len(c.queued)
+	made := c.madePool(f.Pool)
+	c.fresh = c.fresh[:0]
 	for done := uint64(0); done < n; {
 		op := part(token, f, off+done, n-done)
-		op.granted, op.expect = granted, expect
+		op.granted, op.expect, op.made = granted, expect, made
 		if data != nil {
 			op.kind = KindWrite
 			buf, err := ctx.Pool.Alloc(dataBytes(op.off, op.n))
 			if err != nil {
-				for _, q := range c.queued[first:] {
-					ctx.Pool.Free(q.buf)
+				for _, s := range c.fresh {
+					ctx.Pool.Free(c.ops[s].buf)
+					c.empty(s)
 				}
-				c.queued = c.queued[:first]
 				return err
 			}
 			b, h := ctx.Pool.Bytes(buf), int(op.off%core.BlockSize)
@@ -269,8 +472,13 @@ func (c *Client) update(ctx *core.Context, token uint64, f File, off, n uint64, 
 			clear(b[h+copy(b[h:], data[done:done+uint64(op.n)]):])
 			op.buf = buf
 		}
-		c.queued = append(c.queued, op)
+		c.fresh = append(c.fresh, c.fill(op))
 		done += uint64(op.n)
+	}
+	for _, s := range c.fresh {
+		c.join(s)
+		c.waiting++
+		c.number(c.madePG(&c.ops[s]))
 	}
 	c.pump(ctx, out)
 	return nil
@@ -285,7 +493,7 @@ func (c *Client) Read(ctx *core.Context, token uint64, f File, off uint64, n uin
 	for done := uint64(0); done < uint64(n); {
 		op := part(token, f, off+done, uint64(n)-done)
 		op.kind, op.id = KindRead, c.readID()
-		c.reads = append(c.reads, op)
+		c.reads = append(c.reads, c.fill(op))
 		done += uint64(op.n)
 	}
 	c.pump(ctx, out)
@@ -297,7 +505,8 @@ func inFile(off, n uint64) bool { return n > 0 && off+n >= off && off+n <= core.
 // part is the punch of the first chunk of n bytes at file offset off: up to the chunk's end.
 func part(token uint64, f File, off, n uint64) clientOp {
 	in := uint32(off % core.ChunkSize)
-	return clientOp{token: token, kind: KindPunch, pool: f.Pool, chunk: core.ChunkID{Volume: f.Volume, Inode: f.Inode, Index: uint32(off / core.ChunkSize)},
+	chunk := core.ChunkID{Volume: f.Volume, Inode: f.Inode, Index: uint32(off / core.ChunkSize)}
+	return clientOp{token: token, kind: KindPunch, pool: f.Pool, chunk: chunk, hash: chunk.Hash(),
 		off: in, n: uint32(min(n, core.ChunkSize-uint64(in))), file: off}
 }
 
@@ -315,10 +524,10 @@ func (c *Client) OnEvent(ctx *core.Context, ev *core.Event, out *ClientOutput) {
 		if i := slices.Index(c.greeted, ev.Peer); i >= 0 {
 			c.greeted = slices.Delete(c.greeted, i, i+1)
 		}
-		for _, ops := range [][]clientOp{c.writes, c.reads} {
-			for i := range ops {
-				if ops[i].sent && ops[i].peer == ev.Peer {
-					ops[i].at = min(ops[i].at, ctx.Now+ResendAfter)
+		for _, slots := range [][]int32{c.writes, c.reads} {
+			for _, s := range slots {
+				if op := &c.ops[s]; op.sent && op.peer == ev.Peer {
+					op.at = min(op.at, ctx.Now+ResendAfter)
 				}
 			}
 		}
@@ -340,18 +549,19 @@ func (c *Client) recv(ctx *core.Context, ev *core.Event, out *ClientOutput) {
 		freeBuf(ctx, ev.Msg.Buf)
 		return
 	}
-	ops := &c.writes
+	slots := &c.writes
 	if rp.Kind == KindReadReply {
-		ops = &c.reads
+		slots = &c.reads
 	}
 	// ponytail: a linear scan per answer, fine while a client keeps a few dozen requests in flight;
 	// a map from ID if it keeps thousands.
-	i := slices.IndexFunc(*ops, func(op clientOp) bool { return op.id == rp.ID })
+	i := slices.IndexFunc(*slots, func(s int32) bool { return c.ops[s].id == rp.ID })
 	if i < 0 {
 		freeBuf(ctx, ev.Msg.Buf)
 		return
 	}
-	op := &(*ops)[i]
+	s := (*slots)[i]
+	op := &c.ops[s]
 	switch {
 	case rp.Status == StatusRefused && !(c.plant.refusedFinal && rp.Kind == KindReply) || rp.Kind == KindReply && rp.Status == StatusUnfound && !c.cfg.Unfound:
 		if ev.Peer != op.peer {
@@ -380,7 +590,12 @@ func (c *Client) recv(ctx *core.Context, ev *core.Event, out *ClientOutput) {
 			out.Done = append(out.Done, cp)
 		}
 		c.release(ctx, op)
-		*ops = slices.Delete(*ops, i, i+1)
+		*slots = slices.Delete(*slots, i, i+1)
+		if rp.Kind == KindReply {
+			c.leave(s)
+			c.number(c.madePG(op))
+		}
+		c.empty(s)
 	}
 	freeBuf(ctx, ev.Msg.Buf)
 }
@@ -412,24 +627,16 @@ func (c *Client) reap(ctx *core.Context, all bool) {
 	c.spent = c.spent[:0]
 }
 
-// pump gives queued writes their IDs while the window allows, sends every request due, and arms
-// ClientTimer for the next one due.
+// pump sends every request due that has an ID, and arms ClientTimer for the next one due.
 //
-// ponytail: a walk of every request per event, and a queue drained from its front, fine at a few
-// dozen requests in flight; a heap by due time and a ring for the queue if a client keeps thousands.
+// ponytail: a walk of every request in flight per event, fine at a few dozen; a heap by due time if
+// a client keeps thousands.
 func (c *Client) pump(ctx *core.Context, out *ClientOutput) {
 	c.reap(ctx, false)
-	for len(c.queued) > 0 && (c.plant.pastWindow || len(c.writes) == 0 || c.next+1-uint64(c.writes[0].id-c.cfg.IDBase) <= RequestWindow) {
-		c.next++
-		op := c.queued[0]
-		op.id = c.cfg.IDBase + core.RequestID(c.next)
-		c.writes = append(c.writes, op)
-		c.queued = slices.Delete(c.queued, 0, 1)
-	}
 	next := core.Tick(0)
-	for _, ops := range [][]clientOp{c.writes, c.reads} {
-		for i := range ops {
-			op := &ops[i]
+	for _, slots := range [][]int32{c.writes, c.reads} {
+		for _, s := range slots {
+			op := &c.ops[s]
 			if op.wait > c.table.Epoch {
 				continue
 			}
@@ -454,7 +661,7 @@ func (c *Client) route(op *clientOp) (core.NodeID, core.PGID, *PGEntry, bool) {
 	if p == nil || len(p.PGs) == 0 {
 		return core.NodeID{}, core.PGID{}, nil, false
 	}
-	pg := core.PGID{Pool: op.pool, Index: core.PGIndexOf(op.chunk.Hash(), uint32(len(p.PGs)))}
+	pg := core.PGID{Pool: op.pool, Index: core.PGIndexOf(op.hash, uint32(len(p.PGs)))}
 	e := &p.PGs[pg.Index]
 	disk, ok := e.primary()
 	if !ok || int(disk) >= len(c.known) || !c.known[disk] {
@@ -496,19 +703,19 @@ func (c *Client) send(ctx *core.Context, op *clientOp, out *ClientOutput) bool {
 	return true
 }
 
-// oldest is the lowest request ID with no final answer, which op's send names.
+// oldest is the lowest request ID with no final answer in op's made PG, which op's send names.
 func (c *Client) oldest(op *clientOp) core.RequestID {
 	switch {
 	case c.plant.oldestOwn:
 		return op.id
 	case c.plant.oldestSent:
-		for _, w := range c.writes {
-			if w.sent || w.id == op.id {
+		for l := c.madePG(op).oldest; l != 0; l = c.op(l).next {
+			if w := c.op(l); w.sent || w == op {
 				return w.id
 			}
 		}
 	}
-	return c.writes[0].id
+	return c.op(c.madePG(op).oldest).id
 }
 
 func (c *Client) emit(to core.NodeID, buf core.IOBuf, out *ClientOutput) {
