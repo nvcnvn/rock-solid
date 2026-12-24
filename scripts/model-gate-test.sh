@@ -44,6 +44,14 @@ edit internal/lease/lease.go && git commit -q -F "$tmp/long"
 expect 0 "a reason line followed by more body than a pipe holds"
 edit internal/lease/lease.go && git commit -q -m "fix" -m "Model: none, "
 expect 1 "an empty reason" "changes internal/lease/lease.go"
+for reason in "the kernel's cache is not modelled" "it is outside the specs" "the purge model has no step for it" $'a rule of the driver that no\nspec has'; do
+	edit internal/lease/lease.go && git commit -q -m "fix" -m "Model: none, $reason"
+	expect 1 "a reason that nobody checks: $reason" "says nobody checks it"
+done
+edit internal/lease/lease.go && git commit -q -m "fix" -m $'Model: none, not modelled: a reader keeps no old page\n(TestAReaderKeepsNoOldPage).'
+expect 0 "a step no spec has, with its test"
+edit internal/lease/lease.go && git commit -q -m "fix" -m $'Model: none, not modelled.\nTrade-off: TestARow'
+expect 1 "a test named by another line of the body" "says nobody checks it"
 edit internal/lease/lease.go && git commit -q -m "Model: none, in the subject"
 expect 1 "a reason in the subject" "changes internal/lease/lease.go"
 edit internal/lease/lease.go && edit models/epoch/epoch.tla && git commit -q -m "both"

@@ -38,7 +38,9 @@
   lists, rather than the whole spec.
 - `scripts/lint.sh` runs the gate. A commit to a protocol file changes a spec under `models/` too, or
   says why not in a body line `Model: none, <reason>`: a new step, message or rule of a protocol
-  needs the model; timers, buffers and accounting do not. A new protocol gets its model before its
+  needs the model; timers, buffers and accounting do not. "Not modelled" is no reason: say which promise the
+  step keeps, to whom, and the Go test that breaks without it
+  ([what a reason must say](docs/design/protocol-models.md#protocol-models)). A new protocol gets its model before its
   code, and the code's commits name that commit in their line. The gate reads commits already made,
   so run lint again after committing.
 - A change that makes a fault or a protocol path cost more fails `scripts/fault-cost.sh` or

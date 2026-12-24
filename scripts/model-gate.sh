@@ -16,6 +16,8 @@ cd "$(dirname "$0")/.."
 map=scripts/model-rules.tsv
 protocol='^(internal/(chunkstore|fsclient|lease|meta|node|raftshard)|third_party/raft)/.*\.go$'
 exclude='_test\.go$|^internal/chunkstore/(admission|capacity|cleaner|detector|disks|index|pool)\.go$|^internal/meta/txn\.go$'
+# A reason that says no spec has the step, which is why it needs a check, not why it needs none.
+unchecked='(not|never|un) ?model|no (tla\+ )?(spec|model)|(outside|below|beneath) [a-z ]*(spec|model|abstraction)|in (no|neither) (spec|model)|(spec|model)[a-z]*( \([^)]*\))? (has|have|holds?|carr(y|ies)|covers?) no |(spec|model)[a-z]* leaves? (it |this )?out'
 tab=$'\t'
 pair="[a-z]+\.[A-Za-z]+(,[A-Za-z]+)*${tab}Test[A-Za-z0-9_]+"
 shape="^[^$tab]+$tab(open$tab.+|none$tab.+|$pair($tab$pair)*)\$"
@@ -138,8 +140,13 @@ else
 		[ -n "$touched" ] || continue
 		modelled=$(echo "$files" | grep -E '^models/.*\.(tla|cfg)$' || true)
 		[ -z "$modelled" ] || continue
-		grep -q -E '^Model: none, .+' <<<"$(git log -1 --format=%b "$c")" ||
+		# The reason is the line and those it wraps onto, up to a blank line or a trailer.
+		reason=$(git log -1 --format=%b "$c" | awk '/^Model: none, ./ { on = 1; print; next } /^$/ || /^[A-Z][A-Za-z-]*: / { on = 0 } on' | paste -s -d' ' -)
+		if [ -z "$reason" ]; then
 			fail "$(git log -1 --format='%h %s' "$c"): changes $(echo "$touched" | head -1), so change models/ or add a body line \"Model: none, <reason>\""
+		elif grep -q -i -E "$unchecked" <<<"$reason" && ! grep -q -E 'Test[A-Z][A-Za-z0-9_]+' <<<"$reason"; then
+			fail "$(git log -1 --format='%h %s' "$c"): \"not modelled\" says nobody checks it: change models/, or say in the Model line which promise the step keeps, to whom, and the Go test that breaks without it"
+		fi
 	done < <(git rev-list "$base..HEAD")
 fi
 exit $failed
