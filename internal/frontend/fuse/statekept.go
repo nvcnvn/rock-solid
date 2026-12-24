@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/fsclient"
 )
 
 // What a state that names a generation ends with, after its losses: keptLead, the generation, the
@@ -19,7 +20,18 @@ const (
 const (
 	keptUntold = 1 << iota
 	keptUnkept
+	keptODirect
+	keptUndoes
 )
+
+func marksOf(h *fsclient.Handle) (m byte) {
+	for mark, set := range [...]bool{h.Untold, h.Unkept, h.ODirect, h.Undoes} {
+		if set {
+			m |= 1 << mark
+		}
+	}
+	return m
+}
 
 // appendKept appends what follows the losses of st, the state that starts at start; nothing without a generation.
 func appendKept(b []byte, start int, st *State) []byte {
@@ -31,14 +43,7 @@ func appendKept(b []byte, start int, st *State) []byte {
 	b = binary.LittleEndian.AppendUint32(b, keptLayout)
 	b = binary.LittleEndian.AppendUint32(b, uint32(st.Pool))
 	for _, h := range st.Handles {
-		var m byte
-		if h.Untold {
-			m |= keptUntold
-		}
-		if h.Unkept {
-			m |= keptUnkept
-		}
-		b = append(b, m)
+		b = append(b, marksOf(&h))
 	}
 	return binary.LittleEndian.AppendUint32(b, core.CRC32C(b[start+int(stateEnd(b[start:])):]))
 }

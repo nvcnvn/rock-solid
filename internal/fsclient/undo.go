@@ -68,8 +68,14 @@ func (m *Machine) undoesWrite(o *op) bool {
 	return !mapped(&o.req) && (o.req.Flags&openDirect != 0 || m.undoes(m.handles[o.req.Fh]))
 }
 
+// toUndo notes that o, a WRITE the kernel may undo (undoesWrite), failed; the state says so before its answer.
+func (m *Machine) toUndo(o *op) {
+	n := m.node(o.req.NodeID)
+	n.failed, m.changed = true, m.changed || !n.failed
+}
+
 // mayBeUndoing reports that o, whose caller the driver can't tell, came through a handle whose failed writes the
-// kernel may undo, which a predecessor's state may not say. Then what it cut to nothing may be what a failed write made of a
+// kernel may undo, which an older release's state may not say. Then what it cut to nothing may be what a failed write made of a
 // file whose lost bytes nobody took away, so it ends no loss.
 func (m *Machine) mayBeUndoing(o *op) bool {
 	h := m.handles[o.req.Setattr.Fh]
@@ -91,6 +97,6 @@ func (m *Machine) mayUndo(o *op, n *node) bool {
 	if s.Size >= size || (s.Size >= keep || n.told >= keep) && !n.failed && o.req.Unique&fuseproto.UniqueResend == 0 {
 		return false
 	}
-	n.failed = false
+	n.failed, m.changed = false, m.changed || n.failed
 	return true
 }
