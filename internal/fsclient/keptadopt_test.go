@@ -15,7 +15,7 @@ import (
 
 // kept is the entries of a that count for state st, by place, as the reader of an area gives them to a successor.
 func (a *area) kept(st *keptState) []Entry {
-	es := slices.DeleteFunc(slices.Collect(maps.Values(a.entries)), func(e Entry) bool { return a.gens[e.Index] != st.gen })
+	es := slices.DeleteFunc(slices.Collect(maps.Values(a.entries)), func(e Entry) bool { return a.gens[e.Index] != st.gen || !a.whole(&e) })
 	slices.SortFunc(es, func(x, y Entry) int { return cmp.Compare(x.Index, y.Index) })
 	return es
 }
@@ -25,7 +25,7 @@ func (a *area) kept(st *keptState) []Entry {
 func (h *mount) takeOver(st *keptState, session uint64) {
 	h.t.Helper()
 	a := h.m.cfg.Kept.(*area)
-	h.reads, h.sent, h.chunks, h.openers, h.out = nil, nil, nil, nil, Output{}
+	h.reads, h.sent, h.chunks, h.openers, h.out, a.late = nil, nil, nil, nil, Output{}, nil
 	inc := h.m.inc + 2
 	es := a.kept(st)
 	for i, e := range a.entries {

@@ -44,9 +44,20 @@ type area struct {
 	// each pass then writes before its replies, as Mount.Flush does.
 	point func()
 	state *keptState
-	// gen is the generation entries are set under, and gens each one's.
-	gen  uint64
-	gens map[uint32]uint64
+	// gen is the generation entries are set under, gens each one's, and last the highest ever drawn.
+	gen, last uint64
+	gens      map[uint32]uint64
+	// mem is the buffers' memory, which a successor's area lies in too, and taken is set in that one until its machine is there,
+	// whose entries are those of before (succeed).
+	mem   []byte
+	taken bool
+	// plant is what the area does wrong, and lax has it check nothing, as a run with a bug planted breaks its rules.
+	plant areaPlants
+	lax   bool
+	// late are the stores a plant has wait, and asked each entry as the machine last set it.
+	late  []func()
+	asked map[uint32]Entry
+	sums  map[uint32]uint32
 }
 
 // keptState is what a successor takes of the mount's state.
@@ -68,11 +79,20 @@ func (a *area) stateNow() *keptState {
 func (a *area) NewGeneration() {
 	a.at()
 	a.gen++
+	a.last = max(a.last, a.gen)
+	a.made()
 }
 
 func (a *area) at() {
 	if a.point != nil {
 		a.point()
+	}
+}
+
+// made is a point after a store, for a random run alone: a script counts the points before each.
+func (a *area) made() {
+	if a.quiet {
+		a.at()
 	}
 }
 
@@ -86,12 +106,19 @@ func (a *area) flushed() {
 }
 
 func newArea(t testing.TB, bytes, places int) *area {
-	return &area{BufPool: sim.NewPool(bytes, 0), t: t, places: places, entries: map[uint32]Entry{}, gens: map[uint32]uint64{}}
+	return areaIn(t, make([]byte, bytes), places)
+}
+
+// areaIn is an area with no entry whose buffers lie in mem.
+func areaIn(t testing.TB, mem []byte, places int) *area {
+	return &area{BufPool: &sim.Pool{Pool: core.NewPool([][]byte{mem}, 0)}, mem: mem, t: t, places: places, entries: map[uint32]Entry{}, gens: map[uint32]uint64{}, sums: map[uint32]uint32{}, asked: map[uint32]Entry{}}
 }
 
 func (a *area) current() {
-	if m := a.machine(); a.m != m {
-		a.m, a.entries, a.free, a.next = m, map[uint32]Entry{}, nil, 0
+	if m := a.machine(); a.taken && m != nil {
+		a.m, a.taken = m, false
+	} else if a.m != m {
+		a.m, a.entries, a.asked, a.free, a.next = m, map[uint32]Entry{}, map[uint32]Entry{}, nil, 0
 	}
 }
 
@@ -116,7 +143,7 @@ func (a *area) Set(e *Entry) bool {
 			return false
 		}
 	}
-	if e.Buf != core.NoBuf {
+	if e.Buf != core.NoBuf && !a.lax {
 		held := uint64(len(a.Bytes(e.Buf)))
 		if e.Ino == 0 || e.Base >= e.Hi || e.At > e.Base || e.Hi-e.At > uint64(e.Size) || uint64(e.Size) > held || e.At%core.BlockSize != 0 {
 			a.t.Errorf("an entry of a buffer of %d bytes: %+v", held, *e)
@@ -130,8 +157,7 @@ func (a *area) Set(e *Entry) bool {
 	if a.onSet != nil {
 		a.onSet(e)
 	}
-	a.at()
-	a.entries[e.Index], a.gens[e.Index] = *e, a.gen
+	a.put(e)
 	s := "entry"
 	if e.Buf != core.NoBuf {
 		s += fmt.Sprintf(" [%d,%d)", e.Base, e.Hi)
@@ -148,20 +174,19 @@ func (a *area) Clear(e *Entry) {
 		return
 	}
 	a.current()
-	a.at()
-	delete(a.entries, e.Index)
-	a.free = append(a.free, e.Index)
+	a.end(e.Index)
 	e.Index = 0
 	a.note("clear")
 }
 
 func (a *area) WriteState() {
 	a.current()
+	a.at()
 	if a.note("state"); a.quiet {
 		a.onState()
+		a.made()
 		return
 	}
-	a.at()
 	if a.state != nil {
 		a.state = a.stateNow()
 	}
@@ -171,20 +196,24 @@ func (a *area) WriteState() {
 
 func (a *area) Free(b core.IOBuf) {
 	a.t.Helper()
+	if !a.plant.reusedFirst && a.delay(func() { a.Free(b) }) {
+		return
+	}
 	a.at()
 	for _, e := range a.entries {
-		if e.Buf == b {
+		if e.Buf == b && !a.lax {
 			a.t.Errorf("the buffer of [%d, %d) of file %#x is freed while its entry names it", e.Base, e.Hi, e.Ino)
 		}
 	}
 	a.BufPool.Free(b)
 	a.note("free")
+	a.made()
 }
 
 // check compares each file's entry with what the machine holds of its writes.
 func (a *area) check() {
 	a.t.Helper()
-	if a.current(); a.m == nil {
+	if a.current(); a.m == nil || a.lax {
 		return
 	}
 	named := 0
@@ -226,6 +255,7 @@ func keptMount(t testing.TB, blocks uint64, places int) (*mount, *area) {
 func (a *area) saw(o *Output) {
 	a.t.Helper()
 	a.check()
+	a.summed()
 	a.flushed()
 	for b := o.Replies; len(b) > 0; b = b[binary.LittleEndian.Uint32(b):] {
 		if errno := int32(binary.LittleEndian.Uint32(b[4:])); binary.LittleEndian.Uint64(b[8:]) == 0 {
