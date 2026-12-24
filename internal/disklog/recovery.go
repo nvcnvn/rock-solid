@@ -2,7 +2,6 @@ package disklog
 
 import (
 	"cmp"
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"slices"
@@ -157,7 +156,9 @@ type Recovery struct {
 	win       []window
 	one       []core.IOBuf
 	markQueue []foundHeader
-	scratch   []Entry
+	// healing is the header blocks to write back, rebuilt those whose first sector nothing shows landed.
+	healing, rebuilt []foundHeader
+	scratch          []Entry
 
 	segs   []segInfo
 	pieces pieceSet
@@ -387,31 +388,6 @@ func (r *Recovery) OnEvent(ctx *core.Context, ev *core.Event, out *Output) {
 	}
 }
 
-type prelude struct {
-	headerBlocks uint32
-	logID        uint64
-	seq          uint64
-	offset       uint32
-}
-
-func peekRecord(b []byte) (prelude, bool) {
-	if len(b) < preludeSize || !isRecordMagic(string(b[:len(recordMagic)])) {
-		return prelude{}, false
-	}
-	return prelude{
-		headerBlocks: uint32(binary.LittleEndian.Uint16(b[recHeaderBlocks:])),
-		logID:        binary.LittleEndian.Uint64(b[recLogID:]),
-		seq:          binary.LittleEndian.Uint64(b[recSeq:]),
-		offset:       binary.LittleEndian.Uint32(b[recOffset:]),
-	}, true
-}
-
-func (r *Recovery) candidate(b []byte, block uint32, seq uint64, anySeq bool) (prelude, bool) {
-	p, ok := peekRecord(b)
-	ok = ok && p.logID == r.sb.LogID && p.offset == block && p.headerBlocks > 0 && p.headerBlocks <= r.maxHeader && (anySeq || p.seq == seq)
-	return p, ok
-}
-
 func (r *Recovery) need(ctx *core.Context, w int, seg, pos, n uint32, out *Output) ([]byte, bool) {
 	win := &r.win[w]
 	left := r.sb.SegmentBlocks - pos
@@ -543,70 +519,6 @@ func (r *Recovery) startQuarantine(ctx *core.Context, out *Output) {
 	if r.phase != recFailed && r.applyTable(ctx, out) {
 		r.loaded(out)
 	}
-}
-
-type readState uint8
-
-const (
-	readPending readState = iota
-	readOK
-	readBad
-)
-
-// readRecord trusts the record's own segment sequence only outside used segments, where the
-// segment header that would give it is damaged.
-func (r *Recovery) readRecord(ctx *core.Context, seg, block uint32, out *Output) (DecodedRecord, readState) {
-	if seg == 0 || seg >= r.sb.SegmentCount || block == 0 || block >= r.sb.SegmentBlocks {
-		return DecodedRecord{}, readBad
-	}
-	img, ok := r.need(ctx, 0, seg, block, 1, out)
-	if !ok {
-		return DecodedRecord{}, readPending
-	}
-	p, ok := r.candidate(img, block, 0, true)
-	if !ok {
-		return DecodedRecord{}, readBad
-	}
-	place := Place{LogID: r.sb.LogID, Seq: p.seq, Offset: block}
-	if info := r.segs[seg]; info.state == segUsed {
-		place.Seq = info.seq
-	}
-	left := r.sb.SegmentBlocks - block
-	if img, ok = r.need(ctx, 0, seg, block, p.headerBlocks, out); !ok {
-		return DecodedRecord{}, readPending
-	}
-	h, _, err := r.header(ctx, seg, img, place, r.scratch[:0], out)
-	if err != nil {
-		return DecodedRecord{}, readBad
-	}
-	if img, ok = r.need(ctx, 0, seg, block, uint32(h.Layout.Blocks()), out); !ok {
-		return DecodedRecord{}, readPending
-	}
-	d, err := decodeRotten(img, place, left, r.scratch[:0])
-	if err != nil {
-		return DecodedRecord{}, readBad
-	}
-	return d, readOK
-}
-
-func (r *Recovery) readBlob(ctx *core.Context, ref BlobRef, out *Output) ([]byte, BlobKind, readState) {
-	d, st := r.readRecord(ctx, ref.Segment, ref.Block, out)
-	if st != readOK {
-		return nil, 0, st
-	}
-	if d.Record.LSN != ref.LSN || int(ref.Entry) >= len(d.Entries) || d.Entries[ref.Entry].Kind != EntryBlob {
-		return nil, 0, readBad
-	}
-	r.keepPiece(ref, &d)
-	return d.Payload(int(ref.Entry)), d.Entries[ref.Entry].BlobKind, readOK
-}
-
-// keepPiece counts a blob recovery read as live: a piece of the loaded manifest, or one its
-// owner read for the runs that manifest names.
-func (r *Recovery) keepPiece(ref BlobRef, d *DecodedRecord) {
-	e := &d.Entries[ref.Entry]
-	lo, hi := spanOf(ref.Block, d.Layout.HeaderBlocks, PayloadOffset(d.Entries, int(ref.Entry)), e.Length)
-	r.pieces.add(ref, lo, hi)
 }
 
 // pumpManifest reads the newest manifest a segment header names: its last piece, then the
@@ -828,7 +740,8 @@ func (r *Recovery) pumpReplay(ctx *core.Context, out *Output) {
 			if !st.hasHead && !st.done {
 				return
 			}
-			if st.hasHead && (x == nil || st.head.Record.LSN < x.head.Record.LSN) {
+			// Of two records of one LSN, one whose first sector was rebuilt is what a start dropped and did not see.
+			if st.hasHead && (x == nil || st.head.Record.LSN < x.head.Record.LSN || st.head.Record.LSN == x.head.Record.LSN && x.head.rebuilt) {
 				x, merge = st, i > laneMeta
 			}
 		}
@@ -906,6 +819,13 @@ func (r *Recovery) advance(ctx *core.Context, s int, out *Output) {
 			if r.again(ctx, s, seg, pos, img[:core.BlockSize], r.isUnread(seg, pos, pos+1), out) {
 				continue
 			}
+			if !r.isUnread(seg, pos, pos+1) {
+				if healed, ok := r.healed(ctx, s, seg, pos, seq, false, out); !ok {
+					return
+				} else if healed {
+					continue
+				}
+			}
 			r.noHeader(s, seg, pos, r.placeRot(img, place, left), img)
 			st.searching, st.pos = true, pos+1
 			continue
@@ -913,12 +833,24 @@ func (r *Recovery) advance(ctx *core.Context, s int, out *Output) {
 		if img, ok = r.need(ctx, s, seg, pos, p.headerBlocks, out); !ok {
 			return
 		}
+		hdr := img[:min(len(img), int(p.headerBlocks)*core.BlockSize)]
+		damaged := sectorSum(hdr) != [sectorSize]byte{}
+		if damaged && r.again(ctx, s, seg, pos, hdr, r.isUnread(seg, pos, pos+p.headerBlocks), out) {
+			continue
+		}
+		if _, err := checkedHeader(img); err != nil && !r.isUnread(seg, pos, pos+p.headerBlocks) {
+			if healed, ok := r.healed(ctx, s, seg, pos, seq, false, out); !ok {
+				return
+			} else if healed {
+				continue
+			}
+		}
 		h, rot, err := r.header(ctx, seg, img, place, st.ents[:0], out)
 		if r.phase == recFailed {
 			return
 		}
 		if err != nil {
-			if r.again(ctx, s, seg, pos, img[:p.headerBlocks*core.BlockSize], r.isUnread(seg, pos, pos+p.headerBlocks), out) {
+			if r.again(ctx, s, seg, pos, hdr, r.isUnread(seg, pos, pos+p.headerBlocks), out) {
 				continue
 			}
 			r.badHeader(s, seg, pos, cmp.Or(rot, r.placeRot(img, place, left)), img)
@@ -931,12 +863,23 @@ func (r *Recovery) advance(ctx *core.Context, s int, out *Output) {
 			st.searching, st.pos = true, pos+1
 			continue
 		}
+		if damaged {
+			r.healPadding(seg, pos, h.raw)
+		}
 		n := uint32(h.Layout.Blocks())
 		if img, ok = r.need(ctx, s, seg, pos, n, out); !ok {
 			return
 		}
 		if h.Doubt {
+			r.keepRebuilt(seg, pos)
 			r.passMark(st, seg, pos, &h)
+			continue
+		}
+		rebuilt := r.rebuiltAt(seg, pos) != nil
+		if rebuilt && h.Record.LSN <= st.lastLSN {
+			r.noHeader(s, seg, pos, 0, nil)
+			r.halves = append(r.halves, foundHeader{segment: seg, block: pos})
+			st.searching, st.pos = true, pos+1
 			continue
 		}
 		unread := r.isUnread(seg, pos+h.Layout.HeaderBlocks+h.writeBlocks(), pos+n)
@@ -954,6 +897,7 @@ func (r *Recovery) advance(ctx *core.Context, s int, out *Output) {
 			bad.block, bad.img = r.badBlob(&h, img, seg, pos)
 		}
 		err = r.claim(&d, seg, pos, h.Layout.HeaderBlocks, h.writeBlocks(), n, err)
+		d.rebuilt = rebuilt
 		lsn := h.Record.LSN
 		r.maxKnown = max(r.maxKnown, lsn)
 		st.tail = append(st.tail, tailRecord{seg: seg, lsn: lsn, end: pos + n})

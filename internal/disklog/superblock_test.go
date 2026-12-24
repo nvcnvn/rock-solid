@@ -47,7 +47,7 @@ func TestSuperblockErrors(t *testing.T) {
 	}{
 		{"zeros", func(b []byte) { clear(b) }, ErrBadMagic},
 		{"magic", func(b []byte) { b[0] = 'X' }, ErrBadMagic},
-		{"version", func(b []byte) { b[sbVersion] = 2; fixCRC(b, sbCRC) }, ErrBadVersion},
+		{"version", func(b []byte) { b[sbVersion] = 1; fixCRC(b, sbCRC) }, ErrBadVersion},
 		{"log id bit", func(b []byte) { b[sbLogID] ^= 1 }, ErrBadChecksum},
 		{"crc bit", func(b []byte) { b[sbCRC] ^= 1 }, ErrBadChecksum},
 		{"tail bit", func(b []byte) { b[core.BlockSize-1] ^= 1 }, ErrBadChecksum},

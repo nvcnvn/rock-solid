@@ -8,6 +8,8 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/disklog/disklogtest"
+	"github.com/nvcnvn/rock-solid/internal/sim"
 )
 
 // failReads fails every read of the blocks at until heal, but one written since reads well, as a drive remaps it.
@@ -106,7 +108,7 @@ func TestALostRecordStaysLostOnceItsBlocksReadWell(t *testing.T) {
 					h.onWrite = func(a core.Action) { delete(was, a.LBA) }
 					for _, lba := range c.bad {
 						whole[lba] = bytes.Clone(h.read(lba, 1))
-						h.disk.FlipBit(lba, 60, 1)
+						disklogtest.RotHeader(h.disk, lba, 60, 1)
 						was[lba] = bytes.Clone(h.read(lba, 1))
 					}
 				}
@@ -120,12 +122,12 @@ func TestALostRecordStaysLostOnceItsBlocksReadWell(t *testing.T) {
 					t.Error("the bad blob block under a sound header is not left as it was read")
 				}
 				if c.name == "one" {
-					b := h.read(c.bad[0], 1)
+					b, parity := h.read(c.bad[0], 1), core.BlockSize-sim.SectorSize
 					if rotted := bytes.Clone(whole[c.bad[0]]); damaged {
-						if rotted[60] ^= 1; !bytes.Equal(b[56:], rotted[56:]) {
+						if rotted[60] ^= 1; !bytes.Equal(b[56:parity], rotted[56:parity]) {
 							t.Error("the overwritten header does not keep the bytes past its fields")
 						}
-					} else if !damaged && !bytes.Equal(b[56:], make([]byte, core.BlockSize-56)) {
+					} else if !damaged && !bytes.Equal(b[56:parity], make([]byte, parity-56)) {
 						t.Error("the header written over an unreadable block is not zeros past its fields")
 					}
 				}
@@ -354,7 +356,7 @@ func TestABlockThatNeverReadsTheSameEndsTheWait(t *testing.T) {
 				if a.Kind == core.ActDiskRead && l >= a.LBA && l < a.LBA+core.LBA(a.Len/core.BlockSize) {
 					reads++
 					bit++
-					h.disk.FlipBit(l, 24+bit%16, 1<<(bit%7))
+					disklogtest.RotHeader(h.disk, l, 24+bit%16, 1<<(bit%7))
 				}
 			}
 			return core.DiskOK
@@ -401,7 +403,7 @@ func TestABlockThatSettlesLosesNothing(t *testing.T) {
 			reads++
 			h.disk.Put(9, whole)
 			if reads <= 3 {
-				h.disk.FlipBit(9, 24+reads, 1)
+				disklogtest.RotHeader(h.disk, 9, 24+reads, 1)
 			}
 		}
 		return core.DiskOK

@@ -54,9 +54,9 @@ func wantCodecError(t *testing.T, what string, err error, off int) {
 	}
 }
 
-// A damaged read of a record fails its decode, except damage in its header's padding past a first
-// sector holding the whole header, which decodes as written.
-func TestADamagedReadOfARecordNeverDecodes(t *testing.T) {
+// A read of a record with one damaged byte fails its decode where the byte lies in the data, and decodes as written where
+// it lies in the header.
+func TestADamagedReadOfARecordDecodesOnlyAsWritten(t *testing.T) {
 	h := formatted(t, gib, testConfig(0))
 	h.twoBlockWrites(5)
 	rec := h.eventsOf(disklog.Durable)[2]
@@ -76,15 +76,10 @@ func TestADamagedReadOfARecordNeverDecodes(t *testing.T) {
 		}
 		d, err := disklog.DecodeRecord(got, place, h.geo.SegmentBlocks-rec.Block, nil)
 		switch {
-		case off >= sim.SectorSize && off < core.BlockSize:
-			if err != nil || d.Record.LSN != rec.LSN {
-				t.Fatalf("record damaged at byte %d, in its header's padding: LSN %d, %v", off, d.Record.LSN, err)
-			}
-			inHeader++
 		case off < core.BlockSize:
-			wantCodecError(t, fmt.Sprintf("record damaged at byte %d", off), err, off)
-			_, err := disklog.DecodeHeader(got, place, h.geo.SegmentBlocks-rec.Block, nil)
-			wantCodecError(t, fmt.Sprintf("header damaged at byte %d", off), err, off)
+			if err != nil || d.Record.LSN != rec.LSN {
+				t.Fatalf("record damaged at byte %d, in its header: LSN %d, %v", off, d.Record.LSN, err)
+			}
 			inHeader++
 		default:
 			wantCodecError(t, fmt.Sprintf("record damaged at byte %d", off), err, off)
@@ -438,17 +433,16 @@ func TestABitFlipInARecordFailsItsChecksum(t *testing.T) {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
 		type placed struct {
-			ev          disklog.Event
-			seq         uint64
-			blocks      uint64
-			headerBytes int
-			image       []byte
+			ev     disklog.Event
+			seq    uint64
+			blocks uint64
+			image  []byte
 		}
 		var recs []placed
 		for _, ev := range h.eventsOf(disklog.Durable) {
 			d := h.record(ev)
 			n := uint64(d.Layout.Blocks())
-			recs = append(recs, placed{ev, d.Record.Place.Seq, n, int(d.Layout.HeaderBytes), h.read(ev.LBA, n)})
+			recs = append(recs, placed{ev, d.Record.Place.Seq, n, h.read(ev.LBA, n)})
 		}
 		flipped := h.disk.FlipRandomBits(1, 8)
 		for _, p := range recs {
@@ -462,9 +456,9 @@ func TestABitFlipInARecordFailsItsChecksum(t *testing.T) {
 				continue
 			}
 			hb := int(p.ev.HeaderBlocks) * core.BlockSize
-			if off >= sim.SectorSize && p.headerBytes <= sim.SectorSize && firstDiff(got[hb:], p.image[hb:]) < 0 {
+			if hb <= core.BlockSize && firstDiff(got[hb:], p.image[hb:]) < 0 {
 				if err != nil {
-					t.Fatalf("seed %d: LSN %d flipped at byte %d, in its header's padding: %v", seed, p.ev.LSN, off, err)
+					t.Fatalf("seed %d: LSN %d flipped at byte %d, in its header: %v", seed, p.ev.LSN, off, err)
 				}
 			} else {
 				wantCodecError(t, fmt.Sprintf("seed %d: LSN %d flipped at byte %d", seed, p.ev.LSN, off), err, off)

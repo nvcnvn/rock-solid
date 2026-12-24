@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/disklog/disklogtest"
 )
 
 // numbered is memberWrite of a write a client sent, whose entry naming the writer comes first in the log.
@@ -139,7 +140,7 @@ func TestAChunkIsWholePastALostRecordOnlyWhereItsVersionsRunUnbroken(t *testing.
 		})
 		h.sync(h.numbered(core.ChunkID{Volume: 1, Inode: 7, Index: 3}, 0, 1, v(h.s.Decided(testPool, 0, 1)+1, 1), 9))
 		for _, l := range headers {
-			h.disk.FlipBit(l, 60, 1)
+			disklogtest.RotHeader(h.disk, l, 60, 1)
 		}
 		h.inv.Off(invReplay)
 		h.inv.Off(invReads)

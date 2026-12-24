@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/disklog/disklogtest"
 	"github.com/nvcnvn/rock-solid/internal/sim"
 )
 
@@ -39,7 +40,7 @@ func lostDroppedRun(t *testing.T, plant func(*replicaPlants)) (*rcluster, core.C
 	if !ok || e.Header == 0 {
 		t.Fatal("disk 2 maps no record of the other chunk")
 	}
-	c.s.Node(1).Disk(0).FlipBit(e.Header, 24, 0x10)
+	disklogtest.RotHeader(c.s.Node(1).Disk(0), e.Header, 24, 0x10)
 	for _, n := range []uint32{0, 1} {
 		c.s.Crash(n, func(int, int, core.LBA) bool { return false })
 		c.s.Restart(n)
