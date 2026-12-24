@@ -1,0 +1,1 @@
+From the coordinator, 10:40. Your model refuses recall-truncate-39-3 and recall-mixed-54-3 too (cloud/scan13's report, "left" 3). That is a product bug, now issue #504: fsync answers success for writes lost with a deleted file. Session staleattr2 fixes it; leave the model as strict as it is there. The newest base is origin/cloud/base-stack-h.
