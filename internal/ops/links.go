@@ -15,8 +15,7 @@ import (
 // connections keep waiting on the Go heap; and the connections its loops closed for no_buffer while
 // those closes came within the hour of each other, and the newest one's age; and the sends its loops lost for want of a connection
 // since the node started, the newest within the hour, its age and why: the last dial's errno
-// name, the dialer's error such as "no address for 3:0", hello_not_queued when the connection took no
-// hello, or dial_backoff while it waits to dial again.
+// name, the dialer's error such as "no address for 3:0", or dial_backoff while it waits to dial again.
 type Link struct {
 	Node           uint32    `json:"node"`
 	LostHour       uint32    `json:"lost_last_hour"`
