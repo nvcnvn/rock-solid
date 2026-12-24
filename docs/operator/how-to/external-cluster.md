@@ -23,7 +23,8 @@ each used once, below 16,777,216):
 
 1. On each host, zero the drive's first 64 MiB, so the storage node formats it, then start a voter and a
    storage node. Check first that the by-id path names the drive you mean (`lsblk -o
-   NAME,SIZE,MODEL,SERIAL`, `ls -l /dev/disk/by-id/`): this destroys what the drive holds.
+   NAME,SIZE,MODEL,SERIAL`, `ls -l /dev/disk/by-id/`): this destroys what the drive holds. A member of an old
+   Linux RAID array may need [`wipefs -a` too](disks.md#which-drives-a-node-formats).
 
     ```sh
     CTL=1=10.0.0.1:7000,2=10.0.0.2:7000,3=10.0.0.3:7000
@@ -39,7 +40,7 @@ each used once, below 16,777,216):
     ```
 
     The voter's first start formats its log, and a later start with `-format` opens it; `-format`
-    refuses a file holding anything else. Run both under a supervisor that restarts them, such as
+    refuses a file with anything else in its first 64 MiB. Run both under a supervisor that restarts them, such as
     `systemd-run --unit rs-ctl -p Restart=always -p RestartSec=5 <the command>` or a `.service` file.
     Add `-device` once per drive, and `-memory <MiB>` to bound a daemon's memory.
 

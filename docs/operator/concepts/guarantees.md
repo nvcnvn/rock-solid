@@ -205,9 +205,8 @@ The guides assume three hosts, each with a voter and a storage node on whole dri
 - **A loop device over a file** will do as a drive for a trial (`fallocate -l 4G disk.img && losetup -f
   --show disk.img`).
 - **Never shrink a partition, logical volume or LUN that holds a rock-solid disk.** A node formats a device
-  only if its first 4 KiB and the place of its superblock copy (the last 4 KiB of its first segment, at most
-  64 MiB in) read as zeros, and no rock-solid superblock sits where a device of another size keeps its
-  copy. A shrunk device normally fails to open with `the device shrank since its format`; grow it back. One
-  case is not caught: a device shrunk below the place of its superblock copy whose first 4 KiB is also
-  zeroed reads as blank, and its node formats it, destroying the log that growing it back would have
-  restored ([Superblock repair](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/log-cleaning.md#superblock-repair)).
+  only if its first 64 MiB, or all of a smaller one, read as zeros. A shrunk device normally fails to open
+  with `the device shrank since its format`; grow it back. One case is not caught: a device shrunk below
+  the place of its superblock copy whose first 4 KiB is also zeroed reads as blank, and its node formats
+  it, destroying the log that growing it back would have restored ([Superblock
+  repair](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/log-cleaning.md#superblock-repair)).

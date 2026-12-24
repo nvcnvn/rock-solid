@@ -95,9 +95,9 @@ func TestARemovalRestoredKeepsALaterLogOnItsDevice(t *testing.T) {
 	}
 }
 
-// A device whose block 0 and copy both read as zeros is formatted under a new log ID, drawn again
+// A device that reads blank is formatted under a new log ID, drawn again
 // at each start; one that opened is reported; anything else is reported failed and never written.
-func TestADeviceIsFormattedOnlyWhenBothSuperblocksAreZeros(t *testing.T) {
+func TestADeviceIsFormattedOnlyWhenItReadsBlank(t *testing.T) {
 	rng := core.NewRand(1)
 	if act, _ := StartDevice(rng, nil); act != StartOpened {
 		t.Fatalf("an opened device: %v", act)

@@ -32,7 +32,7 @@ func StartDevice(rng *core.Rand, err error) (DeviceStart, uint64) {
 	case err == nil:
 		return StartOpened, 0
 	case errors.Is(err, disklog.ErrNotFormatted):
-		// A format cut short leaves both superblocks zeros, so a new log ID per start keeps a
+		// A format cut short leaves the disk blank, so a new log ID per start keeps a
 		// crash from bringing one back; two formats share an ID with odds about n²/2⁶⁵.
 		return StartFormat, rng.Uint64()
 	}
