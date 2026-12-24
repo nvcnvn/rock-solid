@@ -13,3 +13,5 @@ All five are understood, and all five pass with the changes under way. None is a
 (`seeds.Swept`). `-seeds.first 0 -seed 190` replays it at 5ef4e293c.
 
 Under way: the wider seeds (300 to 699, 200 to 499), TLC on the changed specs, scripted traces.
+
+Done: the result is CLOUD-REPORT.md on cloud/rejected.
