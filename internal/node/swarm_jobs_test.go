@@ -56,6 +56,8 @@ type swarmProc struct {
 	// failed is set once a call on its open file failed, after which it closes the file, and closed once
 	// it has nothing more to do in a run that drains.
 	failed, closed bool
+	// heldAt is when the run, as it ends, last saw the PG of its file stopped for a disk held down.
+	heldAt core.Tick
 }
 
 // fileName is the file the process is at, empty for the names job, whose files hold no chunk.

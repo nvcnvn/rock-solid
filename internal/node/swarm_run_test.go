@@ -254,12 +254,9 @@ func (w *swarmRun) play() error {
 	w.until(swarmQuiet, failed)
 	w.draining = true
 	ended := func() bool { return failed() || w.drained() }
-	if !w.until(callsWithin, ended) && w.onlyHeldWait() {
-		from := w.s.Time()
-		w.until(chunkstore.DegradedRefillAfter, func() bool { return ended() || !w.onlyHeldWait() })
-		w.waitedHeld = w.s.Time() - from
-		w.until(callsWithin, ended)
-	}
+	from := w.s.Time()
+	w.until(chunkstore.DegradedRefillAfter+2*callsWithin, func() bool { return ended() || w.overdue(from) })
+	w.waitedHeld = max(w.s.Time(), from+callsWithin) - from - callsWithin
 	if !ended() {
 		w.fail(errors.New("a call had not returned 20 s after the faults' quiet time"))
 	}
