@@ -1,1 +1,248 @@
-RUNNING, and already FIX FIRST: with #419, one bad sector on one of three disks makes a client read old bytes with no error, with nothing given up (`TestReviewADiskThatLostPartOfAWriteIsRefilledBeforeItServes`, `Store.unbroken`; it passes on the parent of the two commits). Two more findings in `chosen` (keep.go), see `review_copies_test.go`.
+RUNNING: the last checks go on, the findings stand.
+
+NOT READY: FIX FIRST. With #419 one bad sector on one of three disks makes a client read old bytes with no error, with nothing given up and nobody at fault (F1). Two more findings in the rule "one copy wins" (F2 blocking, F3).
+
+# Review, second round: groups whose disks all lost a log record (#419, #405)
+
+| Commit | Verdict | Why |
+|---|---|---|
+| `bedaf932` #419 | **FIX first** | F1 and F2: a client reads old bytes where an acknowledged write was, with no error. F3: an acknowledged write becomes unreadable though a disk has it |
+| `73f73f4d` #405 | **LAND**, after #419 or rebased off it | nothing found |
+
+Base: `cloud/base-lostrecord3`. My tests are in `internal/chunkstore/review_*_test.go` on this branch; those named below as repros fail on purpose.
+Mailbox: no note found.
+
+## Findings
+
+### F1. BLOCKING, run: a disk that lost the first part of a write says "whole"
+
+`internal/chunkstore/store_peer.go`, `Store.unbroken`, the check `open.Kind != disklog.EntryWriter && e.First != ...`.
+
+A write goes into the log as one entry that names its writer, then its blocks, in as many records as they need. When other writes share the
+round, the writer's entry can be the last of one record and the first blocks open the next. If only that next record is lost, the log
+shows the writer, then the later blocks, the last one marked as the end. The rule does not compare the first blocks it finds
+with where the write began, as the writer's entry does not say it. So the disk answers "whole".
+
+It is worse than the give-up it was written for. In every ordinary peering a disk that says "whole" is left off the refill list:
+
+1. Three disks. A 4 MiB write over an older one is acknowledged on all of them, among other clients' writes.
+2. Disk 1 restarts and cannot read one sector. Disks 2 and 3 are fine. Nobody gives anything up.
+3. Disk 1 leads. Block 0 reads the older bytes, status OK. Nothing refills it.
+
+| Repro (fails) | Shows |
+|---|---|
+| `TestReviewADiskThatLostPartOfAWriteIsRefilledBeforeItServes` | the order above. It **passes** on `17fb3df3`, the parent of the two commits, so this is a regression |
+| `TestReviewAnAcknowledgedWriteIsNotServedInPartAfterOneGiveUp` | two disks, each past a lost record: after the first give-up the block reads old bytes while disk 2 holds the write whole |
+| `TestReviewAWriteWhoseFirstBlocksAreLostIsNotWhole` | the store alone |
+| `TestReviewAVersionReportedWholePastLostRecordsIsWhole` | random histories with 1 to 3 lost records; first seed 9292103696: seed 9292103798 finds it with no hint |
+
+The cluster tests use the default log settings (1 MiB records) and 49 writes at once. They hit the split at the first try, so it is not a rare layout.
+The author's case "the first part of its write" passes because the writer's entry and the first blocks share a record there.
+
+**Suggested fix, tried:** the first blocks must lie in the writer's own record, else the disk doubts the chunk (patch below). All four repros
+pass, and so do 800 random histories. A finer rule, that no lost record lies between the two, keeps more proofs. The spec cannot see this: a
+version is one step there. Say so beside `Unbroken`.
+
+### F2. BLOCKING, run: once the chosen disk is gone, another disk's copy is taken without a word
+
+`internal/chunkstore/keep.go`, `chosen`, and `replica_recover.go`, `recoveryAsked` and `startRecovery`.
+
+`chosen` looks for the newest decision only among members that still hold the version. A member that lists the chunk also knows that a
+copy was chosen, but it is not asked. `give-up.md` says "if the chosen disk dies before a refill ends, the chunk is unfound again rather than a mix". It is not:
+
+1. Disks 1, 2 and 3 are past lost records. Disk 1 holds 11 in block 0, disks 2 and 3 hold the acknowledged 14, all under one version.
+2. Disk 1 is away at the second give-up. Disk 2's copy is chosen, and block 0 reads 14.
+3. Disk 2 dies before disk 3 is refilled, and disk 1 returns.
+4. Block 0 reads 11. Nobody wrote, and no operator did anything in between.
+
+| Repro (fails) | The copy comes from |
+|---|---|
+| `TestReviewADiskAwayAtTheChoiceIsNotTakenOnceTheChosenDiskIsGone` | a member that was away |
+| `TestReviewAFormerDisksCopyIsNotTakenForTheChosenOne` | a disk the PG left (`PGEntry.Left`). This is the case the author did not test, and #498 keeps such names for longer |
+| `TestReviewAFullDisksCopyIsNotTakenForTheChosenOne` | a member down for a full log |
+
+The tests hold recovery back until disk 2 is gone, in place of a refill that has not reached the chunk yet.
+Read only: the full member can also be read while the chosen disk is alive, after one failed read of it (`startRecovery` prefers a source that did not fail). Then two members differ again, as in B1.
+
+**Suggested fix, tried, the smallest rule I see:** for a chunk kept at a version no newer than its give-up, a disk that persisted no decision
+after that give-up is not a source, once anyone did. The members' replies already say it (`decided`), and a former or full disk can refuse
+the read itself, from its own table and its own newest decision. No new message or field. All three repros pass.
+Left open, read: a disk that persisted a choice whose interval never activated, was away for the next choice, and returns after that one's disk is gone.
+The unfound chunk then needs one more give-up, which the guide already describes.
+
+**In the spec,** read: `Unchosen` has the same hole. `ChosenCopyStays` compares only with members that hold the version *and* persisted the last decision, so
+it says nothing once they are gone. `ci-giveup-mute-down` has two members and loses no disk. It needs a third member and a dead one.
+
+### F3. Should be fixed with F2, run: a given-up chunk is refilled for ever, and can become unreadable for it
+
+`keep.go`, `chosen`: the rule has no end. The table keeps every give-up, and the rule also applies to versions written long after it, which are the same bytes on every disk that holds them.
+
+- After each absence of a disk, every chunk ever given up is listed on it and copied whole, though it holds the kept version.
+- It also takes a good copy away. Two disks, `min_live` 1: a write after the give-up is acknowledged on both. Disk 2 is away for a moment and returns. Disk 1 dies before the
+  refill. The write reads as unfound, though disk 2 holds it whole. A chunk that was never given up reads fine in the same run.
+
+Repro: `TestReviewADiskHoldingAWriteAcknowledgedAfterTheGiveUpKeepsItsCopy` (fails).
+**Suggested fix, tried:** apply the rule only while the kept version is no newer than the give-up (`intervalOf(k.kept) <= given`).
+
+### M1. MINOR, read: "bring back a disk that holds it" is the wrong advice after a first give-up
+
+`internal/ops/peering.go:20` and `internal/ops/items.go:268`. After the first give-up of such a PG its chunks are unfound because the disks that are *up* hold
+them and cannot prove them. `status` and `explain pg` still say that "no disk up holds" the chunk, and to bring back a disk that does. There may be none, so the operator searches for a disk that does not exist.
+Say: "no disk up can prove its copy; if no other disk is coming back, run pg give-up again".
+
+### M2. MINOR, read: `give-up.md` promises what F1 and F2 break
+
+"Such a copy is a source after the first give-up" and "the others still list the chunk, so it is unfound again rather than a mix" hold only with both fixes.
+
+### Not a finding today, read
+
+A snapshot's freeze is an entry of its own. If its record alone is lost, `unbroken` says "whole" and the snapshot would show later writes. No client sends a snapshot epoch yet. Worth a line in the design.
+
+## What I attacked and could not break
+
+| Question of the brief | Result |
+|---|---|
+| 1. `unbroken` | besides F1 nothing: random writes, punches, lists, refills, decisions, automatic checkpoints, 1 to 3 lost records, 1 or 2 restarts. With the F1 fix 0 of 800 histories are wrong; with the rule replaced by "always whole" the test fails at once. Versions given back or refused (#408): read only, a refused number is never given again |
+| 2. who chooses | the peering primary, from the replies. Deterministic, and every later primary chooses the same while a disk with the choice is up. Else F2 |
+| 3. a former disk with other bytes | it can be read: F2 |
+| 4. `RecoverFrom` | the code refuses any read whose interval is not its own (`recoveryAsked`), and a give-up starts an interval, so it refuses at least what the spec refuses (read) |
+| 4. `TookByLoss` | the wider excuse is needed only by `ci-giveup-mute-down`: without it that breaks `DropsAreSuffix`, while `-mute-blocks` and `-mute-proof` pass. A narrower one passes all three, see below. I found nothing it hides |
+| 5. #405 on a full disk | with `Plants.NoRoom` set the record is given up, and named, at each of three starts (`TestReviewAFullDiskKeepsALostRecordLost`, passes; fails with `LostReturns`). Since the first review the code of #405 changed only in its texts and in reporting dead headers found |
+| 6. the merged spec | see the checks |
+| 7. texts | the command's questions, `disk lost` and the guide are true but for M1, given both fixes |
+
+The narrower excuse, which takes one source disk rather than what any disk lost, and only up to the refill's version:
+`TookByLoss(e, c, S) == \E src \in Disk : S \subseteq {g.v : g \in {y \in lsrc : y.c = c /\ ~y.last /\ (y.d = e \/ (y.d = src /\ rcv[e][c].v >= y.v))}}`
+
+**Tests of the author, each guard changed:** 12 mutants, all caught (one copy not enforced, the choice never stands, a decision after the record ignored, a
+listed chunk proven, a gap in the numbers, a recovered chunk proven, a mute disk not counted, an active report with lost disks, a lost record left as it is, dead headers not
+reported, the leader hiding the lost disks, a member that may return not named).
+
+## Checks, on the tip of `cloud/base-lostrecord3`, first seed 9292103696
+
+| Check | Result |
+|---|---|
+| `scripts/lint.sh`, `MODEL_GATE_BASE` two commits down | passed (two earlier runs failed in `rwx-bench.py --selftest` as my job runner ignored SIGHUP; it passes with the signal restored) |
+| `internal/chunkstore` whole, 10 parts | 1,185 passed, 8 skip themselves |
+| `internal/node`, `disklog`, `meta`, `ops`, `loop/looptest` whole | 190, 410, 723, 241 and 166 passed; 1 skips itself in `node`, `meta` and `looptest` |
+| conformance, every scripted trace | passed; `scripted-full-late` and `-next` took 633 and 681 s, past the default limit of 400 s, with `TLC_SECONDS=1500` |
+| conformance, 20 seeds of the sweep and resend runs | passed |
+| conformance, the scripted plants, voter, lease, recall and purge ones | passed, every plant caught that should be |
+| the suggested fixes together, the give-up, lost, former, full, unfound and peering tests of `chunkstore` | running |
+| TLC, 21 configurations | below |
+| seeded tests, 0, at their own count | below |
+
+Everything shared 4 CPUs, 4 jobs at a time, one TLC worker each.
+
+### Seeded tests
+
+| Test | Result |
+|---|---|
+
+
+### TLC
+
+| Configuration | Result |
+|---|---|
+| `neg-former-forgotten` | ok: violates PrimarySource, 21s |
+| `neg-former-lost-no-ask` | ok: violates PrimarySource, 24s |
+| `neg-former-lost-no-source` | ok: violates NoStranded, 26s |
+| `neg-unfound-former-dropped` | ok: violates FoundWhereHeld, 21s |
+| `neg-lost-record-returns` | ok: violates ReadsAcked, 19s |
+| `neg-every-copy-kept` | ok: violates SameCopies, 41s |
+| `neg-former-no-source` | ok: violates PrimarySource, 95s |
+| `neg-proof-ignored` | ok: violates GiveUpKeepsWhole, 32s |
+| `ci-former-stale` | ok: depth 37, 20916 distinct states, 60s |
+| `neg-settle-left-early` | ok: violates NothingCommittedDropped, 44s |
+| `ci-lost-stays` | ok: depth 32, 7823 distinct states, 26s |
+| `neg-former-stranded` | ok: violates NoStranded, 75s |
+| `neg-former-gated` | ok: violates NoStranded, 111s |
+| `neg-left-drop-beside-persist` | ok: violates ListlessHoldsKept, 133s |
+| `ci-giveup-mute-blocks` | ok: depth 31, 75903 distinct states, 175s |
+| `ci-giveup-mute-proof` | ok: depth 31, 37465 distinct states, 87s |
+| `neg-left-drop-in-memory` | ok: violates ListlessHoldsKept, 211s |
+| `neg-lost-not-stopped` | ok: violates PeeringSettles, 68s |
+| `neg-copy-chosen-again` | ok: violates ChosenCopyStays, 75s |
+| `ci-former-source` | ok: depth 34, 174458 distinct states, 497s |
+| `neg-left-never-settles` | ok: violates LeftGatesSettle, 433s |
+
+## The suggested fixes as I ran them
+
+A sketch to show that the rules work, not reviewed code; it has no spec change and no plant.
+
+```diff
+diff --git a/internal/chunkstore/keep.go b/internal/chunkstore/keep.go
+index 1fe54b44..bf991ca8 100644
+--- a/internal/chunkstore/keep.go
++++ b/internal/chunkstore/keep.go
+@@ -127,6 +127,8 @@ func keep(e *PGEntry, replies []peerReply, all []replyChunk, dst []keptChunk, pl
+ 			return j >= 0 && (leftOff(&g[j].ChunkPeer, k.kept) || isImage(&replies[i], &g[j].ChunkPeer, k.kept, replies[i].disk == own, plant))
+ 		}
+ 		one := chosen(e, replies, k, off, plant)
++		k.unfound = k.unfound || k.kept != 0 && !plant.neverUnfound && !slices.ContainsFunc(g, func(c replyChunk) bool { return upIn(e, replies[c.reply].disk, e.Interval) && off(c.reply) && one(c.reply) })
++		dst[len(dst)-1] = k
+ 		for i := range replies {
+ 			r := &replies[i]
+ 			if !upIn(e, r.disk, e.Interval) {
+@@ -160,7 +162,7 @@ func keep(e *PGEntry, replies []peerReply, all []replyChunk, dst []keptChunk, pl
+ // none is chosen yet, and the primary's is, or the first holder's in member order where the primary holds none.
+ func chosen(e *PGEntry, replies []peerReply, k keptChunk, off func(int) bool, plant replicaPlants) func(int) bool {
+ 	given := e.unfoundGivenUp(k.chunk)
+-	if given == 0 || k.kept == 0 || plant.everyCopyKept {
++	if given == 0 || k.kept == 0 || intervalOf(k.kept) > given || plant.everyCopyKept {
+ 		return func(int) bool { return true }
+ 	}
+ 	var newest uint32
+@@ -173,9 +175,9 @@ func chosen(e *PGEntry, replies []peerReply, k keptChunk, off func(int) bool, pl
+ 			}
+ 		}
+ 	}
+-	stands := newest > given && !plant.copyChosenAgain
++	stands := (newest > given || slices.ContainsFunc(replies, func(r peerReply) bool { return r.decided > given })) && !plant.copyChosenAgain
+ 	return func(i int) bool {
+-		return stands && replies[i].decided == newest || !stands && i == first
++		return stands && newest > given && replies[i].decided == newest || !stands && i == first
+ 	}
+ }
+ 
+diff --git a/internal/chunkstore/replica_recover.go b/internal/chunkstore/replica_recover.go
+index d1e6a73d..dfe279b3 100644
+--- a/internal/chunkstore/replica_recover.go
++++ b/internal/chunkstore/replica_recover.go
+@@ -699,6 +699,11 @@ func (r *Replica) recoveryAsked(ctx *core.Context, ev *core.Event, rd *Read, out
+ 	if r.st.Sessions().Next == 0 && r.parkSessions(ctx, ev, PoolChunk{rd.PG.PG.Pool, rd.Chunk}, 0, out) {
+ 		return true
+ 	}
++	if g := e.unfoundGivenUp(rd.Chunk); g != 0 && r.st.Decided(rd.PG.PG.Pool, rd.PG.PG.Index, uint32(len(r.table.pool(rd.PG.PG.Pool).PGs))) <= g && r.st.Newest(rd.PG.PG.Pool, rd.Chunk) < MakeVersion(g+1, 0) {
++		rp := Response{Kind: KindReadReply, Status: StatusMissing}
++		r.answer(ctx, ev.Peer, rd.ID, &rp, core.NoBuf, out)
++		return false
++	}
+ 	if ix := r.st.Index(); ix == nil || listedIn(ix, rd.PG.PG.Pool, rd.Chunk) != 0 || r.st.lostAfter(rd.PG.PG.Pool, rd.Chunk) && !r.plant.sourceOverGap || downIn(e, r.cfg.Disk) && (!r.st.Full() || r.st.LoggedAbove(rd.PG.PG.Pool, rd.Chunk)) {
+ 		rp := Response{Kind: KindReadReply, Status: StatusMissing}
+ 		r.answer(ctx, ev.Peer, rd.ID, &rp, core.NoBuf, out)
+diff --git a/internal/chunkstore/store_peer.go b/internal/chunkstore/store_peer.go
+index 901dfa76..73975846 100644
+--- a/internal/chunkstore/store_peer.go
++++ b/internal/chunkstore/store_peer.go
+@@ -388,8 +388,13 @@ func (s *Store) unbroken(pool core.PoolID, c core.ChunkID) bool {
+ 	}
+ 	last := max(ch.Version, MakeVersion(in, 0))
+ 	var open *disklog.Entry
++	var writer uint64
+ 	for _, i := range s.heldOf(PoolChunk{pool, c}) {
+ 		e := &s.held[i].entry
++		if open != nil && open.Kind == disklog.EntryWriter && s.held[i].lsn != writer {
++			return false
++		}
++		writer = s.held[i].lsn
+ 		switch {
+ 		case open == nil && (e.Kind != disklog.EntryWriter || e.Version != last+1):
+ 			return false
+```
+
+## Left
+
+- Checks: not finished: `ci-former-unproven`, `ci-former-left`, `neg-former-late-report`, `ci-gates-left`, `ci-giveup-mute-down`, `neg-left-over-marker`, `ci-gates-left-back`, `ci-giveup-mute-again`, `ci-former-lost`, `ci-decided-then-left`, `ci-giveup-mute`, `ci-giveup-left`, `ci-left-in-flight`, `TestAnythingSubmitAcceptsDecodes`, `TestEveryAcceptedItemDecodes`, `TestMetamorphic`, `TestNoChunkOfADeletedVolumeOutlivesItsSweep`, `TestNoFencedSessionsWriteIsApplied`, `TestNoPGServesReadsFromTwoPrimaries`, `TestOracleCatchesReplayPastATornRound`, `TestOverwritesOnASmallDiskKeepTheCleanersInvariants`, `TestRecoveryAndRebuildEqualLiveIndex`, `TestReplicatedWritesSurviveFaults`, `TestRotAmongFaultsOnSlotDisksIsRepairedOrTrulyLost`, `TestTheDetectorMarksAFailedDiskDown`, `TestTheProtocolFuzzerKeepsTheChunkServersInvariants`, `TestWriteAdmissionHoldsAt90And95PercentFull`, `TestWritesPassTheWriteLimitOnlyWhereAdmitted`, `TestAMemberRestartingPastALostRecordLosesNoWrite`, `TestGiveUpsUnderFaultsLoseOnlyWhatIsLost`, `TestPeeringKeepsAcknowledgedWritesAcrossPrimaries`, `TestPeeringKeepsAcknowledgedWritesAcrossPrimariesAtMinLiveOne`, `TestPeeringKeepsAcknowledgedWritesAcrossPrimariesOnTheRealGroup`, `TestPeeringKeepsAcknowledgedWritesInTwoPools`, `TestRotAmongFaultsIsRepairedOrTrulyLost`, `neg-give-up-found`, `neg-ack-on-lone-copy`, `neg-give-up-candidate`, `neg-give-way-unclean`, `neg-give-up-not-stopped`, `neg-forget-doubt`, `neg-unfound-disproved`, `neg-restart-no-ask`, `ci-sources-torn`, `neg-full-no-source`, `ci-full-source`, `neg-lost-replay-clears`, `neg-lost-counts`, `ci-unfound-disproved`, `neg-write-on-unfound`, `ci-unfound-doubt-beside-lost`, `ci-parks`, `ci-rot-every-copy`, `neg-revert-non-whole`, `neg-doubt-in-memory`, `neg-skip-past-give-up`, `neg-doubt-reached-only`, `neg-replay-forgets-drops`, `ci-lost`, `neg-source-unproven`, `ci-sources-lister`, `ci-sources-move`, `ci-parks-lost`, `ci-full-source-restart`, `ci-sources`, `neg-unfound-ahead`, `ci-lost-fill-source`, `neg-replay-clears-later-list`, `ci-sources-lister-one`, `ci-giveup-lose-lost`, `ci-lost-image-upto1`, `ci-lost-image`, `ci-lost-image-in1`, `ci-giveup-revert`, `ci-unfound-ahead`, `ci-giveup-restart`, `ci-giveup-stopped`, `neg-recover-no-source`, `ci-giveup-two-chunks`, `ci-lost-two-blocks`, `neg-map-on-replay`, `ci-giveup-lose`, `ci-giveup-found-lost`, `ci-giveup-lost`, `ci-giveup-lost-blocks`, `ci-giveup-removed`, `ci-giveup-removed-in2`, `ci-giveup-removed-later`, `ci-giveup-restart-before`, `ci-giveup-two-chunks-later`, `ci-giveup-two-chunks-other-first`, `ci-giveup-window`, `ci-lost-dropped-listed`, `neg-give-up-keeps-activated`, `neg-give-up-skips-silent`, `neg-give-up-wipes-lost`, `neg-lost-dropped-returns`, `neg-skip-past-found`, `ci-giveup-restart-back`.
+- F2 is not shown in TLC, only by the Go tests; the spec's part is read.
+- Not run: `cmd/rock-solid` whole, `fault-cost.sh`, `pathcost.sh`, and the author's other 50 seeded tests, which the brief does not ask for.
