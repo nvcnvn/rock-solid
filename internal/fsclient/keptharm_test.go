@@ -300,3 +300,33 @@ func TestAMountFlushesKeptBytesOnlyOnceItsPredecessorIsFenced(t *testing.T) {
 		t.Fatalf("%d flushes went once it was, want 1; the mount's pool is %d", n, g.cfg.Pool)
 	}
 }
+
+// A drain whose read fails is answered to nobody, and the owner asks again, so the machine still claims what it wrote, and the entry says
+// so again: state in, 100 bytes written that no commit carried, and a drain that cuts them, its reply an error; state out, the
+// claim and the entry alike, so that a successor shows the size the daemon did.
+func TestADrainWhoseReadFailsLeavesTheEntryAsTheMachinesClaim(t *testing.T) {
+	h := newMount(t, keptConfig(t))
+	a := h.m.cfg.Kept.(*area)
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, pattern(100)))
+	ask := h.ask(ino)
+	ask.Cuts, ask.Ctime = true, h.m.nodes[ino].wctime+1
+	h.held = true
+	h.m.Drain(&h.ctx, ask, &h.out)
+	h.serve()
+	h.chunksLand()
+	for len(h.reads) > 0 {
+		rd := h.reads[0]
+		h.reads = h.reads[1:]
+		h.m.ReadFailed(&h.ctx, rd.Token, &h.out)
+	}
+	h.held = false
+	h.serve()
+	n := h.m.nodes[ino]
+	if n.draining || !uncommitted(n) {
+		t.Fatalf("the drain goes on: %t; the machine claims the size up to %d", n.draining, n.written)
+	}
+	if e := a.entries[n.entry.Index]; e.End != 100 {
+		t.Errorf("the machine claims the size up to %d, its entry %+v", n.written, e)
+	}
+}
