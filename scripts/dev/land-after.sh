@@ -1,8 +1,8 @@
 #!/bin/bash
-# land-after.sh <branch-suffix> <x> <full base sha>: waits for main to reach base (or a tree that differs from base only
-# under blogs/, as land.sh lands a gate rebased over blog commits), then lands gate/<suffix> via land.sh.
-# Exits 2 when main moved past base by more than blogs/, with base or without it (replaced, or landed as another commit),
-# or land.sh says the gate does not fast-forward (rebase and regate).
+# land-after.sh <branch-suffix> <x> <full base sha>: waits for main to reach base (or to hold its commits in a tree that
+# differs from base only in tidy files, ../tidy.sh, as land.sh lands a gate rebased over tidy commits), then lands gate/<suffix> via land.sh.
+# Exits 2 when main moved past base by more than tidy files, with base or without it (replaced, or landed as another commit),
+# or land.sh says the gate does not fast-forward, or lint fails on it rebased (rebase and regate).
 # Exits 1 when a completed run failed, counting a run that cancelled itself after a failed job (gate.yml's fail-fast) as failed.
 # Exits 1 too when base's newest gate run ended with a failed step of a job other than the verdicts, first and gate, while waiting: gate/<suffix>'s open
 # runs on its tip at start, or on a head that holds base, are cancelled then (logged in runs/cancelled.log), not left to fail or pass for nothing.
@@ -15,9 +15,9 @@ here=$(cd "$(dirname "$0")" && pwd)
 . "$here/ghrun.sh"
 cd "$dev_main" || exit; GIT_SSH_COMMAND=$(dev_ssh); export GIT_SSH_COMMAND
 f=$(git rev-parse "$3"); b=$1; tip=$(git ls-remote origin refs/heads/gate/$b | cut -f1)
-onlyblogs() { [ -z "$(git diff --name-only --no-renames "$1" "$2" 2>/dev/null | grep -v '^blogs/')" ] && git cat-file -e "$2" 2>/dev/null; }
-# passedby: main holds a commit that base has not, by its patch, of more than blogs/ (lane.py's passed_by), so land.sh would refuse base.
-passedby() { git cherry $f $m 2>/dev/null | sed -n 's/^+ //p' | git diff-tree --stdin --no-commit-id --name-only -r 2>/dev/null | grep -qv '^blogs/'; }
+landed() { "$here/../tidy.sh" --trees $f $m >/dev/null 2>&1 && ! git cherry $m $f | grep -q '^+'; }
+# passedby: main holds a commit that base has not, by its patch, of more than tidy files (lane.py's passed_by), so land.sh would refuse base.
+passedby() { "$here/../tidy.sh" --commits $f $m >/dev/null 2>&1; [ $? = 1 ]; }
 why() { python3 "$here/gatecause.py" "$1" 2>&1; }
 gone_at=
 # basefailed sets fid to base's newest gate run, and how to what became of it, when that will not land.
@@ -40,7 +40,7 @@ basefailed() {
 }
 until m=$(git ls-remote origin main | cut -f1); [ "$m" = $f ]; do
   git fetch -q origin main 2>/dev/null
-  onlyblogs $f $m && break
+  landed && break
   git merge-base --is-ancestor $f $m 2>/dev/null && { echo "main $m moved past base $f: rebase gate/$b onto main and push again"; exit 2; }
   if basefailed; then
     git fetch -q origin gate/$b 2>/dev/null
