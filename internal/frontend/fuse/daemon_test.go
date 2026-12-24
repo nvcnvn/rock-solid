@@ -588,6 +588,9 @@ func TestAnAdoptingDaemonWritesResendFirstAndRefusesOtherParameters(t *testing.T
 	if n, _ := unix.Read(fds[1], b); n > 0 {
 		t.Fatalf("left %x unread", b[:n])
 	}
+	if n := d.Resent(); n != 2 {
+		t.Fatalf("counts %d requests resent, want the 2 its predecessor never answered", n)
+	}
 	if p, ok := d.Params(); !ok || p != st.Params {
 		t.Fatalf("the adopted mount's parameters %+v, %v", p, ok)
 	}
