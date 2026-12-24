@@ -583,7 +583,7 @@ func (r *Recovery) deliver(d *DecodedRecord, seg, block uint32, out *Output) {
 func (r *Recovery) count(d *DecodedRecord, seg uint32) {
 	if d.Record.LSN > r.replayFrom {
 		r.replayBytes += d.Layout.Blocks() * core.BlockSize
-		r.heldBytes += ordinaryBytes(d.Entries, d.Layout)
+		r.heldBytes += ordinaryBytes(d.Entries, nil, d.Layout)
 	}
 	if d.Record.LSN > r.baseLSN {
 		info := &r.segs[seg]

@@ -29,7 +29,7 @@ func (l *Log) Age(segment uint32) uint64 {
 // from, as the original log-structured file system keeps a moved block's write time, so copies
 // of old data look old.
 func (l *Log) noteWritten(r *round) {
-	if r.ordinary > 0 {
+	if r.ordinary+r.rewritten > 0 {
 		l.written += r.bytes/core.BlockSize - uint64(r.headerBlocks)
 	}
 	t := l.written
