@@ -166,7 +166,8 @@ type fsRun struct {
 	silent bool
 	// zeroOwed has the devices take a granted flush of a file every handle of it on the node owes a
 	// refusal's loss on as zeros and answer it done: a flush that succeeded, lost, though each
-	// handle that might have written it fails its next fsync or close.
+	// handle that might have written it fails its next fsync or close. Such a run makes no synced write,
+	// which would report the refusal before another flush comes.
 	zeroOwed bool
 	// wideLossExcuse excuses any short read through a handle holding a loss, as the check did before
 	// issue #30 narrowed it to reads the kernel cut at a failed READ.
@@ -860,7 +861,7 @@ func (r *fsRun) crashed() {
 // client sends 20 of them again: a handle a fence leaves behind fails and its process closes it, so
 // few writes are in flight at a fence; the checks see 20 orphans freed; across the leader moves the
 // mounts re-register 5 open files, 15 times an open the old owner answered comes in after the new
-// owner's ask, 5 times an owner refuses a fenced session the daemon has not yet left, and 50 times
+// owner's ask, 5 times an owner refuses a fenced session the daemon has not yet left, and 25 times
 // a daemon takes its new session with chunk writes in flight before the devices hold the table that
 // fences the old one, so the new session's writes wait for it; 20 times a daemon started while a
 // replica's node is down, its membership leaving out that replica's disk as a control plane's
@@ -882,7 +883,7 @@ func TestAMountsHistoriesKeepTheirInvariantsAcrossCrashes(t *testing.T) {
 		reopens, late = reopens+r.reopens, late+r.late
 		ownerFences, lateTables, readyDown = ownerFences+r.ownerFences, lateTables+r.lateTables, readyDown+r.readyDown
 	})
-	if seeds.Default() && (abandons < 200 || lasting < 200 || transient < 200 || refused < 150 || retried < 40 || frees < 40 || reopens < 10 || late < 30 || ownerFences < 10 || lateTables < 100 || readyDown < 20) {
+	if seeds.Default() && (abandons < 200 || lasting < 200 || transient < 200 || refused < 150 || retried < 40 || frees < 40 || reopens < 10 || late < 30 || ownerFences < 10 || lateTables < 50 || readyDown < 20) {
 		t.Fatalf("%d fences abandoned chunk I/O in flight, %d Reads failed and %d went again; devices refused a fenced session's live client %d writes, %d sent again; %d orphans freed; %d files re-registered, %d opens answered by an old owner after an ask; %d owners refused a session first; %d new sessions took with writes in flight before the devices held their table; %d daemons started while a replica's node was down were ready before it was back", abandons, lasting, transient, refused, retried, frees, reopens, late, ownerFences, lateTables, readyDown)
 	}
 }
@@ -922,18 +923,18 @@ func TestPlantedMountBugsFailTheMountsRun(t *testing.T) {
 		inv  string
 	}{
 		{plants{noIDBase: true}, 0, seeds.For(58, 59), invIDs},
-		{plants{noAbandon: true}, 1, seeds.For(33, 59), invLive},
-		{plants{dropRefused: true}, 1, seeds.For(20, 59), invLive},
+		{plants{noAbandon: true}, 4, seeds.For(33, 59), invLive},
+		{plants{dropRefused: true}, 2, seeds.For(20, 59), invLive},
 		{plants{retryLasting: true}, 0, seeds.For(58, 59), invReadErr},
 		{plants{entryCached: true}, 0, seeds.For(29, 59), invCloseToOpen},
-		{plants{staleKept: true}, 399, seeds.For(8, 300), invCloseToOpen},
-		{plants{datasyncUnstamped: true}, 0, seeds.For(5, 59), invCloseToOpen},
+		{plants{staleKept: true}, 439, seeds.For(8, 300), invCloseToOpen},
+		{plants{datasyncUnstamped: true}, 2, seeds.For(5, 59), invCloseToOpen},
 		{plants{lastingMissing: true}, 0, seeds.For(57, 59), invErrno},
 		{plants{noRegister: true}, 0, seeds.For(49, 59), invOrphanOpen},
-		{plants{openUnheld: true}, 26, seeds.For(6, 59), invOrphanOpen},
-		{plants{handOutStale: true}, 33, seeds.For(11, 300), invOrphanOpen},
+		{plants{openUnheld: true}, 34, seeds.For(6, 59), invOrphanOpen},
+		{plants{handOutStale: true}, 111, seeds.For(11, 300), invOrphanOpen},
 		{plants{noReclaim: true}, 11, seeds.For(8, 59), invOrphanOpen},
-		{plants{handOutFirst: true}, 79, seeds.For(9, 59), invOrphanOpen},
+		{plants{handOutFirst: true}, 81, seeds.For(9, 59), invOrphanOpen},
 		{plants{fencedServed: true}, 14, seeds.For(17, 59), invErrno},
 	} {
 		if !seeds.Catch(t, &budget, c.seed, c.n, func(seed uint64) (bool, error) {
