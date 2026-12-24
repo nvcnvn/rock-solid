@@ -1,6 +1,7 @@
 package meta
 
 import (
+	"bytes"
 	"slices"
 	"testing"
 
@@ -187,5 +188,37 @@ func TestALeftEntryDeletedWithItsVolumeIsForgotten(t *testing.T) {
 	r.until(r.now + 3*PurgeRetry)
 	if p, ok := r.oldest(); ok {
 		t.Errorf("with the entry gone the purger says it left %+v", p)
+	}
+}
+
+// An entry that does not decode, a truncate's that names no space among them, stays on the list, whatever it may mean
+// to a later version, and the purger names its file.
+func TestAnEntryThatCannotBeReadStaysAndIsNamed(t *testing.T) {
+	const file = leftSlot | 3
+	for _, v := range [][]byte{{1, 2, 3}, make([]byte, PurgeBytes), append(make([]byte, PurgeBytes), 9), make([]byte, PurgeBytes+PurgeHoleBytes)} {
+		r := newLeftRig(t, func(PurgePunch) bool { return false }, map[uint64]Purge{leftSlot | 4: {End: 1}})
+		r.txn(r.l, Txn{Ops: []Op{Put(leftEntry(file), v)}}, 2)
+		r.settle()
+		r.until(r.now + 3*PurgeRetry)
+		var sc ScanResult
+		if err := r.n[r.l].s.Scan(leftEntry(file), after(leftEntry(leftSlot|9)), 9, &sc); err != nil || len(sc.KVs) != 1 || !bytes.Equal(sc.KVs[0].Value, v) {
+			t.Fatalf("entry %x: the list holds %+v, %v", v, sc.KVs, err)
+		}
+		if p, ok := r.oldest(); ok {
+			t.Fatalf("entry %x: the purger says it waits for a chunk: %+v", v, p)
+		}
+		unread := func() (p PurgeLeft, ok bool) {
+			r.call(r.l, func(ctx *core.Context, _ *Output) { p, ok = r.sv.OldestUnread(ctx, r.n[r.l].s.group) })
+			return p, ok
+		}
+		if p, ok := unread(); !ok || p.Inode != file || p.Volume != 1 || p.Files != 1 || p.For < PurgeRetry {
+			t.Fatalf("entry %x: the purger names %+v, %v as unread", v, p, ok)
+		}
+		r.txn(r.l, Txn{Ops: []Op{Delete(leftEntry(file))}}, 3)
+		r.settle()
+		r.until(r.now + 3*PurgeRetry)
+		if p, ok := unread(); ok {
+			t.Fatalf("entry %x is gone and the purger names %+v", v, p)
+		}
 	}
 }

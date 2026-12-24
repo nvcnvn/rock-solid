@@ -621,6 +621,9 @@ func (sv *Server) takeRun(now core.Tick, s *Shard, p *purger, volume uint32, hea
 			if !hinted {
 				sv.BadPurges++
 			}
+			if len(kv.Key) == head+8 {
+				p.unread(now, entryAt(kv.Key), sv.remember)
+			}
 			stays, read = true, kv.Key
 			continue
 		}
