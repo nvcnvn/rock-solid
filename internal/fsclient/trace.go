@@ -99,12 +99,19 @@ func (m *Machine) unanswered(o *op, step trace.FileStep) {
 
 // settles records that o has the gap below its write, or below the size it sets, settled.
 func (m *Machine) settles(o *op, ino uint64) {
-	end, write := o.look.end, uint64(0)
+	write := uint64(0)
 	if o.req.Opcode == fuseproto.OpWrite {
-		end, write = o.req.Offset+uint64(o.req.Size), 1
+		write = 1
 	}
-	o.under = m.cfg.Session
-	m.record(o, trace.FileSettles, ino, end, o.look.stale<<1|write)
+	m.sent(o, trace.FileSettles, ino, settlesTo(o), o.look.stale<<1|write)
+}
+
+// settlesTo is the end of o's write, or the size it sets.
+func settlesTo(o *op) uint64 {
+	if o.req.Opcode == fuseproto.OpWrite {
+		return o.req.Offset + uint64(o.req.Size)
+	}
+	return o.look.end
 }
 
 // resends records that this session sends o's Txn, whose replay key names the one o was first sent under.
