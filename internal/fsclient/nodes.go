@@ -37,6 +37,9 @@ type node struct {
 	written uint64
 	wctime  int64
 	wrote   bool
+	// since is what written is once the Txn under way that stores a size lands, sctime its wctime (claim, unclaim).
+	since  uint64
+	sctime int64
 	// heard says that every such write is one a predecessor gave as lost (Handle.Lost), of which the handles hear already.
 	heard     bool
 	lastWrite int64
@@ -431,13 +434,18 @@ func (m *Machine) tookLeft(o *op, out *Output) bool {
 		m.readLeft(o, o.left, out)
 		return false
 	}
-	if _, ok := m.took(o, o.left); !ok {
+	n, ok := m.took(o, o.left)
+	if !ok {
 		errno := ENOENT
 		if o.req.Opcode == fuseproto.OpCreate && o.req.Flags&(oTrunc|oExcl) == oTrunc {
 			errno = ESTALE
 		}
 		m.fail(o, errno, out)
 		return false
+	}
+	// The size a raise of another process's stored covers none of the node's writes for certain.
+	if n.claim(o.attr.Size); o.req.Opcode == fuseproto.OpWrite {
+		n.claim(0)
 	}
 	o.step = -1
 	return true

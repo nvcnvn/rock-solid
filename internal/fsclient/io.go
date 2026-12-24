@@ -289,6 +289,7 @@ func (m *Machine) raised(o *op, out *Output) {
 			return
 		}
 		o.attr = b
+		n.claim(b.Size)
 		if b.Size > a.Size {
 			m.sent(o, trace.FileRaise, ino, b.Size, a.Size)
 		}
@@ -328,6 +329,9 @@ func (m *Machine) raised(o *op, out *Output) {
 		o.attr.Mtime = max(o.attr.Mtime, n.attr.Mtime)
 		if !m.passed(n, &o.attr) {
 			m.bring(n, &n.attr, &o.attr)
+		}
+		if !m.plant.commitKeepsClaim {
+			n.unclaim()
 		}
 		m.answered(o, trace.FileCommitted, o.attr.Size)
 		n.step, n.raised = min(maxRaise, max(n.step, 1)*2), n.written
@@ -884,6 +888,7 @@ func (m *Machine) commit(o *op, out *Output) {
 		b.Mtime = meta.Mtime(a.Mtime, n.lastWrite, n.reported)
 		b.Ctime = max(a.Ctime, b.Mtime)
 		o.attr, o.writes, o.step = b, n.writes, 3
+		n.claim(b.Size)
 		m.sent(o, trace.FileCommit, ino, b.Size, a.Size)
 		if b.Size == a.Size {
 			o.attr.Ctime = a.Ctime
@@ -904,18 +909,31 @@ func (m *Machine) commit(o *op, out *Output) {
 	}
 }
 
-// committed ends n's claim on its writes once o's Txn, which counted o.writes of them, committed them
-// all.
-func (m *Machine) committed(o *op, n *node) {
-	if (n.writes == o.writes || m.plant.answerClearsLater) && n.written <= o.attr.Size {
-		n.wrote, n.written, m.changed = false, 0, true
+// claim notes what n claims of the size once the Txn just built, which stores size, lands: the end of the writes
+// acknowledged since, or of those before too where size does not cover them.
+func (n *node) claim(size uint64) {
+	n.since, n.sctime = 0, 0
+	if n.written > size {
+		n.since, n.sctime = n.written, n.wctime
 	}
 }
 
-// sizeStored ends n's claim on the size once o's Txn, a call that set it, stored one no smaller than the end of each write
-// acknowledged before: a smaller size since is another node's cut of them. The mtime those writes owe stays owed.
-func (m *Machine) sizeStored(o *op, n *node) {
-	if n.writes == o.writes && n.written <= o.attr.Size && !m.plant.truncKeepsClaim {
-		n.written, m.changed = 0, true
+// unclaim ends n's claim on the size the Txn that claim noted stored: a smaller size since is another node's cut of it. The
+// mtime of the writes it stored stays owed.
+func (n *node) unclaim() bool {
+	if n.since >= n.written {
+		return false
+	}
+	n.written, n.wctime = n.since, n.sctime
+	return true
+}
+
+// committed ends n's claim on its writes once o's Txn, which counted o.writes of them, committed them
+// all, or its claim on the size once one acknowledged since still owes its mtime.
+func (m *Machine) committed(o *op, n *node) {
+	if (n.writes == o.writes || m.plant.answerClearsLater) && n.written <= o.attr.Size {
+		n.wrote, n.written, m.changed = false, 0, true
+	} else if !m.plant.commitKeepsClaim {
+		n.unclaim()
 	}
 }

@@ -421,6 +421,7 @@ recall/ci-append.cfg	203
 recall/ci-commit-drain-two.cfg	277
 recall/ci-commit.cfg	20
 recall/ci-commit-drain.cfg	29
+recall/ci-commit-own.cfg	300
 recall/ci-drain-append.cfg	65
 recall/ci-drain-resend.cfg	175
 recall/ci-drain-tail.cfg	27
@@ -445,6 +446,7 @@ recall/ci-raise.cfg	275
 recall/ci-resend.cfg	31
 recall/ci-set-times.cfg	133
 recall/ci-truncate-own.cfg	389
+recall/ci-truncate-same.cfg	400
 recall/ci-truncate-shown.cfg	200
 recall/ci.cfg	231
 recall/neg-ack-any-recall.cfg	2
@@ -456,6 +458,7 @@ recall/neg-append-no-key.cfg	2
 recall/neg-append-over-purge.cfg	3
 recall/neg-append-size-first.cfg	1
 recall/neg-attr-past-lease.cfg	1
+recall/neg-commit-keeps-claim.cfg	2
 recall/neg-drain-holds-drop.cfg	7
 recall/neg-drain-inval-again.cfg	14
 recall/neg-drain-late-ask.cfg	1
