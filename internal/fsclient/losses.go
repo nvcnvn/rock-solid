@@ -10,17 +10,20 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/trace"
 )
 
-// commitLost ends the node's claim on the writes a release's failed commit, o, carried: the lock
-// lets go all the same, so the next holder may write past the committed size, and a later commit
-// of the claim would raise the size over its bytes, or a later flush of the node's buffer write
+// commitLost ends the node's claim on the writes o's commit carried, a release's that failed or any that
+// found the file gone: the lock lets go all the same, so the next holder may write past the
+// committed size, and a later commit of the claim would raise the size over its bytes, or a later flush of the node's buffer write
 // over them. Every handle open on the file hears of the loss, ENOSPC for space and EIO otherwise;
-// with none left that could write, the mount counts it (unheard).
+// with none left that could write, the mount counts it (unheard). Of writes a predecessor gave as lost
+// each handle heard or is to hear (adopt), so those are told no second time.
 func (m *Machine) commitLost(o *op, errno fuseproto.Errno, out *Output) {
 	if errno != ENOSPC {
 		errno = EIO
 	}
+	told := false
 	if n := m.nodes[o.req.NodeID]; n != nil {
-		if n.wrote {
+		told = n.wrote && n.heard
+		if n.wrote && !told {
 			m.unheard(o.req.NodeID, errno)
 		}
 		lower(n, o.req.NodeID, 0, out)
@@ -28,7 +31,9 @@ func (m *Machine) commitLost(o *op, errno fuseproto.Errno, out *Output) {
 		m.unbuffer(n)
 	}
 	m.note(o, trace.FileLost, o.req.NodeID, 0)
-	m.tellLoss(o, errno)
+	if !told {
+		m.tellLoss(o, errno)
+	}
 }
 
 // Unreported is a loss of acknowledged writes to Ino that no FSYNC reported: the file's, which every
