@@ -77,6 +77,7 @@ sequenceDiagram
 | Fewer than `min_live` copies prove a kept version | Clients refused, resends held until recovery | `AckedOnMinLive` (`ci-answers*.cfg`); `neg-ack-on-lone-copy` |
 | The lone holder of a refused version dies | Chunk unfound until an operator gives it up, which reverts it to the newest version a member holds whole | `GiveUpOnlyLost`, `GiveUpKeepsImage` (`ci-giveup-*.cfg`) |
 | A primary–member connection drops | Resend in order after `ResendAfter` | `neg-log-out-of-order`, `neg-resend-reorders` |
+| More is unanswered than a link holds, and the link breaks | No sender has more than 12 MiB on its way ([Room on a link](#room-on-a-link)) | (no spec: a send held back is one not made yet) `TestAMountsUnansweredWritesAllGetThroughAfterALinkBreaks`, `TestAPrimarysCopiesAllReachAMemberAfterTheirLinkBreaks` |
 | A primary restarts | It takes a new interval of each PG it leads and peers | `neg-restart-same-interval`, `neg-restart-no-ask` |
 | A member is down while its PG moves | The leaving member stays until the move recovers | `RemovalKeepsCopies`, `NoStranded` (`ci-moves*.cfg`, `ci-rot-moves*.cfg`); `neg-remove-before-recovered`, `neg-remove-past-ask`, `neg-drop-all-leaving` |
 | A merge's base block is rotten | Read the block from another member at the same version | (no spec checks this yet) `TestBaseReadFails`, `TestTwoRottenEdgeBlocksAreBothFetched` |
@@ -149,12 +150,29 @@ A primary that loses its lead refuses its pending versions' clients and maps the
 
 **Tables reach a primary as deltas.** A replica applies each table as the delta from the one it holds and checks the CRC, and asks for the whole table after a gap or a mismatch; a message tagged with a newer interval from a newer table waits for that table, for 8 s, 64 messages at a time, and while the buffers of every message parked hold at most a quarter of the loop's pool, 16 MiB of a device loop's 64 MiB. Past any of these, a client's write or read is refused, which its client retries, and a peer's message is dropped, which its sender resends: an epoch no table reaches, which only a buggy or hostile client names, would otherwise hold its pool buffer for good, and a write carries up to 4 MiB, so 16 of them would leave the node no buffer to take anyone's writes. A count alone does not bound that: the bytes do, the count bounds messages that hold no buffer. Telling such an epoch from one the replica has yet to fetch was rejected: a fetch answered with an older table proves nothing when a deposed control-plane leader answered it, or when the answer was to a fetch sent before the write arrived, and the refusal costs a legal client only a retry.
 
+### Room on a link
+
+The network driver ends a connection with 32 MiB queued and loses what was on it ([Runtime in Go](modularity.md#runtime-in-go)). A sender that keeps more than that unanswered and sends it all again after a break would fill each new connection and lose it, for ever, with every machine well. So three senders hold back what is due while 12 MiB of theirs (`LinkRoom`) are on their way over one link, and send it in order as room comes:
+
+- **A chunk client's writes** to one storage loop. Writes held back count as unanswered, so the oldest one named stays right.
+- **A chunk client's reads,** by the bytes they ask for, since the answers fill the link back.
+- **A primary's copies to one member,** recovery's images among them: 24 MiB of clients' writes and four images of 4 MiB can be unacknowledged at once.
+
+A write or copy that has left the link holds no room, answered or not. A connection keeps order, so the answer to one send shows that all before it arrived. Where writes wait at the node, as those of a stopped PG do, no answer comes; so a client with writes held back sends a *probe* behind them, a read of no pool, which any replica refuses at once, and a primary takes the answers to its lease requests the same way. One PG's stopped writes then never hold up another's, and the bound costs no throughput while a link's bandwidth times its round trip stays under 12 MiB (100 Gbit/s at 1 ms).
+
+A read holds room until its answer or refusal, since an answer that came later would find the link full. A read that waits at its primary for an older write of its chunk therefore waits 50 ms at most: a member that answers nothing would otherwise have such reads hold up those of every healthy PG of the node for as long as it is silent. The cost falls on reads that meet such a write when it takes longer than that: they come back at the client's next try, up to twice as late as the write.
+
+The other 8 MiB and more are for what else a link carries: what a fenced session's client left there beside the next one's, the images a member asks for as a primary (four at a time), peering's pages (1 MiB), Raft's appends (3 MiB a group), leases and metadata. Several of these at their most can still fill a link and close it once; what is sent again after that is under the bounds. An image is 4 MiB but for a chunk with very many resend records, up to 16 MiB, so four can pass a link by themselves: once a link broke with several asked of a member, the primary asks it for one at a time until one came.
+
+Rejected: a bound on unanswered bytes, which a stopped PG's writes would use up for as long as it is stopped; a larger queue in the driver, which moves the limit and takes the memory of every slow peer; a driver that refuses a send and keeps the connection, as each machine above it would need a path for a send that did not go.
+
 ## The chunk client
 
 A client daemon reaches chunks through one `chunkstore.Client` per session incarnation, shared by the FUSE daemon and the block frontend. Exactly one per incarnation, because request IDs and every disk's trims by the oldest outstanding one are the incarnation's: a second client naming its own oldest would raise the watermark past the first's unanswered writes. Answers carry only the request ID, and a disk sends one on whatever connection holds the peer's address then, so a client's IDs also differ from those of every client its node had before, by the rule for [request IDs](wire-messages.md#wire-messages): a later session's client numbers above the one it replaces, and a process's first numbers from its start's random tag, as its MetaStore client does, since a restarted daemon has the dead one's address and a disk may answer a write the dead one sent after the restart. The client places each chunk by the hash over its node's table, sends each request to the primary that table names after a hello naming the session and incarnation, and keeps a write's bytes in a pool buffer until a final answer. Its retry rules:
 
 - A refusal naming a newer table waits for that table and goes to its primary; one naming no newer table, or an unfound write, goes again after 100 ms doubling to 3.2 s. No reachable primary retries after 100 ms, no answer after 2 s, a lost connection after `ResendAfter`.
 - A write to an unfound chunk stays outstanding until a candidate returns or an operator gives the chunk up; an unfound read completes with `EIO`, since a read is idempotent.
+- A request with no [room on its link](#room-on-a-link) waits, and those after it to the same node behind it. `rock-solid explain mount` then shows the link and the bytes that wait.
 - `NoSpace` is final and returns `ENOSPC`. A fenced session's writes are refused and resent until the daemon replaces the client with one of its new session.
 - IDs are taken in order, so a write past its made PG's window waits in the client's queue, never in the network, and later writes of other made PGs go ahead of it; those of its own, so of its chunk, stay behind it.
 
@@ -233,8 +251,9 @@ A disk's *fill margin* is max(5% of its target, 1 member). The 5% is Ceph's bala
 | Per-disk store, merging, settle | `internal/chunkstore` `store.go`, `store_peer.go`, `versions.go` |
 | Replica: ordering, sends, commit, admission | `replica.go`, `replica_peer.go`, `fill_view.go` |
 | Resend table and watermarks | `resend.go`, `sessiontable.go` |
-| Chunk client | `client.go` |
+| Chunk client | `client.go`, `client_room.go` |
+| Room on a link | `link_room.go`, `client_room.go`, `replica_link.go` |
 | Placement computation and table deltas | `placement.go`, `table.go` |
-| Settings | `CHUNK_SIZE` 4 MiB, `RequestWindow` 4,096, `ResendAfter` 10 ms, per pool `pg_count`, `replicas`, `min_live`, `max_per_domain`; cluster `refill_after`, `degraded_refill_after`, `max_moves` 1, per disk `write_limit` |
+| Settings | `CHUNK_SIZE` 4 MiB, `RequestWindow` 4,096, `ResendAfter` 10 ms, `LinkRoom` 12 MiB, per pool `pg_count`, `replicas`, `min_live`, `max_per_domain`; cluster `refill_after`, `degraded_refill_after`, `max_moves` 1, per disk `write_limit` |
 | Records and index on disk | [On-disk format](on-disk-format.md#on-disk-format) |
 | Open: chunkstore wire compatibility across releases | rolling-upgrade item of [phase 6 testing](../checklist/phase-6-testing.md) |
