@@ -31,13 +31,15 @@ func (a leftKey) compare(b leftKey) int {
 }
 
 // LeftWhy is why a purger left a punch's entry on the list: its placement group did not answer in time, or does
-// not serve; no disk that is up holds the chunk's newest copy; or it refused the punch, as with no space.
+// not serve; no disk that is up holds the chunk's newest copy; or it refused the punch, as with no space. LeftUnread
+// is no punch's: the entry's value does not decode, so what it frees is not known, and it stays.
 type LeftWhy uint8
 
 const (
 	LeftSilent LeftWhy = iota
 	LeftUnfound
 	LeftRefused
+	LeftUnread
 )
 
 // leftPurge is an entry a purger left on the list, models/purge's PurgeSkip: the first of its chunks whose
@@ -90,6 +92,15 @@ func (p *purger) leave(now core.Tick, remember int) {
 	p.step, p.leaving = 0, false
 }
 
+// unread remembers at, an entry that does not decode, which stays on the list.
+func (p *purger) unread(now core.Tick, at leftKey, remember int) {
+	if i, ok := p.leftAt(at); ok {
+		p.left[i].saw = now
+	} else if len(p.left) < remember {
+		p.left = slices.Insert(p.left, i, leftPurge{at: at, pool: p.pool, why: LeftUnread, since: now, saw: now})
+	}
+}
+
 // forget drops the left entries that a whole pass, and PurgeRetry before it, did not read: they are gone from
 // the list by another way than a purge, as with their volume.
 func (p *purger) forget() {
@@ -140,14 +151,31 @@ type PurgeLeft struct {
 	Files         int
 }
 
-// OldestLeft is the file whose purge the purger of group left waiting the longest; false when it left none.
+// OldestLeft is the file whose purge the purger of group left waiting the longest for a chunk; false when it left none.
 func (sv *Server) OldestLeft(ctx *core.Context, group uint64) (PurgeLeft, bool) {
+	return sv.oldest(ctx, group, false)
+}
+
+// OldestUnread is the file whose purge entry the purger of group has found the longest that it cannot read.
+func (sv *Server) OldestUnread(ctx *core.Context, group uint64) (PurgeLeft, bool) {
+	return sv.oldest(ctx, group, true)
+}
+
+func (sv *Server) oldest(ctx *core.Context, group uint64, unread bool) (p PurgeLeft, ok bool) {
 	i := slices.IndexFunc(sv.purgers, func(p purger) bool { return p.group == group })
-	if i < 0 || len(sv.purgers[i].left) == 0 {
-		return PurgeLeft{}, false
+	if i < 0 {
+		return p, false
 	}
-	left := sv.purgers[i].left
-	l := slices.MinFunc(left, func(a, b leftPurge) int { return cmp.Compare(a.since, b.since) })
-	return PurgeLeft{Volume: l.at.volume, Inode: l.at.inode, Chunk: l.chunk, Pool: l.pool, Why: l.why,
-		For: ctx.Now - min(l.since, ctx.Now), Files: len(left)}, true
+	var old leftPurge
+	files := 0
+	for _, l := range sv.purgers[i].left {
+		if (l.why == LeftUnread) == unread {
+			if files == 0 || l.since < old.since {
+				old = l
+			}
+			files++
+		}
+	}
+	return PurgeLeft{Volume: old.at.volume, Inode: old.at.inode, Chunk: old.chunk, Pool: old.pool, Why: old.why,
+		For: ctx.Now - min(old.since, ctx.Now), Files: files}, files > 0
 }

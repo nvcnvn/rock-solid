@@ -2452,6 +2452,27 @@
               "stalled_us": {
                 "minimum": 0,
                 "type": "integer"
+              },
+              "unread": {
+                "properties": {
+                  "files": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "for_us": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "inode": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "volume": {
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "type": "object"
               }
             },
             "type": "object"
