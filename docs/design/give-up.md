@@ -47,12 +47,23 @@ In every other case the disk names the version in doubt: a gap, a decision logge
 
 ## One copy of a given-up chunk
 
-A chunk was left unfound because no disk can prove its copy, so two members may hold different bytes under one version: one lost a write that the other has. If each kept its copy, a block would read one value or the other as the primary moves. So the peering after a give-up of unfound chunks takes one member's copy of each and lists every other member for it, and recovery refills those (`SameCopies` in `ci-giveup-mute-blocks`, `neg-every-copy-kept`).
+A chunk was left unfound because no disk can prove its copy, so two members may hold different bytes under one version: one lost a write that the other has. If each kept its copy, a block would read one value or the other as the primary moves. So peering chooses one copy, lists every other member for the chunk, and recovery refills those (`SameCopies` in `ci-giveup-mute-blocks`, `neg-every-copy-kept`).
 
-- **Which copy:** that of the members that persisted the newest decision, if it was made after the give-up, as they hold the copy it chose. Choosing anew at a later peering would take a block back to other bytes though nobody wrote it (`ChosenCopyStays` in `ci-giveup-mute-down`, `neg-copy-chosen-again`). Otherwise no copy is chosen yet, and the primary's is taken, or the first member's in table order that holds the version if the primary does not. The operator is told so before the confirm.
-- **It needs no message or record of its own.** A peering reply names the newest decision its disk persisted, and the table keeps every give-up. So a disk that was away when the copy was chosen is listed on its return, however late, and refilled.
-- **If the chosen disk dies before a refill ends,** the others still list the chunk, so it is unfound again rather than a mix, and another give-up takes the next copy.
-- Rejected: naming the disk in the give-up's record, since the leader does not know which member holds which version; and taking the copy with the most blocks, since no count shows which one holds the newer write.
+**The rule:** until the chunk is written again, a copy counts only on a disk that persisted the PG's newest decision since the give-up and lost no record since; while there is no such decision, peering takes the primary's copy, or that of the first member in table order that holds the version if the primary does not.
+
+- **Every reply says which decision is the newest,** also that of a disk that no longer holds the chunk or lists it. So a disk that was away for the choice is refilled however late it returns, and is no source when the chosen disk is gone by then: the chunk is unfound, and another give-up takes the next copy (`ChosenCopyStays` in `ci-giveup-mute-down` and `ci-giveup-mute-away`, `neg-copy-chosen-again`, `neg-choice-forgotten`).
+- **A disk past a lost record does not count,** though it names the newest decision: the record may have held the list that the choice gave it, as a decision logs its lists before its marker (`ci-giveup-mute-list`, `neg-lost-keeps-choice`). If every disk is past one, a chunk given up before and not written since needs one more give-up.
+- **A disk that is not up in the interval answers for itself.** Recovery also reads a member down for a full log and a disk the PG left. No decision lists those, so such a disk refuses the read unless it persisted a decision since the give-up and lost no record (`ci-giveup-mute-full`, `neg-source-forgets-choice`).
+- **A write ends it.** A version from after the give-up is the same on every disk that holds it, so it follows the common rule. Otherwise a disk back from a short absence would be refilled for a chunk it holds, and an acknowledged write would be unfound if the other copy died first (`HolderStaysOff` in `ci-giveup-mute-written`, `neg-given-up-for-ever`).
+- **It needs no message or record of its own:** a peering reply names the newest decision its disk persisted, and the table keeps every give-up.
+- **What it costs:** a chunk given up and never written again is copied whole to a disk that missed a decision, even if that disk had the chosen copy already. If the other holder dies before the copy ends, the chunk needs another give-up, which takes that same copy.
+- **Not covered:** a disk that persists a choice whose interval never activates, leaves the PG or fills up before the next choice, and is read once the disk chosen there is gone. It knows of a decision since the give-up, and cannot tell that it was not the last.
+
+Rejected:
+
+- Naming the disk in the give-up's record: the leader does not know which member holds which version.
+- Taking the copy with the most blocks: no count shows which one holds the newer write.
+- Giving the chosen copy a version of its own. Every other copy would then be older, so the common rule would do, and the case not covered would go. It needs a new kind of log entry, which an older release cannot read, and a version that no write made, in replay, the resend table and the model. It is the better protocol if this rule ever needs another condition.
 
 ## Reverting an unfound chunk
 
