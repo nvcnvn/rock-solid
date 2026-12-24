@@ -26,11 +26,11 @@ func standing(t *testing.T, seed uint64, stand int, cutOff bool, off int64) erro
 	if err := r.prepare(); err != nil {
 		return err
 	}
-	kvs := r.export()
 	lead, _ := r.leader()
 	if lead == nil {
 		return fmt.Errorf("at %d no device leads the metadata", r.s.Time())
 	}
+	kvs := r.export()
 	still := []*storeRep{lead.sr}
 	for _, sr := range r.ns {
 		if sr != lead.sr {

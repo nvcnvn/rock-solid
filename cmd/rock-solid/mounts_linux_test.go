@@ -99,36 +99,35 @@ func call(name string, off, want int, f func() (int, error)) (n int, errno uint6
 }
 
 // write writes shared file f on mnt through a handle of its own, every word id<<32 | its
-// offset/8, and returns the first call that failed, nil if every write and the close succeeded.
-func (r *recorder) write(client uint32, mnt string, f int, id uint64) error {
+// offset/8, and returns the error of the first pwrite that failed and that of the open or the close, each nil if none did.
+func (r *recorder) write(client uint32, mnt string, f int, id uint64) (wrote, other error) {
 	ino := uint64(f + 1)
 	var fd int
-	var failed error
 	r.do(client, [sim.OpWords]uint64{sim.FileOpen | ino<<8, unix.O_WRONLY}, func() [sim.OpWords]uint64 {
 		var errno uint64
-		_, errno, failed = call("open", 0, 0, func() (int, error) {
+		_, errno, other = call("open", 0, 0, func() (int, error) {
 			var err error
 			fd, err = unix.Open(filepath.Join(mnt, fmt.Sprint("f", f)), unix.O_WRONLY|unix.O_CREAT|unix.O_CLOEXEC, 0o644)
 			return 0, err
 		})
 		return [sim.OpWords]uint64{errno, ino}
 	})
-	if failed != nil {
-		return failed
+	if other != nil {
+		return nil, other
 	}
 	buf := make([]byte, pieceBytes)
-	for off := 0; off < fileBytes && failed == nil; off += pieceBytes {
+	for off := 0; off < fileBytes && wrote == nil; off += pieceBytes {
 		for i := 0; i < len(buf); i += 8 {
 			binary.LittleEndian.PutUint64(buf[i:], id<<32|uint64(off+i)/8)
 		}
 		r.do(client, [sim.OpWords]uint64{sim.FileWrite | ino<<8, uint64(off), pieceBytes, binary.LittleEndian.Uint64(buf)}, func() [sim.OpWords]uint64 {
 			var n int
 			var errno uint64
-			n, errno, failed = call("pwrite", off, pieceBytes, func() (int, error) { return unix.Pwrite(fd, buf, int64(off)) })
+			n, errno, wrote = call("pwrite", off, pieceBytes, func() (int, error) { return unix.Pwrite(fd, buf, int64(off)) })
 			return [sim.OpWords]uint64{errno, uint64(n)}
 		})
 	}
-	return errors.Join(failed, r.close(client, ino, fd))
+	return wrote, r.close(client, ino, fd)
 }
 
 func (r *recorder) close(client uint32, ino uint64, fd int) (failed error) {
@@ -353,18 +352,18 @@ func TestAMountOnEachOfTwoNodesKeepsCloseToOpenAcrossAPauseAndAKill(t *testing.T
 
 	r := &recorder{t0: time.Now()}
 	var id atomic.Uint64
-	// firstWrite writes f whole, again while it fails for the bug #508 alone: ENOSPC on this all but empty pool while the
+	// firstWrite writes f whole, again while it fails for the bug #508 alone: a pwrite's ENOSPC on this all but empty pool while the
 	// control plane's leader, new or with its lease regained after its disk held a round for a second, counts each mount it has not
 	// heard from at a whole write-back buffer, the two together past the write_limit of a 1 GiB disk.
 	unheard, unwatch := watchUnheard(pc)
 	defer unwatch()
 	firstWrite := func(client uint32, mnt string, f int, i uint64) error {
 		for end := time.Now().Add(30 * time.Second); ; time.Sleep(100 * time.Millisecond) {
-			err := r.write(client, mnt, f, i)
-			if !errors.Is(err, unix.ENOSPC) || time.Now().After(end) || !unheard() {
-				return err
+			wrote, other := r.write(client, mnt, f, i)
+			if !errors.Is(wrote, unix.ENOSPC) || other != nil && !errors.Is(other, unix.ENOSPC) || time.Now().After(end) || !unheard() {
+				return errors.Join(wrote, other)
 			}
-			t.Logf("#508: f%d on %s: %v", f, mnt, err)
+			t.Logf("#508: f%d on %s: %v", f, mnt, wrote)
 		}
 	}
 	for f := range sharedFiles {
@@ -413,7 +412,7 @@ func TestAMountOnEachOfTwoNodesKeepsCloseToOpenAcrossAPauseAndAKill(t *testing.T
 					}
 					locks[f].Lock()
 					for end := time.Now().Add(90 * time.Second); ; time.Sleep(100 * time.Millisecond) {
-						if r.write(client, mnts[n], f, id.Add(1)) == nil {
+						if wrote, other := r.write(client, mnts[n], f, id.Add(1)); wrote == nil && other == nil {
 							writes[m].Add(1)
 							break
 						}
