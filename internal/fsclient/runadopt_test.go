@@ -42,9 +42,11 @@ type adoptRun struct {
 		lossAt [maxClients]map[uint64][]core.Tick
 		// unreported are, per client node and inode, the windows in which its mount held a loss no
 		// fsync reported (seeUntold).
-		unreported              [maxClients]map[uint64][][2]core.Tick
-		unclaimed               [maxClients]map[uint64]bool
-		resumed, woke           [maxClients][]core.Tick
+		unreported    [maxClients]map[uint64][][2]core.Tick
+		unclaimed     [maxClients]map[uint64]bool
+		resumed, woke [maxClients][]core.Tick
+		// lossy are those of resumed that lost what the predecessor had buffered.
+		lossy                   [maxClients][]core.Tick
 		all                     [maxClients][]adoption
 		err                     error
 		adoptions, cuts, failed int
@@ -83,6 +85,7 @@ type adoptState struct {
 	given, cutting, cutDone bool
 	adoptsCut               bool
 	cutAfter, cutBefore     int
+	keptDaemon
 }
 
 // cut has the adoption run's daemon d, whose crash is due, crash half the time in its next flush
@@ -90,6 +93,10 @@ type adoptState struct {
 func (r *fsRun) cut(d *daemon) bool {
 	if !r.adopting || d.cutting || !r.rng.Chance(1, 2) {
 		return false
+	}
+	if d.mem != nil && !d.older {
+		d.lightFuse()
+		return true
 	}
 	d.cutting, d.crashAt = true, r.s.Time()+1000
 	return true
@@ -140,6 +147,7 @@ func (d *daemon) snapshot() {
 	d.st, d.stSession, d.stSleep, d.stSent = d.g.Handles(d.st[:0]), d.g.Session(), d.g.Sleep(), d.g.FirstSent(nil)
 	d.stLocks, d.stFloor, d.stAppends = d.g.Locks(d.stLocks[:0]), 0, d.g.Appends(d.stAppends[:0])
 	d.stUnreported = d.g.Unreported(d.stUnreported[:0])
+	d.snapshotKept()
 	if len(d.stLocks) > 0 {
 		d.stFloor = d.g.LockFloor()
 	}
@@ -150,6 +158,10 @@ func (d *daemon) snapshot() {
 // in the order the mount writes them; the crash comes before the next step, and no action of its
 // pass is made. From runFor, when no crash comes, it cuts nothing.
 func (d *daemon) cutFlush() {
+	if d.mem != nil && !d.older {
+		d.keptFlush()
+		return
+	}
 	limit := -1
 	if d.cutting && d.r.s.Time() < runFor && d.g.m != nil && (d.g.m.changed || len(d.out.Openers) > 0) {
 		limit = 1 + int(d.r.rng.Below(3))
@@ -193,6 +205,7 @@ func (r *fsRun) adopted(d, old *daemon) {
 	r.tape.Record(0, 0, d.k, "daemon %d adopts its predecessor's mount (session %d, its state's %d)", d.k, old.live, old.stSession)
 	d.resumed = old.resumed
 	r.adopt.all[d.k] = append(r.adopt.all[d.k], adoption{now, slices.Clone(old.stLocks)})
+	r.inherit(d, old)
 	if old.live != old.stSession {
 		r.endFences(d.k)
 		r.faultAt[d.k] = append(r.faultAt[d.k], now)
@@ -200,6 +213,9 @@ func (r *fsRun) adopted(d, old *daemon) {
 		return
 	}
 	r.adopt.resumed[d.k] = append(r.adopt.resumed[d.k], now)
+	if d.loses(old) {
+		r.adopt.lossy[d.k] = append(r.adopt.lossy[d.k], now)
+	}
 	d.session, d.live, d.raised = old.stSession, old.stSession, r.key()
 }
 
@@ -225,7 +241,8 @@ func (r *fsRun) resume(d, old *daemon) {
 		r.adopt.woke[d.k] = append(r.adopt.woke[d.k], r.s.Time())
 	}
 	r.adopt.adoptions++
-	r.listed(d, old.st, old.stUnreported)
+	st, lost := d.lostOf(old)
+	r.listed(d, st, lost)
 	if old.waiting && old.steps[old.step-1].Opcode == fuseproto.OpSetattr {
 		rq := old.steps[old.step-1]
 		rq.Unique = old.setupLast | fuseproto.UniqueResend

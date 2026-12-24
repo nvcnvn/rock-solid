@@ -182,16 +182,7 @@ func (r *fsRun) bootDaemon(n *sim.Node, k int) {
 		session: r.session, live: r.session, up: -1, refusedIDs: map[core.RequestID]bool{}}
 	d.g.cfg.Trace = r.conform.at(r.s, d)
 	if r.writeBack {
-		d.g.SetGrants(granted(1, meta.WritebackBuffer), 8<<20)
-		if *keptMounts {
-			a := newArea(r.t, 16<<20, 1<<13)
-			a.machine, a.quiet, d.g.cfg.Kept = func() *Machine { return d.g.m }, true, a
-			a.onState = func() {
-				if d.given && !d.cutDone {
-					d.snapshot()
-				}
-			}
-		}
+		r.giveArea(d, old)
 	}
 	d.crashAt = r.s.Time() + core.Tick(r.rng.Below(uint64(faultGap)))
 	d.fenceAt = r.s.Time() + core.Tick(r.rng.Below(uint64(fenceGap)))
@@ -272,11 +263,17 @@ func (r *fsRun) bootDaemon(n *sim.Node, k int) {
 
 // pass runs f as one pass of the daemon's loop, with the pool the mount allocates from, flushes
 // what the mount emitted and returns the actions it took.
-func (d *daemon) pass(ctx *core.Context, acts []core.Action, f func()) []core.Action {
+func (d *daemon) pass(ctx *core.Context, acts []core.Action, f func()) (out []core.Action) {
+	if d.dead {
+		return acts
+	}
 	c := *ctx
 	c.Pool = runPool{BufPool: ctx.Pool, d: d}
 	d.ctx, d.acts = &c, acts
 	before := len(acts)
+	if d.made = before; d.r.kept {
+		defer d.crashes(&out)
+	}
 	d.out.Reset()
 	f()
 	if d.up >= 0 && d.up != 7 {
@@ -295,6 +292,7 @@ func (d *daemon) pass(ctx *core.Context, acts []core.Action, f func()) []core.Ac
 		d.noteTaken()
 	}
 	d.endCloses()
+	d.wholePass()
 	if d.resumed && !d.cutDone && d.g.m != nil {
 		d.resumed = false
 		for _, fh := range d.g.m.files {
@@ -350,7 +348,9 @@ func (d *daemon) flush() {
 		d.g.checkKept()
 	}
 	for i := range d.out.Actions {
+		d.point(false)
 		d.act(&d.out.Actions[i])
+		d.made = len(d.acts)
 	}
 }
 
@@ -824,6 +824,7 @@ func (d *daemon) onEvent(ctx *core.Context, ev *core.Event, acts []core.Action) 
 // stays in hand to go again.
 func (d *daemon) answer(ev *core.Event, tok uint64) {
 	r := d.r
+	d.refusalTaken(ev)
 	if ev.Kind == core.EvNetRecv && ev.Msg.Group() {
 		d.dry()
 	}
@@ -984,10 +985,8 @@ func (r *fsRun) take(d *daemon) {
 				r.lateTables++
 			}
 			dropped := d.unsaved()
+			defer r.allLost(d.k, dropped) // Also if the daemon dies in it: its successor drops them then.
 			d.g.SetSession(d.ctx, d.session, d.left(), &d.out)
-			for _, ino := range dropped {
-				r.lostAgain(d.k, ino)
-			}
 			d.crashAtTake()
 			if d.leaseEnd == 0 {
 				d.renew(false)

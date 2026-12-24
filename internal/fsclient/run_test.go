@@ -317,6 +317,7 @@ type fsRun struct {
 	// mix runs the mixed clients' profiles, whose state it holds.
 	mix *mixRun
 	adoptRun
+	keptRun
 	sizeRun
 	swapRun
 }
@@ -387,7 +388,7 @@ func newFSRunOn(t testing.TB, seed uint64, p plants, jitter core.Tick, draw func
 	set.SlewClocks()
 	r := &fsRun{t: t, s: sim.New(seed, set), rng: core.NewRand(seed), plant: p, last: map[uint64]map[uint64]bool{}, freed: map[uint64]meta.Purge{},
 		creates: map[uint64]string{}, sizes: map[uint64]int64{}, mtimes: map[uint64]int64{}, gaps: map[string][][2]core.Tick{}, names: map[uint64]string{}, freedReads: map[int]bool{}, droppedReads: map[int]bool{},
-		inodes: map[uint64]bool{}, orphaned: map[uint64]bool{}, stored: map[storedPair]bool{}, sizeRun: sizeRun{sizing: size != 0, volSize: size}}
+		inodes: map[uint64]bool{}, orphaned: map[uint64]bool{}, stored: map[storedPair]bool{}, sizeRun: sizeRun{sizing: size != 0, volSize: size}, keptRun: keptRun{keptRng: core.NewRand(seed ^ keptSeed)}}
 	r.files = [2]runFile{{name: "a"}, {name: "b"}}
 	r.ds = make([]*daemon, 2)
 	r.kernel, r.adversary = draw(seed)
@@ -421,6 +422,7 @@ func newFSRunOn(t testing.TB, seed uint64, p plants, jitter core.Tick, draw func
 	r.inv.Register(invTruncCut, func() error { return r.tg.err })
 	r.inv.Register(invHeldStored, func() error { return r.unheld })
 	r.inv.Register(invAdopted, r.adoptedErr)
+	r.inv.Register(invKept, func() error { return r.keptErr })
 	r.inv.Register(invForgotten, r.noneForgotten)
 	r.inv.Register(invExportCheck, r.exportChecked)
 	r.inv.Register(invCloseToOpen, r.closeToOpen)
@@ -459,6 +461,7 @@ func (r *fsRun) run() (err error) {
 	}()
 	// A kernel that cannot resend has no adoption to test: a daemon restart there needs a remount.
 	r.adopting = r.adopting && r.kernel.Resends()
+	r.keeps()
 	for steps := 0; ; steps++ {
 		r.dumpAt()
 		now := r.s.Time()
@@ -576,7 +579,7 @@ func (r *fsRun) live() error {
 func (r *fsRun) crash(d *daemon) {
 	r.crashed()
 	r.tape.Record(0, 0, d.k, "daemon %d crashes", d.k)
-	r.tg.died(d.k, r.s.Time())
+	r.diedWrites(d)
 	r.keep(d)
 	// A setup request the crash left in flight may still apply, after the next start's: the
 	// file goes on under a new name, which only the next start touches.
