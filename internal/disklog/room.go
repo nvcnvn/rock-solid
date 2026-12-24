@@ -1,6 +1,10 @@
 package disklog
 
-import "fmt"
+import (
+	"fmt"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
+)
 
 // Space is the log's room as operators read it: the segments free, the reserve included, the
 // reserve, and the reserve segments ordinary lanes were lent since a segment was last free outside
@@ -22,6 +26,56 @@ func (l *Log) Space() Space {
 		r.Naming, r.Strict = l.naming, l.mustName > l.namedLSN
 	}
 	return r
+}
+
+// ordinaryBytes is the share of a record laid out as lay that the hold behind a checkpoint
+// counts: none for a record of checkpoint items and rewrites alone, else its header blocks and every
+// data block another entry's payload touches, so a block shared with a piece counts whole. Entry i is
+// a rewrite (Item.Rewrite) if rewrites[i]; nil says that none is.
+func ordinaryBytes(entries []Entry, rewrites []bool, lay Layout) uint64 {
+	var blocks, blobOff, counted uint64
+	ordinary := false
+	for i := range entries {
+		e := &entries[i]
+		own := isCheckpointKind(e) || e.Kind == EntryCopy || rewrites != nil && rewrites[i]
+		ordinary = ordinary || !own
+		switch e.Kind {
+		case EntryWrite:
+			blocks += uint64(e.Count)
+		case EntryBlob:
+			lo, hi := blobOff/core.BlockSize, (blobOff+e.Length+core.BlockSize-1)/core.BlockSize
+			blobOff += e.Length
+			if !own && e.Length > 0 {
+				blocks += hi - max(lo, counted)
+				counted = hi
+			}
+		}
+	}
+	if !ordinary {
+		return 0
+	}
+	return (uint64(lay.HeaderBlocks) + blocks) * core.BlockSize
+}
+
+// behind reports twice MaxReplayBytes of ordinary records, in flight or durable, after the
+// newest manifest: ordinary items wait for a checkpoint, which bounds the memtables and Raft
+// entries that replay must rebuild. The checkpoint's own records are left out, or one larger
+// than the bound would hold ordinary items past every manifest, and so are rewrites, as
+// CheckpointDue leaves them out: held for bytes that make none due, items would wait for ever.
+func (l *Log) behind() bool {
+	n := l.heldBytes
+	for i := range l.count {
+		n += l.round(i).ordinary
+	}
+	return n >= 2*l.cfg.MaxReplayBytes
+}
+
+// CheckpointDue reports whether no checkpoint is running and MaxReplayBytes follow the newest
+// manifest, rewrites left out, or a doubt mark names durable an LSN past it (markState). A checkpoint
+// has the replicas it lets compact write again what they keep, at most once each: were that to make
+// the next one due, two replicas that keep a window's worth would write by turns without end.
+func (l *Log) CheckpointDue() bool {
+	return l.cp == nil && l.err == nil && (l.replayBytes >= l.cfg.MaxReplayBytes || l.manifest.LSN < l.marks.durable)
 }
 
 // CheckpointRetry reports whether a checkpoint begun now may end though nothing became durable since
