@@ -388,6 +388,29 @@ func recallScript(t *testing.T, p plants) *fileTrace {
 	return f
 }
 
+// cutTwice is a mount that writes to 300, uncommitted, and sets the file's size to own, another that then truncates it
+// lower, and the first truncating it again before it is asked to drain: it compares the size the other set.
+func cutTwice(t *testing.T, p plants, own uint64) *fileTrace {
+	f := &fileTrace{}
+	h := newMount(t, Config{Trace: f.on(1)})
+	h.m.plant = p
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, pattern(100)))
+	h.ok(h.sync(fuseproto.OpFsync, ino, fh))
+	other := otherNode(h)
+	other.m.cfg.Trace = f.on(2)
+	other.entry(other.lookup(meta.RootInode, "f"))
+	other.open(ino)
+	h.ok(h.write(ino, fh, 100, pattern(200)))
+	h.resize(ino, own)
+	other.resize(ino, 80)
+	h.resize(ino, 40)
+	return f
+}
+
+// cutTwiceSizes are sizes for cutTwice below the mount's own writes, at their end and past them.
+var cutTwiceSizes = []uint64{250, 300, 500}
+
 // written is the trace of the steps of one file, each a session, a step and its two values.
 func written(steps [][4]uint64) *fileTrace {
 	f := &fileTrace{}
@@ -460,6 +483,9 @@ var recallPlants = []struct {
 func TestConformScriptedRecall(t *testing.T) {
 	recallScript(t, plants{}).write(t, "recall-scripted")
 	twoPeers(true).write(t, "recall-scripted-peers")
+	for _, own := range cutTwiceSizes {
+		cutTwice(t, plants{}, own).write(t, fmt.Sprintf("recall-scripted-cut-%d", own))
+	}
 }
 
 // clearsLater reports whether a commit's answer left its node with nothing to commit though it had
@@ -498,6 +524,9 @@ func TestRecallPlantsKeepTraces(t *testing.T) {
 		recallScript(t, c.p).write(t, "recall-plant-"+c.name)
 	}
 	twoPeers(false).write(t, "recall-plant-carriesOncePeers")
+	for _, own := range cutTwiceSizes {
+		cutTwice(t, plants{truncKeepsClaim: true}, own).write(t, fmt.Sprintf("recall-plant-truncKeepsClaim-%d", own))
+	}
 	refusedLanded().write(t, "recall-plant-refusesLanded")
 }
 
