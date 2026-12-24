@@ -135,6 +135,13 @@ sqlite_patch() {
 		[ "$(grep -c RS_SQLITE_RUNNER "$1/test/testrunner.tcl")" = 2 ] &&
 		[ "$(grep -l RS_SQLITE_SECOND "$1/test/lock_common.tcl" "$1/test/lock4.test" "$1/test/lock6.test" | wc -l)" = 3 ]
 }
+# fsstress_patch has fsstress of xfstests' tree $1 draw symlink targets of 1 to 4095 bytes, not 0 to 4095: Linux answers
+# an empty target ENOENT before it asks the file system, which fsstress-kills would take for a lost directory.
+fsstress_patch() {
+	local c=$1/ltp/fsstress.c
+	! grep -qF 'len = (int)(random() % PATH_MAX);' "$c" || sed -i 's/len = (int)(random() % PATH_MAX);/len = 1 + (int)(random() % (PATH_MAX - 1));/' "$c"
+	[ "$(grep -cF 'len = 1 + (int)(random() % (PATH_MAX - 1));' "$c")" = 1 ]
+}
 sqlite=$src/sqlite-$(declare -f sqlite_patch | sha256sum | cut -c1-12)/$(basename "$SQLITE_URL" .zip)
 ops=${FSX_OPS:-20000}
 seed=${FSX_SEED:-1}
@@ -158,7 +165,8 @@ build() {
 	esac
 	case " $suites " in *" fsx "* | *" xfstests "* | *" xfstests-quick "* | *" fsstress-kills "*)
 		fetch "$XFSTESTS_URL" xfstests "$XFSTESTS_SHA"
-		[ -x "$src/xfstests/ltp/fsx" ] || make -C "$src/xfstests" -s -j"$(nproc)" >"$src/xfstests.build.log" 2>&1 ||
+		fsstress_patch "$src/xfstests" || { echo "posix.sh: xfstests' fsstress no longer takes its patch" >&2; exit 1; }
+		{ [ -x "$src/xfstests/ltp/fsx" ] && [ "$src/xfstests/ltp/fsstress" -nt "$src/xfstests/ltp/fsstress.c" ]; } || make -C "$src/xfstests" -s -j"$(nproc)" >"$src/xfstests.build.log" 2>&1 ||
 			{ tail -40 "$src/xfstests.build.log"; exit 1; } ;;
 	esac
 	case " $suites " in *" cthon "*)
