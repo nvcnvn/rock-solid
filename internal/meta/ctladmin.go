@@ -102,7 +102,10 @@ func (h *CtlHost) admin(ctx *core.Context, ev *core.Event, request uint64, out *
 		if e := c.table.Entry(pg); e != nil {
 			an = AdminAnswer{GiveUp: chunkstore.GiveUp{Interval: e.Interval}}
 			if l := c.watch.Lead(&c.table, pg); l != nil && l.Interval == e.Interval {
-				an.Unfound = l.Unfound
+				an.Unfound, an.GiveUp.Hear = l.Unfound, l.Lost
+				if i := slices.IndexFunc(e.Members, func(m chunkstore.Member) bool { return m.Mark == chunkstore.MarkUp }); l.Unfound > 0 && i >= 0 {
+					an.GiveUp.Hear = []uint32{e.Members[i].Disk}
+				}
 			}
 		}
 		h.answerAdmin(ctx, &w, &an, out)
