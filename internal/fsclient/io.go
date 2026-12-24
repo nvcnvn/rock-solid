@@ -844,6 +844,7 @@ func (m *Machine) commit(o *op, out *Output) {
 		}
 		if o.step == 1 {
 			if _, ok := m.took(o, ino); !ok {
+				m.note(o, trace.FileGone, ino, 0)
 				n.wrote, m.changed = false, true
 				m.empty(o, out)
 				return

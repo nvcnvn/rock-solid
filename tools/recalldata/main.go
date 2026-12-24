@@ -122,6 +122,9 @@ func (s sizes) covered(start, end uint64) []int {
 	return at
 }
 
+// errGone ends a trace at a sync that found its file freed: the spec has no file that goes.
+var errGone = errors.New("a sync of a file its owner freed, which the spec does not have")
+
 // lines are the spec lines of r. A write is one of each region it covers. A fence is two, the end of the session's lease before it, which
 // no mount records: its session serves nothing from then on. syncs numbers the FLUSHes and FSYNCs.
 func lines(r *trace.Record, s sizes, syncs map[uint64]int) ([]string, error) {
@@ -139,6 +142,8 @@ func lines(r *trace.Record, s sizes, syncs map[uint64]int) ([]string, error) {
 		return nil, errLock
 	case trace.FileUndone:
 		return nil, errUndone
+	case trace.FileGone:
+		return nil, errGone
 	}
 	if !ok {
 		return nil, fmt.Errorf("step %d has no spec action", step)
@@ -226,7 +231,7 @@ func module(name string, recs []trace.Record) (string, error) {
 	cut, writes := "", 0
 	for i, r := range recs {
 		ls, err := lines(&r, s, syncs)
-		if (err == errLock || err == errUndone) && i > 0 {
+		if (err == errLock || err == errUndone || err == errGone) && i > 0 {
 			cut = fmt.Sprintf("\\* Cut at record %d of %d: %v.\n", i+1, len(recs), err)
 			break
 		}

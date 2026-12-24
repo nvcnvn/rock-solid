@@ -85,4 +85,7 @@ const (
 	FileUnanswered
 	// FileUndone: size dirty, the kernel's truncate after a failed direct write taken, which leaves the node's uncommitted writes no size past size.
 	FileUndone
+	// FileGone: 0 dirty, a sync found the file freed, as its owner may once the session is fenced and no name is left,
+	// and has nothing to commit.
+	FileGone
 )
