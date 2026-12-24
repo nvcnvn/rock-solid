@@ -90,4 +90,7 @@ const (
 	FileShown
 	// FileGapSettled: end dirty, the answer of a FileSettles taken that put the entry, end as there.
 	FileGapSettled
+	// FileGone: 0 dirty, a sync found the file freed, as its owner may once the session is fenced and no name is left,
+	// and has nothing to commit.
+	FileGone
 )

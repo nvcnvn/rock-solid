@@ -111,6 +111,13 @@ func TestAFailedDirectWritesUndoingCutsTheTrace(t *testing.T) {
 	}
 }
 
+func TestASyncOfAFreedFileCutsTheTrace(t *testing.T) {
+	m, err := module("m", []trace.Record{rec(7, trace.FileSync, 40, 1), rec(7, trace.FileGone, 0, 1), rec(7, trace.FileSynced, 40, 0)})
+	if err != nil || !strings.Contains(m, `"sync"`) || strings.Contains(m, `"synced"`) || !strings.Contains(m, "Cut at record 2 of 3") {
+		t.Errorf("%v\n%s", err, m)
+	}
+}
+
 func TestAStepWithNoSpecActionStops(t *testing.T) {
 	two := []trace.Record{rec(7, trace.FileSynced, 0, 0), rec(7, trace.FileSynced, 0, 0)}
 	two[1].Fields[0] = 10
