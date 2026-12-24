@@ -460,6 +460,47 @@ func (f *fileTrace) comparing(was uint64) *fileTrace {
 	return f
 }
 
+// settleScript is a client whose write finds, in its gap, the bytes of one whose daemon died after a drain and
+// never committed them: it settles the file, and commits a size over them. Then it settles over the bytes of a
+// live one, whose daemon dies as the purge has spared them, and commits a size over those.
+func settleScript(t *testing.T, p plants) *fileTrace {
+	f := &fileTrace{}
+	h := newMount(t, Config{Trace: f.on(1)})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, pattern(4096)))
+	h.ok(h.sync(fuseproto.OpFsync, ino, fh))
+	other := otherNode(h)
+	other.m.cfg.Trace = f.on(2)
+	other.entry(other.lookup(meta.RootInode, "f"))
+	ofh := other.open(ino).Fh
+	h.m.plant, h.peers = p, []*mount{h, other}
+	other.peers = h.peers
+	die := func() { other.successor(other.m.Handles(nil), nil) }
+
+	other.ok(other.write(ino, ofh, 8192, pattern(4096)))
+	ask := other.ask(ino)
+	ask.Cuts = false
+	other.m.Drain(&other.ctx, ask, &other.out)
+	other.serve()
+	die()
+	h.ok(h.write(ino, fh, 12288, pattern(4096)))
+	h.ok(h.sync(fuseproto.OpFsync, ino, fh))
+
+	other.errno(other.sync(fuseproto.OpFsync, ino, ofh), EIO)
+	other.ok(other.write(ino, ofh, 20480, pattern(4096)))
+	h.held = true
+	w := h.write(ino, fh, 28672, pattern(4096))
+	for (len(h.chunks) == 0 || h.chunks[0].Read) && h.step() {
+	}
+	die()
+	h.held = false
+	h.chunksLand()
+	h.settle()
+	h.ok(w)
+	h.ok(h.sync(fuseproto.OpFsync, ino, fh))
+	return f
+}
+
 // written is the trace of the steps of one file, each a session, a step and its two values.
 func written(steps [][4]uint64) *fileTrace {
 	f := &fileTrace{}
@@ -546,6 +587,7 @@ func TestConformScriptedRecall(t *testing.T) {
 	lateWriter(t).write(t, "recall-scripted-late-writer")
 	cutTwice(t, false).write(t, "recall-scripted-cut-twice")
 	cutTwice(t, true).write(t, "recall-scripted-cut-settle")
+	settleScript(t, plants{}).write(t, "recall-scripted-settle")
 }
 
 // clearsLater reports whether a commit's answer left its node with nothing to commit though it had
@@ -587,6 +629,8 @@ func TestRecallPlantsKeepTraces(t *testing.T) {
 	cutTwice(t, true).comparing(80).write(t, "recall-plant-settleCuts")
 	latePeer().write(t, "recall-plant-freesUnderPeer")
 	refusedLanded().write(t, "recall-plant-refusesLanded")
+	settleScript(t, plants{unsettled: true}).write(t, "recall-plant-unsettled")
+	settleScript(t, plants{extendOverPurge: true}).write(t, "recall-plant-extendOverPurge")
 }
 
 // The mixed clients run, whose locks, appends, closes, fences and adoptions the check reads.

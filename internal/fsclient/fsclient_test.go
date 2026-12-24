@@ -62,6 +62,10 @@ type mount struct {
 }
 
 func newMount(t testing.TB, cfg Config) *mount {
+	return newMountOn(t, cfg, sim.NewPool(64<<20, 1<<16))
+}
+
+func newMountOn(t testing.TB, cfg Config, pool core.BufPool) *mount {
 	s, err := meta.NewState(lsm.Config{MaxPiece: 64 << 10}, 0)
 	if err != nil {
 		t.Fatal(err)
@@ -86,7 +90,7 @@ func newMount(t testing.TB, cfg Config) *mount {
 	m.left = meta.SessionLease
 	// The kernel asks for the root's attributes before anything is made in it.
 	m.node(meta.RootInode).attr = rootAttr
-	h := &mount{t: t, m: m, s: s, call: CallTruncate, ctx: core.Context{Pool: sim.NewPool(64<<20, 1<<16)}, now: 1_000_000_000, data: map[uint64][]byte{}, vers: map[core.ChunkID]uint64{}}
+	h := &mount{t: t, m: m, s: s, call: CallTruncate, ctx: core.Context{Pool: pool}, now: 1_000_000_000, data: map[uint64][]byte{}, vers: map[core.ChunkID]uint64{}}
 	if a, ok := cfg.Kept.(*area); ok {
 		a.machine = func() *Machine { return h.m }
 	}
