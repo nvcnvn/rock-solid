@@ -248,3 +248,49 @@ func TestAnEarlierCrashedClientsLateTxnCommitsALaterOnes(t *testing.T) {
 		}
 	}
 }
+
+// A read's EIO is excused by a loss no fsync reported only while there is one: with no loss of its file on its node, with one a
+// later fsync failed with, or with one that ended before the read's handle was opened, it fails the run. An fsync that
+// failed at the instant of the loss came before it, and reported another.
+func TestAReadsEIOIsExcusedOnlyByALossStillToBeReported(t *testing.T) {
+	const ino, lostAt, openAt, readAt = 0x937, 100, 120, 200
+	for _, c := range []struct {
+		name  string
+		ino   uint64
+		loss  [2]core.Tick
+		sync  core.Tick
+		errno fuseproto.Errno
+		wants bool
+	}{
+		{"no loss", ino, [2]core.Tick{}, 0, 0, false},
+		{"no loss, an fsync failed", ino, [2]core.Tick{}, lostAt, EIO, false},
+		{"a loss of another file", ino + 1, [2]core.Tick{lostAt, 0}, 0, 0, false},
+		{"a loss", ino, [2]core.Tick{lostAt, 0}, 0, 0, true},
+		{"an fsync failed at the instant of the loss", ino, [2]core.Tick{lostAt, 0}, lostAt, EIO, true},
+		{"an fsync failed before the loss", ino, [2]core.Tick{lostAt, 0}, lostAt - 1, EIO, true},
+		{"an fsync failed just after the loss", ino, [2]core.Tick{lostAt, 0}, lostAt + 1, EIO, false},
+		{"an fsync returned 0 after the loss", ino, [2]core.Tick{lostAt, 0}, lostAt + 1, 0, true},
+		{"the loss gone before the open", ino, [2]core.Tick{lostAt, openAt - 1}, 0, 0, false},
+	} {
+		r := &fsRun{s: sim.New(1, sim.DefaultSettings()), clients: 2, nodeOf: []int{0, 0}, reps: [3]*metaRep{{}, {}, {}}, writeBack: true}
+		r.hist = sim.NewHistory(r.s, 16)
+		d := &daemon{r: r}
+		r.ds = []*daemon{d}
+		if c.loss[0] != 0 {
+			r.adopt.unreported[0] = map[uint64][][2]core.Tick{c.ino: {c.loss}}
+		}
+		if c.sync != 0 {
+			r.s.Advance(c.sync)
+			i := r.hist.Invoke(0, [sim.OpWords]uint64{sim.FileFsync | ino<<8})
+			r.hist.Complete(i, [sim.OpWords]uint64{uint64(c.errno)})
+		}
+		reader := &runProc{d: d, p: &sim.Process{}, client: 1, open: true, direct: true, ino: ino, openAt: openAt, openedAt: openAt + 10}
+		d.procs = []*runProc{reader}
+		r.s.Advance(readAt)
+		reader.op = r.hist.Invoke(1, [sim.OpWords]uint64{sim.FileRead | ino<<8, 0, 8})
+		r.hist.Complete(reader.op, [sim.OpWords]uint64{uint64(EIO)})
+		if got := r.excused(reader, r.hist.Ops()[reader.op], int32(EIO)); got != c.wants {
+			t.Errorf("%s: excused %v, want %v", c.name, got, c.wants)
+		}
+	}
+}
