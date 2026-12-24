@@ -3060,6 +3060,10 @@ Proves(e, c) == WholeOn(e, c) /\ ~Unproven(e, c)
 \* (Unbroken). The model keeps no order of the record and the decision, so it takes either
 \* answer for a chunk the record held nothing of, but with "proof" only that one.
 \* ProofIgnored has the disk doubt every such chunk then.
+\* A version is one step here, so this says nothing of a disk that lost part of
+\* one: in the log a write is an entry naming its writer and then its blocks,
+\* over as many records as they need, and a lost record between the two must
+\* leave the chunk in doubt (TestADiskThatLostTheFirstBlocksOfAWriteDoubtsIt).
 Unbroken(d, c, L) ==
     LET k == persIv[d][ChunkPG[c]]
         S == {v \in L : IvOfV(v) >= k}
