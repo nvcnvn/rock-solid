@@ -131,7 +131,12 @@ uses it.
   `explain pg` names them and which disks could still hold them. Bring a disk back if you can. If none
   will return, [give them up](disks.md#give-up-chunks-no-disk-holds).
 - **A disk past a lost record** (`disk_lost_record`): a restart found a log record it could not read
-  on that disk, and its PGs don't trust what the disk says until each decides again. That needs
+  on that disk, and its PGs don't trust what the disk says until each decides again. The disk
+  gives the record up for good: the node's log and, with the node stopped, `rock-solid inspect` name it and each
+  block that may have held it, counted in 4 KiB blocks from the start of the device, not of the log. A
+  later restart does not bring the record back. If another disk holds what the record held, the PGs take it from
+  there; if none does, that write is lost. The one exception is damage in two places of the log at once, after
+  which a restart may bring the record back without saying so ([#491](https://github.com/nvcnvn/rock-solid/issues/491)). Deciding needs
   another member of each PG up; usually it clears by itself within seconds. If a PG stays stuck, `explain disk`
   names it and `explain pg` says what it needs. If it waits on disks that are off, bring one of them back.
   If those disks are dead, [declare them lost](disks.md#replace-a-dead-disk), then run `rock-solid pg give-up`.
