@@ -25,7 +25,7 @@ func (r *primaryRun) stops(d uint32) bool {
 		return x == d || slices.ContainsFunc(r.a.rec.Disks(), func(rd RecordedDisk) bool { return rd.ID == x && rd.Gone })
 	}
 	for _, p := range r.c.table.Pools {
-		if slices.ContainsFunc(p.PGs, func(e PGEntry) bool { return e.stopped(gone) }) {
+		if slices.ContainsFunc(p.PGs, func(e PGEntry) bool { return e.stopped(gone, gone) }) {
 			return true
 		}
 	}

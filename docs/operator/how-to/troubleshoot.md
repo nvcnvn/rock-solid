@@ -132,10 +132,12 @@ uses it.
   will return, [give them up](disks.md#give-up-chunks-no-disk-holds).
 - **A disk past a lost record** (`disk_lost_record`): a restart found a log record it could not read
   on that disk, and its PGs don't trust what the disk says until each decides again. That needs
-  another member of each PG up; usually it clears by itself within seconds. A PG that stays stuck had
-  no other member up while the disk was: `explain disk` names the PGs and `explain pg` what its
-  peering waits on. Bring one of them back; if none will return, [give the chunks up](disks.md#give-up-chunks-no-disk-holds).
-  Chunks that disk cannot prove then stay unfound until a second give-up.
+  another member of each PG up; usually it clears by itself within seconds. If a PG stays stuck, `explain disk`
+  names it and `explain pg` says what it needs. If it waits on disks that are off, bring one of them back.
+  If those disks are dead, [declare them lost](disks.md#replace-a-dead-disk), then run `rock-solid pg give-up`.
+  If every disk left passed a lost record, bring back any other member that is off, or declare it lost
+  if it is dead. Then run `rock-solid pg give-up`: it [goes on with what they hold](disks.md#give-up-chunks-no-disk-holds). Never declare a disk lost that is up: it
+  may hold the only copy. Chunks that no disk left can prove complete stay unfound until a second give-up.
 - **A disk rebuilding its index** (`disk_rebuilding`): the disk's store found its chunk index damaged
   and rebuilds it from its log. It serves nothing meanwhile, so its PGs run a copy short, and its lost
   PGs aren't known until it finishes. It clears by itself in about the time a restart of the node

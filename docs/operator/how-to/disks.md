@@ -118,8 +118,9 @@ under a new ID.
 ## Give up chunks no disk holds
 
 **When:** `status` names a PG with unfound chunks (UNAVAILABLE, or DEGRADED while the PG peers again) or a PG
-`Blocked`, and every disk that could hold them is lost for good. This can lose data: each chunk goes back to the newest version a disk left holds
-whole, so the writes after it are gone, and a chunk no disk holds reads as zeros. Restore the files they
+`Blocked`, and every disk that could hold them is lost for good, or `explain pg` says that no disk left can say
+what the PG keeps. This can lose data: each chunk goes back to the newest version a disk left holds,
+so the writes after it are gone, and a chunk no disk holds reads as zeros. Restore the files they
 belong to from your own backups if those writes matter.
 
 1. `rock-solid explain pg 1.3` names the chunks and the disks that might still hold them. Bring any of
@@ -130,8 +131,8 @@ belong to from your own backups if those writes matter.
     $ rock-solid pg give-up 1 3 -ctl $CTL
     ```
 
-    It names the PG's interval and how many chunks its primary reports unfound, and asks you to confirm
-    (`-yes` skips it). It prints each chunk it reverted, by volume, inode and index, and says when more stay unfound: run it
+    It says what you may lose, how many chunks the PG's primary reports unfound and which disk's copy is kept,
+    and asks you to confirm (`-yes` skips it). It prints each chunk it reverted, by volume, inode and index, and says when more stay unfound: run it
     again for those.
 
 3. **Check:** `explain pg 1.3` no longer lists unfound chunks, and `status` no longer reads UNAVAILABLE
@@ -139,10 +140,22 @@ belong to from your own backups if those writes matter.
 
 **If a `Blocked` PG keeps peering after the give-up:** it waits until every disk not declared lost has
 answered, because any of them may hold the only copy of a write; `status` and `explain pg` name the ones still
-silent. Bring them back, or [declare one lost](#replace-a-dead-disk) if it will never return and run `pg give-up` again.
+silent. Bring them back, or [declare one lost](#replace-a-dead-disk) if it is off and will never return and run `pg give-up` again.
 
-**If a `Blocked` PG comes back with unfound chunks:** a disk that is left holds them but cannot prove
-they are complete, because it found a record of its log lost (`disk_lost_record`). Their reads fail
-rather than return data that may be wrong. The PG's other chunks work. Run the same `pg give-up` a
-second time to take them as they are: each of those chunks then reads as that disk holds it, which may
-mix newer blocks with older ones, so check or restore the files they belong to.
+**Check all files of a `Blocked` PG after its give-up.** A chunk may read old data with no error. This happens
+when a disk that is left found a record of its log lost (`disk_lost_record`): it cannot say which chunk the
+record was about. If it was the chunk's last write, the chunk reads as it was before that write, or as zeros
+if it had no earlier one, and nothing lists it. A write that failed or was never
+confirmed to the application, and that the cluster had dropped, may also show again.
+
+**If a `Blocked` PG comes back with unfound chunks:** the disks left hold them but cannot prove that they are
+complete. Their reads fail rather than return data that may be wrong. Run the same `pg give-up` a second time
+to take them as they are.
+
+- One disk's copy of each such chunk is kept, and the other members' copies are replaced by it. It is the copy
+  of the PG's primary, which the command names, or of another member where the primary does not hold the
+  chunk's newest version.
+- That copy may mix new blocks with old ones, and its reads then show no error. Check the files the chunks
+  belong to, or restore them.
+- The PG's disks may hold different copies, and only one is kept. To keep another member's, make that disk the
+  primary first with [`pg edit`](../reference/cli.md#pg-give-up-pg-edit-pg-pin-pg-unpin).
