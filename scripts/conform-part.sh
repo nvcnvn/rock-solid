@@ -58,7 +58,9 @@ if [ "$mode" = plants ]; then
 	exit
 fi
 [ "$run" != gate ] || export FAIL_FAST=1
-echo "Seeds $FIRST to $((FIRST + COUNT - 1)); replay one: RUN='$RUN' FIRST=<seed> COUNT=1 scripts/conform.sh" | tee -a "$summary"
+replay="FIRST=<seed> COUNT=1"
+[ "$FIRST" != 0 ] || replay="SEED=<seed>"
+echo "Seeds $FIRST to $((FIRST + COUNT - 1)); replay one: RUN='$RUN' $replay scripts/conform.sh" | tee -a "$summary"
 status=0
 scripts/conform.sh >conform.log 2>&1 || status=$?
 cat conform.log
