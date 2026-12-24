@@ -1943,18 +1943,23 @@ RecoverOver(n, c, x, v, s) ==
 \* A copy of x's kept version still gated, the PG having left x.k, when its node
 \* restarts: replay maps a version of an interval before the disk's persisted
 \* decision, and the copy's recovered entry clears a listing no later than x.k,
-\* so a disk whose newest decision is x.k's holds the kept version clean. The
-\* code maps it only at replay; the step stands for it while the node may still
-\* restart or reboot. With ReplayClearsLaterList it also clears a later
+\* so a disk whose newest decision is x.k's holds the kept version clean. One
+\* that persisted a later decision since holds it too, though the running store
+\* dropped the copy there, but stays listed by that decision: it serves nothing
+\* until recovery rewrites it. Only traces and plans that set "replaylater" take
+\* that step, ci-replay-keeps-later-list's, as "late" is set for the time budget.
+\* The code maps it only at replay; the step stands for it while the node may
+\* still restart or reboot. With ReplayClearsLaterList it also clears a later
 \* decision's listing.
 RecoverReplay(n, c, x, s) ==
     LET d == ddisk[n]
     IN /\ (FaultLeft("restart") \/ FaultLeft("reboot")) /\ run[n] < MaxRestart
        /\ Cur(x.p) > x.k
-       /\ persIv[d][x.p] = x.k \/ Bug("ReplayClearsLaterList")
+       /\ \/ persIv[d][x.p] = x.k
+          \/ persIv[d][x.p] > x.k /\ ("replaylater" \in plan.f \/ Bug("ReplayClearsLaterList"))
        /\ x.kept[c] # 0
        /\ CopyMaps(n, c, x, x.kept[c], s)
-       /\ miss' = [miss EXCEPT ![d][c] = NoMiss]
+       /\ miss' = IF persIv[d][x.p] = x.k \/ Bug("ReplayClearsLaterList") THEN [miss EXCEPT ![d][c] = NoMiss] ELSE miss
 
 \* A primary that activated reports, on its next heartbeat, that every member
 \* of its interval but a leaving one is up and lists nothing. The model sends
@@ -4424,6 +4429,8 @@ TwiceBackPlans == {Plan(<<Mark(2, "down"), Mark(2, "up"), Mark(2, "down"), Mark(
 \* second, whose peering lists the second write.
 ReplayLaterPlans == {Plan(<<Mark(2, "down"), Mark(2, "up"), Mark(2, "down"), Mark(2, "up")>>,
                           <<Partial2[1], [Partial2[2] EXCEPT !.after = 1]>>, {"restart", "late", "aimed"})}
+\* ci-replay-keeps-later-list: the same, the second listing outliving the replay.
+ReplayLaterKeptPlans == WithFlags(ReplayLaterPlans, {"replaylater"})
 
 \* ci-moves: PG 2's replica 3, or its primary 2, moved to node 1 by adding
 \* node 1 and removing the leaving member on a recovered report; the
