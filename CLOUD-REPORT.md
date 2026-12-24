@@ -1,4 +1,4 @@
-NOT READY by the note's rule yet, for one reason: 15 of the 28 purge `ci` configurations are still running here. Everything else passes: conformance of the purge traces on seeds 0 to 39, the plants, lint, the other 13 `ci` and all 37 negative configurations. The 15 cannot reach what changed (see "Models").
+READY: conformance of the purge traces on seeds 0 to 39, the plants, lint and all 28 `ci` and 37 negative purge configurations pass. Open, none of it in the way by your rule: three importing packages not run to their end, most of the recall traces, and a conflict with checks-m's fix (last section).
 
 # #502 on origin/cloud/base-stack2-b (cloud/purgeconform-c)
 
@@ -65,12 +65,12 @@ The seeds in the table above were not run again on it.
 
 ## Models
 
-- Passed: `ci-drain` (13.6 million states, 725 s with 4 workers), `ci-drain-held` (15.9 million, 2,166 s beside other runs), `ci-drain-owner`,
-  `ci-held-owner`, which are all that take a drain in steps, and `ci-close-late`, `-orphan`, `-create`, `-held-unlink`, `-held-primary`,
-  `-grow-fail`, `-extend`, `-held-cut`, `-settle-primary`. All 37 negative ones stop at the property they name.
-- Still running: `ci-settle-owner`, `-write`, `-held-fence`, `-grow`, `-settle`, `-grow-cut`, `-hole`, `-held`, `-again`, `-settle-files`, `-runs`,
-  `-fence`, `-list`, `-settle-cut`, `-grow-up`. They leave `DrainInSteps` FALSE. Only `DrainStart` makes a drain or an ask, and it needs
-  `DrainInSteps`; the changed steps (`Reopens`, `DrainAnswer`, `Answered`) do something only with one. So their states are the ones of before.
+- All 28 `ci` configurations pass and all 37 negative ones stop at the property they name, with the `purge.tla` of this branch.
+- Four take a drain in steps, which is what changed: `ci-drain` (13.6 million states, 725 s with 4 workers), `ci-drain-held` (15.9 million, 2,166 s
+  beside other runs), `ci-drain-owner` (32 s), `ci-held-owner` (49 s). The slowest of the others alone on this machine: `ci-fence` 1,401 s,
+  `ci-settle-cut` 1,366 s, `ci-list` 1,070 s. A hosted runner has 2,000 s for each. The change cannot reach those others: only `DrainStart` makes a drain or an ask, and it
+  needs `DrainInSteps`.
+- These passes are this machine's. `lane.py ready` and `ship` want them from the hosted runners, which my brief does not let me start.
 - `ci-drain` and `ci-drain-held` cost more than before, by how much I did not measure: `scripts/model-times.tsv` has 83 and 150 s for them on
   the M4 Pro, and wants new times. `ci-drain-owner` has 357,398 states, 329,906 before. The deep ones were not run.
 
@@ -97,5 +97,6 @@ These are worked out from samples of 5 traces a run, not from three timed runs.
 
 - **cloud/checks-m's fix 965875d6 (truncate 54029) conflicts with this branch** in `trace_purge.tla`, at `Between`. Keep both: merged by hand, 54029
   passes. Without it, 54029 still fails here.
-- The three packages not finished, the recall traces, and the 15 configurations above.
+- The three packages not finished, `internal/meta` whole on this base (it passed on base-stack-e), and the recall traces.
+- I ran past the four hours, by two, for the last 15 `ci` configurations alone, as your note made them the condition.
 - Notes found: three, all followed. No notification was sent. staleattr2 is left out.
