@@ -119,6 +119,22 @@ unfound. Then take the dead drive off the node's `devices` (or `-device`), or th
 failed and `status` stays DEGRADED, and add the new drive as in [Add a disk](#add-a-disk); it joins
 under a new ID.
 
+## A disk ID with no drive behind it
+
+**When:** the disk IDs skip a number, or a new drive came up under a higher ID than you expected. A node
+killed while it formatted a new drive could leave this before that was fixed: the drive was formatted again at the
+next start and joined under the next ID. The skipped one never held data.
+
+```console
+$ rock-solid explain disk 3
+disk 3  retired, was on node-2
+retired  its drive was formatted again and reports as disk 4: rock-solid explain disk 4
+```
+
+A retired disk needs nothing from you: no copy is placed on it, `status` leaves it out, and it cannot be removed
+from the record, as an ID is never used again. If `explain disk` says the disk is down instead, its drive never came back on
+that node: declare it lost, as [above](#replace-a-dead-disk).
+
 ## Give up chunks no disk holds
 
 **When:** `status` names a PG with unfound chunks (UNAVAILABLE, or DEGRADED while the PG peers again) or a PG
