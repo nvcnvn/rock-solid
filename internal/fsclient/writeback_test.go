@@ -265,10 +265,10 @@ func TestPlantedWriteBackBugsFailTheMountsRun(t *testing.T) {
 		n    int
 		inv  string
 	}{
-		{plants{lossToOwnOnly: true}, 0, seeds.For(48, 59), invLossReported},
-		{plants{lossToAll: true}, 0, seeds.For(42, 59), invErrno},
-		{plants{lossKept: true}, 0, seeds.For(39, 59), invErrno},
-		{plants{flushDropped: true}, 0, seeds.For(28, 59), invErrno},
+		{plants{lossToOwnOnly: true}, 4, seeds.For(14, 60), invLossReported},
+		{plants{lossToAll: true}, 2, seeds.For(41, 60), invErrno},
+		{plants{lossKept: true}, 2, seeds.For(44, 60), invErrno},
+		{plants{flushDropped: true}, 4, seeds.For(22, 60), invErrno},
 	} {
 		if !seeds.Catch(t, &budget, c.seed, c.n, func(seed uint64) (bool, error) {
 			r := newFSRun(t, seed, c.p)
@@ -283,16 +283,16 @@ func TestPlantedWriteBackBugsFailTheMountsRun(t *testing.T) {
 
 // A flush the devices took while every handle of its file on the node owes a refusal's loss, but
 // lost, fails the mounts' run: the writer's failed fsync reports the refused flush's loss, not
-// this one's, so its clean close after covers this write. Seed 3 reads it back as zero.
+// this one's, so its clean close after covers this write. Seed 2 reads it back as zero.
 func TestAFlushLostWhileALossIsOwedFailsTheMountsRun(t *testing.T) {
 	budget := seeds.Budget{Seeds: plantBudget}
-	if n := seeds.For(25, 59); !seeds.Catch(t, &budget, 3, n, func(seed uint64) (bool, error) {
+	if n := seeds.For(20, 60); !seeds.Catch(t, &budget, 2, n, func(seed uint64) (bool, error) {
 		r := newFSRun(t, seed, plants{})
 		r.writeBack, r.zeroOwed = true, true
 		r.inv.Only(invCloseToOpen)
 		return breaks(r.run(), invCloseToOpen)
 	}) {
-		t.Errorf("the scan from seed 3 broke no %q", invCloseToOpen)
+		t.Errorf("the scan from seed 2 broke no %q", invCloseToOpen)
 	}
 }
 

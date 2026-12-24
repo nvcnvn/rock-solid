@@ -338,6 +338,7 @@ func recallScript(t *testing.T, p plants) *fileTrace {
 	buffering.ok(buffering.sync(fuseproto.OpRelease, ino, bfh))
 	h.ok(h.write(ino, fh, 0, words(11, 0, 64)))
 	h.ok(h.datasync(ino, fh))
+	h.ok(h.dsyncWrite(ino, fh, 0, words(12, 0, 64)))
 
 	setlk(fh, 1, 0, wholeFile, fuseproto.LockWrite)
 	h.ok(h.write(ino, fh, 0, words(13, 0, 64)))
