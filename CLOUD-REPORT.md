@@ -1,4 +1,4 @@
-RUNNING: only seeds of internal/fsclient, whose code this does not touch, and of the write-back run are still under way; the rest is done.
+READY: the run's rule is corrected and still catches a planted fault. The checks pass but for five failures the base has too: four tests of internal/node and lint's file sizes.
 
 # #533: a read of 64 KiB is answered with 4 KiB
 
@@ -12,7 +12,7 @@ Inode 7 is a file of the commit job, 65,536 bytes long since before the faults b
 | Time | What |
 | --- | --- |
 | 49.64 s | client 11 opens the file, read only |
-| 49.67 s | its read of 64 KiB sends a READ of page 0; the daemon answers only at 55.89 s (a storage node was down and a link cut) |
+| 49.67 s | its read of 64 KiB sends a READ of page 0; the daemon answers only at 55.89 s (why it took 6 s was not looked into) |
 | 53.07 s | client 10, on the same mount, writes page 15; the daemon buffers it and answers. No fsync follows |
 | 55.89 s | page 0 is answered, and the kernel sends a READ of page 1 |
 | 59.85 s | the daemon is killed, and the buffered write of page 15 dies with it |
@@ -51,7 +51,9 @@ Times are on 4 shared CPUs.
 | `internal/sim/...`, `tools/filehist` | pass |
 | Conformance, recall and purge, seeds 0 to 19 and 10 fresh from 379163159985 | pass, 3,737 s and 1,298 s |
 | Seeds from 379163159985: TestAResumedProcessEndsItsLeaseBeforeItsMountsSession (100), TestAStoppedClientProcessResumesWithItsLocksLeft (100), TestACleanStopAroundAFaultLosesNothing (200) | pass |
-| 200 seeds of each seeded test of internal/fsclient, 100 of TestMountsWriteBackUnderTheLeadersGrants, the other packages that import internal/sim | under way |
+| Seeds from 379163159985: TestMountsWriteBackUnderTheLeadersGrants (100) | pass, 1,464 s. An earlier run over 200 hit the test's 30 minute limit on the loaded machine, with no invariant broken in it |
+| 200 seeds from 379163159985 of each of the 27 seeded tests of internal/fsclient | pass |
+| The other packages that import internal/sim (cmd, core, disklog, driver/tcp, driver/uring, lease, loop, lsm, meta, raftshard, chunkstore) | pass, 6,318 s |
 
 ## Not checked
 - What a log read of the swarm run returned before it stopped is not held to the log's records: that hold counts as lost, as after a plain EIO.
