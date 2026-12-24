@@ -205,6 +205,13 @@ RecoveredLate(l) ==
 \* The decision of l's interval its own copy was ordered under.
 OwnDec(l) == {x \in dec : x.n = l.n /\ x.p = ChunkPG[l.c] /\ x.k = l.iv}
 
+\* Whether l's write went to the members alone: the activation it was ordered
+\* under listed nothing of the chunk on the primary's disk, so the store logged
+\* none of it there. However late its record comes, and whatever a later decision
+\* listed by then, the disk is as it was. RecoverLate and RecoverOver are for the
+\* copy that a listed disk logs.
+Relayed(l) == \E x \in OwnDec(l) : l.c \notin x.ol
+
 \* A crash loses a suffix of a disk's log in LSN order, and a primary submits its
 \* own records in the order it orders them, so the mayfail lines, newest first,
 \* lose a prefix of themselves: a line loses its version only if the one before
@@ -349,7 +356,7 @@ Line(l) ==
     \/ /\ l.k = "recovered"
        /\ RecoveryOrdered(l)
        /\ IF RecoveryOver(l)
-          THEN IF miss[ddisk[l.n]][l.c] # NoMiss /\ \E x \in OwnDec(l) : CopyKept(l.n, l.c, x, l.v)
+          THEN IF ~Relayed(l) /\ miss[ddisk[l.n]][l.c] # NoMiss /\ \E x \in OwnDec(l) : CopyKept(l.n, l.c, x, l.v)
                THEN \E x \in OwnDec(l) : RecoverOver(l.n, l.c, x, l.v, IF l.s = 0 THEN ddisk[l.n] ELSE l.s)
                ELSE UNCHANGED vars
           ELSE IF ~Lacks(ddisk[l.n], l.c)
@@ -362,7 +369,8 @@ Line(l) ==
                /\ RecoverLine(l)
     \/ /\ l.k = "recoveredlate"
        /\ RecoveredLate(l)
-       /\ IF l.v = 0 THEN \E x \in OwnDec(l) : RecoverLate(l.n, l.c, x)
+       /\ IF Relayed(l) THEN UNCHANGED vars
+          ELSE IF l.v = 0 THEN \E x \in OwnDec(l) : RecoverLate(l.n, l.c, x)
           ELSE IF \E x \in OwnDec(l) : CopyKept(l.n, l.c, x, l.v)
           THEN \E x \in OwnDec(l) : RecoverOver(l.n, l.c, x, l.v, IF l.s = 0 THEN ddisk[l.n] ELSE l.s)
           ELSE UNCHANGED vars
