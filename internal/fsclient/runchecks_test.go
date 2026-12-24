@@ -1,6 +1,7 @@
 package fsclient
 
 import (
+	"bytes"
 	"errors"
 	"flag"
 	"fmt"
@@ -669,38 +670,63 @@ func drawKernel(seed uint64) (sim.Kernel, *core.Rand) {
 	return k, nil
 }
 
-// The adversary catches a daemon bug at seeds Linux's usual order misses. Planted, readPastWrite
-// serves a READ without waiting for the WRITEs of its bytes the kernel sent before it: once a page
-// a write filled leaves the cache before its WRITE lands, as invalidate_inode_pages2 drops it at an
-// OPEN without keep_cache or a new mtime, a READ of it caches the old bytes over the acknowledged
-// write, which a later read on that node returns.
-// The scan takes a seed whose run breaks it with the adversary and keeps it without.
+// The adversary shows a daemon bug Linux's usual order hides. Planted, readPastWrite serves a READ without waiting for the
+// WRITEs of its bytes the kernel sent before it (issue #126). A write's WRITE is out and another node changed the file's mtime.
+// Only the adversary makes the attributes stale then, so a read asks for them, the new mtime drops the page, and its READ caches
+// the old bytes over the write, which a read after the write's return still gives.
 func TestTheAdversaryCatchesAReadPastAWrite(t *testing.T) {
-	// Half the budget, as a seed can cost two runs, so the package's plant scans all missing
-	// still end inside the gate's 30 minutes.
-	budget := seeds.Budget{Seeds: plantBudget / 2}
-	run := func(seed uint64, adversary bool) (bool, error) {
-		r := newFSRunOn(t, seed, plants{readPastWrite: true}, 0, func(seed uint64) (sim.Kernel, *core.Rand) {
-			k, a := drawKernel(seed)
-			if !adversary {
-				return k, nil
+	stale := func(planted, adversary bool) (n int) {
+		for seed := range uint64(64) {
+			h, k, ino := pagedFile(t, 1)
+			h.m.plant.readPastWrite = planted
+			w, r := k.Process(1), k.Process(2)
+			w.Open("f", 2)
+			r.Open("f", 0)
+			h.kernel(k, -1)
+			r.Read(0, 8)
+			h.kernel(k, -1)
+			a := h.attr(ino)
+			a.Mtime += 1e9
+			h.setAttr(ino, a)
+			if adversary {
+				k.Adversary(core.NewRand(seed))
 			}
-			if a == nil {
-				a = core.NewRand(seed ^ kernelSeed)
+			h.held = true
+			fresh := words(9, 0, 8)
+			w.Write(0, fresh)
+			h.kernel(k, -1)
+			r.Read(0, 8)
+			h.kernel(k, -1)
+			h.pump(100)
+			h.deliver(k)
+			h.kernel(k, -1)
+			// The storage answers the READ, if one is out, before the WRITE sent first.
+			for ; len(h.chunks) > 0; h.deliver(k) {
+				c := h.chunks[len(h.chunks)-1]
+				h.chunks = h.chunks[:len(h.chunks)-1]
+				h.answerChunk(c)
+				h.serve()
 			}
-			return k, a
-		}, 0)
-		r.inv.Only(invOwnWrites)
-		return breaks(r.run(), invOwnWrites)
-	}
-	if !seeds.Catch(t, &budget, 957, seeds.For(4, 192), func(seed uint64) (bool, error) {
-		if caught, err := run(seed, true); !caught {
-			return false, err
+			h.held = false
+			h.kernel(k, -1)
+			if w.Busy() || r.Busy() || w.Errno != 0 {
+				t.Fatalf("seed %d: write busy %v, errno %d, read busy %v", seed, w.Busy(), w.Errno, r.Busy())
+			}
+			r.Read(0, 8)
+			h.kernel(k, -1)
+			if !bytes.Equal(r.Data, fresh) {
+				n++
+			}
 		}
-		hidden, err := run(seed, false)
-		return !hidden, err
-	}) {
-		t.Error("no seed's run with the adversary broke the node's own writes where the run without it kept them")
+		return n
+	}
+	if n := stale(true, true); n == 0 {
+		t.Error("no draw of the adversary's left the old bytes cached over the write")
+	}
+	for _, c := range [][2]bool{{true, false}, {false, true}, {false, false}} {
+		if n := stale(c[0], c[1]); n > 0 {
+			t.Errorf("planted %v, adversary %v: %d of 64 reads after the write gave the old bytes", c[0], c[1], n)
+		}
 	}
 }
 
