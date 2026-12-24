@@ -539,6 +539,9 @@ func (m *Machine) setattr(o *op, out *Output) {
 			b.Ctime = o.now
 		}
 		o.attr, o.writes = b, n.writes
+		if n.since = (claim{}); s.Valid&fuseproto.AttrSize == 0 {
+			n.carries(b.Size) // One that sets the size cuts the writes it does not cover.
+		}
 		o.step = 3
 		switch {
 		case s.Valid&fuseproto.AttrSize != 0:
@@ -578,10 +581,14 @@ func (m *Machine) setattr(o *op, out *Output) {
 			n.reported, n.hidden, n.owed = 0, false, false
 		}
 		if cut {
-			n.written, n.acked, n.others, n.lowered = min(n.written, s.Size), min(n.acked, s.Size), min(n.others, s.Size), m.seq
+			if n.since.written > s.Size {
+				n.since = claim{} // It cut a write counted meanwhile, so that came before it.
+			}
+			n.cutTo(s.Size)
+			n.others, n.lowered = min(n.others, s.Size), m.seq
 		}
-		if s.Valid&fuseproto.AttrSize != 0 {
-			m.sizeStored(o, n)
+		if s.Valid&fuseproto.AttrSize != 0 && !m.plant.truncKeepsClaim {
+			m.sizeStored(n)
 		}
 		if s.Valid&fuseproto.AttrSize != 0 && o.attr.Size == 0 && !m.mayBeUndoing(o) {
 			m.lossGone(ino)
