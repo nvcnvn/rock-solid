@@ -214,6 +214,15 @@ FirstChunks(i) == TCreated[i]
 RaisedChunks(w, h) ==
     LET cs == IF Trace[line].k = "txn" THEN Trace[line].f[w.i].alloc \ h[2] ELSE {}
     IN IF ChunkOf(w.b) \in cs THEN {cs} ELSE {}
+\* Nor may a merge try every set of chunks its entry may cover beside its own, 2^17 of them: only the one the line shows is left.
+MergedChunks(old, s, cs) ==
+    LET any == {c \in ChunkIds \ (old[2] \cup cs) : Min(old[1], s) <= c * ChunkBytes}
+        l == Trace[line]
+    IN IF old = None THEN {{}}
+       ELSE IF l.k # "txn" THEN SUBSET any
+       ELSE {more \in {l.f[i].entry[2] \ (old[2] \cup cs) : i \in {x \in Inodes : l.f[x].entry # None}} : more \subseteq any}
+\* TLC works out Permutations(Nodes) as it starts, 40 million for 11 sessions, and a trace has no use for them.
+NoSymmetry == {}
 \* The purger keeps purge_window punches in flight, which the spec bounds at 2 for its state count alone.
 AnyWindow == Chunks
 
