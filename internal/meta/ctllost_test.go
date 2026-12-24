@@ -9,6 +9,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/disklog/disklogtest"
 	"github.com/nvcnvn/rock-solid/internal/raftshard"
 	"github.com/nvcnvn/rock-solid/internal/sim"
 )
@@ -101,7 +102,7 @@ func TestACtlVoterPastALostRecordStopsAtEveryRestart(t *testing.T) {
 	if top <= lsns[last] {
 		t.Fatalf("no record after f's newest round (LSN %d)", lsns[last])
 	}
-	r.disks[f].FlipBit(lbas[last], 60, 1)
+	disklogtest.RotHeader(r.disks[f], lbas[last], 60, 1)
 	r.failing = true
 	r.pass = func(w *hostWork) bool { return false }
 	for restart := range 2 {

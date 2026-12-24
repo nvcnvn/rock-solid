@@ -9,6 +9,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/disklog/disklogtest"
 	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
 
@@ -246,7 +247,7 @@ func (d *damageRun) damageHeaders() {
 			return p.lsn <= d.log.ReplayFloor() && p.lsn+uint64(d.cfg.CommitDepth) < d.log.DurableLSN()
 		})
 		if len(behind) > 0 {
-			d.disk.FlipBit(behind[d.r.Below(uint64(min(len(behind), 4)))], int(d.r.Below(56)), 1<<d.r.Below(8))
+			disklogtest.RotHeader(d.disk, behind[d.r.Below(uint64(min(len(behind), 4)))], int(d.r.Below(56)), 1<<d.r.Below(8))
 			d.hurt = true
 		}
 		return
@@ -309,7 +310,7 @@ func (d *damageRun) recoverShort() (res *recovered, short bool) {
 		}
 		if misread != 0 && a.Kind == core.ActDiskRead && a.LBA <= misread && misread < a.LBA+core.LBA(a.Len/core.BlockSize) {
 			if flipped = skip == 0; flipped {
-				d.disk.FlipBit(misread, byteAt, 1)
+				disklogtest.RotHeader(d.disk, misread, byteAt, 1)
 				d.misreads++
 			}
 			skip--

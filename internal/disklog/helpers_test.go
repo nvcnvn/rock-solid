@@ -22,7 +22,22 @@ type testRecord struct {
 	image    []byte
 }
 
-func fixCRC(b []byte, at int) { core.PutCRC32C(b[at:], headerCRC(b, at)) }
+// fixCRC makes good the checksum at byte at of header b, and the copy of a segment's or the parity of a record's.
+func fixCRC(b []byte, at int) {
+	if at != recCRC {
+		segment := string(b[:len(segmentMagic)]) == segmentMagic
+		if segment {
+			clear(b[core.BlockSize-sectorSize:])
+		}
+		core.PutCRC32C(b[at:], headerCRC(b, at))
+		if segment {
+			copy(b[core.BlockSize-sectorSize:], b[:sectorSize])
+		}
+		return
+	}
+	core.PutCRC32C(b[at:], recordCRC(b))
+	setParity(b, len(b)-sectorSize)
+}
 
 func buildData(t testing.TB, entries []Entry, payloads [][]byte) []byte {
 	t.Helper()

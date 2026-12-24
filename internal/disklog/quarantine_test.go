@@ -8,6 +8,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/disklog/disklogtest"
 	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
 
@@ -68,11 +69,11 @@ func TestQuarantinedSegmentsAreNeverReused(t *testing.T) {
 		damaged := slices.Sorted(slices.Values(old[:3]))
 		saved := map[uint32][]byte{}
 		for _, s := range damaged {
-			h.disk.FlipBit(h.geo.LBA(s, 0), int(r.Below(52)), 1<<r.Below(8))
+			disklogtest.RotHeader(h.disk, h.geo.LBA(s, 0), int(r.Below(52)), 1<<r.Below(8))
 			saved[s] = h.read(h.geo.LBA(s, 0), uint64(h.geo.SegmentBlocks))
 		}
 		freeSeg := h.geo.SegmentCount - 1
-		h.disk.FlipBit(h.geo.LBA(freeSeg, 0), int(r.Below(52)), 1<<r.Below(8))
+		disklogtest.RotHeader(h.disk, h.geo.LBA(freeSeg, 0), int(r.Below(52)), 1<<r.Below(8))
 		h.ioRand = r.Fork()
 
 		res := h.reopen()
@@ -135,7 +136,7 @@ func TestQuarantineReplayThroughADamagedSegmentIsCorruption(t *testing.T) {
 	t.Run("the first segment", func(t *testing.T) {
 		h := formatted(t, 1<<16*core.BlockSize, testConfig(0))
 		oneBlockWrites(h, 60)
-		h.disk.FlipBit(h.geo.LBA(1, 0), 30, 1)
+		disklogtest.RotHeader(h.disk, h.geo.LBA(1, 0), 30, 1)
 		wantCorrupt(t, h.recover(disklog.ModeOpen), 1)
 	})
 	t.Run("the newest segment with several records", func(t *testing.T) {
@@ -143,7 +144,7 @@ func TestQuarantineReplayThroughADamagedSegmentIsCorruption(t *testing.T) {
 		oneBlockWrites(h, 60)
 		last := h.eventsOf(disklog.Durable)[59]
 		first := slices.IndexFunc(h.eventsOf(disklog.Durable), func(ev disklog.Event) bool { return ev.Segment == last.Segment })
-		h.disk.FlipBit(h.geo.LBA(last.Segment, 0), 30, 1)
+		disklogtest.RotHeader(h.disk, h.geo.LBA(last.Segment, 0), 30, 1)
 		wantCorrupt(t, h.recover(disklog.ModeOpen), uint64(first+1))
 	})
 	t.Run("the newest segment with one record", func(t *testing.T) {
@@ -154,7 +155,7 @@ func TestQuarantineReplayThroughADamagedSegmentIsCorruption(t *testing.T) {
 		if durable[62].Segment == last.Segment || last.Block != 1 {
 			t.Fatalf("record 64 at segment %d block %d does not open a segment", last.Segment, last.Block)
 		}
-		h.disk.FlipBit(h.geo.LBA(last.Segment, 0), 30, 1)
+		disklogtest.RotHeader(h.disk, h.geo.LBA(last.Segment, 0), 30, 1)
 		segment := h.read(h.geo.LBA(last.Segment, 0), uint64(h.geo.SegmentBlocks))
 		wantCorrupt(t, h.recover(disklog.ModeOpen), 64)
 		if !bytes.Equal(h.read(h.geo.LBA(last.Segment, 0), uint64(h.geo.SegmentBlocks)), segment) {

@@ -10,6 +10,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/disklog/disklogtest"
 	"github.com/nvcnvn/rock-solid/internal/meta"
 	"github.com/nvcnvn/rock-solid/internal/ops"
 	"github.com/nvcnvn/rock-solid/internal/sim"
@@ -506,7 +507,7 @@ func TestADisksFactsNameItsLostPGsPastACheckpoint(t *testing.T) {
 	if !ok || x.Header == 0 {
 		t.Fatal("no mapping of the chunk's block")
 	}
-	disk.FlipBit(x.Header, 60, 1)
+	disklogtest.RotHeader(disk, x.Header, 60, 1)
 	d = open()
 	want, lost := []ops.PGName{{Pool: 1, PG: 0}, {Pool: 1, PG: 1}}, d.d.st.LostLSN()
 	var f ops.Facts
