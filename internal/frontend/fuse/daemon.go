@@ -206,6 +206,9 @@ func (d *Daemon) Adopt(ctx *core.Context, dev Device, st *State, state int, inc 
 	return err
 }
 
+// Resent counts the waiting requests the kernel resent (fsclient.Mount.Resent).
+func (d *Daemon) Resent() int { return d.g.Resent() }
+
 // Settled takes the node's word that the resumed session's older incarnations are fenced
 // (fsclient.Mount.Settled).
 func (d *Daemon) Settled() { d.g.Settled() }
