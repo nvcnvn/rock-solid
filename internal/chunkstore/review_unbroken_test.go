@@ -24,6 +24,7 @@ func reviewWhole(t *testing.T, seed uint64, rechosen bool) (proven int, bad stri
 	h.inv.Off(invReplay)
 	h.inv.Off(invReads)
 	h.inv.Off(invAcked)
+	h.inv.Off(invMove)
 	chunks := []core.ChunkID{{Volume: 1, Inode: 7, Index: 1}, {Volume: 1, Inode: 7, Index: 2}, {Volume: 1, Inode: 7, Index: 3}}
 	content := map[core.ChunkID]map[uint64]reviewImage{}
 	last, listed := map[core.ChunkID]uint64{}, map[core.ChunkID]uint64{}
@@ -46,15 +47,17 @@ func reviewWhole(t *testing.T, seed uint64, rechosen bool) (proven int, bad stri
 			if r.IntN(3) > 0 {
 				im[b] = next()
 				data[uint16(b)] = im[b]
+			} else {
+				holes = append(holes, uint16(b))
 			}
 		}
 		if len(data) == 0 {
-			im[0] = next()
+			im[0], holes = next(), holes[1:]
 			data[0] = im[0]
 		}
 		return im, data, holes
 	}
-	refill := map[core.ChunkID]map[uint16]byte{}
+	refill, holes := map[core.ChunkID]map[uint16]byte{}, map[core.ChunkID][]uint16{}
 	for range 6 + r.IntN(24) {
 		c := chunks[r.IntN(len(chunks))]
 		switch k := r.IntN(12); {
@@ -69,8 +72,8 @@ func reviewWhole(t *testing.T, seed uint64, rechosen bool) (proven int, bad stri
 					if rechosen && r.IntN(2) == 0 {
 						v = last[c]
 					}
-					im, data, _ := image()
-					content[c][v], refill[c], listed[c], last[c] = im, data, v, v
+					im, data, hs := image()
+					content[c][v], refill[c], holes[c], listed[c], last[c] = im, data, hs, v, v
 					ls = append(ls, ChunkVersion{Chunk: c, Version: v})
 				}
 			}
@@ -84,7 +87,7 @@ func reviewWhole(t *testing.T, seed uint64, rechosen bool) (proven int, bad stri
 			}
 			h.settle()
 		case k <= 2 && listed[c] != 0:
-			id := h.recoverWrite(Request{Pool: testPool, Chunk: c, HasVer: true, Ver: listed[c], Interval: in, Buf: recoveryBuf(h, refill[c])})
+			id := h.recoverWrite(Request{Pool: testPool, Chunk: c, HasVer: true, Ver: listed[c], Interval: in, Buf: recoveryBuf(h, refill[c], holes[c]...)})
 			h.settle()
 			h.ok(id)
 			delete(listed, c)
@@ -186,6 +189,12 @@ func reviewWhole(t *testing.T, seed uint64, rechosen bool) (proven int, bad stri
 				has = h.disk.Read(e.LBA+core.LBA(uint16(b)-e.First), 1)[0]
 			}
 			if has != want && (!rechosen || named) {
+				if os.Getenv("REVIEW_DUMP") != "" {
+					for _, rec := range h.records {
+						t.Logf("lsn %d seg %d %+v", rec.lsn, rec.segment, rec.entries)
+					}
+					t.Logf("lost %d %+v; reported %+v", h.s.LostLSN(), h.s.lost, got)
+				}
 				return proven, fmt.Sprintf("seed %d: chunk %d reported whole at %#x (named after the loss: %v), block %d holds %d, want %d:%s", seed, p.Chunk.Index, p.Whole, named, b, has, want, log)
 			}
 		}

@@ -1,0 +1,97 @@
+package chunkstore
+
+import (
+	"bytes"
+	"testing"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/disklog"
+)
+
+// A write of more blocks than a record holds goes out behind another chunk's write in one round, so the entry naming its writer
+// closes one record and its first blocks open the next. That next record alone is lost. The writer's entry says nothing of the
+// blocks, so the disk must not report the chunk whole.
+func TestReviewAWriteWhoseFirstBlocksAreLostIsNotWhole(t *testing.T) {
+	h := newRecoveryHarness(t)
+	a, b := core.ChunkID{Volume: 1, Inode: 7, Index: 1}, core.ChunkID{Volume: 1, Inode: 7, Index: 2}
+	h.sync(h.persist(0, 1, 3, nil))
+	x := h.numbered(a, 0, 25, MakeVersion(3, 1), 1)
+	h.sync(h.numbered(b, 0, 16, MakeVersion(3, 1), 2))
+	h.ok(x)
+	first, _ := h.s.Index().Lookup(testPool, b, 0)
+	rest, _ := h.s.Index().Lookup(testPool, b, 15)
+	alone := false
+	for _, r := range h.records {
+		if n := len(r.entries); r.entries[n-1].Kind == disklog.EntryWriter && r.entries[n-1].Chunk == b {
+			alone = true
+		}
+	}
+	if !alone || first.Header == rest.Header {
+		t.Fatalf("the write's entries lie otherwise: writer alone %v, blocks 0 and 15 in %d and %d", alone, first.Header, rest.Header)
+	}
+	h.sync(h.numbered(core.ChunkID{Volume: 1, Inode: 7, Index: 3}, 0, 1, MakeVersion(3, 1), 9))
+	h.disk.FlipBit(first.Header, 60, 1)
+	h.inv.Off(invReplay)
+	h.inv.Off(invReads)
+	h.inv.Off(invAcked)
+	restart(h)
+	if h.s.Err() != nil || h.s.LostLSN() == 0 {
+		t.Fatalf("the store opens with %v, lost LSN %d", h.s.Err(), h.s.LostLSN())
+	}
+	got, _ := h.peerState(0, 1)
+	for _, p := range got {
+		if p.Chunk == b && p.Whole != 0 {
+			t.Errorf("the disk lost blocks 0 to 13 of the chunk's one write and reports it whole: %+v", p)
+		}
+	}
+}
+
+// What a client reads. A write of a whole chunk is acknowledged on disks 1 and 2, sent with another chunk's. Disk 1 loses the
+// record of its first blocks alone, disk 2 a record of a third chunk. The PG stops, and an operator gives it up once. No
+// second give-up takes a copy as it is, so the write reads whole, or as unfound.
+func TestReviewAnAcknowledgedWriteIsNotServedInPartAfterOneGiveUp(t *testing.T) {
+	tbl := rtable(1, 1)
+	tbl.Pools[0].Replicas = 2
+	tbl.Pools[0].PGs[0].Members = upMembers(1, 2)
+	c := newRCluster(t, tbl)
+	x, last := chunkIn(pg0, 1, 0), chunkIn(pg0, 1, 60)
+	lostDroppedWrite(c, x, 0, 5)
+	var ids []core.RequestID
+	for i := range uint32(48) {
+		ids = append(ids, c.write(pg0, chunkIn(pg0, 1, 1+i), 0, bytes.Repeat([]byte{7}, 13*core.BlockSize)))
+		if i == 24 {
+			ids = append(ids, c.write(pg0, x, 0, bytes.Repeat([]byte{8}, core.ChunkSize)))
+		}
+	}
+	for _, id := range ids {
+		c.until(id)
+		if rp := c.reply(id); rp.Status != StatusOK {
+			t.Fatalf("a write answered %+v", rp)
+		}
+	}
+	c.settle()
+	lostDroppedWrite(c, last, 0, 9)
+	lostDroppedWrite(c, chunkIn(pg0, 1, 61), 0, 9)
+	header := func(d int, ch core.ChunkID, b uint16) core.LBA {
+		e, ok := c.reps[d].Store().Index().Lookup(testPool, ch, b)
+		if !ok || e.Header == 0 {
+			t.Fatalf("disk %d maps no record of block %d", d+1, b)
+		}
+		return e.Header
+	}
+	for d, l := range []core.LBA{header(0, x, 0), header(1, last, 0)} {
+		c.s.Node(uint32(d)).Disk(0).FlipBit(l, 24, 0x10)
+		c.s.Crash(uint32(d), func(int, int, core.LBA) bool { return true })
+		c.s.Restart(uint32(d))
+	}
+	c.publish(c.next(func(t *Table) {
+		setInterval(t, pg0, 2)
+		_, e := t.entry(pg0)
+		e.Activated = 1
+	}), false)
+	c.runFor(60 * RetryAfter)
+	giveUpMute(c, false)
+	if st, b := readBlock(c, x); st == StatusOK && b[0] != 8 {
+		t.Errorf("block 0 reads %d with no error; the acknowledged write put 8 there, and disk 2 has it: %d", b[0], copyByte(c, 1, x, 0))
+	}
+}

@@ -117,3 +117,52 @@ func TestReviewAFormerDisksCopyIsNotTakenForTheChosenOne(t *testing.T) {
 		t.Errorf("the block read 14, nobody wrote, and it reads %d", b[0])
 	}
 }
+
+// After both give-ups the two copies are the same, and a write of the chunk is acknowledged on both disks, so whoever holds its
+// version holds the chunk whole. Disk 2 is away for one interval, in which nobody writes, and is listed for the chunk on its
+// return all the same. Disk 1 then dies before the refill, and the acknowledged write is unfound though disk 2 has it.
+func TestReviewADiskHoldingAWriteAcknowledgedAfterTheGiveUpKeepsItsCopy(t *testing.T) {
+	x, other := chunkIn(pg0, 1, 0), chunkIn(pg0, 1, 1)
+	c := muteDisks(t, oneChunk, [2]int{2, 0}, upMembers(1, 2), nil)
+	giveUpMute(c, false)
+	giveUpMute(c, true)
+	lostDroppedWrite(c, x, 0, 21)
+	lostDroppedWrite(c, other, 0, 22)
+	plantAll(c, func(p *replicaPlants) { p.noRecovery = true })
+	cutOff(c, 2)
+	reviewInterval(c, 5, Member{Disk: 1}, Member{Disk: 2, Mark: MarkDown})
+	reviewReads(t, c, x, "disk 1 alone", 21)
+	reviewHeal(c, 2)
+	reviewInterval(c, 6, upMembers(1, 2)...)
+	if ch := c.listed(1, x); ch.ListedIn != 0 {
+		t.Errorf("disk 2 is listed for a chunk it holds at the kept version, written after the give-up: %+v", ch)
+	}
+	if ch := c.listed(1, other); ch.ListedIn != 0 {
+		t.Errorf("disk 2 is listed for a chunk never given up: %+v", ch)
+	}
+	cutOff(c, 1)
+	plantAll(c, func(p *replicaPlants) { p.noRecovery = false })
+	reviewInterval(c, 7, Member{Disk: 2}, Member{Disk: 1, Mark: MarkDown})
+	c.runFor(20 * RetryAfter)
+	reviewReads(t, c, other, "the other chunk", 22)
+	reviewReads(t, c, x, "disk 2 alone", 21)
+}
+
+// Disk 1 is marked down for a full log when disk 2's copy is chosen. A member down so is read as a source, by version alone:
+// once disk 2 is gone, disk 3 is refilled with disk 1's 11.
+func TestReviewAFullDisksCopyIsNotTakenForTheChosenOne(t *testing.T) {
+	c, x, refill := reviewMute(t)
+	reviewInterval(c, 5, Member{Disk: 1, Mark: MarkDown}, Member{Disk: 2}, Member{Disk: 3})
+	reviewReads(t, c, x, "disk 2 leading", 14)
+	cutOff(c, 2)
+	reviewHeal(c, 1)
+	c.s.Partition(0, 1, false)
+	c.reps[0].Store().full = true
+	refill()
+	reviewInterval(c, 6, Member{Disk: 1, Mark: MarkDown}, Member{Disk: 2, Mark: MarkDown}, Member{Disk: 3})
+	c.reps[0].Store().full = true
+	c.runFor(20 * RetryAfter)
+	if st, b := readBlock(c, x); st == StatusOK && b[0] != 14 {
+		t.Errorf("the block read 14, nobody wrote, and it reads %d", b[0])
+	}
+}
