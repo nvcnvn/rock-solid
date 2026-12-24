@@ -392,7 +392,8 @@ func (m *Machine) wrote(o *op, out *Output) {
 // read reads through to the chunks, clamped to the file's size as the node holds it, read first
 // when it holds none, as for a successor's adopted handle: a short answer cuts the kernel's size.
 // What chunks answer once the session lease ran out is not served: an owner may have fenced the
-// session and freed the file, its purge zeroing the bytes, so the read waits to read again (Leased).
+// session and freed the file, its purge zeroing the bytes, so the read waits to read again (Leased). So it
+// does with attributes or a purge entry read by then: they may be of the freed file, and end the read short.
 // A chunk outside a restored file's allocation reads as zeros once the attributes, read again, still
 // leave it out, as another node adds a chunk before it writes there.
 // It waits first for the WRITEs of its bytes the kernel sent before it, whose pages the kernel
@@ -421,6 +422,11 @@ func (m *Machine) read(o *op, out *Output) {
 		out.Data = append(out.Data, o.buf)
 		o.buf = core.NoBuf
 		m.done(o)
+		return
+	}
+	if m.left == 0 && (o.step == writeReread || o.step == writePurge) {
+		o.step, o.purgeAt = 0, 0
+		m.parked = append(m.parked, o)
 		return
 	}
 	ino := o.req.NodeID
@@ -462,7 +468,10 @@ func (m *Machine) read(o *op, out *Output) {
 		o.step = writeReread
 		return
 	}
-	size := shown(m.node(ino)).Size
+	size, wait := m.served(o, m.node(ino), ino, out)
+	if wait {
+		return
+	}
 	switch {
 	case (o.req.Offset >= size || o.req.Size == 0) && o.copy:
 		out.Replies = fuseproto.AppendWrite(out.Replies, o.req.Unique, 0)
@@ -501,6 +510,31 @@ func (m *Machine) read(o *op, out *Output) {
 	if !sent {
 		m.read(o, out)
 	}
+}
+
+// served is the end of what READ o is given of n, file ino: n's own writes past the size too, unless a truncate
+// whose purge is pending may have cut them. The disks still hold what it cut below them, and the drain to come
+// ends their claim (drain), so o ends at the size then. A settle cuts none. wait reports that o reads the
+// purge entry first, as an extension does: it need not once one read after n's attributes last changed was absent.
+// o reads it once, whatever n takes meanwhile: a cut since overlaps o, which may show the file before it or after, and
+// asking again would keep o waiting for as long as another node keeps changing the file.
+func (m *Machine) served(o *op, n *node, ino uint64, out *Output) (size uint64, wait bool) {
+	size = shown(n).Size
+	if size == n.attr.Size || o.req.Offset+uint64(o.req.Size) <= n.attr.Size || !m.unpurged(n) || m.plant.readPastPurge {
+		return size, false
+	}
+	if o.purgeAt == 0 {
+		o.step = writePurge
+		m.purge(o, ino, false, out)
+		return 0, true
+	}
+	if m.purged(o, n) {
+		return size, false
+	}
+	if p, err := meta.DecodePurge(o.got[3].v); err == nil && p.Settles && !m.plant.settleHides {
+		return size, false
+	}
+	return n.attr.Size, false
 }
 
 // behindWrite reports a WRITE of o's bytes in hand that the kernel sent before o.
