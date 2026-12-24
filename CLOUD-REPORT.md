@@ -1,4 +1,4 @@
-READY. Four faults found and fixed, two of which lost an acknowledged write. One thing is yours to decide (finding 6: a fault the base has comes up about twice as often), and one test of the fresh round was cut off by the five hours.
+READY. Four faults found and fixed, two of which lost an acknowledged write. Yours to decide: finding 6, a fault the base has that now comes up about twice as often. The fresh round did not finish in five hours: 16 of the node package's 23 seeded tests and the store-only ones are missing (Left).
 
 # Peering in pages and one step a pass (#466, #490), on today's main
 
