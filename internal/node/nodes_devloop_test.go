@@ -226,4 +226,6 @@ type runDisk struct {
 	unmounted bool
 	// up is the run's rolling upgrade, nil for none.
 	up *upgradeRun
+	// writeRoom is the bytes clients' writes may hold of a storage node's pool, members' copies a chunk more, as a daemon limits them; 0 for no limit.
+	writeRoom int
 }
