@@ -21,18 +21,13 @@ const PurgeTimer core.TimerID = 0x70757267 << 32
 const purgeIDs = core.RequestID(1) << 40
 
 // purgeClient is the chunkstore.Client a purger term's punches go through: its replica's group
-// and slot, the term, and the first request ID of its range; sent holds the punches it has in
-// flight, and silent the placement groups that did not answer one in time, of which none is tried again
-// until next but on a new table; trial is the last one tried (purgewait.go).
+// and slot, the term, and the first request ID of its range, with its punches' waits.
 type purgeClient struct {
 	group, term uint64
 	slot        int
 	base        core.RequestID
 	cl          *chunkstore.Client
-	sent        []sentPunch
-	silent      []silentPG
-	trial       core.PGID
-	next        core.Tick
+	punchWaits
 }
 
 // purgeHost is how a device hosts its replicas' purgers: a client per purger term, the request IDs
@@ -108,6 +103,18 @@ func (d *Device) purge(ctx *core.Context, out *DeviceOutput) {
 	d.loopback(ctx, out)
 }
 
+// leaveLate has the purger of pc leave the entries whose punch is not answered in time, and try them again
+// once a placement group that was silent answers.
+func (d *Device) leaveLate(ctx *core.Context, pc *purgeClient, out *DeviceOutput) {
+	ph := &d.ph
+	ph.out.Reset()
+	again := pc.punchWaits.leaveLate(ctx, ctx.Now, pc.cl, &ph.plants, &ph.out, func(p *sentPunch) { d.sv.PunchLeft(p.token, meta.LeftSilent) })
+	d.purgeOut(ctx, pc, out)
+	if again {
+		d.sv.PurgeAgain(pc.group)
+	}
+}
+
 // purgeClient is the client of p's term on the replica in slot, made if there is none.
 func (d *Device) purgeClient(ctx *core.Context, slot int, p *meta.PurgePunch) *purgeClient {
 	ph := &d.ph
@@ -170,12 +177,7 @@ func (d *Device) purgeOut(ctx *core.Context, pc *purgeClient, out *DeviceOutput)
 			pc.probed(c.Token)
 			continue
 		}
-		if j := slices.IndexFunc(pc.sent, func(p sentPunch) bool { return p.token == c.Token }); j >= 0 {
-			if !ph.plants.keepPatience {
-				pc.answered(ctx.Now, &pc.sent[j])
-			}
-			pc.sent = slices.Delete(pc.sent, j, j+1)
-		}
+		pc.done(ctx.Now, c.Token, &ph.plants)
 		switch {
 		case c.Status == chunkstore.StatusOK || ph.plants.waitsAlways:
 			d.sv.Punched(c.Token, c.Status == chunkstore.StatusOK)
@@ -293,6 +295,8 @@ func (d *Device) purgeTable(ctx *core.Context, out *DeviceOutput) {
 		h.out.Reset()
 		h.cl.SetTable(ctx, *d.rep.Table(), &h.out)
 		d.sweepOut(ctx, out)
+		h.newTable(ctx.Now)
+		h.again()
 	}
 }
 

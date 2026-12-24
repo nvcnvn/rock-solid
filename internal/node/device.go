@@ -707,6 +707,9 @@ func (d *Device) Take(ctx *core.Context, o *Output, out *DeviceOutput) {
 			d.Hand(ctx, &o.Hands[i], out)
 		}
 	}
+	if o.Member {
+		d.sw.heard(ctx.Now)
+	}
 	if o.Table != nil {
 		d.Table(ctx, o.Table, out)
 	}

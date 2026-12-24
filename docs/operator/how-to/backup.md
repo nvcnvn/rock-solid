@@ -189,7 +189,8 @@ It can also miss:
 - a file cut shorter since the export, or with a hole punched in it, where less than a whole 4 MiB chunk was freed;
 - a file written over since the export, which reads its newer bytes. One emptied and written again shorter reads its newer
   bytes, then zeros up to its old size;
-- at most 16 chunks a disk for each volume, whose freeing was on its way when the node stopped.
+- chunks whose freeing was on its way when the node stopped: at most 16 a disk for each volume, and 16 more for each
+  placement group that had stopped answering.
 
 It can name a file that lost nothing: one an application punched a hole in, or cut and grew again, before the export; or
 one a disk that was away for a while last knew as deleted.
