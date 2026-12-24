@@ -317,3 +317,63 @@ func TestAMkdirShowsWhatALookupBroughtOfItsDirectory(t *testing.T) {
 		t.Errorf("the directory's parent is taken for %#x, not %#x", p, d)
 	}
 }
+
+// The mount's last other handle of f is closed while an open(2) with O_CREAT and O_TRUNC of it reads the attributes again:
+// the owner still counts the mount's open, which the CREATE is about to hand out.
+func TestACreateThatReadsItsAttributesAgainKeepsItsOpen(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, words(1, 0, 4096)))
+	h.ok(h.sync(fuseproto.OpFlush, ino, fh))
+	h.held, h.regs = true, nil
+	_, u, cut := h.cutting(ino)
+	h.send(fuseproto.Request{Opcode: fuseproto.OpGetattr, NodeID: ino})
+	again := h.take()
+	h.answerTxn(cut)
+	h.serve()
+	again = append(again, h.take()...)
+	h.release(ino, fh)
+	h.settle()
+	h.reads = append(h.reads, again...)
+	h.settle()
+	h.ok(u)
+	if slices.ContainsFunc(h.regs, func(rd Read) bool { return rd.Reg == meta.RegRelease }) {
+		t.Error("the mount's open was deregistered while the CREATE's handle is open")
+	}
+}
+
+// A chmod or link lands beside a stat, so the daemon reads the attributes again; meanwhile another node closes the file and
+// a process here opens it, which shows the daemon the closed size. The second read then fails: the call is answered with
+// that size, not with the one it left. The kernel takes it unchecked, and an O_APPEND write would go to the older one.
+func TestAChangeWhoseSecondReadFailsShowsTheCloseAnOpenBrought(t *testing.T) {
+	for name, req := range map[string]func(uint64) fuseproto.Request{
+		"chmod": func(ino uint64) fuseproto.Request {
+			return fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrMode, Mode: 0o640}}
+		},
+		"link": linkOf,
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, ino := closedFile(t)
+			u := h.landed(ino, req(ino))
+			again := h.take()
+			h.closes(ino)
+			open := h.send(fuseproto.Request{Opcode: fuseproto.OpOpen, NodeID: ino, Flags: 2})
+			h.settle()
+			h.ok(open)
+			for _, rd := range again {
+				h.m.ReadFailed(&h.ctx, rd.Token, &h.out)
+			}
+			h.serve()
+			h.settle()
+			var a fuseproto.Attr
+			if name == "link" {
+				a = h.entry(u).Attr
+			} else {
+				_, _, a, _ = fuseproto.DecodeAttrOut(h.ok(u))
+			}
+			if a.Size != closedSize {
+				t.Errorf("answered size %d after an open that read the %d another node closed", a.Size, closedSize)
+			}
+		})
+	}
+}
