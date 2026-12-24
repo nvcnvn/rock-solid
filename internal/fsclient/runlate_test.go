@@ -35,10 +35,12 @@ func (d *daemon) unsaved() (inos []uint64) {
 }
 
 // syncFailed reports whether an fsync of ino on daemon k's node, but for the op at not, that failed
-// or has not returned ran at any time in [from, to], or, whole, wholly inside it.
+// or has not returned ran at any time in [from, to], or, whole, wholly inside it. Not whole, it asks who
+// may have reported a loss, so a write counts too that synced and failed, or that has not returned.
 func (r *fsRun) syncFailed(k int, ino uint64, from, to core.Tick, not int, whole bool) bool {
 	for i, op := range r.hist.Ops() {
-		if i == not || op.Input[0] != sim.FileFsync|ino<<8 || r.nodeOf[op.Client] != k || op.Done && op.Output[0] == 0 {
+		synced := op.Input[0] == sim.FileWrite|ino<<8 && !whole && (!op.Done || sim.Syncs(op))
+		if i == not || op.Input[0] != sim.FileFsync|ino<<8 && !synced || r.nodeOf[op.Client] != k || op.Done && op.Output[0] == 0 {
 			continue
 		}
 		if whole && op.Done && op.Invoke >= from && op.Complete <= to || !whole && op.Invoke <= to && (!op.Done || op.Complete >= from) {
@@ -56,11 +58,11 @@ func (r *fsRun) lostGone(pr *runProc, from, to core.Tick) bool {
 	})
 }
 
-// told reports whether an fsync of pr's before its last call failed since it opened its file.
+// told reports whether an fsync, or a write that syncs, of pr's before its last call failed since it opened its file.
 func (r *fsRun) told(pr *runProc) bool {
 	ops := r.hist.Ops()
 	for i := pr.op - 1; i >= 0 && ops[i].Invoke >= pr.openedAt; i-- {
-		if ops[i].Client == pr.client && ops[i].Input[0]&0xff == sim.FileFsync && ops[i].Output[0] != 0 {
+		if ops[i].Client == pr.client && (ops[i].Input[0]&0xff == sim.FileFsync || sim.Syncs(ops[i])) && ops[i].Output[0] != 0 {
 			return true
 		}
 	}
@@ -92,6 +94,19 @@ func (r *fsRun) lossPending(k int, ino uint64, from, by core.Tick, i int) bool {
 	})
 }
 
+// toldTwice reports whether pr's last sync that failed since its open is a write whose error may not have
+// been its handle's report, so that the next fails too: one through a direct handle (lostToWrite), or one
+// that a fault failed by itself.
+func (r *fsRun) toldTwice(pr *runProc) bool {
+	ops := r.hist.Ops()
+	for i := pr.op - 1; i >= 0 && ops[i].Invoke >= pr.openedAt; i-- {
+		if kind := ops[i].Input[0] & 0xff; ops[i].Client == pr.client && ops[i].Output[0] != 0 && (kind == sim.FileFsync || sim.Syncs(ops[i])) {
+			return kind != sim.FileFsync && (pr.direct || r.faulted(pr.d.k, ops[i].Invoke, ops[i].Complete))
+		}
+	}
+	return false
+}
+
 // invLossUnread is lateRead's.
 const invLossUnread = "a handle opened after a write of its file was lost reads none of its bytes until an fsync of its own reported the loss, or, of the file on its node, one before its open"
 
@@ -110,14 +125,14 @@ func (r *fsRun) lateRead(pr *runProc) {
 	}
 }
 
-// lateReported checks pr's last call, if an fsync that returned 0, against the losses of before its
+// lateReported checks pr's last call, if an fsync or a write that syncs that returned 0, against the losses of before its
 // handle's open.
 func (r *fsRun) lateReported(pr *runProc) {
 	if pr.op >= len(r.hist.Ops()) || pr.p.Errno != 0 || pr.ino == 0 || r.lossErr != nil {
 		return
 	}
 	op := r.hist.Ops()[pr.op]
-	if op.Client != pr.client || op.Input[0]&0xff != sim.FileFsync {
+	if op.Client != pr.client || op.Input[0]&0xff != sim.FileFsync && !sim.Syncs(op) {
 		return
 	}
 	if at, owed := r.lateOwed(pr); owed {

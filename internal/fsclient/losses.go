@@ -167,11 +167,13 @@ func (m *Machine) lossGone(ino uint64) {
 	}
 }
 
-// refusedSync takes r, a request a handle of a session the mount left fails: an FSYNC reports with that
-// error what the file lost.
-func (m *Machine) refusedSync(r *fuseproto.Request) {
-	if r.Opcode == fuseproto.OpFsync {
-		m.reported(r.NodeID)
+// refusedSync takes o, a request a handle of a session the mount left fails: an FSYNC reports with that
+// error what the file lost, and so does a WRITE that syncs, but through a direct handle (lostToWrite).
+func (m *Machine) refusedSync(o *op) {
+	h := m.handles[o.req.Fh]
+	synced := o.write || o.req.Opcode == fuseproto.OpWrite && m.mustSync(o)
+	if synced && (h == nil || !h.direct) || !synced && o.req.Opcode == fuseproto.OpFsync {
+		m.reported(o.req.NodeID)
 	}
 }
 
