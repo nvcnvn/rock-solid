@@ -4,8 +4,10 @@ import (
 	"bytes"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/disklog"
 )
 
 // restartOnOlder restarts disk n+1's node with table old as its first, which then learns the table of now: only a first table has
@@ -279,4 +281,42 @@ func TestACopyThatCountsAcrossASplitNumbersTheAnswerAnew(t *testing.T) {
 		}
 	})
 	c.settle()
+}
+
+// Taking a list into the index costs what its chunks do: with 500 writes of the PG still in the resend table, as the clients had them
+// outstanding, a list of 4,000 chunks takes about as long as with none. Index.forget reads the PG's whole resend table for each chunk of
+// the list, all in the pass that takes the end of the log's round, and the disk's heartbeat waits for that pass.
+func TestAListsCostDoesNotGrowWithTheWritesOutstanding(t *testing.T) {
+	const chunks = 4000
+	take := func(outstanding uint64) time.Duration {
+		c := newRCluster(t, rtable(1, 1))
+		c.untilActive()
+		var last core.RequestID
+		for i := range uint32(600) {
+			last = c.update(c.pgFields(pg0), chunkIn(pg0, 1, i), 0, []byte{1}, 0, func(u *Update) { u.Oldest = uint64(u.ID) - min(uint64(u.ID)-1, outstanding) })
+			c.until(last)
+		}
+		c.settle()
+		best := time.Hour
+		x := c.reps[0].st.ix
+		for k := range uint32(3) {
+			// Kept at the versions the disk holds, so the list removes nothing from the table.
+			ev := disklog.Event{Kind: disklog.Durable, LSN: 1 << 40}
+			for i := range uint32(chunks) {
+				ev.Entries = append(ev.Entries, disklog.MissingEntry(testPool, core.ChunkID{Volume: 1, Inode: 7, Index: i}, MakeVersion(1, 1), k+2))
+			}
+			ev.Entries = append(ev.Entries, disklog.DecisionEntry(testPool, 0, 1, k+2))
+			from := time.Now()
+			if err := x.Apply(&ev); err != nil {
+				t.Fatal(err)
+			}
+			best = min(best, time.Since(from))
+		}
+		return best
+	}
+	none, some := take(0), take(500)
+	t.Logf("a list of %d chunks takes %v with no write outstanding and %v with 500", chunks, none, some)
+	if some > 3*none {
+		t.Errorf("a list of %d chunks takes %v with no write outstanding and %v with 500, %d times as long", chunks, none, some, some/none)
+	}
 }
