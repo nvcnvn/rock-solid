@@ -15,7 +15,7 @@ import (
 // committed size, and a later commit of the claim would raise the size over its bytes, or a later flush of the node's buffer write
 // over them. Every handle open on the file hears of the loss, ENOSPC for space and EIO otherwise;
 // with none left that could write, the mount counts it (unheard). Of writes a predecessor gave as lost
-// each handle heard or is to hear (adopt), so those are told no second time.
+// each handle heard or is to hear (adopt), so those are told and counted no second time.
 func (m *Machine) commitLost(o *op, errno fuseproto.Errno, out *Output) {
 	if errno != ENOSPC {
 		errno = EIO
@@ -45,6 +45,11 @@ type Unreported struct {
 // Told is the Fh of an entry for a file an FSYNC reported the loss of while a handle of it is yet to
 // be told (Handle.Lost), so that a successor takes that handle for no new loss of the file.
 const Told = 1<<64 - 1
+
+// Heard is the Fh of an entry for a file whose writes no commit carried (Handle.Wrote) are all ones its handles heard
+// the loss of already or are to hear of (Handle.Lost), so that a successor whose commit of them fails tells and counts
+// it no second time. A release that knows no such entry takes it for one of a handle that is not there.
+const Heard = 1<<64 - 2
 
 // MaxUnreported bounds the files whose losses wait for an FSYNC, the oldest let go of first: a
 // deleted file's waits for ever.
@@ -177,7 +182,7 @@ func (m *Machine) refusedSync(r *fuseproto.Request) {
 
 // dropped notes what the end of the mount's session takes from n, file ino.
 func (m *Machine) dropped(n *node, ino uint64) {
-	if n.wrote {
+	if n.wrote && !n.heard {
 		m.unheard(ino, EIO)
 	}
 	if unsaved(n) {
@@ -205,6 +210,11 @@ func (m *Machine) Unreported(dst []Unreported) []Unreported {
 			dst = append(dst, Unreported{h.ino, Told})
 		}
 	}
+	for _, ino := range m.held {
+		if n := m.nodes[ino]; n.wrote && n.heard {
+			dst = append(dst, Unreported{ino, Heard})
+		}
+	}
 	return dst
 }
 
@@ -214,6 +224,10 @@ func (m *Machine) adoptUnreported(ls []Unreported) {
 			m.lose(l.Ino, EIO)
 		} else if l.Fh == Told {
 			m.reported(l.Ino)
+		} else if l.Fh == Heard {
+			if n := m.nodes[l.Ino]; n != nil {
+				n.heard = n.wrote
+			}
 		} else if h := m.handles[l.Fh]; h != nil && h.ino == l.Ino {
 			h.owes = EIO
 			m.node(l.Ino).lossy = true
