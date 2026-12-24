@@ -37,10 +37,11 @@ cp -R "$here" "$T/repo/scripts/dev"
 printf '#!/bin/bash\n' >"$T/repo/scripts/dev/ci-supply.py"
 printf 'time\tsetup\n%s\t\n' "$(date +%Y-%m-%dT%H:%M)" >"$T/state/workflow-check.tsv"
 cp "$here/../private-check.sh" "$here/../model-gate.sh" "$here/../models.sh" "$T/repo/scripts/"
-# The gate's model plan: the ci and negative configurations with no pass in $T/passed for what their model holds in this tree; none without the file.
+# The gate's seeds plan: a test for scripts/seeds.sh and for a path with "read" in it. Its model plan: the ci and negative configurations with no pass in $T/passed for what their model holds in this tree; none without the file.
 cat >"$T/repo/scripts/gate-plan.sh" <<'S'
 #!/bin/bash
 cd "$(dirname "$0")/.."
+[ "$1" != --seeds ] || { grep -qE 'read|seeds[.]sh' "$CHANGED_FILE" && echo '[{"units": "internal TestX 0/1"}]' || echo '[]'; exit; }
 [ ! -e "$T/passed" ] || for c in $(cd models && ls */ci*.cfg */neg-*.cfg); do grep -qxF "$(key "$c")" "$T/passed" || echo "$c"; done | jq -Rnc '[inputs | {configs: .}]'
 [ -e "$T/passed" ] || echo '[]'
 S
@@ -65,8 +66,8 @@ polled() {
 		runners: [{status: (if $on == "" then "offline" else "online" end), labels: [{name: "rs-mac"}]}]}' \
 		"$T/runs.json" >"$T/state/runs/github.json"
 }
-# Every commit has a pregate.sh --full pass, but where $T/unproved is.
-lane() { mkdir -p "$T/state/runs/pregate"; [ -e "$T/unproved" ] || r rev-list --branches | sed $'s/.*/full\t&\t1/' >"$T/state/runs/pregate/x.tsv"; polled; out=$("$T/repo/scripts/dev/lane.py" "$@" 2>&1); }
+# Every commit has a pregate.sh --full pass and a round.sh, but where $T/unproved is.
+lane() { mkdir -p "$T/state/runs/pregate"; [ -e "$T/unproved" ] || r rev-list --branches | sed $'s/.*/full\t&\t1\\\nround\t&\t1\t9\t2/' >"$T/state/runs/pregate/x.tsv"; polled; out=$("$T/repo/scripts/dev/lane.py" "$@" 2>&1); }
 # runs ID SHA STATUS CONCLUSION [BRANCH]...: what GitHub says, all of gate.yml.
 runs() {
 	local one=''
