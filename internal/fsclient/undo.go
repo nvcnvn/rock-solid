@@ -45,6 +45,7 @@ func (m *Machine) undone(o *op, n *node) bool {
 	}
 	if to := o.from + n.shift; n.written > to {
 		n.written = to
+		m.keep(n)
 		m.note(o, trace.FileUndone, o.req.NodeID, to)
 	}
 	n.failed, m.changed = false, true

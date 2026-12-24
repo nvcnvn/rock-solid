@@ -168,6 +168,7 @@ func (d *daemon) cutFlush() {
 			d.reply(frame)
 		}
 	})
+	d.g.checkKept()
 	if limit >= 0 && !d.cutDone {
 		d.cutDone, d.cutAfter, d.crashAt = true, min(n, limit), d.r.s.Time()
 		d.r.adopt.cuts++
