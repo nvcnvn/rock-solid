@@ -88,9 +88,9 @@ const granted = "(grants counted on the pool)"
 
 // lopsided is affected while the leader's table puts more members on one of the run's disks, all
 // of one size, than on another: unbalanced names the pool then, however long ago the fault that
-// moved a member cleared, until placement moves it back. The oracle reads each table as the leader
-// commits it, as a new pool's first may be uneven and a move even it out before any status is
-// judged, while the condition stands until the moved PG is recorded recovered.
+// moved a member cleared, until placement moves it back and a table records every PG recovered, as
+// the leader keeps the condition till then. The oracle reads each table as the leader commits it, as
+// a new pool's first may be uneven and a move even it out before any status is judged.
 const lopsided = "(member slots uneven across disks)"
 
 // metaGroups is the target of every metadata group, whose voters sit on the storage disks.
@@ -131,7 +131,8 @@ type statusOracle struct {
 	ran      []core.Tick
 	disks    []meta.DiskEntry
 	pgs      []pgTruth
-	// epoch is the last table read for uneven, whether it puts more members on one disk than on another.
+	// epoch is the last table read for uneven, whether one put more members on one disk than on another
+	// and none since was even with every PG recovered.
 	epoch  uint64
 	uneven bool
 	// plant changes each status before it is judged.
@@ -273,21 +274,23 @@ func (o *statusOracle) step() {
 	}
 }
 
-// placed reads whether t puts more members on one of disks than on another.
+// placed reads t for uneven.
 func (o *statusOracle) placed(t *chunkstore.Table, disks []meta.DiskEntry) {
 	slots := map[uint32]int{}
 	for _, e := range disks {
 		slots[e.ID] = 0
 	}
+	recovered := true
 	for _, p := range t.Pools {
 		for _, e := range p.PGs {
+			recovered = recovered && e.Recovered
 			for _, m := range e.Members {
 				slots[m.Disk]++
 			}
 		}
 	}
 	ns := slices.Sorted(maps.Values(slots))
-	o.epoch, o.uneven = t.Epoch, len(ns) > 0 && ns[0] != ns[len(ns)-1]
+	o.epoch, o.uneven = t.Epoch, len(ns) > 0 && ns[0] != ns[len(ns)-1] || o.uneven && !recovered
 }
 
 // intervals reads t's PGs as the leader commits it, so a table whose leader stops before the next
@@ -696,18 +699,19 @@ func TestStatusTellsTheTruthAcrossFaults(t *testing.T) {
 
 var unbalanced = ops.Item{Rule: "unbalanced", Text: fmt.Sprintf("pool %d is unbalanced", runPool), Explain: fmt.Sprintf("rock-solid explain pool %d", runPool)}
 
-// Unbalanced is no lie while members are uneven and for truthGrace after, though no status was
-// judged meanwhile, and is one later or with members even throughout.
+// Unbalanced is no lie while members are uneven, nor once even until every PG has recovered, and for
+// truthGrace after, though no status was judged meanwhile, and is one later or with members even throughout.
 func TestStatusOracleExcusesUnbalancedOnlyByUnevenMembers(t *testing.T) {
 	disks := []meta.DiskEntry{{ID: 1}, {ID: 2}, {ID: 3}}
-	table := func(epoch uint64, pgs ...[2]uint32) *chunkstore.Table {
+	table := func(epoch uint64, recovered bool, pgs ...[2]uint32) *chunkstore.Table {
 		pt := chunkstore.PoolTable{ID: runPool}
 		for _, p := range pgs {
-			pt.PGs = append(pt.PGs, chunkstore.PGEntry{Interval: 1, Members: []chunkstore.Member{{Disk: p[0]}, {Disk: p[1]}}})
+			pt.PGs = append(pt.PGs, chunkstore.PGEntry{Interval: 1, Recovered: recovered, Members: []chunkstore.Member{{Disk: p[0]}, {Disk: p[1]}}})
 		}
 		return &chunkstore.Table{Epoch: epoch, Pools: []chunkstore.PoolTable{pt}}
 	}
-	uneven, even := table(1, [2]uint32{1, 2}, [2]uint32{1, 2}, [2]uint32{1, 3}), table(2, [2]uint32{1, 2}, [2]uint32{2, 3}, [2]uint32{1, 3})
+	uneven := table(1, true, [2]uint32{1, 2}, [2]uint32{1, 2}, [2]uint32{1, 3})
+	moved, even := table(2, false, [2]uint32{1, 2}, [2]uint32{2, 3}, [2]uint32{1, 3}), table(3, true, [2]uint32{1, 2}, [2]uint32{2, 3}, [2]uint32{1, 3})
 	r, o := newStatusRun(t, 0)
 	if err := r.setup(); err != nil {
 		t.Fatal(err)
@@ -716,20 +720,31 @@ func TestStatusOracleExcusesUnbalancedOnlyByUnevenMembers(t *testing.T) {
 		t.Fatalf("after %d statuses judged the oracle has read table %d, not the leader's %d", o.checks, o.epoch, e)
 	}
 	for _, c := range []struct {
-		first *chunkstore.Table
-		after core.Tick
-		want  string
-	}{{uneven, truthGrace, ""}, {uneven, truthGrace + 1, "rule 3"}, {even, 0, "rule 2"}} {
+		name   string
+		tables []*chunkstore.Table
+		after  core.Tick
+		want   string
+	}{
+		{"even within the grace", []*chunkstore.Table{uneven, even}, truthGrace, ""},
+		{"even past the grace", []*chunkstore.Table{uneven, even}, truthGrace + 1, "rule 3"},
+		{"moved, not recovered", []*chunkstore.Table{uneven, moved}, truthGrace + 1, ""},
+		{"moved and recovered past the grace", []*chunkstore.Table{uneven, moved, even}, truthGrace + 1, "rule 3"},
+		{"even throughout", []*chunkstore.Table{even}, 0, "rule 2"},
+		{"even throughout, not recovered", []*chunkstore.Table{moved}, 0, "rule 2"},
+	} {
 		o := &statusOracle{affected: map[string]core.Tick{}}
 		const at = 5_000_000
-		for _, tb := range []*chunkstore.Table{c.first, even} {
+		for _, tb := range c.tables {
 			o.placed(tb, disks)
 			if o.uneven {
 				o.affected[lopsided] = at
 			}
 		}
+		if o.uneven {
+			o.affected[lopsided] = at + c.after // as every step until the next table does
+		}
 		if got := o.misnamed(at+c.after, unbalanced); !strings.HasPrefix(got, c.want) || c.want == "" && got != "" {
-			t.Errorf("unbalanced %d us after table %d: %q, want %q", c.after, c.first.Epoch, got, c.want)
+			t.Errorf("%s: unbalanced %d us after: %q, want %q", c.name, c.after, got, c.want)
 		}
 	}
 }
