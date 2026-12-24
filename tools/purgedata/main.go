@@ -309,7 +309,8 @@ func (m *module) read(recs []trace.Record) error {
 	// dirty says that the Txn at hand named one of the files.
 	dirty := false
 	was := map[uint64]file{}
-	by := uint64(0)
+	// guessed says that by is of a commit in flight, which a settle's Txn, that leaves the same size, is not.
+	by, guessed := uint64(0), false
 	flush := func(at int) {
 		m.took()
 		if !dirty {
@@ -326,6 +327,9 @@ func (m *module) read(recs []trace.Record) error {
 			}
 			up = up || f.size > was[ino].size && m.resized[resize{by, ino, f.size}]
 			if f.pending && f.settles && was[ino] != f {
+				if guessed {
+					by = 0
+				}
 				calls := m.settlers[ino]
 				delete(m.settlers, ino)
 				for _, s := range calls {
@@ -362,6 +366,7 @@ func (m *module) read(recs []trace.Record) error {
 			}
 			if by == 0 && r.Name == trace.OutPurge && trace.PurgeStep(r.Fields[1]) == trace.PurgeSize {
 				by = m.committer(r.Fields[0], r.Fields[2])
+				guessed = by != 0
 			}
 			dirty = true
 			continue
@@ -370,6 +375,7 @@ func (m *module) read(recs []trace.Record) error {
 			flush(i)
 		}
 		if r.Name == trace.OutPurge && trace.PurgeStep(r.Fields[1]) == trace.PurgeTxn {
+			guessed = false
 			by, m.txnTerm = cmp.Or(m.resent[r.Fields[4]], r.Fields[4]&(1<<32-1)), r.Fields[3]>>32
 		}
 		if m.raised[i] {

@@ -261,6 +261,21 @@ func TestATxnThatSetsALargerSizeSaysSo(t *testing.T) {
 	}
 }
 
+// A settle names no session in its Txn either, and is not the commit in flight to the size the file has.
+func TestASettleIsNotTheCommitInFlightToItsSize(t *testing.T) {
+	file := func(session uint64, s trace.FileStep, v, w uint64) trace.Record {
+		r := step(7, session, s)
+		r.Fields[3], r.Fields[4] = v, w
+		return r
+	}
+	d := lines(t, rec(0, 0, trace.PurgeBegins, 5, 0, 0), rec(0, 0, trace.PurgeBegins, 6, 0, 0), file(4, trace.FileSent, 150, 0),
+		file(5, trace.FileCommit, 100, 0), file(6, trace.FileSettles, 200, 150<<1|1),
+		rec(1, 0, trace.PurgeTxn, 8, 0, 0), rec(1, 7, trace.PurgeSize, 100, 1, 0), rec(1, 7, trace.PurgeEntry, 100, 1, 1))
+	if !strings.Contains(d, `"txn", n |-> ""`) {
+		t.Errorf("the settle's Txn is another session's commit in\n%s", d)
+	}
+}
+
 // A commit of a mount's own names no session in its Txn: the line has the one whose commit to that size is in flight,
 // and none once it was answered, or while two sessions have one.
 func TestACommitWithNoReplayRecordNamesItsMount(t *testing.T) {
