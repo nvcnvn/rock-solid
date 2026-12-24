@@ -86,6 +86,7 @@ type Detector struct {
 	timerAt  core.Tick
 	grace    *Grace
 	raw      core.Tick
+	doubt    Grace
 	changes  uint64
 	slowKept []uint32
 	rep      Report
@@ -128,17 +129,30 @@ func (d *Detector) Spoke(id uint32, now core.Tick) {
 	}
 }
 
+// Doubt marks no disk down for a silence of node_down_after within g, as the leader was cut off itself lately and cannot
+// tell who fell silent; a probe unanswered for member_timeout, which a live primary asked for, marks its disk all the same.
+func (d *Detector) Doubt(g Grace) { d.doubt = g }
+
+// Doubted reports whether disk id is up only as Doubt says so.
+func (d *Detector) Doubted(id uint32, now core.Tick) bool {
+	w := d.watch(id)
+	return w != nil && !w.down && (w.known || w.quiet) && now < d.doubt.end(now, d.raw) && now-min(w.heard, now) >= NodeDownAfter
+}
+
+// end is when g ends on the boot clock, as that reads now and the raw one raw.
+func (g Grace) end(now, raw core.Tick) core.Tick {
+	if raw < g.Raw {
+		return max(g.Boot, now+g.Raw-raw)
+	}
+	return g.Boot
+}
+
 // graceEnd is when, on the boot clock as it reads now, the grace ends: at once outside one.
 func (d *Detector) graceEnd(now core.Tick) core.Tick {
-	g := d.grace
-	if g == nil {
+	if d.grace == nil {
 		return 0
 	}
-	end := g.Boot
-	if d.raw < g.Raw {
-		end = max(end, now+g.Raw-d.raw)
-	}
-	return end
+	return d.grace.end(now, d.raw)
 }
 
 // View gives the detector the table and pool inputs its min_live rules read.
@@ -470,7 +484,7 @@ func (d *Detector) shared(id uint32, w *watched) bool {
 
 // check marks down as silent every disk not heard from for node_down_after or whose probe went unanswered for member_timeout, and arms DetectTimer for the next such deadline.
 func (d *Detector) check(now core.Tick, out []core.Action) []core.Action {
-	next := core.Tick(0)
+	next, doubt := core.Tick(0), d.doubt.end(now, d.raw)
 	soonest := func(t core.Tick) {
 		if next == 0 || t < next {
 			next = t
@@ -491,7 +505,7 @@ func (d *Detector) check(now core.Tick, out []core.Action) []core.Action {
 				soonest(w.probeAt + MemberTimeoutAfter)
 			}
 		}
-		due := w.heard + NodeDownAfter
+		due := max(w.heard+NodeDownAfter, doubt)
 		switch {
 		case w.known:
 		case w.quiet:
@@ -499,7 +513,7 @@ func (d *Detector) check(now core.Tick, out []core.Action) []core.Action {
 		default:
 			due = max(due, d.graceEnd(now))
 		}
-		if now-w.heard >= NodeDownAfter && (w.known || now >= due) {
+		if now >= due {
 			w.normal = false
 			d.markDown(id, w, now, DownSilent)
 			w.silent = true
