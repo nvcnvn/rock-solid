@@ -1,4 +1,4 @@
-RUNNING: all asked checks but the last node runs and `deep-drain` are done, with no failure.
+READY: rebased, reviewed and #504 fixed; every check asked for passes, but `deep-drain`, which did not finish.
 
 # cloud/staleattr2-c: #477, #478 and the purge model's drain steps on cloud/base-stack-h; #504
 
@@ -74,11 +74,13 @@ Recall traces of seeds 39, 54, 720121 and 720140 pass.
 - `scripts/lint.sh`, `MODEL_GATE_BASE` at the base: every check passed, vulnerabilities included.
 - Whole packages pass: `fsclient` 1,459 s, `node` 594 s, `meta` 163 s, `sim` 50 s, `frontend/fuse`, `tools`.
 - `fuse-review.sh kernel`: 115 tests pass, none skipped, 449 s.
-- Fresh random round: truncate, mounts, adoption, mixed and undoing runs pass, 300 seeds each; the node runs are under way.
+- Fresh random round, no failure: 300 seeds of each of the truncate runs (4), mounts runs (6, with the lapse and sized ones), adoption runs (4), the
+  mixed and the undoing run; 100 of each of four `internal/node` runs with client mounts (write-back, a stopped client, a resumed process, purgers). Not run
+  fresh: the adoption runs of names made once and saved over, the mounts run that moves directories.
 - `conform.sh plants purge` and `plants recall`: every plant is caught.
 - Conformance, purge: seeds 0 to 99 (300 traces) and 30 fresh (90) pass. Recall: seeds 0 to 39 (318 traces) and 30 fresh (239) pass, but
   recall-mixed-114197930-3 only with a longer limit: no verdict in 400 s on the loaded machine, 329 s with less beside it. The base passes this seed on another, shorter history.
-- TLC: `ci-drain-owner` 27 s, `ci-held-owner` 43 s, `ci-drain` 942 s, `ci-drain-held` 1,215 s, 2 workers beside other runs; `deep-held-faults` 1,519 s, 33.7 million states; `deep-drain` under way.
+- TLC: `ci-drain-owner` 27 s, `ci-held-owner` 43 s, `ci-drain` 942 s, `ci-drain-held` 1,215 s, 2 workers beside other runs; `deep-held-faults` 1,519 s, 33.7 million states; `deep-drain` **did not finish**: 74 million states to depth 29 in 57 minutes, no error, its queue still growing; stopped.
 
 ## Left
 
