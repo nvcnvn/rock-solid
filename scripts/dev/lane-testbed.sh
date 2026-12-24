@@ -65,8 +65,8 @@ polled() {
 		runners: [{status: (if $on == "" then "offline" else "online" end), labels: [{name: "rs-mac"}]}]}' \
 		"$T/runs.json" >"$T/state/runs/github.json"
 }
-# Every commit has a pregate.sh --full pass, but where $T/unproved is.
-lane() { mkdir -p "$T/state/runs/pregate"; [ -e "$T/unproved" ] || r rev-list --branches | sed $'s/.*/full\t&\t1/' >"$T/state/runs/pregate/x.tsv"; polled; out=$("$T/repo/scripts/dev/lane.py" "$@" 2>&1); }
+# Every commit has a pregate.sh --full pass and a round.sh, but where $T/unproved is.
+lane() { mkdir -p "$T/state/runs/pregate"; [ -e "$T/unproved" ] || r rev-list --branches | sed $'s/.*/full\t&\t1\\\nround\t&\t1\t9\t2/' >"$T/state/runs/pregate/x.tsv"; polled; out=$("$T/repo/scripts/dev/lane.py" "$@" 2>&1); }
 # runs ID SHA STATUS CONCLUSION [BRANCH]...: what GitHub says, all of gate.yml.
 runs() {
 	local one=''

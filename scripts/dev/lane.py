@@ -22,13 +22,14 @@
                                 or differs from it by a rebase alone (an empty range-diff), or when it holds commits of a lane that has not shipped,
                                 or changes models/ and a ci or negative configuration it affects has no pass the gate would skip on: it names them
                                 and the pregate.sh command that runs them; or when it changes Go code or holds another lane's commits, and
-                                pregate.sh --full has not passed at COMMIT, or at the tip before or after ship's rebase. --unchecked goes past
-                                both, and the lane's note keeps the reason
+                                pregate.sh --full has not passed at COMMIT, or at the tip before or after ship's rebase; or when it changes Go
+                                code and no round.sh, the random seeds the gate does not run, is recorded at one of those. A round of a stack's top
+                                says nothing of the lanes under it. --unchecked goes past all of it, and the lane's note keeps the reason
   lane.py batch NAME LANE:COMMIT... [--force] [--dry] [--on main|GATE]
                                 one gate for several reviewed lanes: each lane's own commits, cherry-picked onto the base ship would pick, on a
                                 branch and worktree NAME, shipped as ship does; the lanes turn gate (and landed) with it. Refused: a lane not at
-                                its reviewed COMMIT, one that ship would ask a pregate.sh --full of (the batch itself needs
-                                none), a protocol lane (one that changes models/), two lanes that touch one package unless
+                                its reviewed COMMIT, one that ship would ask a pregate.sh --full or a round.sh of (the batch itself needs
+                                neither), a protocol lane (one that changes models/), two lanes that touch one package unless
                                 --force. --dry: the checks and the commits, and nothing made; --on as ship's
   lane.py batch-drop NAME LANE [--force]
                                 after NAME's gate failed: which lanes touch the packages that failed; LANE goes back to fixing and NAME-2, the
@@ -519,12 +520,12 @@ def stacked(name, tip, base):
     return sorted(b for b in others & set(inside) if must("cherry", base, b, f"{b}^").startswith("+"))
 
 
-def full_passes():
-    """full_passes returns the commits at which a pregate.sh --full passed, of every branch."""
+def passes(what):
+    """passes returns the commits at which a pregate.sh --full ("full") or a round.sh ("round") passed, of every branch."""
     out = set()
     for p in glob.glob(f"{STATE}/runs/pregate/*.tsv"):
         with open(p) as f:
-            out |= {l.split("\t")[1] for l in f if l.startswith("full\t")}
+            out |= {l.split("\t")[1] for l in f if l.startswith(f"{what}\t")}
     return out
 
 
@@ -536,14 +537,15 @@ def kept_reason(lane, full):
 
 def checked(name, tip, commits, unchecked, was=(), base="origin/main"):
     """checked stops for a lane that changes Go code, or holds another lane's commits, with no pregate.sh --full passed at tip or at one of
-    was, the commits a rebase alone sets apart from it; and for one whose commits change models/ while a configuration they affect has no pass,
-    at tip, that the gate would skip on. Not with a reason to go on unchecked, which the lane's note keeps. A batch's lanes were asked each."""
+    was, the commits a rebase alone sets apart from it; for one that changes Go code with no round.sh recorded there; and for one whose commits
+    change models/ while a configuration they affect has no pass, at tip, that the gate would skip on. Not with a reason to go on unchecked,
+    which the lane's note keeps. A batch's lanes were asked each."""
     files = files_of(commits)
     no_report(name, files)
     lane = read()["lanes"][name]
-    why = ""
+    why, go = "", False
     if not lane.get("members"):
-        if any(f.endswith(".go") or os.path.basename(f) in ("go.mod", "go.sum") for f in files):
+        if go := any(f.endswith(".go") or os.path.basename(f) in ("go.mod", "go.sum") for f in files):
             why = "changes Go code"
         elif under := stacked(name, was[0] if was else tip, base):
             why = f"holds the commits of {' and '.join(under)} too"
@@ -555,9 +557,13 @@ def checked(name, tip, commits, unchecked, was=(), base="origin/main"):
             change(name, {"note": f"{note}{note and '; '}unchecked: {unchecked}"})
         return
     path = worktrees().get(lane["branch"], "its worktree")
-    if why and not full_passes() & {tip, *was}:
-        stop(f"{name} {why}, and no pregate.sh --full passed at {tip[:9]}\nRun it first: cd {path} && {DEV}/pregate.sh --full\n"
-             "or go past it with --unchecked REASON")
+    # Both in one message, as each takes most of an hour and they can run side by side.
+    missing = [("pregate.sh --full", "passed")] if why and not passes("full") & {tip, *was} else []
+    if go and not passes("round") & {tip, *was}:
+        missing.append(("round.sh", "is recorded"))
+    if missing:
+        stop(f"{name} {why}, and " + " and ".join(f"no {cmd} {done}" for cmd, done in missing) + f" at {tip[:9]}\nRun first:\n  "
+             + "\n  ".join(f"cd {path} && {DEV}/{cmd}" for cmd, _ in missing) + "\nor go past it with --unchecked REASON")
     if not gated_alone(files):
         return
     try:
