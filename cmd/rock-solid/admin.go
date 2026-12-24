@@ -132,15 +132,18 @@ type startingError struct{ error }
 
 func (e startingError) Unwrap() error { return e.error }
 
-// refusal is the leader's refusal, a startingError when it says a node has yet to join or to
-// report a disk's size to a new leader.
+// refusal is the leader's refusal, a startingError when it says a node has yet to join, to end a
+// drive's format or to report a disk's size to a new leader.
 func refusal(refused string) error {
 	err := errors.New("refused: " + refused)
-	if strings.Contains(refused, "has joined yet") || strings.Contains(refused, meta.ErrSizeUnknown.Error()) {
+	if strings.Contains(refused, "has joined yet") || strings.Contains(refused, meta.ErrSizeUnknown.Error()) || formats(refused) {
 		return startingError{err}
 	}
 	return err
 }
+
+// formats reports whether refused is a pool's for drives under format, which can take minutes: it says itself what to do.
+func formats(refused string) bool { return strings.Contains(refused, meta.ErrDrivesFormat.Error()) }
 
 // notLeader is why voter did not take the command: it names another node as leader, or knows none.
 func notLeader(voter uint32, leader core.NodeID, known bool) error {
@@ -153,7 +156,11 @@ func notLeader(voter uint32, leader core.NodeID, known bool) error {
 // printFailure prints err; one that clears as the cluster starts reads as waiting, not as a
 // failure, and the command's exit status stays 1.
 func printFailure(stderr io.Writer, err error) {
-	if errors.As(err, &startingError{}) {
+	switch {
+	case errors.As(err, &startingError{}) && formats(err.Error()):
+		_, _ = fmt.Fprintf(stderr, "rock-solid: waiting: %v\n", err)
+		return
+	case errors.As(err, &startingError{}):
 		_, _ = fmt.Fprintf(stderr, "rock-solid: waiting: %v; the cluster is still starting, so run the command again in a few seconds\n", err)
 		return
 	}

@@ -21,6 +21,8 @@ func TestACommandThatClearsAsTheClusterStartsReadsAsWaiting(t *testing.T) {
 			"rock-solid: waiting: refused: chunkstore: too few failure domains for the pool's width: no disk has joined yet; the cluster is still starting, so run the command again in a few seconds\n"},
 		{"a size not reported yet", refusal("disk 3: meta: the leader has not heard every up disk's size since it took over: disk 1 has not reported its size"),
 			"rock-solid: waiting: refused: disk 3: meta: the leader has not heard every up disk's size since it took over: disk 1 has not reported its size; the cluster is still starting, so run the command again in a few seconds\n"},
+		{"drives under format", refusal("pool 1: " + meta.ErrDrivesFormat.Error() + ": 3 drives of node 2; run the command again once they are done, or give -pg-count"),
+			"rock-solid: waiting: refused: pool 1: " + meta.ErrDrivesFormat.Error() + ": 3 drives of node 2; run the command again once they are done, or give -pg-count\n"},
 		{"another leader", fmt.Errorf("no answer from the control-plane leader within 20s: %w", notLeader(1, core.NodeID{Node: 2}, true)),
 			"rock-solid: no answer from the control-plane leader within 20s: voter 1 is not the leader, node 2 is\n"},
 		{"a real refusal", refusal("disk 3 is up"), "rock-solid: refused: disk 3 is up\n"},

@@ -180,3 +180,48 @@ func TestFactsSayHowLongAStartingDriveAnswersNothing(t *testing.T) {
 		r.pagesBack()
 	}
 }
+
+// A node's heartbeat counts the drives of it under format, from the format's start until the drive is reported opened, or
+// failed: with no count the control plane would size a pool by the drives that are ready.
+func TestTheHeartbeatCountsTheDrivesUnderFormat(t *testing.T) {
+	for _, fails := range []bool{false, true} {
+		n, r := newRun(t, 1), newDevRun(t, sim.NewDisk(devBlocks))
+		take := func() {
+			if o, ok := r.out.Clone(); ok {
+				n.n.Take(&n.ctx, 7, &o, &n.out)
+			}
+		}
+		if nr := n.report(); nr.Formatting != 0 {
+			t.Fatalf("before the start the report counts %d drives under format", nr.Formatting)
+		}
+		n.n.Formatting(8)
+		r.start(1)
+		take()
+		looks := 0
+		for r.opened == nil && !r.failed {
+			if diskFacts(r).State == "formatting" {
+				if looks++; looks <= 2 {
+					if nr := n.report(); nr.Formatting != 2 || len(nr.Opened)+len(nr.Failed) != 0 {
+						t.Fatalf("under format, beside another drive that is: the node reports %+v", nr)
+					}
+				}
+				if fails && r.work[0].Kind == core.ActDiskFsync {
+					ev := core.Event{Kind: core.EvDiskDone, IO: r.work[0].IO, Err: core.DiskIO}
+					r.work = r.work[1:]
+					r.onEvent(&ev)
+					r.take()
+					take()
+					continue
+				}
+			}
+			if !r.step() {
+				t.Fatal("the format ended with the drive neither opened nor failed")
+			}
+			take()
+		}
+		if nr := n.report(); looks == 0 || nr.Formatting != 1 || len(nr.Opened)+len(nr.Failed) != 1 || (len(nr.Failed) == 1) != fails {
+			t.Errorf("a failed flush %v: after %d looks at the drive under format the node reports %+v", fails, looks, nr)
+		}
+		r.pagesBack()
+	}
+}
