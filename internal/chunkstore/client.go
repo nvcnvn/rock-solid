@@ -108,6 +108,8 @@ type clientOp struct {
 	wait    uint64
 	// interval is the PG's when op was last sent.
 	interval uint32
+	// asked is set while a read's bytes count on its link to peer.
+	asked bool
 }
 
 // clientPlants are bugs planted in a client, each breaking one rule of its request IDs.
@@ -139,15 +141,19 @@ type madePool struct {
 // so the lowest ID of a smaller group would have it answer a split sibling's unheard write Stale.
 // A refused request goes again once the client holds the table the refusal names, or after
 // ClientRetryAfter, and one unanswered after ClientResendAfter, or after its connection is lost.
+// It has at most LinkRoom bytes of writes on their way to one storage loop, and asks one for at most as
+// many of reads: a request due with no room stays unsent, those after it behind it, until an answer or a probe's says
+// that what went before arrived.
 // A write sent again and answered at the ctx.Now of its latest send keeps its buffer until a call
 // at a later Now (Release): every call of a pass shares one Now, and the caller makes a pass's
 // actions before any call at a later Now.
 type Client struct {
-	cfg     ClientConfig
-	table   Table
-	addrs   []core.NodeID
-	known   []bool
-	greeted []core.NodeID
+	cfg   ClientConfig
+	table Table
+	addrs []core.NodeID
+	known []bool
+	links []clientLink
+	room  int
 	// next is the last request ID a write took and nextRead a read's or hello's count; writes holds
 	// the writes with an ID and no final answer in ID order, queued those waiting for one.
 	next, nextRead uint64
@@ -171,7 +177,7 @@ func NewClient(cfg ClientConfig) *Client {
 	if cfg.Timer == 0 {
 		cfg.Timer = ClientTimer
 	}
-	return &Client{cfg: cfg}
+	return &Client{cfg: cfg, room: LinkRoom}
 }
 
 // SetAddr names the loop that owns disk.
@@ -207,6 +213,9 @@ func (c *Client) Abandon(ctx *core.Context, out *ClientOutput) {
 		}
 	}
 	c.writes, c.queued, c.reads = c.writes[:0], c.queued[:0], c.reads[:0]
+	for i := range c.links {
+		c.links[i].asked, c.links[i].held = 0, 0
+	}
 	c.reap(ctx, true)
 }
 
@@ -378,13 +387,21 @@ func (c *Client) OnEvent(ctx *core.Context, ev *core.Event, out *ClientOutput) {
 	case core.EvNetRecv:
 		c.recv(ctx, ev, out)
 	case core.EvPeerLost:
-		if i := slices.Index(c.greeted, ev.Peer); i >= 0 {
-			c.greeted = slices.Delete(c.greeted, i, i+1)
-		}
+		c.links = slices.DeleteFunc(c.links, func(l clientLink) bool { return l.peer == ev.Peer })
 		for _, ops := range [][]clientOp{c.writes, c.reads} {
 			for i := range ops {
-				if ops[i].sent && ops[i].peer == ev.Peer {
-					ops[i].at = min(ops[i].at, ctx.Now+ResendAfter)
+				op, again := &ops[i], ctx.Now+ResendAfter
+				held := false
+				if op.at <= ctx.Now {
+					to, _, _, ok := c.route(op)
+					held = ok && to == ev.Peer
+				}
+				// What waits for room stays behind what goes again.
+				if sent := op.sent && op.peer == ev.Peer; held || sent && op.at > again {
+					op.at = again
+				}
+				if op.peer == ev.Peer {
+					op.asked = false
 				}
 			}
 		}
@@ -413,6 +430,9 @@ func (c *Client) recv(ctx *core.Context, ev *core.Event, out *ClientOutput) {
 	// ponytail: a linear scan per answer, fine while a client keeps a few dozen requests in flight;
 	// a map from ID if it keeps thousands.
 	i := slices.IndexFunc(*ops, func(op clientOp) bool { return op.id == rp.ID })
+	if l := c.linkTo(ev.Peer); l != nil && (i < 0 || !(*ops)[i].again) {
+		l.arrived(rp.ID, i < 0)
+	}
 	if i < 0 {
 		freeBuf(ctx, ev.Msg.Buf)
 		return
@@ -423,6 +443,7 @@ func (c *Client) recv(ctx *core.Context, ev *core.Event, out *ClientOutput) {
 		if ev.Peer != op.peer {
 			break
 		}
+		c.unask(op)
 		if c.plant.refusedOK && rp.Kind == KindReply && op.token != 0 {
 			out.Done = append(out.Done, Completion{Token: op.token, Off: op.file, Len: op.n, Status: StatusOK})
 			op.token = 0
@@ -445,6 +466,7 @@ func (c *Client) recv(ctx *core.Context, ev *core.Event, out *ClientOutput) {
 		if !c.plant.refusedOK || op.token != 0 {
 			out.Done = append(out.Done, cp)
 		}
+		c.unask(op)
 		c.release(ctx, op)
 		*ops = slices.Delete(*ops, i, i+1)
 	}
@@ -511,6 +533,9 @@ func (c *Client) number() {
 func (c *Client) pump(ctx *core.Context, out *ClientOutput) {
 	c.reap(ctx, false)
 	c.number()
+	for i := range c.links {
+		c.links[i].full, c.links[i].readsFull, c.links[i].held = false, false, 0
+	}
 	next := core.Tick(0)
 	for _, ops := range [][]clientOp{c.writes, c.reads} {
 		for i := range ops {
@@ -518,13 +543,30 @@ func (c *Client) pump(ctx *core.Context, out *ClientOutput) {
 			if op.wait > c.table.Epoch {
 				continue
 			}
-			if op.at <= ctx.Now && !c.send(ctx, op, out) {
-				op.at = ctx.Now + ClientRetryAfter
-				out.Fetch = max(out.Fetch, c.table.Epoch+1)
+			if op.at <= ctx.Now {
+				switch c.send(ctx, op, out) {
+				case sendHeld:
+					continue
+				case sendNowhere:
+					op.at = ctx.Now + ClientRetryAfter
+					out.Fetch = max(out.Fetch, c.table.Epoch+1)
+				}
 			}
 			if next == 0 || op.at < next {
 				next = op.at
 			}
+		}
+	}
+	for i := range c.links {
+		l := &c.links[i]
+		switch c.probe(ctx, l, out); {
+		case l.held == 0:
+			l.since = 0
+		case l.since == 0:
+			l.since = ctx.Now
+		}
+		if l.full && (next == 0 || l.probeAt < next) {
+			next = l.probeAt
 		}
 	}
 	if next != 0 && (c.armed == 0 || next < c.armed) {
@@ -548,15 +590,32 @@ func (c *Client) route(op *clientOp) (core.NodeID, core.PGID, *PGEntry, bool) {
 	return c.addrs[disk], pg, e, true
 }
 
-// send sends op to its chunk's primary, after a hello if the connection has none, or reports that
-// the table names no primary the client can reach.
-func (c *Client) send(ctx *core.Context, op *clientOp, out *ClientOutput) bool {
+// What came of a send: it went, it waits for room on its link, or the table names no primary the client can reach.
+type sendResult uint8
+
+const (
+	sendGone sendResult = iota
+	sendHeld
+	sendNowhere
+)
+
+// send sends op to its chunk's primary, after a hello if the connection has none, once its link takes it.
+func (c *Client) send(ctx *core.Context, op *clientOp, out *ClientOutput) sendResult {
 	to, pg, e, ok := c.route(op)
 	if !ok {
-		return false
+		return sendNowhere
 	}
-	if !slices.Contains(c.greeted, to) {
-		c.greeted = append(c.greeted, to)
+	n := 0
+	if op.buf != core.NoBuf {
+		n = len(ctx.Pool.Bytes(op.buf))
+	}
+	l := c.linkTo(to)
+	if l != nil && !l.takes(op, n) {
+		return sendHeld
+	}
+	if l == nil {
+		c.links = append(c.links, clientLink{peer: to, linkSends: linkSends{room: c.room}})
+		l = &c.links[len(c.links)-1]
 		c.frame = AppendHello(c.frame[:0], &Hello{ID: c.readID(), Session: c.cfg.Session, Incarnation: c.cfg.Incarnation})
 		c.emit(to, core.NoBuf, out)
 	}
@@ -576,9 +635,17 @@ func (c *Client) send(ctx *core.Context, op *clientOp, out *ClientOutput) bool {
 		c.frame = AppendUpdate(c.frame[:0], &u)
 	}
 	c.emit(to, op.buf, out)
+	switch {
+	case op.kind == KindRead && !(op.asked && op.peer == to):
+		c.unask(op)
+		op.asked = true
+		l.asked += int(op.n)
+	case n > 0:
+		l.add(op.id, n)
+	}
 	op.again = op.sent
 	op.sent, op.peer, op.interval, op.last, op.at = true, to, e.Interval, ctx.Now, ctx.Now+ClientResendAfter
-	return true
+	return sendGone
 }
 
 // oldest is the lowest request ID with no final answer in op's made PG, which op's send names.
