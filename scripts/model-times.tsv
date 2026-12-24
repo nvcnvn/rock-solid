@@ -126,6 +126,7 @@ epoch/ci-refills-stay-none.cfg	357
 epoch/ci-refills-together.cfg	67
 epoch/ci-refills-two.cfg	119
 epoch/ci-refills.cfg	351
+epoch/ci-replay-keeps-later-list.cfg	139
 epoch/ci-resend-faults.cfg	250
 epoch/ci-resend-fence-trim.cfg	506
 epoch/ci-resend-fence-trim-after2.cfg	165
