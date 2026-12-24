@@ -1,0 +1,231 @@
+package fuse
+
+import (
+	"encoding/binary"
+	"math/rand/v2"
+	"slices"
+	"testing"
+
+	"golang.org/x/sys/unix"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/fsclient"
+)
+
+func testArea(blocks int) ([]byte, *Kept) {
+	mem := make([]byte, KeptSize(blocks*core.BlockSize))
+	return mem, NewKept(mem, 5, func() {})
+}
+
+func place(mem []byte, i uint32) []byte {
+	return mem[keptIndex+(int(i)-1)*2*keptCopy:][:2*keptCopy]
+}
+
+// An entry set again and again reads back as last set, and one cleared as no file's, its place the next file's.
+func TestAnEntryReadsBackAsLastSet(t *testing.T) {
+	mem, k := testArea(64)
+	b, err := k.Alloc(8192)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e := fsclient.Entry{Ino: 9, Buf: b, Size: 8192, At: core.ChunkSize, Base: core.ChunkSize + 7, Hi: core.ChunkSize + 99, End: 1 << 30, Ctime: -3, Shift: 12}
+	for i := range 5 {
+		e.Hi++
+		if !k.Set(&e) || e.Index != 1 {
+			t.Fatalf("set %d failed, or took place %d", i, e.Index)
+		}
+		got, gen, number, ok := decodeEntry(place(mem, 1), 64)
+		want := e
+		want.Index, want.Buf.Gen = 0, 0
+		if !ok || got != want || gen != 5 || number != uint64(i+1) {
+			t.Fatalf("set %d reads back %+v of generation %d, number %d, %t", i, got, gen, number, ok)
+		}
+	}
+	k.Clear(&e)
+	if got, _, _, ok := decodeEntry(place(mem, 1), 64); !ok || got != (fsclient.Entry{}) || e.Index != 0 {
+		t.Fatalf("a cleared entry reads back %+v, %t, its place %d", got, ok, e.Index)
+	}
+	other := fsclient.Entry{Ino: 10, End: 5}
+	if !k.Set(&other) || other.Index != 1 {
+		t.Fatalf("the next file took place %d", other.Index)
+	}
+	if got, _, number, _ := decodeEntry(place(mem, 1), 64); got.Ino != 10 || number != 7 {
+		t.Fatalf("the place reads back %+v, number %d", got, number)
+	}
+}
+
+// The index refuses the file past its bound, and takes it once another's entry is cleared.
+func TestAFullIndexRefusesTheNextFile(t *testing.T) {
+	_, k := testArea(1)
+	es := make([]fsclient.Entry, KeptFiles+1)
+	for i := range es {
+		es[i] = fsclient.Entry{Ino: uint64(i + 1), End: 1}
+		if ok := k.Set(&es[i]); ok != (i < KeptFiles) {
+			t.Fatalf("file %d: set %t", i, ok)
+		}
+	}
+	k.Clear(&es[70])
+	if !k.Set(&es[KeptFiles]) || es[KeptFiles].Index != 71 {
+		t.Fatalf("the freed place was not taken: %d", es[KeptFiles].Index)
+	}
+}
+
+// A crash that cuts an entry's store at any byte leaves the entry as it was before, set or cleared.
+func TestACutEntryLeavesTheLastWholeOne(t *testing.T) {
+	first := fsclient.Entry{Ino: 9, End: 1 << 20, Ctime: 1, Shift: 4}
+	for name, second := range map[string]fsclient.Entry{"set again": {Ino: 9, End: 2 << 20, Ctime: 2}, "cleared": {}} {
+		mem, k := testArea(1)
+		e := first
+		k.Set(&e)
+		k.put(e.Index, &fsclient.Entry{Ino: 9, End: 7})
+		k.put(e.Index, &first)
+		before := slices.Clone(place(mem, 1))
+		k.put(e.Index, &second)
+		after := slices.Clone(place(mem, 1))
+		at := 0
+		if slices.Equal(before[:keptCopy], after[:keptCopy]) {
+			at = keptCopy
+		}
+		order := make([]int, 0, copyLen)
+		for i := copyGen; i < copyLen; i++ {
+			order = append(order, at+i)
+		}
+		for i := range copyGen {
+			order = append(order, at+i)
+		}
+		b := slices.Clone(before)
+		for cut, i := range order {
+			if got, _, _, ok := decodeEntry(b, 1); !ok || got != first && got != second || !slices.Equal(b, after) && got != first {
+				t.Fatalf("%s: a store cut after %d bytes reads %+v, %t", name, cut, got, ok)
+			}
+			b[i] = after[i]
+		}
+		if got, _, _, ok := decodeEntry(b, 1); !ok || got != second {
+			t.Fatalf("%s: the whole store reads %+v, %t", name, got, ok)
+		}
+	}
+}
+
+// No entry read names bytes outside its buffer, one chunk, the area or the largest file, nor a number of the other
+// copy's place, whatever the memory holds: the fuzzer's fields get the checksum that a whole copy has.
+func FuzzKeptEntry(f *testing.F) {
+	const blocks = 64
+	mem, k := testArea(blocks)
+	e := fsclient.Entry{Ino: 9, Buf: core.IOBuf{Slot: 3}, Size: 8192, At: 4096, Base: 4100, Hi: 9000, End: 9000, Ctime: 5}
+	k.Set(&e)
+	f.Add(slices.Clone(place(mem, 1)), true)
+	k.Set(&e)
+	f.Add(slices.Clone(place(mem, 1)), false)
+	k.Clear(&e)
+	f.Add(slices.Clone(place(mem, 1)), true)
+	f.Fuzz(func(t *testing.T, b []byte, sum bool) {
+		b = append(slices.Clone(b), make([]byte, 2*keptCopy)...)[:2*keptCopy]
+		if sum {
+			for _, c := range [][]byte{b[:keptCopy], b[keptCopy:]} {
+				binary.LittleEndian.PutUint32(c[copySum:], core.CRC32C(c[:copySum]))
+			}
+		}
+		e, gen, number, ok := decodeEntry(b, blocks)
+		if !ok {
+			return
+		}
+		run := uint64(e.Size / core.BlockSize)
+		switch {
+		case number == 0:
+			t.Fatal("an entry of number 0")
+		case e.Ino == 0 && e != fsclient.Entry{}, e.End > maxFile, run == 0 && (e.Base|e.Hi|e.At) != 0:
+			t.Fatalf("%+v", e)
+		case run != 0 && (e.Base >= e.Hi || e.At > e.Base || e.Hi-e.At > uint64(e.Size) || e.Hi > maxFile || uint64(e.Buf.Slot)+run > blocks || e.Base/core.ChunkSize != (e.Hi-1)/core.ChunkSize):
+			t.Fatalf("%+v", e)
+		}
+		var c [copyLen]byte
+		encodeCopy(&c, &e, gen, number)
+		if again, g, whole := decodeCopy(c[:], blocks); !whole || again != e || g != gen {
+			t.Fatalf("%+v encodes to %+v", e, again)
+		}
+	})
+}
+
+// keptState is a state that names a generation, of n handles with every mark, and what else a state can end with.
+func keptState(seq uint64, n int, more bool) State {
+	st := State{Seq: seq, Session: 7, Generation: 100 + seq, Pool: 3, Handles: make([]fsclient.Handle, n)}
+	for i := range st.Handles {
+		st.Handles[i] = fsclient.Handle{Fh: uint64(i + 1), Ino: 9, Lost: i%4 != 0, Untold: i%2 != 0, Unkept: i%4 > 1}
+	}
+	if more {
+		st.Unreported = []fsclient.Unreported{{Ino: 9}, {Ino: 11, Fh: 3}}
+		st.Sleep = fsclient.Sleep{Slept: 9, Known: true}
+		st.Appends = []fsclient.Append{{Unique: 12, Offset: 4096}}
+	}
+	return st
+}
+
+func sameKept(a, b *State) bool {
+	return a.Seq == b.Seq && a.Generation == b.Generation && a.Pool == b.Pool && slices.Equal(a.Handles, b.Handles) && slices.Equal(a.Unreported, b.Unreported) && slices.Equal(a.Appends, b.Appends) && a.Sleep == b.Sleep
+}
+
+// A state write a crash cuts at any byte leaves a whole state that names its generation, with every handle's marks: the
+// one before or the new one, never one whose entries would all be void.
+func TestACutStateWriteVoidsNoBuffer(t *testing.T) {
+	for _, more := range []bool{false, true} {
+		oldest, older, newer := keptState(3, 9, !more), keptState(4, 5, more), keptState(5, 3, more)
+		b := AppendState(nil, &newer)
+		fd := tempState(t)
+		for cut := range len(b) + 1 {
+			for _, st := range []*State{&oldest, &older} {
+				if err := pwriteState(fd, AppendState(nil, st), int64(st.Seq%2)*stateSlot, true); err != nil {
+					t.Fatal(err)
+				}
+			}
+			left := cut
+			for _, w := range stateWrites(b, true) {
+				n := min(left, w.to-w.from)
+				if _, err := unix.Pwrite(fd, b[w.from:w.from+n], stateSlot+int64(w.from)); err != nil {
+					t.Fatal(err)
+				}
+				left -= n
+			}
+			want := &older
+			if cut == len(b) {
+				want = &newer
+			}
+			if got, err := ReadState(fd); err != nil || !sameKept(&got, want) {
+				t.Fatalf("a write cut after %d of %d bytes: %+v, %v", cut, len(b), got, err)
+			}
+		}
+	}
+}
+
+// A state that names no generation, as one of the release before, takes none from what a longer one left behind
+// it in the slot.
+func TestAStateWithoutAGenerationTakesNoneFromItsSlot(t *testing.T) {
+	fd := tempState(t)
+	kept, plain := keptState(4, 5, true), keptState(6, 5, true)
+	plain.Generation = 0
+	for _, st := range []*State{&kept, &plain} {
+		if err := pwriteState(fd, AppendState(nil, st), 0, true); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, err := ReadState(fd); err != nil || got.Seq != 6 || got.Generation != 0 {
+		t.Fatalf("read back state %d of generation %d, %v", got.Seq, got.Generation, err)
+	}
+}
+
+// BenchmarkSetEntry is the cost an entry adds to each buffered write.
+func BenchmarkSetEntry(b *testing.B) {
+	_, k := testArea(64)
+	es := make([]fsclient.Entry, 512)
+	r := rand.New(rand.NewPCG(1, 2))
+	for i := range es {
+		es[i] = fsclient.Entry{Ino: r.Uint64(), End: 1}
+	}
+	b.ReportAllocs()
+	i := 0
+	for b.Loop() {
+		e := &es[i%len(es)]
+		e.End++
+		k.Set(e)
+		i++
+	}
+}
