@@ -182,15 +182,16 @@ func (o *owner) unlink() {
 	if err := o.fs.Unlink(RootInode, []byte("f"), regFile, &a, 5); err != nil {
 		o.t.Fatal(err)
 	}
+	token := ServerToken | (o.sv.next + 1)
 	ev := o.msg(func(pool core.BufPool, m *core.Msg) error {
 		return EncodeTxn(pool, o.c.n[o.l].s.group, 8, &o.fs.Txn, m)
 	})
 	o.step(func(ctx *core.Context, out *Output) { o.sv.Serve(ctx, &ev, o.c.n[o.l].s, out, nil) })
-	if ans := o.c.answer(o.l, ServerToken|1); ans.Err != nil || ans.Result.FailedCheck >= 0 {
+	if ans := o.c.answer(o.l, token); ans.Err != nil || ans.Result.FailedCheck >= 0 {
 		o.t.Fatalf("the unlink was answered %+v", ans)
 	}
 	ctx := o.c.ctx(o.l)
-	o.sv.Reply(&ctx, []Answer{o.c.answer(o.l, ServerToken|1)}, nil)
+	o.sv.Reply(&ctx, []Answer{o.c.answer(o.l, token)}, nil)
 	o.step(func(*core.Context, *Output) {})
 }
 
