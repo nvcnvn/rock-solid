@@ -13,12 +13,15 @@
 
 EXTENDS epoch, trace_data
 
-VARIABLES line, healed, stayed, rdropped
+VARIABLES line, healed, stayed, rdropped, reads
 
 \* healed: the [c, v] a recovered line took Recover for. A primary records its
 \* own copy of a recovery write, on a disk that lists nothing, so that line is a
 \* stutter while a member lists the chunk or once one recovered that version.
 \* stayed: the mayfail lines whose version the crash kept.
+\* reads: what each read of a disk that was no up member of its interval returned,
+\* [c, iv, m], as the disk was at the read line (Image), if it could serve it then
+\* (LeftServes).
 
 \* A version in a trace needs more than the 3 bits of epoch.tla's counter.
 TBase == 1048576
@@ -166,16 +169,19 @@ RowMatches(r) ==
             /\ ivs[r.p][y.iv].ml = y.ml
             /\ \A j \in 1..Len(y.mem) : ivs[r.p][y.iv].st[y.mem[j]] = y.marks[j]
 
+\* The reads of l's recovery that a disk which was no up member served.
+ReadBy(l) == {r \in reads : r.c = l.c /\ r.iv = l.iv}
+
 \* A recovered line a stutter holds, the node's own copy of a recovery write it
 \* ordered as primary of l.iv: the version is that decision's kept one or one of
-\* the interval, and the source an up member of the interval, none only for a
-\* chunk nothing was kept of.
+\* the interval, and the source an up member of the interval or a disk that
+\* served its read (reads), none only for a chunk nothing was kept of.
 OwnRecovery(l) ==
     \E x \in dec :
         /\ x.p = ChunkPG[l.c] /\ x.k = l.iv /\ x.n = l.n
         /\ \/ l.v = x.kept[l.c]
            \/ IvOfV(l.v) = l.iv /\ \E r \in vers : r.c = l.c /\ r.v = l.v
-        /\ IF x.kept[l.c] = 0 THEN l.s = 0 ELSE l.s \in UpIn(x.p, l.iv)
+        /\ IF x.kept[l.c] = 0 THEN l.s = 0 ELSE l.s \in UpIn(x.p, l.iv) \/ \E r \in ReadBy(l) : r.m.d = l.s
 
 \* A primary's gated recovery write settled by a later interval's peering of the
 \* same primary: Recover did not happen for it, and onto a disk that peering left
@@ -213,6 +219,13 @@ OwnDec(l) == {x \in dec : x.n = l.n /\ x.p = ChunkPG[l.c] /\ x.k = l.iv}
 \* listed by then, the disk is as it was. RecoverLate and RecoverOver are for the
 \* copy that a listed disk logs.
 Relayed(l) == \E x \in OwnDec(l) : l.c \notin x.ol
+
+\* The images l's copy, ordered under decision x, may hold: an up member's as it
+\* is, any other source's as it was read.
+CopyRead(l, x) ==
+    IF l.s = 0 \/ l.s \in UpIn(x.p, l.iv)
+    THEN {m \in CopyImages(x, l.c) : m.d = IF l.s = 0 THEN ddisk[l.n] ELSE l.s}
+    ELSE {r.m : r \in {y \in ReadBy(l) : y.m.d = l.s}}
 
 \* A crash loses a suffix of a disk's log in LSN order, and a primary submits its
 \* own records in the order it orders them, so the mayfail lines, newest first,
@@ -355,11 +368,13 @@ Line(l) ==
        /\ IvAt(l.n, ChunkPG[l.c]) = l.iv
        /\ \E d \in Disk : Lacks(d, l.c)
        /\ UNCHANGED vars
+    \/ /\ l.k = "read"
+       /\ UNCHANGED vars
     \/ /\ l.k = "recovered"
        /\ RecoveryOrdered(l)
        /\ IF RecoveryOver(l)
           THEN IF ~Relayed(l) /\ miss[ddisk[l.n]][l.c] # NoMiss /\ \E x \in OwnDec(l) : CopyKept(l.n, l.c, x, l.v)
-               THEN \E x \in OwnDec(l) : RecoverOver(l.n, l.c, x, l.v, IF l.s = 0 THEN ddisk[l.n] ELSE l.s)
+               THEN \E x \in OwnDec(l) : \E m \in CopyRead(l, x) : RecoverOver(l.n, l.c, x, l.v, m)
                ELSE UNCHANGED vars
           ELSE IF ~Lacks(ddisk[l.n], l.c)
           THEN /\ OwnRecovery(l)
@@ -374,7 +389,7 @@ Line(l) ==
        /\ IF Relayed(l) THEN UNCHANGED vars
           ELSE IF l.v = 0 THEN \E x \in OwnDec(l) : RecoverLate(l.n, l.c, x)
           ELSE IF \E x \in OwnDec(l) : CopyKept(l.n, l.c, x, l.v)
-          THEN \E x \in OwnDec(l) : RecoverOver(l.n, l.c, x, l.v, IF l.s = 0 THEN ddisk[l.n] ELSE l.s)
+          THEN \E x \in OwnDec(l) : \E m \in CopyRead(l, x) : RecoverOver(l.n, l.c, x, l.v, m)
           ELSE UNCHANGED vars
     \/ /\ l.k = "mayrecover"
        /\ RecoveryOrdered(l)
@@ -383,7 +398,7 @@ Line(l) ==
     \/ /\ l.k = "mayreplay"
        /\ RecoveryOrdered(l)
        /\ \/ UNCHANGED vars
-          \/ \E x \in OwnDec(l) : l.v = x.kept[l.c] /\ RecoverReplay(l.n, l.c, x, l.s)
+          \/ \E x \in OwnDec(l) : l.v = x.kept[l.c] /\ \E m \in CopyRead(l, x) : RecoverReplay(l.n, l.c, x, m)
     \/ /\ l.k = "reported"
        /\ IF (ivs[l.p][l.iv].lv = {} /\ Left(ep[l.n], l.p) = {}) \/ \E r \in recd : r.p = l.p /\ r.k = l.iv
           THEN UNCHANGED vars
@@ -438,7 +453,7 @@ Line(l) ==
        /\ \A d \in UpIn(l.p, l.iv) : persIv[d][l.p] = l.iv
        /\ Activate(l.n, l.p)
 
-TraceInit == Init /\ line = 1 /\ healed = {} /\ stayed = {} /\ rdropped = [d \in Disk |-> {}]
+TraceInit == Init /\ line = 1 /\ healed = {} /\ stayed = {} /\ rdropped = [d \in Disk |-> {}] /\ reads = {}
 
 TraceNext ==
     /\ line <= Len(Trace)
@@ -455,8 +470,12 @@ TraceNext ==
                             THEN [rdropped EXCEPT ![ddisk[Trace[line].n]] = @ \cup rdrp[ddisk[Trace[line].n]]]
                             ELSE rdropped
                    IN [d \in Disk |-> R[d] \cap drp'[d]]
+    /\ reads' = LET l == Trace[line]
+                IN IF l.k = "read" /\ \E x \in dec : x.p = ChunkPG[l.c] /\ x.k = l.iv /\ x.r = run[x.n] /\ l.d \notin UpIn(x.p, x.k) /\ LeftServes(x, l.c, l.d)
+                   THEN reads \cup {[c |-> l.c, iv |-> l.iv, m |-> Image(l.d, l.c)]}
+                   ELSE reads
 
-TraceSpec == TraceInit /\ [][TraceNext]_<<vars, line, healed, stayed, rdropped>>
+TraceSpec == TraceInit /\ [][TraceNext]_<<vars, line, healed, stayed, rdropped, reads>>
 
 TraceIncomplete == line <= Len(Trace)
 

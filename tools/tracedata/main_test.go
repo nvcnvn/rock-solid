@@ -338,6 +338,23 @@ func TestRunLetsACrashMapAPrimarysOwnCopyOfAnIntervalItLeft(t *testing.T) {
 	}
 }
 
+// The spec judges a disk outside the interval as it was when it served the read, so the line stays before what became of it.
+func TestRunWritesARecoveryReadWhereItsDiskServedIt(t *testing.T) {
+	const pg, c, v = 7, 9, 1<<32 | 1
+	g := runOf(pg, rec(0, trace.OutSend, 1, c, pg, 4096, 1), rec(2, trace.OutRecoverRead, c, 2), rec(2, trace.EvCrash),
+		rec(0, trace.OutRecoverOrder, c, 3, 2), rec(0, trace.OutRecovered, c, v, 3, 2))
+	at := func(k string) int {
+		return slices.IndexFunc(g.lines, func(l string) bool { return strings.HasPrefix(l, `[k |-> "`+k+`"`) })
+	}
+	read := at("read")
+	if read < 0 || read > at("restart") || at("restart") > at("recovered") {
+		t.Fatalf("lines %q", g.lines)
+	}
+	if want := `[k |-> "read", d |-> 3, c |-> 1, iv |-> 2]`; g.lines[read] != want {
+		t.Errorf("read line %q, want %q", g.lines[read], want)
+	}
+}
+
 func TestRunMapsAOneSlotChangeToReplaceOnlyOnceTheOldDiskLeftThePool(t *testing.T) {
 	const pg = 7
 	table := func(epoch, iv, third uint64) []trace.Record {
