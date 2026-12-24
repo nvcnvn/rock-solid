@@ -292,7 +292,7 @@ func (r *fsRun) opened(pr *runProc) {
 	}
 }
 
-// lostCall checks the call pr made last, if the first fsync or close since the adoption that
+// lostCall checks the call pr made last, if the first fsync, close or write that syncs since the adoption that
 // listed its handle Lost, failed with EIO, after a commit of its file's attributes, unless a fault
 // excuses it, and reports whether it did. In a run writing back, ENOSPC from a flush refused since
 // the adoption stands for the EIO: a handle keeps only its latest loss to report.
@@ -304,7 +304,9 @@ func (r *fsRun) lostCall(pr *runProc) bool {
 	switch op.Input[0] & 0xff {
 	case sim.FileFsync, sim.FileClose:
 	default:
-		return false
+		if !sim.Syncs(op) {
+			return false
+		}
 	}
 	if pr.op < pr.lostFrom {
 		return false

@@ -266,8 +266,9 @@ func overlaps(w [2]core.Tick, from, to core.Tick) bool {
 // the kernel resent at the adoption, whose answer it would discard (issues #188, #296); ENOENT
 // from the fstat sizing a mapping, which names no handle, of a file on a handle that session
 // fenced, as its owner may have freed the file; EIO from a read through a cached handle while
-// another handle of its file on the node held a loss untold; EIO or ENOSPC from an fsync through a handle
-// opened after a loss no fsync reported (lossPending), or from a read of such a file through any; ENODEV from a mapped read of a handle the daemon
+// another handle of its file on the node held a loss untold; EIO or ENOSPC from an fsync, or a write that
+// syncs, through a handle opened after a loss no fsync reported (lossPending) or told by a write alone
+// (toldTwice), or from a read of such a file through any; ENODEV from a mapped read of a handle the daemon
 // opened for direct I/O, as it does while a handle of the file holds a loss; EIO or ENOENT on a file
 // unlinked since its open while the replicas may hold a fence its daemon has not taken, as its
 // owner may free the file while the daemon still serves it; EIO while a process of its mount
@@ -275,7 +276,7 @@ func overlaps(w [2]core.Tick, from, to core.Tick) bool {
 // failed before that session was left included; and, for daemon 1, which runs no
 // setup, ENOENT from an open overlapping a gap of the name it opened, or ESTALE where its walk
 // again met another gap, as the kernel walks once more only; ENOSPC from any call but
-// an open or a write under a flush of its file refused since the handle's open or last report;
+// an open or a write that does not sync under a flush of its file refused since the handle's open or last report;
 // in a sized run, ENOSPC from a write longer than the least room its mount's figures left while it ran; and
 // EFAULT from an append of a bad buffer (sim.Process.AppendDirect).
 func (r *fsRun) excused(pr *runProc, op sim.Op, errno int32) bool {
@@ -292,13 +293,14 @@ func (r *fsRun) excused(pr *runProc, op sim.Op, errno int32) bool {
 	if reads && !r.adopt.lostOpens[lostOpen{pr.client, pr.openAt}] {
 		faulted = r.readFaulted
 	}
-	syncs := kind == sim.FileFsync || kind == sim.FileClose
+	write := sim.Syncs(op)
+	syncs := kind == sim.FileFsync || kind == sim.FileClose || write
 	if errno == int32(EIO) && (faulted(k, op.Invoke, op.Complete) || r.fenced(pr, op) || reads && faulted(k, since, op.Complete) || r.leftLocked(k, op) || r.leftUnlocked(k, op) ||
 		(syncs || reads) && r.letGoLost(k, pr.ino, since, op.Complete) || kind == sim.FileWrite && r.sizing && faulted(k, r.sumFrom(k, op.Invoke), op.Complete) ||
 		pr.p.AttrErrno == int32(EIO) && within(r.adopt.resumed[k], op.Invoke, op.Complete) && within(r.adopt.woke[k], op.Invoke, op.Complete)) {
 		return true
 	}
-	if errno == int32(ENOSPC) && kind != sim.FileWrite && kind != sim.FileAppend && kind != sim.FileOpen && within(r.refusedAt[k][pr.ino], since, op.Complete) {
+	if errno == int32(ENOSPC) && (kind != sim.FileWrite || write) && kind != sim.FileAppend && kind != sim.FileOpen && within(r.refusedAt[k][pr.ino], since, op.Complete) {
 		return true
 	}
 	if errno == int32(ENOSPC) && kind == sim.FileWrite && r.sizing && r.roomLeft(k, op.Invoke, op.Complete) < op.Input[2] {
@@ -307,7 +309,10 @@ func (r *fsRun) excused(pr *runProc, op sim.Op, errno int32) bool {
 	if errno == int32(EIO) && (kind == sim.FileRead || kind == sim.FileMapRead) && !pr.direct && r.besideUntold(pr, op) {
 		return true
 	}
-	if (errno == int32(EIO) || errno == int32(ENOSPC)) && kind == sim.FileFsync && r.lossPending(k, pr.ino, pr.openAt, pr.openedAt, pr.op) {
+	if (errno == int32(EIO) || errno == int32(ENOSPC)) && (kind == sim.FileFsync || write) && r.lossPending(k, pr.ino, pr.openAt, pr.openedAt, pr.op) {
+		return true
+	}
+	if (errno == int32(EIO) || errno == int32(ENOSPC)) && syncs && r.toldTwice(pr) {
 		return true
 	}
 	if errno == int32(EIO) && reads && (r.lossPending(k, pr.ino, op.Invoke, op.Complete, pr.op) || r.lossPending(k, pr.ino, pr.openAt, pr.openedAt, pr.op) && !r.told(pr)) {

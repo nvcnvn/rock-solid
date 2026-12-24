@@ -163,21 +163,6 @@ func TestALossNoFsyncReportedFailsTheFsyncOfAHandleOpenedAfterIt(t *testing.T) {
 	}
 }
 
-// A write through an O_SYNC handle is durable once acknowledged. The kernel syncs it with an FSYNC of
-// its own only for a cached handle (fuse_cache_write_iter's generic_write_sync), so an open of one is
-// not answered direct I/O while a loss is untold.
-func TestAnOSyncHandleOpenedBesideALossIsCached(t *testing.T) {
-	const dsync = 0x1000
-	h, ino, _ := losing(t)
-	h.crash()
-	if o := h.openAs(ino, rdwr); o.Flags&fuseproto.OpenDirectIO == 0 {
-		t.Fatalf("an open beside an untold loss answered flags %#x, want direct I/O", o.Flags)
-	}
-	if o := h.openAs(ino, rdwr|dsync); o.Flags&fuseproto.OpenDirectIO != 0 {
-		t.Fatalf("an O_DSYNC open answered flags %#x: the kernel sends no FSYNC after its writes", o.Flags)
-	}
-}
-
 // An fsync under way as the session ends, which takes the writes it was to flush, fails and is the report.
 func TestAnFsyncTheSessionsEndFailsReportsTheLoss(t *testing.T) {
 	h, ino, fh := losing(t)

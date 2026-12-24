@@ -89,7 +89,7 @@ type node struct {
 	// kernel, shift how far past the kernel's offset the node's last O_APPEND call under a lock went, whose
 	// last WRITE ended at the offset next.
 	others, told, shift, next uint64
-	// failed is set by an O_DIRECT WRITE that failed, until its undoing, or a truncate that may be it fails (mayUndo).
+	// failed is set by a direct WRITE that failed (undoesWrite), until its undoing, or a truncate that may be it fails (mayUndo).
 	failed bool
 	// refetch is set when the session lease runs again while the file is open, or the node takes a
 	// lock key of it, until a fetch sent since takes its attributes: its next READ fetches them first.
