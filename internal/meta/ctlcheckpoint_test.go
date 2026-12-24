@@ -387,3 +387,28 @@ func TestCtlVoterRecordsOfAnOlderReleaseLoad(t *testing.T) {
 		t.Fatalf("the records written over an older release's load as %+v at version %d", p, r.hs[0].recs.durable)
 	}
 }
+
+// The group's log and a voter's peer records are two owners on one disk log, so a restart replays from the
+// older of their two replay points, and with it blobs of the other that were dead before the crash. The
+// voter restarts at many points between checkpoints, and each time goes on: it counts no block of such a
+// blob dead twice, and its log frees what is dead.
+func TestAVoterRestartedWithDeadBlobsToReplayGoesOn(t *testing.T) {
+	r := compactingRun(t, 0)
+	val, token := make([]byte, 1000), uint64(1)
+	for n := range 60 {
+		if n%3 == 0 {
+			h := r.hs[0]
+			r.do(0, func(ctx *core.Context, out *CtlHostOutput) {
+				p := h.recs.peer(100)
+				p.log, p.heard, p.ver = uint64(n)+8, true, 0
+				h.fail(h.writeRecords(ctx), out)
+			})
+		}
+		for range 1 + n%11 {
+			token++
+			r.ask(0, token, &Txn{Ops: []Op{Put(attr(1, 2, 2+token%50), val)}})
+		}
+		r.restart(0)
+		r.lead()
+	}
+}

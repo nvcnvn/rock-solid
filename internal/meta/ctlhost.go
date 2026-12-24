@@ -876,6 +876,7 @@ func (h *CtlHost) logEvents(ctx *core.Context, out *CtlHostOutput) {
 				if lsn := h.rec.Headerless(); lsn != 0 {
 					out.Errs = append(out.Errs, fmt.Errorf("%w: from record %d on", errHeaderless, lsn))
 				}
+				log.Recount(nil)
 				h.disk.Recovered(log)
 				h.rec = nil
 				st := h.cfg.Raft.Storage
