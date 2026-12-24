@@ -1,0 +1,155 @@
+package fsclient
+
+import (
+	"slices"
+	"testing"
+
+	"github.com/nvcnvn/rock-solid/internal/chunkstore"
+	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/fuseproto"
+	"github.com/nvcnvn/rock-solid/internal/meta"
+)
+
+// keptSuccessor replaces h's machine as a crash and an adoption do, and, with keep, gives the
+// successor what docs/design/kept-buffers.md has an index entry hold of ino: the buffered bytes, the end of
+// the writes no commit carried and the ctime of the furthest.
+func (h *mount) keptSuccessor(ino uint64, keep bool) {
+	h.t.Helper()
+	old := h.m
+	hs, ls := old.Handles(nil), old.Locks(nil)
+	n := old.nodes[ino]
+	if keep {
+		for i := range hs {
+			hs[i].Lost, hs[i].Wrote = false, true
+		}
+	}
+	h.successor(hs, ls)
+	if keep {
+		s := h.m.node(ino)
+		s.wb, s.written, s.wctime, s.wrote, s.lastWrite, s.writes = n.wb, n.written, n.wctime, n.wrote, n.lastWrite, n.writes
+		h.m.wbBytes = old.wbBytes
+	}
+}
+
+// An append under a lock is in the file once, though its daemon died between the entry that names its
+// bytes and its answer, so that the kernel sends it again: state in, a synced file "aaaa" and an append of "bbbb"
+// taken but not answered; state out, "aaaabbbb". Today it holds, as the crash drops the first copy. With the
+// first copy kept as the design has it, the successor's end of the file counts it, and the resent append goes after
+// it: twice names that outcome, which the build turns into once.
+func TestAnAppendResentToAKeptBuffersSuccessor(t *testing.T) {
+	const once, twice = "aaaabbbb", "aaaabbbbbbbb"
+	for keep, want := range map[bool]string{false: once, true: twice} {
+		h := newMount(t, Config{Grants: granted(0, 16), WriteBack: 1 << 20})
+		ino, fh := h.create(meta.RootInode, "log")
+		h.ok(h.send(lk(fuseproto.OpSetlkw, ino, fh, 1, 0, wholeFile, fuseproto.LockWrite, false)))
+		h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpWrite, NodeID: ino, Fh: fh, Size: 4, Data: []byte("aaaa"), Flags: openAppend}))
+		h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFsync, NodeID: ino, Fh: fh}))
+		w := fuseproto.Request{Opcode: fuseproto.OpWrite, NodeID: ino, Fh: fh, Offset: 4, Size: 4, Data: []byte("bbbb"), Flags: openAppend}
+		u := h.send(w)
+		if keep && h.m.nodes[ino].wb.buf == core.NoBuf {
+			t.Fatal("the append was not buffered")
+		}
+		h.keptSuccessor(ino, keep)
+		w.Unique = u | fuseproto.UniqueResend
+		h.m.Request(&h.ctx, h.now, &w, &h.out)
+		h.serve()
+		h.ok(w.Unique)
+		h.sync(fuseproto.OpFsync, ino, fh) // without the first copy kept it fails, the loss's report
+		got := string(h.data[ino][:h.attr(ino).Size])
+		if got != want {
+			t.Errorf("kept %v: after the append was sent again the file holds %q, want %q", keep, got, want)
+		}
+	}
+}
+
+// A cut of the node's own whose answer the crash took holds, though the entry still names the end of the
+// writes from before it: state in, 8 bytes written and a truncate to 4 stored but not answered; state out,
+// 4 bytes, whether the kernel's resent truncate or another process's fsync reaches the successor first.
+func TestATruncateResentToAKeptBuffersSuccessorHolds(t *testing.T) {
+	for _, syncFirst := range []bool{false, true} {
+		h := newMount(t, Config{Grants: granted(0, 16), WriteBack: 1 << 20})
+		ino, fh := h.create(meta.RootInode, "f")
+		h.ok(h.write(ino, fh, 0, []byte("aaaabbbb")))
+		was := *h.m.nodes[ino]
+		r := fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrSize, Size: 4}}
+		u := h.send(r)
+		h.ok(u)
+		n := h.m.nodes[ino]
+		// The entry as the flush before the cut left it.
+		n.wb, n.written, n.wctime, n.wrote, n.lastWrite, n.writes = wbuf{landed: 8}, was.written, was.wctime, true, was.lastWrite, was.writes
+		h.keptSuccessor(ino, true)
+		if syncFirst {
+			h.m.Drain(&h.ctx, h.ask(ino), &h.out)
+			h.serve()
+			h.ok(h.sync(fuseproto.OpFsync, ino, fh))
+		}
+		r.Unique = u | fuseproto.UniqueResend
+		h.m.Request(&h.ctx, h.now, &r, &h.out)
+		h.serve()
+		h.ok(r.Unique)
+		h.ok(h.sync(fuseproto.OpFsync, ino, fh))
+		if a := h.attr(ino); a.Size != 4 {
+			t.Errorf("fsync first %v: the file is %d bytes after its cut to 4", syncFirst, a.Size)
+		}
+	}
+}
+
+// The state says the same of a file whose handle was never told of an old loss and that now has a kept
+// write, and of one that never lost any: every handle Lost, no file's loss unreported. So a successor
+// that takes the write back cannot clear Lost by the file: the state has to say it of each handle.
+func TestTheStateCannotTellAnUntoldHandleBesideAKeptWrite(t *testing.T) {
+	state := func(lose bool) ([]Handle, []Unreported) {
+		h := newMount(t, Config{Grants: granted(0, 16), WriteBack: 1 << 20})
+		ino, a := h.create(meta.RootInode, "f")
+		b := h.openAs(ino, rdwr).Fh
+		h.ok(h.write(ino, a, 0, pattern(64)))
+		if lose {
+			h.held = true
+			u := h.sync(fuseproto.OpFsync, ino, b)
+			h.held = false
+			h.flushRefused()
+			h.errno(u, ENOSPC)
+			if h.m.handles[a].lost == 0 {
+				t.Fatal("the other handle has nothing left to be told")
+			}
+			h.ok(h.write(ino, b, 0, pattern(64)))
+		} else {
+			h.ok(h.sync(fuseproto.OpFsync, ino, b))
+			h.ok(h.write(ino, b, 64, pattern(64)))
+		}
+		hs := unopened(h.m.Handles(nil))
+		for i := range hs {
+			hs[i].Failed = 0 // the FSYNC that did report the loss, which says nothing of the other handle
+		}
+		return hs, h.m.Unreported(nil)
+	}
+	hs, us := state(true)
+	clean, none := state(false)
+	if !slices.Equal(hs, clean) || !slices.Equal(us, none) {
+		t.Fatalf("the state tells them apart now: %+v %+v and %+v %+v", hs, us, clean, none)
+	}
+}
+
+// One call to the machine tells of a refused flush and buffers the write that waited behind it, before the
+// daemon can write the state: an entry the machine set as it goes would replace the lost bytes' own while no state
+// tells of the loss yet, and the buffer the flush gave back is free for any file.
+func TestAWriteIsBufferedBeforeTheStateTellsOfARefusedFlush(t *testing.T) {
+	h := newMount(t, Config{Grants: granted(0, 16), WriteBack: 1 << 20})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, pattern(64)))
+	h.ok(h.sync(fuseproto.OpFsync, ino, fh))
+	h.ok(h.write(ino, fh, 0, pattern(16)))
+	h.held = true
+	h.write(ino, fh, 32, pattern(16))
+	h.settleReads()
+	if len(h.chunks) != 1 {
+		t.Fatalf("%d chunk calls, want the flush", len(h.chunks))
+	}
+	c := h.chunks[0]
+	h.chunks, h.m.changed = nil, false
+	h.m.ChunkDone(&h.ctx, &chunkstore.Completion{Token: c.Token, Off: c.Off, Status: chunkstore.StatusNoSpace, Buf: core.NoBuf}, &h.out)
+	w := h.m.nodes[ino].wb
+	if !h.m.changed || h.m.handles[fh].lost == 0 || w.base != 32 || w.hi != 48 {
+		t.Fatalf("after the refusal: state to write %v, handle's loss %d, buffer from %d", h.m.changed, h.m.handles[fh].lost, w.base)
+	}
+}
