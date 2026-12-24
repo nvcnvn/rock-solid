@@ -424,6 +424,9 @@ func (st *Status) Explain(kind, name string) (string, error) {
 			if d.Disk != 0 {
 				b.WriteString(fmt.Sprintf(", disk %d", d.Disk))
 			}
+			if d.StartUs != 0 {
+				b.WriteString(fmt.Sprintf(" for %s, its I/O unanswered for %s", us(d.StartUs).Round(time.Second), us(d.StartIdleUs).Round(time.Second)))
+			}
 			if d.Error != "" {
 				b.WriteString(": " + d.Error)
 			}
@@ -762,6 +765,9 @@ type DeviceStatus struct {
 	Error    string    `json:"error" name:"no"`
 	HeldData string    `json:"held_data,omitempty" name:"no"`
 	HeldUs   core.Tick `json:"held_us,omitempty"`
+	// StartUs and StartIdleUs are Disk's.
+	StartUs     core.Tick `json:"start_us,omitempty"`
+	StartIdleUs core.Tick `json:"start_idle_us,omitempty"`
 }
 
 // name is the device's path, else its identity.

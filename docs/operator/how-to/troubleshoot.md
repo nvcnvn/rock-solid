@@ -254,6 +254,17 @@ don't restart the node; its other drives serve meanwhile.
 The rest of the cluster counts such a drive as silent: it is marked down after 5 seconds, and its copies are
 rebuilt elsewhere only when a dead disk's would be.
 
+### A new drive that is still formatting
+
+`status` notes `node-3 has been formatting drive <path> for 2m10s`. The node discards the whole drive before
+it uses it, which takes seconds on most drives and minutes on a large or slow one. The drive gets its disk
+ID and joins the cluster when that is done. Don't restart the node meanwhile: it would start the format over.
+
+`node-3 has been formatting drive <path> for 12m0s, its I/O unanswered for 1m0s` (or `recovering`, for a
+drive already in use) is a finding: the drive has stopped answering. Look at `sudo dmesg` and `sudo smartctl
+-a <path>` on that node. If it stays so, take the drive off the node's devices and replace it: [a dead
+disk](disks.md#replace-a-dead-disk).
+
 ### A read fails with EIO and status names lost blocks
 
 A block whose every other copy was read and found bad too, or holding other data, is lost: `status` shows

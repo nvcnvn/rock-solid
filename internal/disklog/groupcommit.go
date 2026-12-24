@@ -1279,8 +1279,8 @@ func (l *Log) formatDone(ctx *core.Context, io core.IOID, derr core.DiskError, o
 		if l.formatNext < l.sb.SegmentCount {
 			l.trimNextSegment(out)
 		}
-		if l.formatLeft--; l.formatLeft == 0 {
-			l.phase, l.formatSync, l.formatAt = formatFlush, l.io(), l.now
+		if l.formatLeft, l.formatAt = l.formatLeft-1, l.now; l.formatLeft == 0 {
+			l.phase, l.formatSync = formatFlush, l.io()
 			out.Actions = append(out.Actions, core.Action{Kind: core.ActDiskFsync, IO: l.formatSync})
 		}
 		return
@@ -1299,7 +1299,7 @@ func (l *Log) formatDone(ctx *core.Context, io core.IOID, derr core.DiskError, o
 		l.writeFormat(l.rounds[0].tail, l.sb.SuperblockLBA(), out)
 		return
 	case formatZero0:
-		l.phase, l.formatIO, l.formatLeft, l.formatNext = formatTrim, l.nextIO, l.sb.SegmentCount-1, 1
+		l.phase, l.formatIO, l.formatLeft, l.formatNext, l.formatAt = formatTrim, l.nextIO, l.sb.SegmentCount-1, 1, l.now
 		for range min(formatTrims, l.sb.SegmentCount-1) {
 			l.trimNextSegment(out)
 		}
