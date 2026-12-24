@@ -560,7 +560,7 @@ func (r *fsRun) live() error {
 		at := realtime + int64(d.n.Context().Now)*1000
 		for _, o := range d.g.m.ops {
 			c := o.req.Opcode
-			from, ok := r.waitFrom(o.req.NodeID, c == fuseproto.OpSetattr || c == fuseproto.OpWrite || c == fuseproto.OpFsync || c == fuseproto.OpFlush, now-core.Tick((at-o.now)/1000))
+			from, ok := r.waitFrom(o.req.NodeID, c == fuseproto.OpSetattr || c == fuseproto.OpWrite || c == fuseproto.OpFsync || c == fuseproto.OpFlush || c == fuseproto.OpRelease, now-core.Tick((at-o.now)/1000))
 			if c == fuseproto.OpSetlkw {
 				from = max(from, r.lockMoved(o.req.NodeID)+LockPollMax)
 			}

@@ -85,6 +85,49 @@ func TestAReadersCloseIsExcusedUnderTheFaultThatFailedAWritersRelease(t *testing
 	}
 }
 
+// The run's bound on a request counts a RELEASE's wait from the end of the file's purge, as that of the calls that wait for
+// one, and not at all while it is pending: the commit the RELEASE is held for waits for the purge of another node's cut, and
+// nobody waits for the RELEASE. One held for as long past the purge's end still fails the run.
+func TestAReleaseMayWaitAsLongAsThePurgeItsCommitWaitsFor(t *testing.T) {
+	const waited = 2 * liveWait
+	for _, c := range []struct {
+		name string
+		// purged is how long before the run's end the purge ended, 0 for one still pending.
+		purged core.Tick
+		fails  bool
+	}{{"pending", 0, false}, {"ended just now", liveWait / 2, false}, {"ended long ago", waited, true}} {
+		h := newMount(t, Config{})
+		ino, fh := flushed(h)
+		h.ok(h.write(ino, fh, 64, words(2, 64, 64)))
+		h.truncatedElsewhere(ino)
+		h.held = true
+		h.release(ino, fh)
+		h.settle()
+		if len(h.m.ops) != 2 || h.m.ops[0].req.Opcode != fuseproto.OpRelease || h.m.ops[1].step != writePurge {
+			t.Fatalf("%d requests in hand, not a RELEASE and its commit polling the purge", len(h.m.ops))
+		}
+
+		r := &fsRun{s: sim.New(1, sim.DefaultSettings()), ended: true}
+		r.hist = sim.NewHistory(r.s, 1)
+		r.hist.Complete(r.hist.Invoke(0, [sim.OpWords]uint64{sim.FileClose | ino<<8}), [sim.OpWords]uint64{})
+		d := &daemon{r: r, n: r.s.AddNode(sim.DefaultClock, nil, func(*sim.Node) {}), g: &Mount{m: h.m}, ready: true}
+		r.ds = []*daemon{d}
+		r.s.Advance(settleFrom + waited)
+		end := r.s.Time()
+		purge := cut{at: end - waited}
+		if c.purged != 0 {
+			purge.purged = end - c.purged
+		}
+		r.tg.cuts = map[uint64][]cut{ino: {purge}}
+		for _, o := range h.m.ops {
+			o.now = realtime + int64(d.n.Context().Now-waited)*1000
+		}
+		if err := r.live(); (err != nil) != c.fails {
+			t.Errorf("a purge %s: the check says %v", c.name, err)
+		}
+	}
+}
+
 // A read through a handle opened while a commit of the mount's own ran is excused under the fault that
 // failed the commit, though that came before the open, and under none before the commit. Seed 85900375588 of the
 // truncate run recreating files:
