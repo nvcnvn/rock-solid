@@ -77,6 +77,10 @@ func twoDisksDownSweep(t *testing.T, seed uint64, p purgePlants) (left int, err 
 	if n := held(stuck); n != len(stuck) || r.recordGone() {
 		return left, fmt.Errorf("at %d %d of %d chunks of the stopped groups are held, the volume's record gone: %v", r.s.Time(), n, len(stuck), r.recordGone())
 	}
+	if l := r.ns[2].dms[0].dl.D.sweepLeft(r.s.Node(r.ns[2].id).Context().Now); !p.waitsAlways &&
+		(l == nil || l.ForUs < 10*Interval || !slices.Contains(stuck, core.ChunkID{Volume: 1, Inode: core.InodeID(l.Inode), Index: l.Chunk})) {
+		return left, fmt.Errorf("the facts name %+v as the chunk that waits", l)
+	}
 	t.Logf("%d chunks of stopped groups, %d of others, %d left", len(stuck), len(healthy), left)
 	r.hold = nil
 	r.s.Reboot(r.ns[1].id)

@@ -186,27 +186,32 @@ func primaryOf(p *PGStatus) string {
 
 // purgeLeft says which file's purge waits for a chunk, why, and what ends the wait, for a purger on node.
 func (v *view) purgeLeft(l *PurgeLeft, node uint32) string {
-	pg, pgs := "its PG", v.pgs()
-	if l.PG != nil {
-		pg = "PG " + pgNames([]PGName{*l.PG})
-	}
-	i := pgAt(pgs, l.PG)
-	text := fmt.Sprintf("it can't free chunk %d of inode %#x of volume %d, for %s: ", l.Chunk, l.Inode, l.Volume, (time.Duration(l.ForUs) * time.Microsecond).Round(time.Second))
-	switch {
-	case l.Unfound:
-		text += "no disk that is up holds the chunk's newest copy; bring back a disk that held it, as a give-up takes every unfound chunk of " + pg + ", with the last writes of files still in use"
-	case l.Refused:
-		text += pg + " refuses to free it, as a PG with a full disk does; make room on its disks"
-	case i >= 0 && pgs[i].Known && pgs[i].Up >= pgs[i].MinLive && pgs[i].Health != Unavailable:
-		text += pg + " is active but does not answer in time; it is tried again, and if this lasts, check that " + NodeName(node) + " reaches the PG's primary" + primaryOf(&pgs[i])
-	default:
-		text += pg + " does not serve; bring its disks back"
-	}
-	if l.PG != nil {
-		text += " (rock-solid explain pg " + pgNames([]PGName{*l.PG}) + ")"
-	}
+	text := fmt.Sprintf("it can't free chunk %d of inode %#x of volume %d, for %s: ", l.Chunk, l.Inode, l.Volume, (time.Duration(l.ForUs)*time.Microsecond).Round(time.Second)) + v.leftWhy(l.PG, l.Unfound, l.Refused, node)
 	if l.Files > 1 {
 		text += fmt.Sprintf("; %d files wait so", l.Files)
 	}
 	return text + "; a write that extends such a file waits too, other files' purges go on"
+}
+
+// leftWhy says why node can't have a chunk of PG name freed, and what ends that.
+func (v *view) leftWhy(name *PGName, unfound, refused bool, node uint32) (text string) {
+	pg, pgs := "its PG", v.pgs()
+	if name != nil {
+		pg = "PG " + pgNames([]PGName{*name})
+	}
+	i := pgAt(pgs, name)
+	switch {
+	case unfound:
+		text = "no disk that is up holds the chunk's newest copy; bring back a disk that held it, as a give-up takes every unfound chunk of " + pg + ", with the last writes of files still in use"
+	case refused:
+		text = pg + " refuses to free it, as a PG with a full disk does; make room on its disks"
+	case i >= 0 && pgs[i].Known && pgs[i].Up >= pgs[i].MinLive && pgs[i].Health != Unavailable:
+		text = pg + " is active but does not answer in time; it is tried again, and if this lasts, check that " + NodeName(node) + " reaches the PG's primary" + primaryOf(&pgs[i])
+	default:
+		text = pg + " does not serve; bring its disks back"
+	}
+	if name != nil {
+		text += " (rock-solid explain pg " + pgNames([]PGName{*name}) + ")"
+	}
+	return text
 }
