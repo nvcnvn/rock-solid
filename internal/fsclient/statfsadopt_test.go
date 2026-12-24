@@ -1,6 +1,8 @@
 package fsclient
 
 import (
+	"bytes"
+	"slices"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
@@ -69,5 +71,43 @@ func TestACallAfterARestartOnAFileThatIsGoneEnds(t *testing.T) {
 	h.errno(h.write(ino, fh, 0, pattern(100)), ENOENT)
 	if n := h.m.Pending(); n != 0 {
 		t.Errorf("%d requests are still in hand", n)
+	}
+}
+
+// A size read before the session lease lapsed is read again once it runs, as another node may have changed the file meanwhile:
+// state in, a file of 10 KiB open across a restart, in a volume of 100 KiB, and a write from 70 to 80 KiB waiting for the file's
+// size; events, the owner serves that read, the lease lapses, another node writes the file to 80 KiB and
+// syncs it, and the lease runs again before the answer comes; state out, the write is taken, as it grows nothing.
+func TestASizeReadBeforeALapseIsReadAgain(t *testing.T) {
+	const kib = 1 << 10
+	h := newMount(t, Config{Size: 100 * kib})
+	h.ctx.Now = 1
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, pattern(10*kib)))
+	h.ok(h.sync(fuseproto.OpFsync, ino, fh))
+	h.ctx.Now += StatfsCache
+	h.successor(h.m.Handles(nil), h.m.Locks(nil))
+	other := otherNode(h)
+	h.held = true
+	u := h.write(ino, fh, 70*kib, pattern(10*kib))
+	reads := h.take()
+	i := slices.IndexFunc(reads, func(rd Read) bool { return bytes.Equal(rd.Start, h.m.key(nil, ino, meta.InodeAttr, nil)) })
+	if i < 0 {
+		t.Fatalf("none of the %d reads out is of the file's attributes", len(reads))
+	}
+	size, served := reads[i], h.scanNow(reads[i])
+	h.m.left = 0
+	ofh := other.open(ino).Fh
+	other.ok(other.write(ino, ofh, 0, pattern(80*kib)))
+	other.ok(other.sync(fuseproto.OpFsync, ino, ofh))
+	h.m.left = meta.SessionLease
+	h.m.Leased(&h.ctx, &h.out)
+	h.serve()
+	h.m.ReadDone(&h.ctx, size.Token, served, &h.out)
+	h.serve()
+	h.reads = append(h.reads, slices.Delete(reads, i, i+1)...)
+	h.finish()
+	if errno, _ := h.reply(u); errno != 0 {
+		t.Errorf("the write inside the file is answered %d", errno)
 	}
 }
