@@ -47,7 +47,8 @@
 \* - No direct write fails. The kernel undoes one by a truncate to the size it holds, and the daemon lowers the
 \*   end it owes by what that call wrote, before it answers; the entry holds how far it moved the last append
 \*   past the kernel's offset, or a successor would take that append for the failed call's
-\*   (TestAKeptAppendOutlivesTheUndoingOfAFailedDirectCall).
+\*   (TestAKeptAppendOutlivesTheUndoingOfAFailedDirectCall). The state holds what tells the kernel's truncate from
+\*   a program's where its sender can't be told (TestAKeptAppendOutlivesAnUndoingWhoseCallerCantBeTold).
 \* - That a kept buffer is flushed in the end is not checked: every property here is one of safety.
 
 EXTENDS Integers, FiniteSets, Sequences
