@@ -197,6 +197,7 @@ NoLate == [ans |-> NoAttrs, same |-> FALSE, own |-> NoAttrs, call |-> FALSE,
 NoCut == -1
 NoDrain == [on |-> FALSE, wait |-> {}]
 Max(a, b) == IF a >= b THEN a ELSE b
+Min(a, b) == IF a <= b THEN a ELSE b
 SetMax(S) == IF S = {} THEN 0 ELSE CHOOSE x \in S : \A y \in S : x >= y
 \* What a daemon answered in mode m learns: it buffers, opens direct, answers attribute
 \* requests with timeout 0, owes an mtime commit before its next direct write (mt), and
@@ -259,7 +260,8 @@ VARIABLES
     tf                  \* history: a purge zeroed a write it had not cut (lost), a daemon
                         \* served the cut bytes of a write-shared file (win), per region
                         \* the number of the last write before the purge that zeroed it, or -1
-                        \* (pz), and the size a truncate returned at with none committed (sz)
+                        \* (pz), the size a truncate returned at with none committed (sz), and per
+                        \* node the last write as its own last truncate committed, or -1 (own)
 VARIABLE late           \* (LateAttrs) per node, the attributes on their way, and those held
 
 kvars == <<ksize, kmt, kpo, fetch>>
@@ -300,7 +302,7 @@ Init ==
     /\ stale = {} /\ hdrop = {} /\ lk = "none" /\ rel = NoRel
     /\ cm = [n \in Nodes |-> NoCommit] /\ mark = [n \in Nodes |-> FALSE]
     /\ late = [n \in Nodes |-> NoLate]
-    /\ tf = [lost |-> FALSE, win |-> FALSE, pz |-> [r \in Regions |-> -1], sz |-> 0]
+    /\ tf = [lost |-> FALSE, win |-> FALSE, pz |-> [r \in Regions |-> -1], sz |-> 0, own |-> [n \in Nodes |-> -1]]
     /\ hist = [acked |-> {}, failed |-> {}, closed |-> [n \in Nodes |-> [r \in Regions |-> 0]],
                floor |-> [n \in Nodes |-> [r \in Regions |-> 0]], wr |-> [n \in Nodes |-> FALSE],
                bufd |-> [n \in Nodes |-> {}], staleWS |-> FALSE, staleCTO |-> FALSE,
@@ -1141,10 +1143,20 @@ AttrExpire(n) ==
 -----------------------------------------------------------------------------
 \* Truncates, drains and the purge.
 
+\* A negative configuration replaces the first with the second: a node's own truncate leaves it a claim on the size it set.
+TruncateKeepsClaim == FALSE
+TruncatedSizeKept == TRUE
+\* A configuration that checks TruncateEndsClaim replaces the first with the second; every other leaves the
+\* node's own truncate unnoted, a state fewer.
+NotesOwn == FALSE
+NotesOwnTruncate == TRUE
+
 \* truncate() to s regions through n's daemon: one transaction commits the size, a new mtime
 \* and the purge entry, and truncate returns. It registers nothing with the owner, and waits
-\* behind a drain of the file on its node. The daemon drops its buffered writes past the
-\* size; its kernel takes the new attributes and drops every page (fuse_do_setattr). Every
+\* behind a drain of the file on its node. The daemon stores its buffered writes below the size first
+\* and drops those past it. The size committed covers all it wrote, so it ends the node's claim on the
+\* size: a lower one since is another node's, and shows at once (TruncateEndsClaim). The mtime of its
+\* writes is still owed (mark). Its kernel takes the new attributes and drops every page (fuse_do_setattr). Every
 \* write acknowledged past the size is cut, a buffered one on another node at that node's
 \* drain, and a node that will not drain loses its claim at once. The other nodes with the file open keep the size they last read until they drain.
 \* The transaction commits only while the file's append key is free, so no append is in
@@ -1160,8 +1172,10 @@ TruncateTo(n, s, entry) ==
     /\ size' = s
     /\ IF entry THEN cut' = s /\ drain' = NoDrain ELSE UNCHANGED <<cut, drain>>
     /\ stale' = (stale \ {n}) \cup {m \in Nodes \ {n} : Open(m) /\ ~fenced[m]}
-    /\ dr' = [m \in Nodes |-> IF m \in stale' THEN dr[m] ELSE [dr[m] EXCEPT !.cl = 0]]
-    /\ buf' = [buf EXCEPT ![n] = [r \in Regions |-> IF r >= s THEN 0 ELSE @[r]]]
+    /\ dr' = [m \in Nodes |-> IF m \in stale' THEN dr[m]
+                              ELSE [dr[m] EXCEPT !.cl = IF m = n /\ TruncateKeepsClaim THEN Min(DSizeAt(n, 0), s) ELSE 0]]
+    /\ store' = [r \in Regions |-> IF r < s THEN Flushed(n)[r] ELSE store[r]]
+    /\ buf' = [buf EXCEPT ![n] = [r \in Regions |-> 0]]
     /\ pc' = [pc EXCEPT ![n] = [r \in Regions |-> NoPage]]
     /\ ksize' = [ksize EXCEPT ![n] = s]
     /\ kmt' = [m \in Nodes |-> m = n] /\ kpo' = [m \in Nodes |-> {}]
@@ -1170,11 +1184,12 @@ TruncateTo(n, s, entry) ==
     /\ hist' = [hist EXCEPT
            !.failed = @ \cup {w.id : w \in {x \in hist.acked : x.r >= s}}
                         \cup {app[m].id : m \in {x \in Nodes : app[x].st = "stored" /\ app[x].r >= s}},
-           !.closed = Superseded(@, {r \in Regions : r >= s}),
+           !.bufd[n] = {},
+           !.closed = Superseded(@, {r \in Regions : r >= s} \cup Buffered(n)),
            !.floor = [m \in Nodes |-> [r \in Regions |-> IF r >= s THEN 0 ELSE @[m][r]]],
            !.lfl = [m \in Nodes |-> [r \in Regions |-> IF r >= s THEN 0 ELSE @[m][r]]]]
-    /\ tf' = [tf EXCEPT !.sz = 0]
-    /\ UNCHANGED <<store, sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg, hc, hd,
+    /\ tf' = [tf EXCEPT !.sz = 0, !.own = IF NotesOwn THEN [@ EXCEPT ![n] = MaxWrites - budget.w] ELSE @]
+    /\ UNCHANGED <<sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg, hc, hd,
                    dflags, iw, oq, wq, lease, paused, evicted, fenced, rereg, tier2, held,
                    avars, mp, hdrop>>
 Truncate(n, s) == TruncateTo(n, s, TRUE)
@@ -1697,6 +1712,9 @@ Spec == Init /\ [][Next]_vars
 
 \* A configuration of Tier 1 alone goes no further once the format level brings Tier 2.
 Tier1Alone == ~tier2
+\* The first of two truncates leaves a region, which the second may cut, and what follows the last purge is left out:
+\* a configuration of the two alone stays in its budget.
+CutsTwice == Tier1Alone /\ (budget.t = MaxTruncates - 1 => cut # 0 /\ size > 0) /\ (budget.t = 0 => cut # NoCut)
 
 \* Nodes are interchangeable; configurations check up to their permutations.
 NodeSymmetry == Permutations(Nodes)
@@ -1788,6 +1806,11 @@ TruncatedBytesZero ==
 \* A truncate that returned set the file's size: until another cuts it, the file is as long, or the
 \* node has still to commit a size that is.
 TruncateHolds == size >= tf.sz \/ \E n \in Nodes : DSize(n) >= tf.sz
+
+\* A node that truncated the file and has written nothing since shows the size the file has, a lower
+\* one that another node set as soon as it reads the attributes.
+TruncateEndsClaim == \A n \in Nodes :
+    tf.own[n] >= 0 /\ ~(\E w \in hist.acked : w.n = n /\ w.id > tf.own[n]) => DSize(n) = size
 
 \* No size grows over the zeros a purge left but by a write acknowledged since, at or past them.
 NoRegrowOverPurge == \A r \in Regions : tf.pz[r] >= 0 /\ r < size =>

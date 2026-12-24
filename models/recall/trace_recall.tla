@@ -195,24 +195,32 @@ Line(l) ==
            /\ UNCHANGED <<tier2, held, mp, cut, tf>> /\ Rest
            /\ Ask(n, [a EXCEPT !.key = lk = n \/ LockFree]) /\ took' = "Fence"
 
+\* A call of n that sets the size to one its writes do not pass commits it over them, as TruncateTo does: they are
+\* stored, and n has no claim on the size left. What they owe the mtime stays (mark).
+Covered(n) ==
+    /\ store' = Flushed(n) /\ buf' = [buf EXCEPT ![n] = [r \in Regions |-> 0]]
+    /\ dr' = [dr EXCEPT ![n].cl = 0]
+    /\ hist' = [hist EXCEPT !.bufd[n] = {}, !.closed = Superseded(@, Buffered(n))]
+    /\ UNCHANGED <<sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg, hc, hd, pc, attr,
+                   ksize, fetch, dflags, iw, oq, wq, lease, paused, evicted, fenced, rereg,
+                   tier2, held, avars, mp, budget, cut, drain, stale, hdrop, tf, lk, rel, cm, mark>>
+
 \* A truncate that grows the file, by a node that may have it open or not. The recall model has none,
 \* as what may lie past the size is purge.tla's: here it is the size it leaves, once no purge is due.
 Grows(n, s) ==
     /\ s > size /\ size' = s /\ PurgeFirst /\ Serving(n) /\ dr[n].st = "no" /\ ~cm[n].on
-    /\ MtimeMoves
-    /\ UNCHANGED <<store, sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg, hc, hd, pc, attr,
-                   ksize, fetch, dflags, buf, iw, oq, wq, lease, paused, evicted, fenced, rereg,
-                   tier2, held, avars, mp, budget, hist, tvars, lk, rel, cm, mark>>
+    /\ MtimeMoves /\ Covered(n)
 
 \* A truncate lands: the size the mount compared with s is the one it knows, of its own writes too.
 \* One to a size no smaller than the file's that its own uncommitted writes pass commits them first:
 \* the code does both in the one Txn, and its next commit still carries the mtime, so the mark
-\* stays. One to the size of those writes commits them too, and one to the size the file has changes none.
+\* stays. One to the size of those writes commits them too. One to the size the file has changes none, but commits
+\* on it, so it covers the node's writes as any other.
 TruncateLands(n) ==
     LET a == ask[n]
         done == Ask(n, [a EXCEPT !.tx = "done"])
     IN  /\ a.tx \in {"truncate", "resize"} /\ DSize(n) = a.c
-        /\ \/ a.s = a.c /\ a.s = size /\ Same /\ done /\ took' = "stutter"
+        /\ \/ a.s = a.c /\ a.s = size /\ Serving(n) /\ Covered(n) /\ UNCHANGED <<size, kmt, kpo>> /\ done /\ took' = "stutter"
            \/ a.s > a.c /\ Grows(n, a.s) /\ done /\ took' = "Grows"
            \/ a.s < size /\ TruncateTo(n, a.s, a.tx = "truncate") /\ Rest /\ done /\ took' = "Truncate"
            \/ a.s >= size /\ a.s <= a.c /\ DSize(n) > size /\ Fsync(n) /\ InSteps /\ UNCHANGED <<mark, ask>> /\ took' = "Fsync"
