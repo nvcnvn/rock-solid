@@ -1,0 +1,206 @@
+diff --git a/internal/chunkstore/store.go b/internal/chunkstore/store.go
+index df64432f..de508c23 100644
+--- a/internal/chunkstore/store.go
++++ b/internal/chunkstore/store.go
+@@ -4,6 +4,7 @@ import (
+ 	"cmp"
+ 	"errors"
+ 	"slices"
++	"sync/atomic"
+ 
+ 	"github.com/nvcnvn/rock-solid/internal/core"
+ 	"github.com/nvcnvn/rock-solid/internal/disklog"
+@@ -1134,6 +1135,16 @@ func (s *Store) mergedCopy(ctx *core.Context, o *op) (core.IOBuf, error) {
+ 	if n == 0 {
+ 		return core.NoBuf, nil
+ 	}
++	if ReviewRefuse > 0 && o.req.Version == 0 {
++		h := (uint64(ctx.Now)*0x9e3779b97f4a7c15 ^ o.req.ID*0xbf58476d1ce4e5b9) >> 40
++		if h%ReviewRefuse == 0 {
++			ReviewRefused.Add(1)
++			if len(s.chunks[o.chunk].pending) > 0 {
++				ReviewBehind.Add(1)
++			}
++			return core.NoBuf, core.ErrPoolExhausted
++		}
++	}
+ 	buf, err := ctx.Pool.AllocFor(n*core.BlockSize, core.UseWork)
+ 	if err != nil {
+ 		return core.NoBuf, err
+@@ -2346,3 +2357,6 @@ func (s *Store) replayIfLoaded(ctx *core.Context) {
+ 		s.recoveryFailed(ctx, err)
+ 	}
+ }
++
++var ReviewRefuse uint64
++var ReviewRefused, ReviewBehind atomic.Int64
+diff --git a/internal/chunkstore/zz_main_test.go b/internal/chunkstore/zz_main_test.go
+new file mode 100644
+index 00000000..e3ad2abd
+--- /dev/null
++++ b/internal/chunkstore/zz_main_test.go
+@@ -0,0 +1,19 @@
++package chunkstore
++
++import (
++	"fmt"
++	"os"
++	"strconv"
++	"testing"
++
++	
++	"github.com/nvcnvn/rock-solid/internal/core"
++	"github.com/nvcnvn/rock-solid/internal/sim"
++)
++
++func TestMain(m *testing.M) {
++	ReviewRefuse, _ = strconv.ParseUint(os.Getenv("REFUSE"), 10, 64)
++	c := m.Run()
++	fmt.Println("REVIEW splits", core.Splits.Load(), "kept", sim.KeptSends.Load(), "most", sim.KeptMost.Load(), "released after free", sim.KeptAfterFree.Load(), "refused", ReviewRefused.Load(), "behind", ReviewBehind.Load())
++	os.Exit(c)
++}
+diff --git a/internal/core/pool.go b/internal/core/pool.go
+index f598ff79..75de74cc 100644
+--- a/internal/core/pool.go
++++ b/internal/core/pool.go
+@@ -3,6 +3,7 @@ package core
+ import (
+ 	"fmt"
+ 	"slices"
++	"sync/atomic"
+ )
+ 
+ // Pool is a BufPool over memory its caller supplies, in regions that a buffer never crosses,
+@@ -287,6 +288,7 @@ func (p *Pool) Split(b IOBuf, n int) IOBuf {
+ 	case s.kept > 0:
+ 		panic(fmt.Sprintf("pool: splitting buffer slot %d generation %d, which a driver keeps", b.Slot, b.Gen))
+ 	}
++	Splits.Add(1)
+ 	start := b.Slot + uint32(at)
+ 	t := &p.blocks[start]
+ 	t.gen++
+@@ -434,3 +436,6 @@ func (p *Pool) LargestFree() int {
+ 	}
+ 	return best * BlockSize
+ }
++
++// Splits counts, for the review.
++var Splits atomic.Int64
+diff --git a/internal/node/zz_main_test.go b/internal/node/zz_main_test.go
+new file mode 100644
+index 00000000..458d85af
+--- /dev/null
++++ b/internal/node/zz_main_test.go
+@@ -0,0 +1,19 @@
++package node
++
++import (
++	"fmt"
++	"os"
++	"strconv"
++	"testing"
++
++	"github.com/nvcnvn/rock-solid/internal/chunkstore"
++	"github.com/nvcnvn/rock-solid/internal/core"
++	"github.com/nvcnvn/rock-solid/internal/sim"
++)
++
++func TestMain(m *testing.M) {
++	chunkstore.ReviewRefuse, _ = strconv.ParseUint(os.Getenv("REFUSE"), 10, 64)
++	c := m.Run()
++	fmt.Println("REVIEW splits", core.Splits.Load(), "kept", sim.KeptSends.Load(), "most", sim.KeptMost.Load(), "released after free", sim.KeptAfterFree.Load(), "refused", chunkstore.ReviewRefused.Load(), "behind", chunkstore.ReviewBehind.Load())
++	os.Exit(c)
++}
+diff --git a/internal/sim/network.go b/internal/sim/network.go
+index 10ee8e08..d0c7a9bf 100644
+--- a/internal/sim/network.go
++++ b/internal/sim/network.go
+@@ -5,6 +5,7 @@ import (
+ 	"errors"
+ 	"fmt"
+ 	"slices"
++	"sync/atomic"
+ 
+ 	"github.com/nvcnvn/rock-solid/internal/core"
+ 	"github.com/nvcnvn/rock-solid/internal/trace"
+@@ -107,6 +108,7 @@ func (s *Scheduler) send(n *Node, l uint32, a *core.Action) {
+ 	if a.Msg.Buf != core.NoBuf && !n.pool.Valid(a.Msg.Buf) {
+ 		panic(fmt.Sprintf("sim: loop %d.%d sends buffer %+v, which its pool does not hold", n.id, l, a.Msg.Buf))
+ 	}
++	n.keepSent(a.Msg.Buf)
+ 	from := core.NodeID{Node: n.id, Loop: l}
+ 	if a.Peer == from {
+ 		b := a.Msg.Inline()
+@@ -482,3 +484,35 @@ func (s *Scheduler) DriverContract() error {
+ 	}
+ 	return s.contract
+ }
++
++// Review: every sent buffer is kept past its send, as the TCP driver may, up to an eighth of the pool.
++var KeptSends, KeptMost, KeptAfterFree atomic.Int64
++
++func (n *Node) keepSent(b core.IOBuf) {
++	if b == core.NoBuf {
++		return
++	}
++	if n.keptPool != n.pool {
++		n.keptPool, n.kept, n.keptAt, n.keptBytes = n.pool, nil, nil, 0
++	}
++	n.pool.Keep(b)
++	KeptSends.Add(1)
++	n.kept, n.keptAt, n.keptBytes = append(n.kept, b), append(n.keptAt, n.s.now), n.keptBytes+len(n.pool.Bytes(b))
++	KeptMost.Store(max(KeptMost.Load(), int64(n.keptBytes)))
++	n.expireKept()
++}
++
++func (n *Node) expireKept() {
++	if n.keptPool != n.pool {
++		return
++	}
++	for len(n.kept) > 0 && (n.keptBytes > n.pool.Size()/8 || n.s.now-n.keptAt[0] > 8_000_000) {
++		o := n.kept[0]
++		n.kept, n.keptAt = n.kept[1:], n.keptAt[1:]
++		n.keptBytes -= len(n.pool.Bytes(o))
++		if !n.pool.Valid(o) {
++			KeptAfterFree.Add(1)
++		}
++		n.pool.Release(o)
++	}
++}
+diff --git a/internal/sim/scheduler.go b/internal/sim/scheduler.go
+index 088834a9..0192ff87 100644
+--- a/internal/sim/scheduler.go
++++ b/internal/sim/scheduler.go
+@@ -241,12 +241,16 @@ type Node struct {
+ 	gen           uint64
+ 	pool          *Pool
+ 	// received is the buffers messages brought this incarnation's pool, some freed since.
+-	received []core.IOBuf
+-	disks    []*Disk
+-	loops    []loop
+-	passes   []uint64
+-	actors   []actor
+-	msgType  func(m *core.Msg) uint64
++	received  []core.IOBuf
++	keptPool  *Pool
++	kept      []core.IOBuf
++	keptBytes int
++	keptAt    []core.Tick
++	disks     []*Disk
++	loops     []loop
++	passes    []uint64
++	actors    []actor
++	msgType   func(m *core.Msg) uint64
+ 	// pausedAt is CLOCK_BOOTTIME as the node's latest pause began, stood as its latest pause of at
+ 	// least core.StopAfter on that clock ended, which its loops' contexts carry as Stood.
+ 	pausedAt, stood core.Tick
+@@ -436,6 +440,9 @@ func (s *Scheduler) writePending(fsync *item) bool {
+ 
+ // Step takes one step chosen from the run's source, or a fault with the settings' chances, and reports false once nothing is pending.
+ func (s *Scheduler) Step() bool {
++	for _, n := range s.nodes {
++		n.expireKept()
++	}
+ 	if s.fault() {
+ 		return true
+ 	}
