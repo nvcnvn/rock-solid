@@ -128,7 +128,8 @@ TornIn(l) ==
 ListsMatch(l) ==
     LET up == [d : UpIn(l.p, l.iv), c : ChunksOf(l.p)]
         ims(c) == {d \in UpIn(l.p, l.iv) : Newest(Held(d, c)) # l.kept[c] /\ IsImage(d, l.p, l.iv, c, l.kept[c])}
-        ls(x) == Lists(x.d, x.c, l.kept[x.c], ims(x.c))
+        off(c) == {d \in UpIn(l.p, l.iv) : Lists(d, c, l.kept[c], ims(c), {}) = NoMiss}
+        ls(x) == Lists(x.d, x.c, l.kept[x.c], ims(x.c), Unchosen(l.p, l.iv, ep[l.n], x.c, off(x.c)))
         replayed(x) == x.d \in ims(x.c) /\ \E g \in gat[x.d] : g.c = x.c /\ g.v > l.kept[x.c] /\ g.v \in dlog[x.d][x.c]
                        /\ \E r \in l.rep : r.d = x.d /\ r.c = x.c /\ r.mapped > l.kept[x.c]
         code(x) == {y \in l.listed : y.d = x.d /\ y.c = x.c}
