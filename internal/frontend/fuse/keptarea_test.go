@@ -150,7 +150,7 @@ func FuzzKeptEntry(f *testing.F) {
 func keptState(seq uint64, n int, more bool) State {
 	st := State{Seq: seq, Session: 7, Generation: 100 + seq, Pool: 3, Handles: make([]fsclient.Handle, n)}
 	for i := range st.Handles {
-		st.Handles[i] = fsclient.Handle{Fh: uint64(i + 1), Ino: 9, Lost: i%4 != 0, Untold: i%2 != 0, Unkept: i%4 > 1}
+		st.Handles[i] = fsclient.Handle{Fh: uint64(i + 1), Ino: 9, Lost: i%4 != 0, Untold: i%2 != 0, Unkept: i%4 > 1, ODirect: i%3 != 0, Undoes: i%3 > 1}
 	}
 	if more {
 		st.Unreported = []fsclient.Unreported{{Ino: 9}, {Ino: 11, Fh: 3}}

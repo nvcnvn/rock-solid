@@ -110,6 +110,7 @@ The generation, the area's layout version, the volume's pool and a byte of marks
 
 - **It still has an old loss to report.** The state calls a handle lost for two reasons: it was never told of an old loss, or its file has unsaved writes, which an older release would lose. A successor that takes the writes back clears the second and must keep the first, or the handle's `EIO` is dropped.
 - **Its file's writes have no entry,** as the index was full, and died with the daemon.
+- **The open file is `O_DIRECT`,** and **a direct write of its file failed** whose undoing may still come. By these a daemon tells the kernel's truncate from a program's where [nobody can say who sent it](failed-direct-writes.md#a-caller-that-cant-be-told). A successor without them takes the kernel's for a program's, cuts an answered append that was placed past the kernel's offset, and answers 0.
 
 ### Upgrade and rollback
 
