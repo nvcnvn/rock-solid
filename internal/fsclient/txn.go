@@ -112,6 +112,9 @@ func (m *Machine) TxnDone(ctx *core.Context, token uint64, r *meta.Result, err e
 		case c.Absent && o.req.Opcode == fuseproto.OpCreate && o.req.Flags&oExcl == 0 && entryKey(c.Key):
 			o.step = createOpen
 			m.run(o, out)
+		case !c.Final && m.plant.changedCommitClears && (o.req.Opcode == fuseproto.OpFlush || o.req.Opcode == fuseproto.OpFsync):
+			m.committed(o, m.node(o.req.NodeID))
+			m.empty(o, out)
 		case !c.Final:
 			o.step, o.again, o.settled = 0, true, false
 			m.run(o, out)

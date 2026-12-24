@@ -397,31 +397,31 @@ replay/neg-mark-in-memory	none	The mark is a key of the shard's state, written b
 replay/neg-no-mark	meta.noMark	TestFilesystemPlantsAreCaughtAcrossElections	fsclient.noMark	TestTheLateCopyRunCatchesAShardThatKeepsNoMark
 replay/neg-no-window	fsclient.oldestResending	TestAWaitedCallTakenForALateCopyFailsAndIsCounted
 replay/neg-remove-marks	open	Replay records of a departed session are removed
-keepbuf/neg-answer-before-entry	open	Write-back buffers that outlive the daemon
+keepbuf/neg-answer-before-entry	fsclient.answeredFirst	TestPlantedKeptBufferBugsFailTheAdoptionRun
 keepbuf/neg-append-again	fsclient.listedLate	TestTheStateListsAnAppendBeforeItsEntry
-keepbuf/neg-append-forgotten	open	Write-back buffers that outlive the daemon
-keepbuf/neg-clear-at-send	open	Write-back buffers that outlive the daemon
-keepbuf/neg-clear-before-loss	open	Write-back buffers that outlive the daemon
-keepbuf/neg-clear-late-close	open	Write-back buffers that outlive the daemon
-keepbuf/neg-clear-late-cut	open	Write-back buffers that outlive the daemon
-keepbuf/neg-clear-late-lock	open	Write-back buffers that outlive the daemon
-keepbuf/neg-clear-late-own	open	Write-back buffers that outlive the daemon
-keepbuf/neg-close-unsettled	open	Write-back buffers that outlive the daemon
-keepbuf/neg-commit-changed-clears	open	Write-back buffers that outlive the daemon
-keepbuf/neg-commit-size-unchecked	open	Write-back buffers that outlive the daemon
-keepbuf/neg-covered-kept	open	Write-back buffers that outlive the daemon
-keepbuf/neg-entry-before-data	open	Write-back buffers that outlive the daemon
-keepbuf/neg-entry-in-place	open	Write-back buffers that outlive the daemon
-keepbuf/neg-entry-no-ctime	open	Write-back buffers that outlive the daemon
-keepbuf/neg-entry-no-end	open	Write-back buffers that outlive the daemon
-keepbuf/neg-flush-new-session	open	Write-back buffers that outlive the daemon
-keepbuf/neg-flush-unsettled	open	Write-back buffers that outlive the daemon
+keepbuf/neg-append-forgotten	fsclient.appendForgotten	TestPlantedKeptBufferBugsBreakTheirScripts
+keepbuf/neg-clear-at-send	fsclient.clearedAtSend	TestPlantedKeptBufferBugsFailTheAdoptionRun
+keepbuf/neg-clear-before-loss	fsclient.clearedUntold	TestPlantedKeptBufferBugsFailTheAdoptionRun
+keepbuf/neg-clear-late-close	fsclient.clearedLate	TestPlantedKeptBufferBugsBreakTheirScripts
+keepbuf/neg-clear-late-cut	fsclient.clearedLate	TestPlantedKeptBufferBugsBreakTheirScripts
+keepbuf/neg-clear-late-lock	fsclient.clearedLate	TestPlantedKeptBufferBugsBreakTheirScripts
+keepbuf/neg-clear-late-own	fsclient.clearedLate	TestPlantedKeptBufferBugsBreakTheirScripts
+keepbuf/neg-close-unsettled	fsclient.closedUnsettled	TestPlantedKeptBufferBugsBreakTheirScripts
+keepbuf/neg-commit-changed-clears	fsclient.changedCommitClears	TestPlantedKeptBufferBugsFailTheAdoptionRun
+keepbuf/neg-commit-size-unchecked	fsclient.sizeUnchecked	TestPlantedKeptBufferBugsFailTheAdoptionRun
+keepbuf/neg-covered-kept	fsclient.coveredKept	TestPlantedKeptBufferBugsFailTheAdoptionRun
+keepbuf/neg-entry-before-data	fsclient.entryFirst	TestPlantedKeptBufferBugsFailTheAdoptionRun
+keepbuf/neg-entry-in-place	fsclient.setInPlace	TestPlantedKeptBufferBugsFailTheAdoptionRun
+keepbuf/neg-entry-no-ctime	fsclient.entryNoCtime	TestPlantedKeptBufferBugsBreakTheirScripts
+keepbuf/neg-entry-no-end	fsclient.entryNoEnd	TestPlantedKeptBufferBugsFailTheAdoptionRun
+keepbuf/neg-flush-new-session	fsclient.endedKept	TestPlantedKeptBufferBugsBreakTheirScripts
+keepbuf/neg-flush-unsettled	fsclient.noIncFence	TestAMountFlushesKeptBytesOnlyOnceItsPredecessorIsFenced
 keepbuf/neg-giveup-keeps-generation	open	Write-back buffers that outlive the daemon
 keepbuf/neg-late-ask-cuts	fsclient.lateAskCuts	TestPlantedTruncateBugsFailTheTruncateRun
 keepbuf/neg-leave-keeps-generation	fsclient.leftKeepsGeneration	TestAKeptBufferOfAnEndedSessionIsDroppedAndTold
-keepbuf/neg-no-generation	open	Write-back buffers that outlive the daemon
-keepbuf/neg-reuse-first	open	Write-back buffers that outlive the daemon
-keepbuf/neg-sum-over-data	open	Write-back buffers that outlive the daemon
+keepbuf/neg-no-generation	fsclient.anyGeneration	TestPlantedKeptBufferBugsFailTheAdoptionRun
+keepbuf/neg-reuse-first	fsclient.reusedFirst	TestPlantedKeptBufferBugsFailTheAdoptionRun
+keepbuf/neg-sum-over-data	fsclient.sumOverData	TestPlantedKeptBufferBugsBreakTheirScripts
 loss/neg-close-tells	open	The loss model's other rules have plants
 loss/neg-late-fsync-ok	fsclient.lateFsyncClean	TestALateHandlesCleanFsyncFailsTheMountsRun
 loss/neg-loss-forgotten	open	The loss model's other rules have plants
