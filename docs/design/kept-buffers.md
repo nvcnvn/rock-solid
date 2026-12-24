@@ -104,9 +104,12 @@ The state names a *generation*, and an entry counts only if it carries that numb
 
 An entry of a file the state lists no handle of is dropped and told too: the node's open is what keeps the file's chunks from being freed, and without it a flush may bring one back.
 
-The generation, the area's layout version and the files whose writes are lost or not kept follow the state as its losses do, behind the part older releases read. They are written before that part, always: a state found whole without them would void every buffer.
+The generation, the area's layout version, the volume's pool and a byte of marks for each handle follow the state as its losses do, behind the part older releases read. They are written before that part, always: a state found whole without them would void every buffer. The pool is there for the successor's [first heartbeat](#what-it-costs), which goes out before it can read the volume's record.
 
-**A mark for each handle that still has a loss to report** goes there too. The state calls a handle lost for two reasons: it was never told of an old loss, or its file has unsaved writes, which an older release would lose. A successor that takes the writes back clears the second and must keep the first, or the handle's `EIO` is dropped; without the mark it could not tell them apart.
+**A handle's marks** say what a successor can't work out from the entries:
+
+- **It still has an old loss to report.** The state calls a handle lost for two reasons: it was never told of an old loss, or its file has unsaved writes, which an older release would lose. A successor that takes the writes back clears the second and must keep the first, or the handle's `EIO` is dropped.
+- **Its file's writes have no entry,** as the index was full, and died with the daemon.
 
 ### Upgrade and rollback
 

@@ -69,21 +69,19 @@ func tailEnd(b []byte, n uint64) uint64 {
 	if uint64(len(b)) < n+stateSleep {
 		return n + stateSleep
 	}
+	off := n
 	if sleepAt(b, n) {
-		return max(n+stateSleep, lossesEnd(b, n+stateSleep))
+		off += stateSleep
 	}
-	return max(n+stateSleep, lossesEnd(b, n))
+	return max(n+stateSleep, keptEnd(b, lossesEnd(b, off)))
 }
 
 // pwriteState writes state b at off of the memfd fd, what follows the state first when tailFirst: a
 // crash between the two leaves no whole state here, and the slot before holds the newest, where one
-// that cut the losses alone would leave a state that forgot them.
+// that cut the losses alone would leave a state that forgot them, and one that cut the generation would void
+// every kept buffer.
 func pwriteState(fd int, b []byte, off int64, tailFirst bool) error {
-	state := len(b)
-	if tailFirst {
-		state = int(stateEnd(b)) + 4
-	}
-	for _, w := range [...]struct{ from, to int }{{state, len(b)}, {0, state}} {
+	for _, w := range stateWrites(b, tailFirst) {
 		if w.from == w.to {
 			continue
 		}
@@ -94,4 +92,15 @@ func pwriteState(fd int, b []byte, off int64, tailFirst bool) error {
 		}
 	}
 	return nil
+}
+
+type span struct{ from, to int }
+
+// stateWrites are the parts of state b in the order pwriteState writes them.
+func stateWrites(b []byte, tailFirst bool) [2]span {
+	state := len(b)
+	if tailFirst {
+		state = int(stateEnd(b)) + 4
+	}
+	return [...]span{{state, len(b)}, {0, state}}
 }

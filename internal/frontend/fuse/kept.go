@@ -1,0 +1,163 @@
+package fuse
+
+import (
+	"encoding/binary"
+	"fmt"
+	"sync/atomic"
+	"unsafe"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/fsclient"
+)
+
+// The kept area lies behind the state memfd's two slots (docs/design/kept-buffers.md, "The memory"): a
+// block for its header, which counts the starts that ended early once a host restarts daemons at once,
+// an index of KeptFiles entries of two copies each, and the buffers.
+const (
+	keptAt     = 2 * stateSlot
+	keptLayout = 1
+	// KeptFiles is the most files whose unsaved writes a daemon's crash spares.
+	KeptFiles = 8192
+	keptCopy  = 128
+	keptIndex = core.BlockSize
+	keptData  = keptIndex + KeptFiles*2*keptCopy
+)
+
+// The fields of an entry's copy, all but the number under the CRC-32C that ends it.
+const (
+	copyNumber = 0
+	copyGen    = 8
+	copyIno    = 16
+	copyAt     = 24
+	copyBase   = 32
+	copyHi     = 40
+	copyEnd    = 48
+	copyCtime  = 56
+	copyShift  = 64
+	copySlot   = 72
+	copyBlocks = 76
+	copySum    = 80
+	copyLen    = 84
+)
+
+// KeptSize is the bytes of a kept area with buffers bytes for the buffers.
+func KeptSize(buffers int) int { return keptData + buffers }
+
+// Kept is a mount's kept area: its buffers' pool and its index (fsclient.Kept). One daemon writes it, on
+// one loop.
+type Kept struct {
+	*core.Pool
+	index []byte
+	// numbers is each entry's last number, and free the places no file has, the lowest last.
+	numbers    []uint64
+	free       []uint32
+	generation uint64
+	state      func()
+	// scratch is the copy put makes, here as the checksum would move one of its own to the heap.
+	scratch [copyLen]byte
+}
+
+// NewKept is the kept area of a new mount in mem, all zero and at a block's boundary, whose entries count
+// under generation; state writes the mount's state.
+func NewKept(mem []byte, generation uint64, state func()) *Kept {
+	if len(mem) < keptData+core.BlockSize || uintptr(unsafe.Pointer(&mem[0]))%8 != 0 {
+		panic(fmt.Sprintf("fuse: a kept area of %d bytes at %p", len(mem), &mem[0]))
+	}
+	k := &Kept{Pool: core.NewPool([][]byte{mem[keptData:]}, 0), index: mem[keptIndex:keptData], numbers: make([]uint64, KeptFiles),
+		free: make([]uint32, KeptFiles), generation: generation, state: state}
+	for i := range k.free {
+		k.free[i] = uint32(KeptFiles - i)
+	}
+	return k
+}
+
+// Set is fsclient.Kept's.
+func (k *Kept) Set(e *fsclient.Entry) bool {
+	if e.Index == 0 {
+		if len(k.free) == 0 {
+			return false
+		}
+		e.Index, k.free = k.free[len(k.free)-1], k.free[:len(k.free)-1]
+	}
+	k.put(e.Index, e)
+	return true
+}
+
+// Clear is fsclient.Kept's.
+func (k *Kept) Clear(e *fsclient.Entry) {
+	if e.Index == 0 {
+		return
+	}
+	k.put(e.Index, &noEntry)
+	k.free = append(k.free, e.Index)
+	e.Index = 0
+}
+
+var noEntry fsclient.Entry
+
+// WriteState is fsclient.Kept's.
+func (k *Kept) WriteState() { k.state() }
+
+// put writes e over the older copy of the entry at place i, the copy's number last: a crash before it
+// leaves a copy whose checksum fails, and the other as it was.
+func (k *Kept) put(i uint32, e *fsclient.Entry) {
+	n := &k.numbers[i-1]
+	*n++
+	encodeCopy(&k.scratch, e, k.generation, *n)
+	at := (uint64(i-1)*2 + *n%2) * keptCopy
+	copy(k.index[at+copyGen:], k.scratch[copyGen:])
+	atomic.StoreUint64((*uint64)(unsafe.Pointer(&k.index[at])), *n)
+}
+
+func encodeCopy(c *[copyLen]byte, e *fsclient.Entry, generation, number uint64) {
+	le := binary.LittleEndian
+	le.PutUint64(c[copyNumber:], number)
+	le.PutUint64(c[copyGen:], generation)
+	le.PutUint64(c[copyIno:], e.Ino)
+	le.PutUint64(c[copyAt:], e.At)
+	le.PutUint64(c[copyBase:], e.Base)
+	le.PutUint64(c[copyHi:], e.Hi)
+	le.PutUint64(c[copyEnd:], e.End)
+	le.PutUint64(c[copyCtime:], uint64(e.Ctime))
+	le.PutUint64(c[copyShift:], e.Shift)
+	le.PutUint32(c[copySlot:], e.Buf.Slot)
+	le.PutUint32(c[copyBlocks:], e.Size/core.BlockSize)
+	le.PutUint32(c[copySum:], core.CRC32C(c[:copySum]))
+}
+
+// decodeEntry is the entry b, two copies, holds, its generation and number, as the newer whole copy says: one
+// of Ino 0 where it was cleared, and none where no copy is whole, as in an entry never set, or where the newer names
+// bytes outside its buffer, one chunk or the area's blocks. The copy before that one is no answer: its buffer
+// may be another file's. The Buf's Gen is 0: the reader's pool hands the place out anew.
+func decodeEntry(b []byte, blocks uint32) (e fsclient.Entry, generation, number uint64, ok bool) {
+	for i := range uint64(2) {
+		c := b[i*keptCopy:][:copyLen]
+		if n := binary.LittleEndian.Uint64(c); n > number && n%2 == i && core.CRC32C(c[:copySum]) == binary.LittleEndian.Uint32(c[copySum:]) {
+			e, generation, ok = decodeCopy(c, blocks)
+			number = n
+		}
+	}
+	return e, generation, number, ok
+}
+
+func decodeCopy(c []byte, blocks uint32) (e fsclient.Entry, generation uint64, ok bool) {
+	le := binary.LittleEndian
+	slot, run := le.Uint32(c[copySlot:]), le.Uint32(c[copyBlocks:])
+	e = fsclient.Entry{Ino: le.Uint64(c[copyIno:]), At: le.Uint64(c[copyAt:]), Base: le.Uint64(c[copyBase:]), Hi: le.Uint64(c[copyHi:]),
+		End: le.Uint64(c[copyEnd:]), Ctime: int64(le.Uint64(c[copyCtime:])), Shift: le.Uint64(c[copyShift:]), Buf: core.IOBuf{Slot: slot}}
+	switch {
+	case e.Ino == 0:
+		return fsclient.Entry{}, le.Uint64(c[copyGen:]), true
+	case run == 0:
+		ok = e.At == 0 && e.Base == 0 && e.Hi == 0 && slot == 0
+	default:
+		ok = run <= core.ChunkSize/core.BlockSize && uint64(slot)+uint64(run) <= uint64(blocks) &&
+			e.At%core.BlockSize == 0 && e.At <= e.Base && e.Base < e.Hi && e.Hi <= maxFile && e.Hi-e.At <= uint64(run)*core.BlockSize &&
+			e.Base/core.ChunkSize == (e.Hi-1)/core.ChunkSize
+		e.Size = run * core.BlockSize
+	}
+	return e, le.Uint64(c[copyGen:]), ok && e.End <= maxFile
+}
+
+// maxFile is the largest file.
+const maxFile = core.ChunkSize << 32
