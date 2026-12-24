@@ -224,8 +224,11 @@ type Replica struct {
 	reqs   []storeReq
 	vers   []version
 	parked []parkedMsg
-	// settling is the reads that wait for versions of their chunk ordered below their floor.
+	// settling is the reads that wait for versions of their chunk ordered below their floor, retaken the one being taken again, nil for
+	// none, and settleAt when SettleTimer is armed for, 0 when it is not.
 	settling []parkedMsg
+	retaken  *parkedMsg
+	settleAt core.Tick
 	dups     []dup
 	failed   []failedVer
 	bases    []baseFetch
@@ -743,31 +746,24 @@ func (r *Replica) OnEvent(ctx *core.Context, ev *core.Event, out *ReplicaOutput)
 	case core.EvPeerLost:
 		r.peerLost(ctx, ev.Peer, out)
 	case core.EvTimer:
-		if ev.Timer == ResendTimer {
+		switch ev.Timer {
+		case ResendTimer:
 			r.resend(out)
-			break
-		}
-		if ev.Timer == RetryTimer {
+		case RetryTimer:
 			r.retry(ctx, out)
-			break
-		}
-		if ev.Timer == LeaseTimer {
+		case LeaseTimer:
 			r.leaseTick(ctx, out)
-			break
-		}
-		if ev.Timer == PeerTimer {
+		case PeerTimer:
 			r.peerTick(ctx)
-			break
-		}
-		if ev.Timer == ReportTimer {
+		case ReportTimer:
 			r.report(ctx, out)
-			break
-		}
-		if ev.Timer == WaitTimer {
+		case WaitTimer:
 			r.waited(ctx, out)
-			break
+		case SettleTimer:
+			r.settleAt = 0
+		default:
+			r.st.OnEvent(ctx, ev, &r.sout)
 		}
-		r.st.OnEvent(ctx, ev, &r.sout)
 	case core.EvDiskDone:
 		r.st.OnEvent(ctx, ev, &r.sout)
 	case core.EvResumed:
@@ -1112,7 +1108,7 @@ func (r *Replica) read(ctx *core.Context, ev *core.Event, rd *Read, out *Replica
 		r.answer(ctx, ev.Peer, rd.ID, &rp, core.NoBuf, out)
 		return false
 	}
-	if primary && r.settleFirst(ctx, ev, rd) {
+	if primary && r.settleFirst(ctx, ev, rd, out) {
 		return true
 	}
 	id := r.newReq(storeReq{kind: reqRead, peer: ev.Peer, msgID: rd.ID, pg: rd.PG.PG, chunk: rd.Chunk, base: base, block: uint16(rd.Off / core.BlockSize), held: base && r.st.unmapped(rd.PG.PG.Pool, rd.Chunk, uint16(rd.Off/core.BlockSize))})
