@@ -76,6 +76,9 @@ When each run happens in CI is under **Continuous integration** below.
 | A replica's checkpoints | `HoldsAcked`, `RunsWhole`, `NeverRefuses`, `KeepsUnapplied` | None: `looptest`'s `TestAnyOrderAroundAFailedCheckpointLosesNothing` walks the orders around a failed checkpoint, and `TestMetaReplicasOnADiskThatFillsRecover` restarts each replica with all it answered and runs it, on a disk that fills; the scripted tests in `meta_room_test.go` and `meta_snapshot_test.go` reach what it seldom does |
 | Format level | `KindsWithinLevel`, `LevelByFinalize`, `NoOldRunning`, `ReadsOnlyKnown`, `NoVoterStranded`, `LevelNeverDown` | `node`'s `invKinds`, `invOld` and `invReads` for the first, third and fourth, on a nodes run that upgrades, rolls back and finalizes; scripted tests for the others |
 | Volume deletion | `NoChunkOfDeletedVolume` | `chunkstore`'s `invVolumeSwept`, over sweepers that restart mid-sweep |
+| Lost writes | `FsyncHonest` | `fsclient`'s `invLossReported` |
+| | `NoStaleRead`, `NeverBuiltOnLoss` | `fsclient`'s `invLossUnread`, for the reads; for the sizes none yet: **The loss model's other rules have plants** ([phase 6 restarts](../checklist/phase-6-restarts.md)) |
+| | `NoStaleSize` | None yet: the same item |
 | Voter replacement (`raftshard`) | `AtMostOneLeader` | `invOneLeader` |
 | | `CommittedNeverLost`, `CommittedAgree` | `invNeverLost` |
 | | `VotersCaughtUp` | `invCaughtUp` |
