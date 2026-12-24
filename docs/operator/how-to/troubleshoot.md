@@ -231,6 +231,24 @@ A dead disk that held this cluster's data may hold the last clean copy of some c
 [Replace a dead disk](disks.md#replace-a-dead-disk) says what to do. Zero it for reuse only after it is
 declared lost and `status` lists no unfound chunk.
 
+### A drive that something else holds
+
+`status` says `node-2 waits for drive <path>, which something else has held for 40s`. The node could not
+open the drive because another program has it open. It tries again ten times a second and takes the drive as soon as it is free, so
+don't restart the node; its other drives serve meanwhile.
+
+- **For a few seconds after a crash or `kill -9`:** nothing to do. Linux keeps a killed daemon's drives
+  until their last I/O has ended.
+- **For 30 seconds or more:** find the holder on that node with `sudo fuser -v <path>` and `lsblk <path>`. It
+  is a second rock-solid daemon on the same drive, a mounted filesystem, or a RAID or LVM volume. If the
+  drive belongs to this node, stop the holder. If not, take the drive off this node's devices: a node that
+  waits for another daemon's drive takes it when that daemon stops.
+- **`fuser` and `lsblk` name nothing:** Linux still waits for the killed daemon's I/O, so the drive itself
+  is not answering. Look at `dmesg`, and treat it as [a dead disk](disks.md#replace-a-dead-disk) if it stays.
+
+The rest of the cluster counts such a drive as silent: it is marked down after 5 seconds, and its copies are
+rebuilt elsewhere only when a dead disk's would be.
+
 ### A read fails with EIO and status names lost blocks
 
 A block whose every other copy was read and found bad too, or holding other data, is lost: `status` shows
