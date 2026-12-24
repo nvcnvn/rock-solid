@@ -529,7 +529,7 @@ func (v *view) nodes() []NodeStatus {
 				n.CtlVoter = *f.CtlVoter
 			}
 			for _, k := range f.Disks {
-				n.Devices = append(n.Devices, DeviceStatus{Path: k.Path, Device: k.Device, Disk: k.Disk, State: k.State, Error: k.Error, HeldData: k.HeldData})
+				n.Devices = append(n.Devices, DeviceStatus{Path: k.Path, Device: k.Device, Disk: k.Disk, State: k.State, Error: k.Error, HeldData: k.HeldData, HeldUs: k.HeldUs})
 			}
 			for _, h := range f.Node.Hosts {
 				if !slices.Contains(n.Hosts, h.Node) {
