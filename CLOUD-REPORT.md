@@ -1,4 +1,4 @@
-RUNNING: only the 100 fresh seeds of every seeded test of internal/fsclient are still going
+READY
 
 # keepjoin: the three parts of the kept buffers (#497) in one branch, with the last review's findings
 
@@ -67,7 +67,7 @@ fsync failed for an older loss, the refused flush, so the newer loss was still t
 | The same, 10 fresh seeds from 1124625358 | 93: 89 the same bytes; TLC accepts the other 4 |
 | `scripts/pathcost.sh --check`, 7 models; `scripts/fault-cost.sh` | passed, 108 s and 111 s |
 | `scripts/lint.sh`, `MODEL_GATE_BASE` at `cloud/base-fix12` | passed, 867 s, over a scratch commit that formats `internal/chunkstore/pool_room_test.go`, which is not gofmt-clean on the base |
-| 100 fresh seeds from 1124625358 of each of the 30 seeded tests of `internal/fsclient`, as is and with `-kept` | running |
+| 100 fresh seeds from 1124625358 of each of the 30 seeded tests of `internal/fsclient`, as is and with `-kept` | 6,000 of 6,000 passed, 5277 s |
 
 The 30 recordings that differ are all of the mixed recall run. For keepbuild2 alone the review counted 26 of seeds 0 to 39 too.
 
