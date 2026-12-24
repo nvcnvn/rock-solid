@@ -389,3 +389,48 @@ func TestANewMountNamesTheNewestTableItsNodeHolds(t *testing.T) {
 		}
 	}
 }
+
+// models/recall/recall.tla has a fenced node's commit end at the lock's next grant, though it may land until the
+// new holder's first look at the file. Before that look the holder shows nothing: a read, and a write past the
+// size it holds, ask the metadata first. A write inside that size does not, and the commit, which brings no
+// bytes, leaves the file as it would have before the grant.
+func TestTheNextHolderLooksBeforeItShowsOrExtends(t *testing.T) {
+	for _, c := range []struct {
+		name  string
+		looks bool
+		call  fuseproto.Request
+	}{
+		{"a read", true, fuseproto.Request{Opcode: fuseproto.OpRead, Size: 64}},
+		{"a write past the size", true, fuseproto.Request{Opcode: fuseproto.OpWrite, Offset: 4, Size: 2, Data: []byte("nx")}},
+		{"a write inside the size", false, fuseproto.Request{Opcode: fuseproto.OpWrite, Size: 2, Data: []byte("nx")}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h, ino, _, commit := lateCommit(t, false, true)
+			b := sessionNode(h, 8, gone)
+			b.entry(b.lookup(meta.RootInode, "log"))
+			fh := b.open(ino).Fh
+			b.ok(b.write(ino, fh, 0, []byte("b"))) // It learns that no purge is pending.
+			b.ok(b.send(lk(fuseproto.OpSetlkw, ino, fh, 3, 0, wholeFile, fuseproto.LockWrite, false)))
+			b.held = true
+			c.call.NodeID, c.call.Fh = ino, fh
+			u := b.send(c.call)
+			if looks := len(b.reads) > 0; looks != c.looks {
+				t.Fatalf("it asks the metadata: %t, want %t", looks, c.looks)
+			}
+			if c.looks {
+				return
+			}
+			for b.step() {
+			}
+			b.held = false
+			b.ok(u)
+			h.apply(commit)
+			b.ok(b.sync(fuseproto.OpFsync, ino, fh))
+			d := sessionNode(h, 9, gone)
+			d.entry(d.lookup(meta.RootInode, "log"))
+			if got := string(d.read(ino, d.open(ino).Fh, 0, 64)); got != "nxselost" {
+				t.Errorf("the file reads %q, want %q", got, "nxselost")
+			}
+		})
+	}
+}
