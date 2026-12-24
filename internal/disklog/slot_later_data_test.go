@@ -47,7 +47,7 @@ func TestAChunkThatReadsAsALaterHeaderNeverRefusesItsDisk(t *testing.T) {
 					rec := slices.Clone(h.read(h.geo.LBA(1, 1), 1))
 					binary.LittleEndian.PutUint32(rec[12:], b)
 					binary.LittleEndian.PutUint64(rec[24:], 99)
-					rec[56] = 200
+					rec[60] = 200
 					disklog.FixRecordCRC(rec)
 					copy(data[b*core.BlockSize:], rec)
 				}

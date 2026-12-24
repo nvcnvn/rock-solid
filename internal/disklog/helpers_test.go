@@ -36,7 +36,7 @@ func fixCRC(b []byte, at int) {
 		return
 	}
 	core.PutCRC32C(b[at:], recordCRC(b))
-	setParity(b, len(b)-sectorSize)
+	setParity(b)
 }
 
 func buildData(t testing.TB, entries []Entry, payloads [][]byte) []byte {

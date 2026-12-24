@@ -177,9 +177,8 @@ type Recovery struct {
 	win       []window
 	one       []core.IOBuf
 	markQueue []foundHeader
-	// healing is the header blocks healed set a sector right in.
-	healing []foundHeader
-	scratch []Entry
+	healing   []healing
+	scratch   []Entry
 
 	segs   []segInfo
 	pieces pieceSet
@@ -865,6 +864,7 @@ func (r *Recovery) advance(ctx *core.Context, s int, out *Output) {
 		if img, ok = r.need(ctx, s, seg, pos, p.headerBlocks, out); !ok {
 			return
 		}
+		damaged := sectorSum(img[:min(len(img), int(p.headerBlocks)*core.BlockSize)]) != [sectorSize]byte{}
 		if _, err := checkedHeader(img); err != nil {
 			if healed, ok := r.healed(ctx, s, seg, pos, seq, false, out); !ok {
 				return
@@ -886,6 +886,9 @@ func (r *Recovery) advance(ctx *core.Context, s int, out *Output) {
 			r.noHeader(s, seg, pos, 0)
 			st.searching, st.pos = true, pos+1
 			continue
+		}
+		if damaged {
+			r.healPadding(seg, pos, h.raw)
 		}
 		n := uint32(h.Layout.Blocks())
 		if img, ok = r.need(ctx, s, seg, pos, n, out); !ok {

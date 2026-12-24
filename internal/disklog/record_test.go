@@ -81,23 +81,23 @@ func TestLayoutExamples(t *testing.T) {
 		entries []Entry
 		want    Layout
 	}{
-		{"write entry", []Entry{write(1)}, Layout{56 + 34 + 4, 1, 1, 0}},
-		{"punch entry", []Entry{PunchEntry(1, testChunk, 1, 0, 1)}, Layout{56 + 34, 1, 0, 0}},
-		{"freeze entry", []Entry{FreezeEntry(1, testChunk, 1, 2)}, Layout{56 + 37, 1, 0, 0}},
-		{"empty blob", []Entry{blob(0)}, Layout{56 + 14, 1, 0, 0}},
-		{"blobs 1 and 4095", []Entry{blob(1), blob(4095)}, Layout{56 + 28 + 4, 1, 1, 0}},
-		{"blob 4097", []Entry{blob(4097)}, Layout{56 + 14 + 8, 1, 2, 0}},
-		{"write 873", []Entry{write(873)}, Layout{3582, 1, 873, 0}},
-		{"write 874", []Entry{write(874)}, Layout{3586, 2, 874, 0}},
-		{"write 1001", []Entry{write(1001)}, Layout{4094, 2, 1001, 0}},
-		{"write 1002", []Entry{write(1002)}, Layout{4098, 2, 1002, 0}},
-		{"write 1003", []Entry{write(1003)}, Layout{4102, 2, 1003, 0}},
-		{"write 1004", []Entry{write(1004)}, Layout{4106, 2, 1004, 0}},
-		{"200 writes", manyWrites, Layout{56 + 200*34 + 200*4, 2, 200, 0}},
-		{"slot write", []Entry{SlotEntry(1, testChunk, 1, 3, 2)}, Layout{56 + 40 + 1024*4, 2, 0, 1024}},
-		{"slot write and a write", []Entry{SlotEntry(1, testChunk, 1, 3, 2), write(1)}, Layout{56 + 40 + 34 + 1025*4, 2, 1, 1024}},
-		{"copy entry", []Entry{CopyEntry(1, testChunk, 1, 0, 1, 9)}, Layout{56 + 42 + 4, 1, 1, 0}},
-		{"253 one-block copies fill a 256-block record", copies(253), Layout{56 + 253*46, 3, 253, 0}},
+		{"write entry", []Entry{write(1)}, Layout{60 + 34 + 4, 1, 1, 0}},
+		{"punch entry", []Entry{PunchEntry(1, testChunk, 1, 0, 1)}, Layout{60 + 34, 1, 0, 0}},
+		{"freeze entry", []Entry{FreezeEntry(1, testChunk, 1, 2)}, Layout{60 + 37, 1, 0, 0}},
+		{"empty blob", []Entry{blob(0)}, Layout{60 + 14, 1, 0, 0}},
+		{"blobs 1 and 4095", []Entry{blob(1), blob(4095)}, Layout{60 + 28 + 4, 1, 1, 0}},
+		{"blob 4097", []Entry{blob(4097)}, Layout{60 + 14 + 8, 1, 2, 0}},
+		{"write 872", []Entry{write(872)}, Layout{3582, 1, 872, 0}},
+		{"write 873", []Entry{write(873)}, Layout{3586, 2, 873, 0}},
+		{"write 1001", []Entry{write(1001)}, Layout{4098, 2, 1001, 0}},
+		{"write 1002", []Entry{write(1002)}, Layout{4102, 2, 1002, 0}},
+		{"write 1003", []Entry{write(1003)}, Layout{4106, 2, 1003, 0}},
+		{"write 1004", []Entry{write(1004)}, Layout{4110, 2, 1004, 0}},
+		{"200 writes", manyWrites, Layout{60 + 200*34 + 200*4, 2, 200, 0}},
+		{"slot write", []Entry{SlotEntry(1, testChunk, 1, 3, 2)}, Layout{60 + 40 + 1024*4, 2, 0, 1024}},
+		{"slot write and a write", []Entry{SlotEntry(1, testChunk, 1, 3, 2), write(1)}, Layout{60 + 40 + 34 + 1025*4, 2, 1, 1024}},
+		{"copy entry", []Entry{CopyEntry(1, testChunk, 1, 0, 1, 9)}, Layout{60 + 42 + 4, 1, 1, 0}},
+		{"253 one-block copies fill a 256-block record", copies(253), Layout{60 + 253*46, 3, 253, 0}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -174,7 +174,7 @@ func TestRecordRoundTrip(t *testing.T) {
 	r := core.NewRand(11)
 	t.Run("golden", func(t *testing.T) {
 		d := decodeExact(t, goldenRecord(t))
-		if d.Layout != (Layout{56 + 34 + 34 + 14 + 8, 1, 2, 0}) {
+		if d.Layout != (Layout{60 + 34 + 34 + 14 + 8, 1, 2, 0}) {
 			t.Fatalf("layout %+v", d.Layout)
 		}
 		if d.DataCRC(0) != core.CRC32C(d.Data[:core.BlockSize]) || d.Payload(1) != nil {
@@ -183,7 +183,7 @@ func TestRecordRoundTrip(t *testing.T) {
 	})
 	t.Run("golden copies", func(t *testing.T) {
 		d := decodeExact(t, goldenCopyRecord(t))
-		if d.Layout != (Layout{56 + 2*42 + 3*4, 1, 3, 0}) || d.Entries[1].Source != 0x5678 {
+		if d.Layout != (Layout{60 + 2*42 + 3*4, 1, 3, 0}) || d.Entries[1].Source != 0x5678 {
 			t.Fatalf("layout %+v, entries %+v", d.Layout, d.Entries)
 		}
 	})
@@ -482,7 +482,7 @@ func TestRecordErrors(t *testing.T) {
 
 func TestSlotRecord(t *testing.T) {
 	tr := goldenSlotRecord(t)
-	if tr.layout != (Layout{56 + 40 + 34 + 1025*4, 2, 1, 1024}) || len(tr.image) != 3*core.BlockSize {
+	if tr.layout != (Layout{60 + 40 + 34 + 1025*4, 2, 1, 1024}) || len(tr.image) != 3*core.BlockSize {
 		t.Fatalf("layout %+v, image of %d bytes", tr.layout, len(tr.image))
 	}
 	h := tr.image

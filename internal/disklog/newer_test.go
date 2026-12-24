@@ -39,11 +39,11 @@ func TestRecoveryRefusesWhatALaterReleaseWrote(t *testing.T) {
 		// rot damages another header of the segment at seg, which leaves the later release's to a search.
 		rot func(h *harness, seg core.LBA)
 	}{
-		{"the last record's kind", 56, 200, func(*harness) core.LBA { return last }, 5, nil},
-		{"an earlier record's kind", 56, 200, func(*harness) core.LBA { return last - 4 }, 5, nil},
-		{"a write's flag", 56 + 33, 0x80, func(*harness) core.LBA { return last }, 5, nil},
+		{"the last record's kind", 60, 200, func(*harness) core.LBA { return last }, 5, nil},
+		{"an earlier record's kind", 60, 200, func(*harness) core.LBA { return last - 4 }, 5, nil},
+		{"a write's flag", 60 + 33, 0x80, func(*harness) core.LBA { return last }, 5, nil},
 		{"a record's version", 4, 3, func(*harness) core.LBA { return last }, 5, nil},
-		{"a blob's kind", 57, 200, func(h *harness) core.LBA {
+		{"a blob's kind", 61, 200, func(h *harness) core.LBA {
 			h.put(disklog.Hot, h.blob(disklog.BlobRaftEntries, 1, 100, 1))
 			evs := h.eventsOf(disklog.Durable)
 			return evs[len(evs)-1].LBA
@@ -51,13 +51,13 @@ func TestRecoveryRefusesWhatALaterReleaseWrote(t *testing.T) {
 		{"a segment's version", 8, 3, func(h *harness) core.LBA {
 			return last / core.LBA(h.geo.SegmentBlocks) * core.LBA(h.geo.SegmentBlocks)
 		}, 5, nil},
-		{"the only record behind a rotted one", 56, 200, func(*harness) core.LBA { return last }, 5, func(h *harness, _ core.LBA) {
+		{"the only record behind a rotted one", 60, 200, func(*harness) core.LBA { return last }, 5, func(h *harness, _ core.LBA) {
 			disklogtest.RotHeader(h.disk, last-4, 20, 1)
 		}},
-		{"a record of a segment whose header rotted", 56, 200, func(*harness) core.LBA { return last }, 5, func(h *harness, seg core.LBA) {
+		{"a record of a segment whose header rotted", 60, 200, func(*harness) core.LBA { return last }, 5, func(h *harness, seg core.LBA) {
 			disklogtest.RotHeader(h.disk, seg, 20, 1)
 		}},
-		{"the first record of a segment whose header is gone", 56, 200, func(h *harness) core.LBA {
+		{"the first record of a segment whose header is gone", 60, 200, func(h *harness) core.LBA {
 			return last/core.LBA(h.geo.SegmentBlocks)*core.LBA(h.geo.SegmentBlocks) + 1
 		}, 5, func(h *harness, seg core.LBA) {
 			h.disk.Put(seg, make([]byte, core.BlockSize))

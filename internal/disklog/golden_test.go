@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"bytes"
 	"crypto/subtle"
+	"encoding/binary"
 	"encoding/hex"
 	"os"
 	"strings"
@@ -65,6 +66,17 @@ func goldenImages(t testing.TB) map[string][]byte {
 	return images
 }
 
+// The masks of a header's sectors are frozen with it.
+func TestGoldenMasks(t *testing.T) {
+	want, got := readGolden(t)["record_masks"], []byte(nil)
+	for _, s := range []int{1, 2, 14} {
+		got = binary.LittleEndian.AppendUint64(got, maskOf(0x01020304, s))
+	}
+	if !bytes.Equal(got, want) {
+		t.Fatalf("masks %x, want %x", got, want)
+	}
+}
+
 func TestGoldenBytes(t *testing.T) {
 	golden := readGolden(t)
 	images := goldenImages(t)
@@ -83,6 +95,7 @@ func TestGoldenBytes(t *testing.T) {
 				if !isZero(parity[:]) {
 					t.Fatal("the header's last sector is not the parity of the others")
 				}
+				maskSectors(got)
 				got = got[:len(got)-sectorSize]
 			}
 			if !bytes.Equal(got[:len(want)], want) {

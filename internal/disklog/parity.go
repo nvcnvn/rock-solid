@@ -3,6 +3,7 @@ package disklog
 import (
 	"crypto/subtle"
 	"encoding/binary"
+	"math/bits"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 )
@@ -10,14 +11,94 @@ import (
 // recordCRC is the checksum of record header h, whole in its blocks: every byte but the parity sector's, which h's last sector holds.
 func recordCRC(h []byte) uint32 { return headerCRC(h[:len(h)-sectorSize], recCRC) }
 
-// setParity makes the last sector of record header h the parity of the ones before it, of which only the first used bytes are not zeros:
-// any one sector of the header is then the XOR of the others, whatever a rotted one reads as and whatever lay there before a torn one.
-func setParity(h []byte, used int) {
+// setParity makes the last sector of record header h the parity of the ones before it: any one sector of the header is then the XOR
+// of the others, whatever a rotted one reads as and whatever lay there before a torn one.
+func setParity(h []byte) {
 	p := h[len(h)-sectorSize:]
 	copy(p, h[:sectorSize])
-	for at := sectorSize; at < used; at += sectorSize {
+	for at := sectorSize; at < len(h)-sectorSize; at += sectorSize {
 		subtle.XORBytes(p, p, h[at:at+sectorSize])
 	}
+}
+
+// maskOf is what the 8-byte words of sector s of a header with tag are XORed with on the disk. The tag is a checksum of what the header
+// holds, so the sectors two rounds write at one place differ even where both hold zeros or the same blocks' checksums: what a dropped
+// round left there and the sectors a later one landed never add up to a header.
+func maskOf(tag uint32, s int) uint64 {
+	x := (uint64(tag)<<32 | uint64(s)) + 0x9e3779b97f4a7c15
+	x = (x ^ x>>30) * 0xbf58476d1ce4e5b9
+	x = (x ^ x>>27) * 0x94d049bb133111eb
+	return x ^ x>>31
+}
+
+// maskSectors masks, or unmasks, the sectors of record header h between its first and its parity.
+func maskSectors(h []byte) {
+	tag := core.GetCRC32C(h[recTag:])
+	for s := 1; s < len(h)/sectorSize-1; s++ {
+		m, sector := maskOf(tag, s), h[s*sectorSize:][:sectorSize]
+		for at := 0; at < sectorSize; at += 8 {
+			binary.LittleEndian.PutUint64(sector[at:], binary.LittleEndian.Uint64(sector[at:])^m)
+		}
+	}
+}
+
+// plainByte is byte at of record header h, unmasked.
+func plainByte(h []byte, at int) byte {
+	if at < sectorSize {
+		return h[at]
+	}
+	return h[at] ^ byte(maskOf(core.GetCRC32C(h[recTag:]), at/sectorSize)>>(at%8*8))
+}
+
+// plain is the bytes of record header h from at on, unmasked, at most an entry's, which it copies to buf past the first sector.
+func plain(h []byte, at int, buf *[maxEntrySize]byte) []byte {
+	if at+len(buf) <= sectorSize {
+		return h[at:][:len(buf)]
+	}
+	n := copy(buf[:], h[min(at, len(h)):])
+	tag := core.GetCRC32C(h[recTag:])
+	for i := max(0, sectorSize-at); i < n; {
+		m, end := maskOf(tag, (at+i)/sectorSize), min(n, i+sectorSize-(at+i)%sectorSize)
+		for ; i < end; i++ {
+			buf[i] ^= byte(m >> ((at + i) % 8 * 8))
+		}
+	}
+	return buf[:n]
+}
+
+// plainCRC is the checksum at byte at of record header h, unmasked.
+func plainCRC(h []byte, at int) uint32 {
+	s := at / sectorSize
+	switch {
+	case (at+core.CRC32CSize-1)/sectorSize != s:
+		return uint32(plainByte(h, at)) | uint32(plainByte(h, at+1))<<8 | uint32(plainByte(h, at+2))<<16 | uint32(plainByte(h, at+3))<<24
+	case s == 0:
+		return core.GetCRC32C(h[at:])
+	}
+	return core.GetCRC32C(h[at:]) ^ uint32(bits.RotateLeft64(maskOf(core.GetCRC32C(h[recTag:]), s), -(at%8*8)))
+}
+
+// plainZero reports that record header h holds zeros from byte at to its parity sector, unmasked.
+func plainZero(h []byte, at int) bool {
+	tag, end := core.GetCRC32C(h[recTag:]), len(h)-sectorSize
+	for at < end {
+		s, m := at/sectorSize, uint64(0)
+		if s > 0 {
+			m = maskOf(tag, s)
+		}
+		next := (s + 1) * sectorSize
+		for ; at < next && at%8 != 0; at++ {
+			if h[at] != byte(m>>(at%8*8)) {
+				return false
+			}
+		}
+		for ; at < next; at += 8 {
+			if binary.LittleEndian.Uint64(h[at:]) != m {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // heal sets right in img the one damaged sector of the record header at its start, whose length need not read, and reports whether

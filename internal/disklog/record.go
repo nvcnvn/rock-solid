@@ -15,7 +15,7 @@ const (
 	// headerlessMagic replaces recordMagic in the header of a record recovery dropped under no header of
 	// its segment, so that a start after one cut short still reports the round (Recovery.Headerless).
 	headerlessMagic = "RSRH"
-	preludeSize     = 56
+	preludeSize     = 60
 
 	writeEntrySize    = 34
 	copyEntrySize     = writeEntrySize + 8
@@ -25,6 +25,7 @@ const (
 	missingEntrySize  = 33
 	decisionEntrySize = 17
 	writerEntrySize   = 65
+	maxEntrySize      = writerEntrySize
 
 	// lastFlag marks a write's, punch's or slot write's entry as the last of its version.
 	lastFlag = 0x01
@@ -39,6 +40,7 @@ const (
 	recEntries      = 40
 	recDataBlocks   = 44
 	recDurable      = 48
+	recTag          = 56
 
 	maxDataBytes = uint64(math.MaxUint32) * core.BlockSize
 
@@ -496,8 +498,10 @@ func finishHeader(dst []byte, start int, lay Layout) []byte {
 	end := start + int(lay.HeaderBlocks)*core.BlockSize
 	dst = appendZeros(dst, end-len(dst))
 	h := dst[start:end]
+	core.PutCRC32C(h[recTag:], core.CRC32C(h[recOffset:lay.HeaderBytes]))
+	maskSectors(h)
 	core.PutCRC32C(h[recCRC:], recordCRC(h))
-	setParity(h, lay.HeaderBytes)
+	setParity(h)
 	return dst
 }
 
@@ -601,19 +605,28 @@ type RecordHeader struct {
 	Doubt bool
 	// headerless marks one in doubt that recovery dropped under no header of its segment.
 	headerless bool
-	crcs       []byte
-	raw        []byte
+	// raw is the header as the disk holds it, and its checksums of blocks lie from crcAt to before crcEnd.
+	raw           []byte
+	crcAt, crcEnd int
+}
+
+func (h *RecordHeader) crc(i uint64) uint32 {
+	at := uint64(h.crcAt) + i*core.CRC32CSize
+	if at+core.CRC32CSize > uint64(h.crcEnd) {
+		panic("disklog: a checksum past the ones the record's header holds")
+	}
+	return plainCRC(h.raw, int(at))
 }
 
 // DataCRC is the stored checksum of data block i.
 func (h *RecordHeader) DataCRC(i int) uint32 {
-	return core.GetCRC32C(h.crcs[i*core.CRC32CSize:])
+	return h.crc(uint64(i))
 }
 
 // CRCs appends every stored checksum: the data blocks', then each slot write's blocks', in entry order.
 func (h *RecordHeader) CRCs(dst []uint32) []uint32 {
-	for i := 0; i < len(h.crcs); i += core.CRC32CSize {
-		dst = append(dst, core.GetCRC32C(h.crcs[i:]))
+	for at := h.crcAt; at < h.crcEnd; at += core.CRC32CSize {
+		dst = append(dst, plainCRC(h.raw, at))
 	}
 	return dst
 }
@@ -624,7 +637,7 @@ func (h *RecordHeader) SlotCRC(i int, b uint16) uint32 {
 	for j := range h.Entries[:i] {
 		at += h.Entries[j].slotBlocks()
 	}
-	return core.GetCRC32C(h.crcs[(at+uint64(b))*core.CRC32CSize:])
+	return h.crc(at + uint64(b))
 }
 
 // DecodeHeader verifies and decodes the header at the start of img, which must name place at and fit in blocksLeft.
@@ -656,9 +669,10 @@ func DecodeHeader(img []byte, at Place, blocksLeft uint32, entries []Entry) (Rec
 	count := binary.LittleEndian.Uint32(h[recEntries:])
 	first := len(entries)
 	pos := preludeSize
+	var buf [maxEntrySize]byte
 	for range count {
 		var e Entry
-		n, err := decodeEntry(h[pos:], &e)
+		n, err := decodeEntry(plain(h, pos, &buf), &e)
 		if err != nil {
 			return RecordHeader{}, err
 		}
@@ -673,10 +687,10 @@ func DecodeHeader(img []byte, at Place, blocksLeft uint32, entries []Entry) (Rec
 		return RecordHeader{}, ErrMalformed
 	}
 	crcEnd := pos + int(dataBlocks+lay.SlotBlocks)*core.CRC32CSize
-	if !isZero(h[crcEnd : len(h)-sectorSize]) {
+	if !plainZero(h, crcEnd) {
 		return RecordHeader{}, ErrMalformed
 	}
-	return RecordHeader{Record: rec, Layout: lay, Entries: entries[first:], Doubt: magic != recordMagic, headerless: magic == headerlessMagic, crcs: h[pos:crcEnd], raw: h}, nil
+	return RecordHeader{Record: rec, Layout: lay, Entries: entries[first:], Doubt: magic != recordMagic, headerless: magic == headerlessMagic, raw: h, crcAt: pos, crcEnd: crcEnd}, nil
 }
 
 // soundHeader is the record header at the start of img, whose checksum holds: as it reads, or set right in img where what lies past a
@@ -723,7 +737,7 @@ func checkedHeader(img []byte) ([]byte, error) {
 func isRecordMagic(m string) bool { return m == recordMagic || m == doubtMagic || m == headerlessMagic }
 
 // clearsPastSector reports that header h, which failed its checksum, checks with every byte past
-// its first sector cleared, and clears them. A sector lands whole or not at all, so a header whose
+// its first sector zero, and makes them so. A sector lands whole or not at all, so a header whose
 // bytes all lie in its first sector is that sector as written, unless the sector rotted since: a
 // failure past it, torn or rotted, lies where the header holds nothing.
 func clearsPastSector(h []byte) bool {
@@ -732,11 +746,12 @@ func clearsPastSector(h []byte) bool {
 	}
 	c := make([]byte, len(h))
 	copy(c, h[:sectorSize])
+	maskSectors(c)
 	if core.GetCRC32C(c[recCRC:]) != recordCRC(c) {
 		return false
 	}
-	clear(h[sectorSize:])
-	setParity(h, sectorSize)
+	setParity(c)
+	copy(h, c)
 	return true
 }
 
@@ -753,6 +768,7 @@ func decodeSectorHeader(img []byte, at Place, blocksLeft uint32, entries []Entry
 		return RecordHeader{}, false, ErrMalformed
 	}
 	copy(c, img[:sectorSize])
+	maskSectors(c)
 	core.PutCRC32C(c[recCRC:], recordCRC(c))
 	h, err = DecodeHeader(c, at, blocksLeft, entries)
 	return h, err == nil && !h.Doubt && h.Layout.HeaderBytes <= sectorSize, ErrBadChecksum
@@ -764,7 +780,7 @@ func (h *RecordHeader) marked(magic string) []byte {
 	b := slices.Clone(h.raw)
 	copy(b, magic)
 	core.PutCRC32C(b[recCRC:], recordCRC(b))
-	setParity(b, len(b)-sectorSize)
+	setParity(b)
 	return b
 }
 
@@ -837,23 +853,25 @@ func (d *DecodedRecord) Payload(i int) []byte {
 
 // BlockCRC verifies the record header at the start of img, which must be logID's at offset in its segment, and returns the stored checksum of its data block i; when img holds less than the header, it returns ErrTruncated and the header's length in blocks.
 func BlockCRC(img []byte, logID uint64, offset uint32, i uint32) (crc uint32, headerBlocks uint32, err error) {
-	return storedCRC(img, logID, offset, func(entries []byte, n, dataBlocks uint32) (uint64, bool) {
+	return storedCRC(img, logID, offset, func(_ []byte, n, dataBlocks uint32) (uint64, bool) {
 		return uint64(i), i < dataBlocks
 	})
 }
 
 // SlotBlockCRC is BlockCRC for block b of the record's write to slot slot of segment.
 func SlotBlockCRC(img []byte, logID uint64, offset uint32, segment uint32, slot uint16, b uint16) (crc uint32, headerBlocks uint32, err error) {
-	return storedCRC(img, logID, offset, func(entries []byte, n, dataBlocks uint32) (uint64, bool) {
-		at := uint64(dataBlocks)
+	return storedCRC(img, logID, offset, func(h []byte, n, dataBlocks uint32) (uint64, bool) {
+		at, pos := uint64(dataBlocks), preludeSize
+		var buf [maxEntrySize]byte
 		for range n {
-			if EntryKind(entries[0]) == EntrySlot {
-				if binary.LittleEndian.Uint32(entries[34:]) == segment && binary.LittleEndian.Uint16(entries[38:]) == slot {
+			e := plain(h, pos, &buf)
+			if EntryKind(e[0]) == EntrySlot {
+				if binary.LittleEndian.Uint32(e[34:]) == segment && binary.LittleEndian.Uint16(e[38:]) == slot {
 					return at + uint64(b), b < core.BlocksPerChunk
 				}
 				at += core.BlocksPerChunk
 			}
-			entries = entries[entrySize(EntryKind(entries[0])):]
+			pos += entrySize(EntryKind(e[0]))
 		}
 		return 0, false
 	})
@@ -882,8 +900,8 @@ func entrySize(k EntryKind) int {
 }
 
 // storedCRC verifies the header as BlockCRC does, as DecodeHeader would, and returns the checksum at the index pick
-// finds from its n entries' bytes and its data block count.
-func storedCRC(img []byte, logID uint64, offset uint32, pick func(entries []byte, n, dataBlocks uint32) (uint64, bool)) (uint32, uint32, error) {
+// finds from the header, its count of entries and its count of data blocks.
+func storedCRC(img []byte, logID uint64, offset uint32, pick func(h []byte, n, dataBlocks uint32) (uint64, bool)) (uint32, uint32, error) {
 	h, err := soundHeader(img, func(h []byte) bool { return placeOf(h) == Place{logID, binary.LittleEndian.Uint64(h[recSeq:]), offset} })
 	if len(img) < preludeSize {
 		return 0, 0, ErrTruncated
@@ -906,22 +924,22 @@ func storedCRC(img []byte, logID uint64, offset uint32, pick func(entries []byte
 	for range n {
 		size := 0
 		if pos < len(h) {
-			size = entrySize(EntryKind(h[pos]))
+			size = entrySize(EntryKind(plainByte(h, pos)))
 		}
 		if size == 0 || pos+size > len(h) {
 			return 0, headerBlocks, ErrMalformed
 		}
-		if EntryKind(h[pos]) == EntrySlot {
+		if EntryKind(plainByte(h, pos)) == EntrySlot {
 			crcs += core.BlocksPerChunk
 		}
 		pos += size
 	}
 	dataBlocks := binary.LittleEndian.Uint32(h[recDataBlocks:])
 	crcs += uint64(dataBlocks)
-	i, ok := pick(h[preludeSize:pos], n, dataBlocks)
+	i, ok := pick(h, n, dataBlocks)
 	at := uint64(pos) + i*core.CRC32CSize
 	if !ok || i >= crcs || at+core.CRC32CSize > uint64(len(h)) {
 		return 0, headerBlocks, ErrMalformed
 	}
-	return core.GetCRC32C(h[at:]), headerBlocks, nil
+	return plainCRC(h, int(at)), headerBlocks, nil
 }
