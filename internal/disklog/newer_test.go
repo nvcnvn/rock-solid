@@ -9,17 +9,18 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/disklog/disklogtest"
 )
 
-// putWhole puts lba's header block back with byte at set to v and its checksum made good, as a later release writes one.
+// putWhole puts lba's header block back with byte at set to v and its checksum and parity made good, as a later release writes one.
 func putWhole(h *harness, lba core.LBA, at int, v byte) {
-	b, crc := slices.Clone(h.read(lba, 1)), 8
-	if string(b[:8]) == "RSOLIDSG" {
-		crc = 12
-	}
+	b := slices.Clone(h.read(lba, 1))
 	b[at] = v
-	clear(b[crc : crc+core.CRC32CSize])
-	core.PutCRC32C(b[crc:], core.CRC32C(b))
+	if string(b[:8]) == "RSOLIDSG" {
+		disklog.FixSegmentCRC(b)
+	} else {
+		disklog.FixRecordCRC(b)
+	}
 	h.disk.Put(lba, b)
 }
 
@@ -41,20 +42,20 @@ func TestRecoveryRefusesWhatALaterReleaseWrote(t *testing.T) {
 		{"the last record's kind", 56, 200, func(*harness) core.LBA { return last }, 5, nil},
 		{"an earlier record's kind", 56, 200, func(*harness) core.LBA { return last - 4 }, 5, nil},
 		{"a write's flag", 56 + 33, 0x80, func(*harness) core.LBA { return last }, 5, nil},
-		{"a record's version", 4, 2, func(*harness) core.LBA { return last }, 5, nil},
+		{"a record's version", 4, 3, func(*harness) core.LBA { return last }, 5, nil},
 		{"a blob's kind", 57, 200, func(h *harness) core.LBA {
 			h.put(disklog.Hot, h.blob(disklog.BlobRaftEntries, 1, 100, 1))
 			evs := h.eventsOf(disklog.Durable)
 			return evs[len(evs)-1].LBA
 		}, 6, nil},
-		{"a segment's version", 8, 2, func(h *harness) core.LBA {
+		{"a segment's version", 8, 3, func(h *harness) core.LBA {
 			return last / core.LBA(h.geo.SegmentBlocks) * core.LBA(h.geo.SegmentBlocks)
 		}, 5, nil},
 		{"the only record behind a rotted one", 56, 200, func(*harness) core.LBA { return last }, 5, func(h *harness, _ core.LBA) {
-			h.disk.FlipBit(last-4, 20, 1)
+			disklogtest.RotHeader(h.disk, last-4, 20, 1)
 		}},
 		{"a record of a segment whose header rotted", 56, 200, func(*harness) core.LBA { return last }, 5, func(h *harness, seg core.LBA) {
-			h.disk.FlipBit(seg, 20, 1)
+			disklogtest.RotHeader(h.disk, seg, 20, 1)
 		}},
 		{"the first record of a segment whose header is gone", 56, 200, func(h *harness) core.LBA {
 			return last/core.LBA(h.geo.SegmentBlocks)*core.LBA(h.geo.SegmentBlocks) + 1

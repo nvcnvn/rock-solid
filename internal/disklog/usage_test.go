@@ -8,6 +8,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/disklog/disklogtest"
 )
 
 // usedLog writes 60 one-block hot writes on a 64K-block disk (16-block segments),
@@ -121,7 +122,7 @@ func TestUsageTableZeroedHeaderOverRecordsPastTheReplayPointIsCorruption(t *test
 func TestUsageTableKeepsAQuarantine(t *testing.T) {
 	h, n, _, _ := usedLog(t)
 	header := h.read(h.geo.LBA(1, 0), 1)
-	h.disk.FlipBit(h.geo.LBA(1, 0), 30, 1)
+	disklogtest.RotHeader(h.disk, h.geo.LBA(1, 0), 30, 1)
 	res := h.reopen()
 	if !slices.Equal(res.quarantined, []uint32{1}) || !h.readsInside(res.trace, 1) {
 		t.Fatalf("quarantined %v, read in full %v; want [1] read in full", res.quarantined, h.readsInside(res.trace, 1))

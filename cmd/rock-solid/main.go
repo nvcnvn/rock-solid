@@ -430,7 +430,8 @@ func mostReplay(diskBytes uint64) (uint64, error) {
 }
 
 // superblocks reports whether block 0 of the file and the superblock copy its size places both
-// read as zeros or lie past its end, and whether either holds a superblock.
+// read as zeros or lie past its end, and whether either holds a superblock; it fails with ErrBadVersion if one another release wrote is
+// all they hold.
 func superblocks(path string) (blank, held bool, err error) {
 	f, err := os.Open(path)
 	if err != nil {
@@ -446,20 +447,27 @@ func superblocks(path string) (blank, held bool, err error) {
 		at = append(at, int64(g.SuperblockCopyLBA())*core.BlockSize)
 	}
 	blank = true
+	var later error
 	b := make([]byte, core.BlockSize)
 	for _, off := range at {
 		n, err := f.ReadAt(b, off)
 		if err != nil && !errors.Is(err, io.EOF) {
 			return false, false, err
 		}
-		if _, err := disklog.DecodeSuperblock(b[:n]); err == nil {
+		switch _, err := disklog.DecodeSuperblock(b[:n]); {
+		case err == nil:
 			held = true
+		case errors.Is(err, disklog.ErrBadVersion):
+			later = fmt.Errorf("%s: %w: another release wrote its log; start that release on it, or format a new disk", path, err)
 		}
 		if slices.ContainsFunc(b[:n], func(c byte) bool { return c != 0 }) {
 			blank = false
 		}
 	}
-	return blank, held, nil
+	if held {
+		later = nil
+	}
+	return blank, held, later
 }
 
 // daemonNodes bounds every daemon's node ID; the command line draws its own above it, so it never
