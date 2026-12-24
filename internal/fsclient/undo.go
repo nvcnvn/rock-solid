@@ -1,6 +1,9 @@
 package fsclient
 
-import "github.com/nvcnvn/rock-solid/internal/fuseproto"
+import (
+	"github.com/nvcnvn/rock-solid/internal/fuseproto"
+	"github.com/nvcnvn/rock-solid/internal/trace"
+)
 
 // Call is the system call the thread that sent a request waits in. When an O_DIRECT write past the
 // size the kernel holds fails, even before any WRITE of it was sent, the kernel truncates the file to
@@ -40,7 +43,11 @@ func (m *Machine) undone(o *op, n *node) bool {
 	if !o.asked || o.creds.Call != CallWrite || m.plant.undoCuts {
 		return false
 	}
-	n.written, n.failed, m.changed = min(n.written, o.from+n.shift), false, true
+	if to := o.from + n.shift; n.written > to {
+		n.written = to
+		m.note(o, trace.FileUndone, o.req.NodeID, to)
+	}
+	n.failed, m.changed = false, true
 	return true
 }
 

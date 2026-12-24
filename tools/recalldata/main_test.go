@@ -50,6 +50,13 @@ func TestALockTheSpecDoesNotHaveCutsTheTrace(t *testing.T) {
 	}
 }
 
+func TestAFailedDirectWritesUndoingCutsTheTrace(t *testing.T) {
+	m, err := module("m", []trace.Record{rec(7, trace.FileWrote, 8192, 1), rec(7, trace.FileUndone, 4096, 1), rec(7, trace.FileCommit, 4096, 4096)})
+	if err != nil || !strings.Contains(m, `"wrote"`) || strings.Contains(m, `"commit"`) || !strings.Contains(m, "Cut at record 2 of 3") {
+		t.Errorf("%v\n%s", err, m)
+	}
+}
+
 func TestAStepWithNoSpecActionStops(t *testing.T) {
 	two := []trace.Record{rec(7, trace.FileSynced, 0, 0), rec(7, trace.FileSynced, 0, 0)}
 	two[1].Fields[0] = 10

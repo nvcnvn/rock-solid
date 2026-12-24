@@ -102,13 +102,19 @@ func boolTLA(b bool) string {
 // kind, and never changes mode. The lines before are a behavior of the spec, or not, all the same.
 var errLock = errors.New("a shared lock, a flock or a change of a lock's mode, which the spec does not have")
 
+// errUndone ends a trace at the undoing of a failed direct write: the spec has no write that is taken back.
+var errUndone = errors.New("a failed direct write's undoing, which the spec does not have")
+
 // lines are the spec lines of r. A fence is two, the end of the session's lease before it, which
 // no mount records: its session serves nothing from then on. syncs numbers the FLUSHes and FSYNCs.
 func lines(r *trace.Record, s sizes, syncs map[uint64]int) ([]string, error) {
 	step, v, w := trace.FileStep(r.Fields[2]), r.Fields[3], r.Fields[4]
 	k, ok := kinds[step]
-	if step == trace.FileRekeyed {
+	switch step {
+	case trace.FileRekeyed:
 		return nil, errLock
+	case trace.FileUndone:
+		return nil, errUndone
 	}
 	if !ok {
 		return nil, fmt.Errorf("step %d has no spec action", step)
@@ -189,7 +195,7 @@ func module(name string, recs []trace.Record) (string, error) {
 	cut := ""
 	for i, r := range recs {
 		ls, err := lines(&r, s, syncs)
-		if err == errLock && i > 0 {
+		if (err == errLock || err == errUndone) && i > 0 {
 			cut = fmt.Sprintf("\\* Cut at record %d of %d: %v.\n", i+1, len(recs), err)
 			break
 		}
