@@ -24,7 +24,7 @@ Each operation moves the parent directory's `mtime` and `ctime`, and `mkdir`, `r
   - the directory holding the name is sticky, and neither it nor the file a later try finds belongs to the caller, unless the caller is root. The kernel checked the sticky bit on the first file, and only it knows whether the caller has `CAP_FOWNER`.
 
   A program sees `ESTALE` only when the name is replaced again during that one repeat.
-- **A cross-directory rename checks its new parent's ancestors** up to the root, taking each one the daemon cached first, so a directory another node moved since makes it read them all again; a moved directory found among them is refused `EINVAL`, as rename(2) refuses a directory moved under itself, and a fresh climb that reaches 4,096 ancestors fails `ENAMETOOLONG`, a path past `PATH_MAX`.
+- **A cross-directory rename checks its new parent's ancestors** up to the root, taking each one the daemon cached first, and reads them all again when a check finds that another node moved one since, or when the cached ones lead back to a directory already passed; a moved directory found among them is refused `EINVAL`, as rename(2) refuses a directory moved under itself, and a fresh climb that reaches 4,096 ancestors fails `ENAMETOOLONG`, a path past `PATH_MAX`.
 
 **Open limit.** A change another node finished before the call was made, within the second (`cacheTime`) that the kernel caches a directory's name or the instant since it looked a file up, is not seen as one: the first try finds the new inode, so there is no `ESTALE` and the kernel's state goes wrong as above; closing this needs the daemon to know which inode it last gave the kernel for the name.
 
