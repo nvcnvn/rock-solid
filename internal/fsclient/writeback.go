@@ -107,7 +107,7 @@ func (m *Machine) count(o *op, n *node) {
 	if end >= n.written {
 		n.written, n.wctime = end, o.wctime
 	}
-	n.wrote, n.lastWrite, n.writes = true, max(n.lastWrite, o.now), n.writes+1
+	n.wrote, n.heard, n.lastWrite, n.writes = true, false, max(n.lastWrite, o.now), n.writes+1
 	m.changed = m.changed || !wrote || !was && uncommitted(n)
 	step := trace.FileWrote
 	if o.step != writeChunk {

@@ -34,9 +34,11 @@ type node struct {
 	// every write acknowledged, which a commit compares: one sent before the last can be
 	// acknowledged after it. wctime is the ctime of the attributes the node sent
 	// the write that written is the end of under: a drain cuts one sent before its truncate.
-	written   uint64
-	wctime    int64
-	wrote     bool
+	written uint64
+	wctime  int64
+	wrote   bool
+	// heard says that every such write is one a predecessor gave as lost (Handle.Lost), of which the handles hear already.
+	heard     bool
 	lastWrite int64
 	writes    uint64
 	// step is how many chunks its next raise of the allocation adds, raised what written was at its last, or the least since.

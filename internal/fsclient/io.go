@@ -764,7 +764,8 @@ func (m *Machine) drain(o *op, out *Output) {
 // commits only while no purge is pending, its Txn checking the entry absent, and waits for one a
 // truncate the node took may have left, during which the truncate's drain cuts the writes sent
 // before it; reading the attributes again, it reads the entry with them and waits only while it
-// finds one. Left with no writes meanwhile, as by a fence, it commits nothing. One whose handle's
+// finds one. When it finds the file gone, as its owner frees one with no name once it fenced the session, the
+// writes no commit carried are lost with it (commitLost). Left with no writes meanwhile, as by a fence, it commits nothing. One whose handle's
 // session the mount left before it builds its Txn fails EIO, as the owner may have purged past its
 // writes without that drain. A resent one whose first send's commit landed commits again (recommit):
 // writes acknowledged while that send was in flight need a later mtime, and
@@ -816,7 +817,9 @@ func (m *Machine) commit(o *op, out *Output) {
 		}
 		if o.step == 1 {
 			if _, ok := m.took(o, ino); !ok {
-				n.wrote, m.changed = false, true
+				if m.changed = true; n.wrote {
+					m.commitLost(o, EIO, out)
+				}
 				m.empty(o, out)
 				return
 			}
