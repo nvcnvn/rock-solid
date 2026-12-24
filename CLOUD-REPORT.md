@@ -1,6 +1,4 @@
-RUNNING: the last checks go on, the findings stand.
-
-NOT READY: FIX FIRST. With #419 one bad sector on one of three disks makes a client read old bytes with no error, with nothing given up and nobody at fault (F1). Three more findings in the rule "one copy wins" (F2 and F3 blocking, F4).
+NOT READY: FIX FIRST. With #419 one bad sector on one of three disks makes a client read old bytes with no error, with nothing given up (F1). Three more findings in the rule "one copy wins" (F2 and F3 blocking, F4).
 
 # Review, second round: groups whose disks all lost a log record (#419, #405)
 
@@ -10,7 +8,7 @@ NOT READY: FIX FIRST. With #419 one bad sector on one of three disks makes a cli
 | `73f73f4d` #405 | **LAND**, after #419 or rebased off it | nothing found |
 
 Base: `cloud/base-lostrecord3`. My tests are in `internal/chunkstore/review_*_test.go` on this branch; those named below as repros fail on purpose.
-Mailbox: no note found.
+Mailbox: one note found, the seed 883440314. It is not this change's fault: see [The coordinator's seed](#the-coordinators-seed).
 
 ## Findings
 
@@ -39,7 +37,7 @@ It is worse than the give-up it was written for. In every ordinary peering a dis
 The cluster tests use the default log settings (1 MiB records) and 49 writes at once. They hit the split at the first try, so it is not a rare layout.
 The author's case "the first part of its write" passes because the writer's entry and the first blocks share a record there.
 
-**Suggested fix, tried:** the first blocks must lie in the writer's own record, else the disk doubts the chunk (patch below). All four repros
+**Suggested fix, tried:** the first blocks must lie in the writer's own record, else the disk doubts the chunk (patch below). The first three repros
 pass, and so do 1,300 random histories. A finer rule, that no lost record lies between the two, keeps more proofs. The spec cannot see this: a
 version is one step there. Say so beside `Unbroken`.
 
@@ -111,6 +109,39 @@ Say: "no disk up can prove its copy; if no other disk is coming back, run pg giv
 
 A snapshot's freeze is an entry of its own. If its record alone is lost, `unbroken` says "whole" and the snapshot would show later writes. No client sends a snapshot epoch yet. Worth a line in the design.
 
+## The coordinator's seed
+
+`go test ./internal/chunkstore -run '^TestRotAmongFaultsIsRepairedOrTrulyLost$' -seed 883440314 -seeds.first=883440000`
+
+**(1) How disk 4 comes to report 3.20 without a word (run, with prints in recovery).** A cause of its own, older than this change: neither `Store.unbroken` nor a lost record.
+
+1. The newest record of disk 4's log, LSN 18, holds 40 entries. The last two are write 96, version 4.1. So its header is some 2,500 bytes long, over several 512-byte sectors.
+2. One byte of that header, at offset 2838, rots. Disk 4 restarts. The header fails its checksum.
+3. Recovery has to tell rot from a write that a crash tore. It judges by the header's first sector alone (`sectorRotted`, `internal/disklog/recovery_tail.go:243`).
+   That sector is sound here, and a header that goes on past it "may be torn". So the record is taken for a write that never landed: it is erased, with nothing lost
+   and nothing in doubt (`erased 1, lost 0, doubt 0`).
+4. Disk 4 was up in interval 4 and answers "3.20, nothing later". The keep rule takes that as proof that 4.1 was never acknowledged, and drops it from disks 1, 2 and 3, which hold it whole.
+
+The checklist names the gap ("a header naming its place that spans sectors is still read as torn"), but not that it costs an acknowledged write. It is what #315 fixed for headers of one sector.
+
+**Scripted:** `TestReviewARottenByteLateInTheNewestHeaderDropsNoAcknowledgedWrite` (fails). 24 writes are acknowledged on three disks, one byte rots on one of them, and 12 writes are gone.
+A newest header that cannot be read at all is not dropped in silence: the disk refuses to open (run).
+
+**(2) The fixes for F1 to F4 do not cure it.** The seed and the scripted test fail with them as before.
+
+**(3) Stack 7 does not cure it either.** The scripted test fails on `main`, on this base and on `cloud/base-delete7-c` alike, with the same 12 writes. The seed passes there because its events differ.
+
+**What a fix can use.** A torn write leaves whole sectors of what lay there before, and reads the same every time. Two signs of rot follow:
+- *Reads that disagree.* In the seed every read again gave other bytes, and recovery already compares them (`again`), but then forgets it. This covers a decaying sector, not one flipped bit.
+- *One byte sets the checksum right.* A torn header passes that by chance about once in 4,000 times, which costs a refill. I tried it as a sketch: the seed and the scripted
+  test pass, and so do the 200 seeds of `TestAMemberRestartingPastALostRecordLosesNoWrite`. It also breaks two tests of `disklog` that must stay: `TestARottedDoubtMarkIsNoLostRecord` and
+  `TestACheckpointReplayingFromBeforeTheLostRecordProvesIt`. A mark in doubt has to be left out, at least. So it is a direction, not a fix.
+
+Neither covers a sector damaged in many bytes that reads the same each time. That needs a checksum per sector in the header, which changes the format. It deserves an issue of its own; I opened none.
+
+**Another seed, also older,** found on the way: `-seed 9292108759 -seeds.first=9292108696` of the same test, "disk 1 as primary answered no read back of [{1 7 5}]". It fails on `main`, on the parent and on this
+base, and passes on `cloud/base-delete7-c`. I did not look for its cause.
+
 ## What I attacked and could not break
 
 | Question of the brief | Result |
@@ -119,7 +150,7 @@ A snapshot's freeze is an entry of its own. If its record alone is lost, `unbrok
 | 2. who chooses | the peering primary, from the replies. Deterministic, and every later primary chooses the same while a disk with the choice is up, but for F3. Else F2 |
 | 3. a former disk with other bytes | it can be read: F2 |
 | 4. `RecoverFrom` | the code refuses any read whose interval is not its own (`recoveryAsked`), and a give-up starts an interval, so it refuses at least what the spec refuses (read) |
-| 4. `TookByLoss` | the wider excuse is needed only by `ci-giveup-mute-down`: without it that breaks `DropsAreSuffix`, while `-mute-blocks` and `-mute-proof` pass. A narrower one passes in all 9 configurations I ran, see below. I found nothing it hides |
+| 4. `TookByLoss` | the wider excuse is needed only by `ci-giveup-mute-down`: without it that breaks `DropsAreSuffix`, while `-mute`, `-mute-blocks`, `-mute-proof` and `-lost-blocks` pass. A narrower one passes in all 9 configurations I ran, see below. I found nothing it hides |
 | 5. #405 on a full disk | with `Plants.NoRoom` set the record is given up, and named, at each of three starts (`TestReviewAFullDiskKeepsALostRecordLost`, passes; fails with `LostReturns`). Since the first review the code of #405 changed only in its texts and in reporting dead headers found |
 | 6. the merged spec | see the checks |
 | 7. texts | the command's questions, `disk lost` and the guide are true but for M1, given the fixes |
@@ -142,7 +173,7 @@ reported, the leader hiding the lost disks, a member that may return not named).
 | conformance, 20 seeds of the sweep and resend runs | passed |
 | conformance, the scripted plants, voter, lease, recall and purge ones | passed, every plant caught that should be |
 | the suggested fixes for F1 to F4 together, the give-up, lost, former, full, unfound and peering tests of `chunkstore` | passed; 1,300 histories, in both modes, pass |
-| TLC, 97 configurations | below |
+| TLC, 98 configurations | below |
 | seeded tests, 22, at their own count | below |
 
 Everything shared 4 CPUs, 4 jobs at a time, one TLC worker each.
@@ -275,6 +306,7 @@ Everything shared 4 CPUs, 4 jobs at a time, one TLC worker each.
 | `neg-give-up-wipes-lost` | ok: violates GiveUpKeepsHeld, 30s |
 | `neg-lost-dropped-returns` | ok: violates ReadsAcked, 167s |
 | `neg-skip-past-found` | ok: violates NothingCommittedDropped, 465s |
+| `ci-giveup-restart-back` | ok: depth 41, 1229182 distinct states, 2053s |
 
 ## The suggested fixes as I ran them
 
@@ -361,6 +393,7 @@ index 901dfa76..73975846 100644
 
 ## Left
 
-- Checks: not finished: `ci-giveup-restart-back`.
+- Checks: none: every check listed above finished.
+- The coordinator's seed needs an issue and a fix of its own, and so does the second seed named there.
 - F1 to F4 are shown by Go tests, none in TLC; what I say of the spec is read.
 - Not run: `cmd/rock-solid` whole, `fault-cost.sh`, `pathcost.sh`, and the author's other 50 seeded tests, which the brief does not ask for.
