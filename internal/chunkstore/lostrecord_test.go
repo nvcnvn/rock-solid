@@ -10,6 +10,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/disklog/disklogtest"
 	"github.com/nvcnvn/rock-solid/internal/sim"
 )
 
@@ -34,7 +35,7 @@ func TestARestartWithAHeldWritesHeaderRottenKeepsEveryAcknowledgedWrite(t *testi
 					return covers(op, at)
 				}})
 			} else {
-				x.h.disk.FlipBit(at, 100, 1)
+				disklogtest.RotHeader(x.h.disk, at, 100, 1)
 			}
 			x.writes(t, 3*int(x.cfg.Log.MaxReplayBytes)/(4*core.BlockSize))
 			if f := x.h.s.ReplayFloor(); !f.Unreadable {
@@ -142,7 +143,7 @@ func TestARottenHeaderOnTheLastRecordLosesNoAcknowledgedWrite(t *testing.T) {
 			if !ok || e.Header == 0 {
 				t.Fatal("the primary maps no block 0 of a")
 			}
-			c.s.Node(uint32(p)).Disk(0).FlipBit(e.Header, at, 0x10)
+			disklogtest.RotHeader(c.s.Node(uint32(p)).Disk(0), e.Header, at, 0x10)
 			c.s.Crash(uint32(p), func(int, int, core.LBA) bool { return false })
 			c.s.Restart(uint32(p))
 			r.tick(60_000_000)
@@ -204,7 +205,7 @@ func lostHolderDown(t *testing.T, plants replicaPlants) error {
 	if !ok || e.Header == 0 {
 		t.Fatal("the member maps no block 0 of a")
 	}
-	c.s.Node(ns).Disk(0).FlipBit(e.Header, 60, 1)
+	disklogtest.RotHeader(c.s.Node(ns).Disk(0), e.Header, 60, 1)
 	for o := range uint32(len(c.reps)) + 2 {
 		if o != ns {
 			c.s.Partition(ns, o, false)
@@ -323,7 +324,7 @@ func replayedDecisionLost(t *testing.T, p plants) bool {
 	h.changed = true
 	h.sync(h.persist(0, 1, 4, nil))
 	h.sync(h.memberWrite(c, 0, 1, MakeVersion(4, 1), 2))
-	h.disk.FlipBit(x.Header, 60, 1)
+	disklogtest.RotHeader(h.disk, x.Header, 60, 1)
 	h.inv.Off(invReplay)
 	h.inv.Off(invReads)
 	h.inv.Off(invAcked)
@@ -346,7 +347,7 @@ func lostUnderB(t *testing.T) (h *harness, a, b core.ChunkID) {
 		t.Fatal("no mapping of b's block")
 	}
 	h.sync(h.memberWrite(b, 1, 1, MakeVersion(3, 2), 3))
-	h.disk.FlipBit(x.Header, 60, 1)
+	disklogtest.RotHeader(h.disk, x.Header, 60, 1)
 	h.inv.Off(invReplay)
 	h.inv.Off(invReads)
 	h.inv.Off(invAcked)
@@ -425,7 +426,7 @@ func TestAStoreHostingRaftFailsOpenPastALostRecord(t *testing.T) {
 	if !ok || x.Header == 0 {
 		t.Fatal("no mapping of chunk 1's block")
 	}
-	r.disk.FlipBit(x.Header, 60, 1)
+	disklogtest.RotHeader(r.disk, x.Header, 60, 1)
 	r.failsOpenAtTwoRestarts(t, func() { r.s.AddRemote(9, 2, 4, rep) })
 }
 
@@ -472,7 +473,7 @@ func failsOpenPastALostRoundRecord(t *testing.T, blob bool) {
 	if len(rounds) < 6 {
 		t.Fatalf("%d round records", len(rounds))
 	}
-	r.disk.FlipBit(rounds[len(rounds)/2], 60, 1)
+	disklogtest.RotHeader(r.disk, rounds[len(rounds)/2], 60, 1)
 	r.failsOpenAtTwoRestarts(t, func() {
 		n := newKVShard(t, 7, r.maxPiece)
 		r.s.AddRaft(7, n.st, n)
@@ -515,7 +516,7 @@ func TestALostRecordsChunksStayInDoubtPastACheckpoint(t *testing.T) {
 		t.Fatal("no mapping of b's block")
 	}
 	h.sync(h.memberWrite(b, 1, 1, MakeVersion(3, 2), 3))
-	h.disk.FlipBit(x.Header, 60, 1)
+	disklogtest.RotHeader(h.disk, x.Header, 60, 1)
 	h.inv.Off(invReplay)
 	h.inv.Off(invReads)
 	h.inv.Off(invAcked)
@@ -631,7 +632,7 @@ func TestADecisionLoggedBeforeTheLossLeavesItsPGLostOnALaterReplay(t *testing.T)
 // restartPastALostRecord rots the header at lba and restarts, returning the lost record's LSN.
 func restartPastALostRecord(t *testing.T, h *harness, lba core.LBA) uint64 {
 	t.Helper()
-	h.disk.FlipBit(lba, 60, 1)
+	disklogtest.RotHeader(h.disk, lba, 60, 1)
 	h.inv.Off(invReplay)
 	h.inv.Off(invReads)
 	h.inv.Off(invAcked)
@@ -732,7 +733,7 @@ func TestASplitChildsDecisionEndsOnlyItsSubtree(t *testing.T) {
 // rots (rot past the first sector leaves a header that sector holds whole readable).
 func loseHeader(d *sim.Disk, lba core.LBA, effect sim.FaultEffect) {
 	if effect == sim.DamageRead {
-		d.FlipBit(lba, 60, 1)
+		disklogtest.RotHeader(d, lba, 60, 1)
 		return
 	}
 	d.StickyBad(lba, lba, effect)

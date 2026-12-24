@@ -7,6 +7,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/disklog/disklogtest"
 )
 
 const runOwner = 5
@@ -328,7 +329,7 @@ func TestManifestPiecesStayHeldUntilASnapshotIsNamed(t *testing.T) {
 
 func TestQuarantinedRowsAreAlwaysCarried(t *testing.T) {
 	h, n, _, _ := usedLog(t)
-	h.disk.FlipBit(h.geo.LBA(1, 0), 30, 1)
+	disklogtest.RotHeader(h.disk, h.geo.LBA(1, 0), 30, 1)
 	n.live = h.reopen().index
 	quarantined := func(rows []disklog.SegmentUsage) bool {
 		i := slices.IndexFunc(rows, func(u disklog.SegmentUsage) bool { return u.Segment == 1 })

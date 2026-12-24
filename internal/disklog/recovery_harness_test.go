@@ -389,7 +389,11 @@ func (h *harness) resetIO() {
 	h.writes, h.fsyncs, h.unlinked, h.maxPending = 0, 0, 0, 0
 	h.log, h.rec = nil, nil
 	if h.sched == nil {
-		h.pool = sim.NewPool(cmp.Or(h.poolBytes, 64<<20), 0)
+		if h.poolMem != nil {
+			h.pool = &sim.Pool{Pool: core.NewPool([][]byte{h.poolMem}, 0)}
+		} else {
+			h.pool = sim.NewPool(cmp.Or(h.poolBytes, 64<<20), 0)
+		}
 		h.ctx.Pool = h.pool
 		return
 	}
