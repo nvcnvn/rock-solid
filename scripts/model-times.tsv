@@ -59,6 +59,11 @@ epoch/ci-gates-left-back.cfg	344
 epoch/ci-gates.cfg	8
 epoch/ci-giveup-lose-lost.cfg	150
 epoch/ci-giveup-lose.cfg	477
+epoch/ci-giveup-mute-again.cfg	377
+epoch/ci-giveup-mute-blocks.cfg	44
+epoch/ci-giveup-mute-down.cfg	164
+epoch/ci-giveup-mute-proof.cfg	48
+epoch/ci-giveup-mute.cfg	489
 epoch/ci-giveup-restart-back.cfg	680
 epoch/ci-giveup-restart.cfg	275
 epoch/ci-giveup-revert.cfg	215
@@ -160,8 +165,10 @@ epoch/ci-rot-down.cfg	220
 epoch/ci-rot-every-copy.cfg	49
 epoch/ci-rot-moves.cfg	277
 epoch/ci-rot-moves-heard.cfg	383
+epoch/neg-copy-chosen-again.cfg	79
 epoch/neg-doubt-reached-only.cfg	62
 epoch/neg-doubt-in-memory.cfg	53
+epoch/neg-every-copy-kept.cfg	16
 epoch/neg-image-over-marker.cfg	242
 epoch/neg-left-over-marker.cfg	240
 epoch/ci-rot-refill.cfg	139
@@ -233,7 +240,9 @@ epoch/neg-full-only-at-decision.cfg	10
 epoch/neg-give-up-candidate.cfg	3
 epoch/neg-give-up-found.cfg	1
 epoch/neg-give-up-not-stopped.cfg	5
+epoch/neg-lost-not-stopped.cfg	64
 epoch/neg-lost-record-returns.cfg	13
+epoch/neg-proof-ignored.cfg	18
 epoch/neg-revert-non-whole.cfg	51
 epoch/neg-give-way-unclean.cfg	4
 epoch/neg-gone-while-up.cfg	2

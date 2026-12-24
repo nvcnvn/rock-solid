@@ -400,17 +400,17 @@ func TestAGiveUpEndsAnAheadListing(t *testing.T) {
 	}
 }
 
-// Y is acknowledged on both members. It rots on disk 2, which restarts holding it in doubt over X, and disk 1 restarts past the
-// lost record of another chunk logged before Y, so it claims no version of the chunk whole, though it holds Y. Peering keeps Y,
+// Y is acknowledged on both members over X. It rots on disk 2, which restarts holding it in doubt over X, and disk 1 restarts past
+// the lost record of X, so it claims no version of the chunk whole, though it holds Y. Peering keeps Y,
 // unfound, rather than roll it back to X, and an operator's give-up brings Y back from disk 1 (#312, seed 429657622246 of the
 // rot run). Counting the lost member's reply as a proof it lacks Y would lose the write.
 func TestAVersionInDoubtBesideALostMemberIsUnfoundUntilAGiveUp(t *testing.T) {
 	c := newUnfoundRig(t, Member{Disk: 1}, Member{Disk: 2})
-	other := chunkIn(pg0, 1, 1)
-	c.acked(other, 9)
+	c.acked(c.ch, 9)
+	x := c.top(1, c.ch)
 	c.acked(c.ch, 8)
 	c.rotAt(1, c.ch, 0, sim.DamageRead)
-	c.loseTop(1, c.top(1, other))
+	c.loseTop(1, x)
 	c.restart(1, 2)
 	c.interval(2, 0, Member{Disk: 1}, Member{Disk: 2})
 	if st, b := readBlock(c.rcluster, c.ch); st != StatusUnfound {
