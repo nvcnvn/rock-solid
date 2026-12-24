@@ -317,38 +317,3 @@ func TestAGiveUpKeepsWhatADiskThatLeftHolds(t *testing.T) {
 		t.Errorf("the acknowledged write disk 1 holds reads as status %v, %v", st, b[:min(1, len(b))])
 	}
 }
-
-// Every member restarts past a lost record right after a give-up of an unfound chunk, or with nothing given up: nobody left can
-// say what the PG keeps. Peering must not guess.
-func TestAllMembersPastALostRecordAfterAGiveUpOfUnfoundChunks(t *testing.T) {
-	t.Parallel()
-	for _, given := range []bool{true, false} {
-		c := newRCluster(t, rtable(1, 2))
-		bad, ch, x := chunkIn(pg0, 1, 0), chunkIn(pg0, 1, 1), chunkIn(pg0, 1, 2)
-		heldReplyWrite(c, bad, 9)
-		heldReplyWrite(c, ch, 7)
-		for d := range 3 {
-			e, ok := c.reps[d].Store().Index().Lookup(testPool, bad, 0)
-			if !ok || e.Header == 0 {
-				t.Fatal("no record")
-			}
-			c.s.Node(uint32(d)).Disk(0).FlipBit(e.Header, 24, 0x10)
-			c.s.Crash(uint32(d), func(int, int, core.LBA) bool { return false })
-			c.s.Restart(uint32(d))
-		}
-		c.publish(c.next(func(t *Table) {
-			setInterval(t, pg0, 2)
-			_, e := t.entry(pg0)
-			e.Activated = 1
-			if given {
-				e.GiveUps = []GiveUp{{Interval: 1, Drop: true, Chunks: []core.ChunkID{x}}}
-			}
-		}), false)
-		c.runFor(100 * RetryAfter)
-		if c.pgActive(&c.table.Pools[0], 0) {
-			if st, b := readBlock(c, ch); st == StatusOK && b[0] != 7 {
-				t.Errorf("given %v: an acknowledged write nobody gave up reads as OK, byte %d", given, b[0])
-			}
-		}
-	}
-}

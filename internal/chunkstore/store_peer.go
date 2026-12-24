@@ -345,12 +345,62 @@ func (s *Store) recoveredLog(ctx *core.Context) (*disklog.Log, error) {
 // whose replayed decision ended its lostness, and opens with all the index keeps so: once a
 // checkpoint passes the record, the next replay no longer finds it.
 func (s *Store) keepLost() {
+	// doubted is whether each chunk named after the record may rest on it, as one with an entry there that is no write or
+	// punch, whose versions tell nothing.
+	doubted := map[PoolChunk]bool{}
+	for i := range s.lost.after {
+		if e := &s.lost.after[i]; !heldKind(e.Kind) {
+			doubted[PoolChunk{e.Pool, e.Chunk}] = true
+		}
+	}
 	for _, e := range s.lost.after {
+		c := PoolChunk{e.Pool, e.Chunk}
+		d, ok := doubted[c]
+		if !ok {
+			d = s.plant.proofIgnored || !s.unbroken(e.Pool, e.Chunk)
+			doubted[c] = d
+		}
+		if !d {
+			continue
+		}
 		if !slices.ContainsFunc(s.lost.decided, func(d disklog.Entry) bool { return ofPG(&e, d.Pool, d.Owner, uint32(d.Length)) }) {
 			s.ix.KeepLost(e.Pool, e.Chunk, e.Version)
 		}
 	}
 	s.lost.after = s.ix.Lost(s.lost.after[:0])
+}
+
+// unbroken reports whether chunk c, only written and punched after a lost record, had nothing in the record, so that the disk
+// holds the chunk whole all the same. The PG's newest decision was logged before the record, so at it the disk held the kept
+// version or listed the chunk, and it still lists nothing. A disk takes a chunk's versions of that interval without a gap,
+// so those it holds are all when each has the number after the one before, starting at the interval's first or after the
+// one the index maps, and each write is there in full, from the entry naming its writer to its last.
+func (s *Store) unbroken(pool core.PoolID, c core.ChunkID) bool {
+	const finest = 1 << 31
+	pg := core.PGIndexOf(c.Hash(), finest)
+	in := s.ix.Decided(pool, pg, finest)
+	ch, _ := s.ix.Chunk(pool, c)
+	if in == 0 || ch.ListedIn != 0 || ch.Whole != ch.Version ||
+		slices.ContainsFunc(s.lost.marks, func(d disklog.Entry) bool {
+			return d.Pool == pool && core.PGIndexOf(c.Hash(), uint32(d.Length)) == d.Owner
+		}) {
+		return false
+	}
+	last := max(ch.Version, MakeVersion(in, 0))
+	var open *disklog.Entry
+	for _, i := range s.heldOf(PoolChunk{pool, c}) {
+		e := &s.held[i].entry
+		switch {
+		case open == nil && (e.Kind != disklog.EntryWriter || e.Version != last+1):
+			return false
+		case open != nil && (e.Version != open.Version || e.Kind == disklog.EntryWriter || open.Kind != disklog.EntryWriter && e.First != open.First+open.Count):
+			return false
+		}
+		if open = e; e.Last {
+			last, open = e.Version, nil
+		}
+	}
+	return open == nil
 }
 
 func ofPG(e *disklog.Entry, pool core.PoolID, pg, pgs uint32) bool {
@@ -394,13 +444,15 @@ func (s *Store) loseRounds() uint64 {
 // lostRecord is what the store knows of a lost record its replay passed: its LSN, 0 for none; every
 // entry logged after it that names a chunk, as the chunk's image may rest on what the record held
 // (a recovery logs its blocks and its RecoveredEntry in separate records), with those the index kept
-// from earlier restarts; and, with lostReplayClears, the decision markers replayed after it. The
+// from earlier restarts; the decision markers replayed after it (marks), which lostReplayClears takes for the end of the
+// PG's lostness (decided). The
 // index keeps which PGs are lost (Index.LostPG). told counts the lost records the Raft host was
 // told of, and fail is the first the store cannot open past.
 type lostRecord struct {
 	lsn, fail uint64
 	told      int
 	after     []disklog.Entry
+	marks     []disklog.Entry
 	decided   []disklog.Entry
 	// headerless is Headerless's LSN, overwritten Overwritten's blocks, and givenUp GivenUp's.
 	headerless           uint64
@@ -416,6 +468,9 @@ func (s *Store) noteLost(ev *disklog.Event) {
 		switch e := &ev.Entries[i]; {
 		case e.Kind == disklog.EntryDecision:
 			s.ix.LostDecided(e, ev.LSN)
+			if past {
+				s.lost.marks = append(s.lost.marks, *e)
+			}
 			if past && s.plant.lostReplayClears {
 				s.lost.decided = append(s.lost.decided, *e)
 			}
