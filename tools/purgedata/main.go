@@ -56,6 +56,14 @@ type punch struct {
 // write is a session's write of file ino, its last byte at.
 type write struct{ session, ino, at uint64 }
 
+// flight is a write in flight: the bytes of its call from start to end, and in parts its last byte in each chunk that
+// a Txn raised for it but the one it ends in, which another raised.
+type flight struct {
+	write
+	start, end uint64
+	parts      []uint64
+}
+
 // settler is a session's call that has a file settled: the last byte of its write or, no write, of the size it sets.
 type settler struct {
 	session, last uint64
@@ -98,10 +106,12 @@ type module struct {
 	// lands says that the run records the landings of punches itself, not by their answers alone.
 	lands bool
 	// writes are the chunk writes in flight, and was what each file was before each line that changed it.
-	writing []write
+	writing []flight
 	was     map[uint64][]past
-	// raised are the records of the writes whose chunk a Txn just raised the allocation for.
+	// raised are the records of the writes whose last chunk a Txn just raised the allocation for, and parts the last
+	// bytes of others in the chunks one raised for them.
 	raised map[int]bool
+	parts  map[int][]uint64
 	// settlers are, for each file, the calls that sent a settle of it since its last one.
 	settlers map[uint64][]settler
 	// resized are the sizes the calls of each session set files to.
@@ -304,7 +314,7 @@ func (m *module) read(recs []trace.Record) error {
 	}
 	m.now, m.fences, m.tables = map[uint64]*file{}, map[uint64]uint64{}, map[uint32]table{}
 	m.fenced, m.acked = map[uint64]bool{}, map[uint64]bool{}
-	m.was, m.raised, m.settlers = map[uint64][]past{}, map[int]bool{}, map[uint64][]settler{}
+	m.was, m.raised, m.parts, m.settlers = map[uint64][]past{}, map[int]bool{}, map[int][]uint64{}, map[uint64][]settler{}
 	m.resent = map[uint64]uint64{}
 	m.zeroed = map[uint64]uint64{}
 	m.handles, m.resized, m.drains = map[resize]int{}, map[resize]bool{}, map[uint64]uint64{}
@@ -386,7 +396,7 @@ func (m *module) read(recs []trace.Record) error {
 			by, m.txnTerm = cmp.Or(m.resent[r.Fields[4]], r.Fields[4]&(1<<32-1)), r.Fields[3]>>32
 		}
 		if m.raised[i] {
-			m.writing = append(m.writing, write{r.Fields[1], r.Fields[0], m.byteOf(i)})
+			m.flies(i)
 			continue
 		}
 		if m.cut {
@@ -416,6 +426,19 @@ func raised(old, f file) bool {
 	return false
 }
 
+// flies has the write that record i, a FileSent, sent in flight.
+func (m *module) flies(i int) write {
+	r := &m.recs[i]
+	w := write{r.Fields[1], r.Fields[0], m.byteOf(i)}
+	m.writing = append(m.writing, flight{w, r.Fields[4] >> 1, r.Fields[3], m.parts[i]})
+	return w
+}
+
+// same reports whether records a and b are of a write of the same bytes by one session.
+func same(a, b *trace.Record) bool {
+	return a.Fields[0] == b.Fields[0] && a.Fields[1] == b.Fields[1] && a.Fields[3] == b.Fields[3] && a.Fields[4]>>1 == b.Fields[4]>>1
+}
+
 // byteOf is the spec's byte of the write that record i, a FileSent, sent: its last. One that failed, or never ended,
 // as its client crashed, and whose bytes a later settle found has the last byte that it found, as the write that settled them may end
 // where it does.
@@ -427,8 +450,8 @@ func (m *module) byteOf(i int) uint64 {
 		if r.Fields[0] != w.Fields[0] {
 			continue
 		}
-		failed = failed || r.Fields[1] == w.Fields[1] && fileStep(r, trace.FileUnwritten)
-		if r.Fields[1] == w.Fields[1] && !failed && fileStep(r, trace.FileWrote) && r.Fields[3] == w.Fields[3] {
+		failed = failed || fileStep(r, trace.FileUnwritten) && same(r, w)
+		if !failed && fileStep(r, trace.FileWrote) && same(r, w) {
 			end = w.Fields[3]
 			break
 		}
@@ -473,16 +496,28 @@ func (m *module) committer(ino, size uint64) uint64 {
 
 // writes is the spec's byte of the write that a raise of file ino by a session's Txn was for: the next one in a chunk it
 // raised that the session, whose drains wait for such a write, or the run itself, then wrote, or of a write that never came
-// the first of the lowest chunk raised.
+// the first of the lowest chunk raised. A write that only passes through a chunk raised, as another raised the one it
+// ends in, is two of the spec's, whose writes have one byte each: its last there, and its last.
 func (m *module) writes(ino, session uint64, old, f file, at int) uint64 {
 	for i := at; i < len(m.recs); i++ {
 		r := &m.recs[i]
 		if r.Fields[0] != ino {
 			continue
 		}
-		if c := (r.Fields[3] - 1) / core.ChunkSize; fileStep(r, trace.FileSent) && r.Fields[1] == session && !m.raised[i] && f.held(c) && !old.held(c) {
-			m.raised[i] = true
-			return m.byteOf(i)
+		if fileStep(r, trace.FileSent) && r.Fields[1] == session && !m.raised[i] {
+			end := (r.Fields[3] - 1) / core.ChunkSize
+			for c := end + 1; c > r.Fields[4]>>1/core.ChunkSize; c-- {
+				switch raised := f.held(c-1) && !old.held(c-1); {
+				case raised && c-1 == end:
+					m.raised[i] = true
+					return m.byteOf(i)
+				case raised:
+					b := m.at(c*core.ChunkSize) - 1
+					m.parts[i] = append(m.parts[i], b)
+					m.wrote = append(m.wrote, write{session, ino, b})
+					return b
+				}
+			}
 		}
 		if fileStep(r, trace.FileDrain) && r.Fields[1] == session {
 			break
@@ -624,17 +659,17 @@ func (m *module) fileStep(n int, r *trace.Record) error {
 	ino, session, step := r.Fields[0], r.Fields[1], trace.FileStep(r.Fields[2])
 	switch {
 	case step == trace.FileSent:
-		w := write{session, ino, m.byteOf(n)}
-		m.writing = append(m.writing, w)
-		m.sentFrom(w)
+		m.sentFrom(m.flies(n))
 	case step == trace.FileWrote, step == trace.FileUnwritten:
-		i := slices.IndexFunc(m.writing, func(w write) bool {
-			return w.session == session && w.ino == ino && (step == trace.FileUnwritten || w.at == m.at(r.Fields[3])-1)
+		i := slices.IndexFunc(m.writing, func(w flight) bool {
+			return w.session == session && w.ino == ino && w.start == r.Fields[4]>>1 && w.end == r.Fields[3]
 		})
 		if i < 0 {
 			return fmt.Errorf("session %d has no write of file %d in flight", session, ino)
 		}
-		m.line("stored", "n |-> %q, i |-> %d, b |-> %d, ok |-> %s", node(session), m.file(ino), m.writing[i].at, boolTLA(step == trace.FileWrote))
+		for _, b := range append(m.writing[i].parts, m.writing[i].at) {
+			m.line("stored", "n |-> %q, i |-> %d, b |-> %d, ok |-> %s", node(session), m.file(ino), b, boolTLA(step == trace.FileWrote))
+		}
 		m.writing = slices.Delete(m.writing, i, i+1)
 	case step == trace.FileDrain && m.counts(n):
 		m.line("answer", "n |-> %q, i |-> %d, now |-> %s", node(session), m.file(ino), boolTLA(r.Fields[3] == m.drains[ino]))
