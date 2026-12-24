@@ -405,3 +405,52 @@ func TestARestoresEndOfADeletionRaisesTheTablesVersion(t *testing.T) {
 		t.Fatalf("the restore left version %d listing %+v, version %d before it", got.Version, got.Deleting, before.Version)
 	}
 }
+
+// A purger of a dropped group is refused by a store whose session table names a higher group as the lowest
+// whose purger may free. A restore makes that table a new version though no volume was being deleted and no
+// client ever started a session, as a node takes only a newer one, and a new leader sends the same.
+func TestARestoresSessionTableEndsThePurgersOfTheGroupsItDropped(t *testing.T) {
+	for _, sessions := range []bool{false, true} {
+		r := newHostRun(t)
+		r.lead()
+		if sessions {
+			if s := r.start(core.NodeID{Node: 9}, 5); len(s) != 1 {
+				t.Fatalf("the client's start answered %+v", s)
+			}
+		}
+		r.run(DeadWait + leaderGrace)
+		before, old := r.h.Control().storageTable(), r.h.Control().ShardMap().Groups[1].ID
+		if before.Purgers != old || len(before.Deleting) != 0 {
+			t.Fatalf("sessions %v: before the restore storage nodes hold %+v, the map's group is %d", sessions, before, old)
+		}
+		r.answers()
+		r.admin(1, Admin{Op: AdminRestore})
+		r.run(StepInterval * 5)
+		if got := r.answers(); len(got[1]) != 1 || got[1][0].Refused != "" {
+			t.Fatalf("sessions %v: the restore answered %+v", sessions, got)
+		}
+		check := func(when string) {
+			t.Helper()
+			if got := r.h.Control().storageTable(); got.Version <= before.Version || got.Next < before.Next || got.Purgers <= old || got.Purgers != r.h.Control().ShardMap().Groups[1].ID {
+				t.Errorf("sessions %v: %s storage nodes hold %+v, before the restore of group %d %+v", sessions, when, got, old, before)
+			}
+		}
+		check("after the restore")
+		r.restart(0)
+		r.h = r.hs[0]
+		r.lead()
+		check("under a new leader")
+	}
+}
+
+// The lowest group is not always the map's first: a group that split off or was moved in may lie before one of a lower ID.
+func TestTheSessionTableNamesTheLowestDataGroup(t *testing.T) {
+	c := &Control{smap: ShardMap{Groups: []Group{{ID: 1}, {ID: 7}, {ID: 4}, {ID: 9}}}}
+	if got := c.storageTable().Purgers; got != 4 {
+		t.Errorf("purgers of groups below %d are ended, want 4", got)
+	}
+	c.smap.Groups = c.smap.Groups[:1]
+	if got := c.storageTable().Purgers; got != 0 {
+		t.Errorf("with no data group purgers of groups below %d are ended", got)
+	}
+}

@@ -11,14 +11,16 @@ import (
 // SessionTable is the control plane's session table as a storage node checks writes against it:
 // its version, the version every storage node acknowledged, the next session ID it hands out, its
 // live sessions in order, each one's node, which inode owners ask to re-register, and its newest
-// incarnation, 0 or absent for one whose older incarnations the table does not fence; and the
-// volumes being deleted, in pool and volume order.
+// incarnation, 0 or absent for one whose older incarnations the table does not fence; the
+// volumes being deleted, in pool and volume order; and the lowest shard group whose purger may
+// free chunks, 0 from a control plane that does not say, as a metadata restore dropped those below.
 type SessionTable struct {
 	Version, Acked, Next uint64
 	Live                 []uint64
 	Nodes                []uint32
 	Incs                 []uint64
 	Deleting             []DeletingVolume
+	Purgers              uint64
 }
 
 // DeletingVolume is a volume the session table lists as being deleted: its pool and ID, the
@@ -52,6 +54,13 @@ func (t *SessionTable) deleting(pool core.PoolID, v core.VolumeID) *DeletingVolu
 // yet to hear of it.
 func (s *Store) sweepEnded(rq *Request, pool core.PoolID, v core.VolumeID) bool {
 	return sweeps(rq.Session) && !s.fence.Deletes(pool, v) && !s.plant.sweepsUnlisted
+}
+
+// purgeEnded reports whether rq is a purger's punch for a shard group that a metadata restore dropped,
+// as the store's table says or, while it holds none, may say. The restored metadata names the chunk
+// again, and the purger need not know: a machine that stood still may count on the lease it had.
+func (s *Store) purgeEnded(rq *Request) bool {
+	return rq.Session >= purgerSessions && !sweeps(rq.Session) && (s.fence.Next == 0 || rq.Session < PurgerSession(s.fence.Purgers)) && !s.plant.purgesDropped
 }
 
 func cmpDeleting(a, b DeletingVolume) int {

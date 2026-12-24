@@ -72,7 +72,7 @@ var nodeWire = map[string]nodeWireCodec{
 	}},
 	"Sessions": nodeWireCodec{func(pool core.BufPool, m *core.Msg) {
 		_ = EncodeSessions(pool, 1, 1<<36+4, &chunkstore.SessionTable{Version: 300, Acked: 290, Next: 9000, Live: []uint64{3000, 5000}, Nodes: []uint32{140, 150}, Incs: []uint64{1 << 40, 1 << 41},
-			Deleting: []chunkstore.DeletingVolume{{Pool: 160, Volume: 170, Since: 200, Round: 250, Next: 8000, Acked: true, Swept: true}, {Pool: 180, Volume: 190, Since: 210, Round: 260, Next: 8500}}}, m)
+			Deleting: []chunkstore.DeletingVolume{{Pool: 160, Volume: 170, Since: 200, Round: 250, Next: 8000, Acked: true, Swept: true}, {Pool: 180, Volume: 190, Since: 210, Round: 260, Next: 8500}}, Purgers: 700}, m)
 	}, func(pool core.BufPool, m *core.Msg) (core.Msg, bool) {
 		var st chunkstore.SessionTable
 		var again core.Msg

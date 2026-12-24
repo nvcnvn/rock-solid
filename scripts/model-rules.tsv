@@ -380,6 +380,7 @@ voldel/neg-pass-before-own-ack	chunkstore.passBeforeOwnAck	TestASweepStartsOnceT
 voldel/neg-restore-keeps-listing	meta.restoreKeepsListing	TestARestoreEndsEveryVolumeDeletion
 voldel/neg-restore-named-again	meta.oldNames	TestARestoreEndsEveryVolumeDeletion
 voldel/neg-restore-old-punch	chunkstore.sweepsUnlisted	TestASweepersPunchIsOrderedOnlyWhileTheVolumeIsListed
+voldel/neg-restore-old-purge	chunkstore.purgesDropped	TestAPurgersPunchIsOrderedOnlyFromAGroupNoRestoreDropped
 voldel/neg-stray-landed	chunkstore.strayLanded	TestAListedVolumesWriteIsRefusedAndItsPunchOrdered
 voldel/neg-up-disks-only	chunkstore.upMembersOnly	TestADiskMarkedDownIsNotSweptPastItsChunks
 voldel/neg-write-after-deleting	chunkstore.writeAfterDeleting	TestPlantedListingBugsLeaveAChunk

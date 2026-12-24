@@ -168,6 +168,7 @@ func newPurgeRun(t testing.TB, seed uint64, p purgePlants, over bool, clocks run
 	r.moveAt = purgeMoveAt + core.Tick(r.rng.Below(uint64(purgeMoveGap)))
 	for i := range purgeStores {
 		r.stores[i] = storetest.NewRig(t, storetest.NewSimDiskOf(seed+uint64(i), 64<<20), storetest.Config())
+		r.hand(i)
 		r.stores[i].NoModel = true
 	}
 	for i := range 3 {
@@ -306,6 +307,7 @@ func (r *purgeRun) heal() {
 // it die with their connections, answered as failed to the purgers that sent them.
 func (r *purgeRun) restart(i int) {
 	r.stores[i].Restart()
+	r.hand(i)
 	for _, f := range r.files {
 		for c := range uint64(purgeChunks) {
 			if (f.ino+c)%purgeStores == uint64(i) {
@@ -320,6 +322,11 @@ func (r *purgeRun) restart(i int) {
 			r.answer(f, false)
 		}
 	}
+}
+
+// hand gives store i, just opened, the session table its node would fetch.
+func (r *purgeRun) hand(i int) {
+	r.stores[i].S.SetSessions(chunkstore.SessionTable{Version: 1, Acked: 1, Next: 1})
 }
 
 // store is the store chunk index of inode ino is on, and chunk its ID there.
