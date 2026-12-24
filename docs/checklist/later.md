@@ -102,6 +102,7 @@ From [file system test runs](phase-6-testing.md#phase-6-file-system-test-runs):
 
 From [data repair and recovery under load](phase-6-data-repair.md#phase-6-data-repair-and-recovery-under-load):
 
+- [ ] **Peering's answers in pages** (component, `internal/chunkstore`). A member's answer to peering and its missing list are one message each, and a link closes at 32 MiB queued, so past about 685,000 live chunks a member no PG serves after a restart (#466). Both go in pieces, as `models/peerpages` has it. Test plan: each negative configuration's rule removed from the code fails a test, and PGs whose answers or lists together pass a link's queue peer.
 - [ ] **A target grants its recovery copies** (component, `internal/chunkstore`; maybe `models`). One copy at a time onto each target is counted per primary disk, so a client write to a disk that every other disk refills waits behind up to one chunk from each ([Client writes ahead of recovery](../design/epochs.md#epoch-changes-and-failure-detection)). Have each target grant a bounded number of copies at once (Ceph's `osd_max_backfills` reservations), released when the copy ends or its interval does. A grant that changes no order of applied items needs no model; a new message does. Tests must show: a client write to a disk being refilled from many primaries waits behind at most the granted number of chunks.
   *Why later:* an optimisation: a client write to a disk being refilled waits behind at most one chunk per primary today, a few chunks on a small cluster.
 
