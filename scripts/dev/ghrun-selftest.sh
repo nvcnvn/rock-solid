@@ -240,13 +240,13 @@ la; check "land-after says why its own gate failed" "$? $(grep -c '^run 78 faile
 reset; echo x >"$T/landfail"; run 70 gate gate/top old completed:failure; run 78 gate gate/top "$top" completed:success
 echo '{"jobs":[{"id":7,"name":"test","conclusion":"failure","steps":[{"name":"t","conclusion":"failure"}]}]}' >"$T/runs/70.jobs"
 la; check "land-after, an earlier commit's run failed" "$? $(tail -1 "$T/out" | cut -c1-5)" "0 main="
-# A base's gate run cancelled with no step failed: by its own lander, at once; by hand, once nobody reran it for 10 minutes; not when it is rerun
+# A base's gate run cancelled with no step failed but its first stage's verdict: by its own lander, at once; by hand, once nobody reran it for 10 minutes; not when it is rerun
 # meanwhile, nor while the base's branch, pushed again, runs; its second run cancelled too, it is gone.
 for c in "its lander:1:0:1" "by hand:1:600:1" "rerun:0:0:0" "pushed again:0:0:0" "pushed again, cancelled:1:600:1"; do
 	IFS=: read -r what rc after gone <<<"$c"
 	reset; git push -qf origin main
 	run 77 gate gate/base "$base" completed:cancelled; run 78 gate gate/top "$(git rev-parse HEAD)" in_progress:
-	echo '{"jobs":[{"name":"test","steps":[{"name":"t","conclusion":"cancelled"}]}]}' | tee "$T/runs/77.jobs" >"$T/runs/79.jobs"
+	echo '{"jobs":[{"name":"lint","steps":[{"name":"t","conclusion":"cancelled"}]},{"name":"first","steps":[{"name":"t","conclusion":"failure"}]}]}' | tee "$T/runs/77.jobs" >"$T/runs/79.jobs"
 	case $what in
 	"its lander") echo "2026-12-23T12:42:33Z land-after: cancelled run 77 gate/base (its base 0 failed its gate, run 70)" >"$T/state/runs/cancelled.log" ;;
 	rerun) echo 'sed -i.bak "s/completed/in_progress/; s/cancelled//" "$T/runs/77"; rm -f "$T/runs/"*.bak' >"$T/onsleep" ;;

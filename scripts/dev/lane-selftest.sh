@@ -398,7 +398,8 @@ cat >"$T/jobs.json" <<'J'
 {"jobs": [{"id": 31, "name": "seeds (1)", "conclusion": "cancelled", "steps": [{"conclusion": "failure", "completed_at": "2026-12-23T16:50:11Z"}]},
 	{"id": 32, "name": "seeds (3)", "conclusion": "cancelled", "steps": [{"conclusion": "failure", "completed_at": "2026-12-23T16:49:57Z"}]},
 	{"id": 33, "name": "lint", "conclusion": "cancelled", "steps": [{"conclusion": "cancelled", "completed_at": "2026-12-23T16:49:00Z"}]},
-	{"id": 34, "name": "gate", "conclusion": "failure", "steps": [{"conclusion": "failure", "completed_at": "2026-12-23T16:40:00Z"}]}]}
+	{"id": 34, "name": "gate", "conclusion": "failure", "steps": [{"conclusion": "failure", "completed_at": "2026-12-23T16:40:00Z"}]},
+	{"id": 35, "name": "first", "conclusion": "failure", "steps": [{"conclusion": "failure", "completed_at": "2026-12-23T16:41:00Z"}]}]}
 J
 seedfail="FAIL internal/a TestB over part 0/5 of 9 fresh seeds from 5, a seed main's tip passes: go test ./internal/a -run '^TestB\$' -seed 7"
 printf '%s\n' "2026-12-23T16:49:37.1Z --- FAIL: TestB (47.01s)" $'2026-12-23T16:49:57.1Z \e[31m'"$seedfail" "2026-12-23T16:49:57.2Z ##[error]Process completed with exit code 1." >"$T/job.32.log"

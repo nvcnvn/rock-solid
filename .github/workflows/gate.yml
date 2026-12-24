@@ -1,6 +1,9 @@
 # The gate: every check a change must pass before it reaches main. The final job, gate, passes only
 # when every other job passed or was skipped; push a change as gate/<name> and watch it:
 #   git push origin HEAD:gate/<name> && gh run watch
+# Two stages (docs/design/automation.md, "The gate's two stages"): lint, seeds, models and conform hold what fails most for its
+# cost; once all passed (the first job), test, more-seeds, more-models and plants run the rest. A job of the second stage shows
+# under its kind's name, as the scripts that read a run's jobs know it.
 # scripts/gate-branch.sh runs the same checks offline. Nightly runs are in models.yml, conform.yml and lint-full.yml.
 name: gate
 
@@ -27,10 +30,8 @@ defaults:
     shell: bash
 
 jobs:
-  # After plan, so the models never wait on lint for sys2-gate.
   lint:
-    needs: plan
-    if: ${{ !cancelled() && needs.plan.result == 'success' }}
+    needs: changes
     runs-on: ${{ github.event_name != 'pull_request' && fromJSON('["self-hosted", "sys2-gate"]') || 'ubuntu-latest' }}
     timeout-minutes: 40
     permissions:
@@ -63,14 +64,14 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
 
-  # scripts/gate-test.sh by package, in the jobs of scripts/gate-plan.sh's list that the change reaches (--tests).
+  # Stage 2. scripts/gate-test.sh by package, in the jobs of scripts/gate-plan.sh's list that the change reaches (--tests).
   test:
     strategy:
       fail-fast: false
       matrix:
         pkgs: ${{ fromJSON(needs.changes.outputs.tests) }}
-    needs: changes
-    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.tests != '[]'
+    needs: [changes, first]
+    if: ${{ !cancelled() && needs.first.result == 'success' && needs.changes.outputs.tests != '[]' }}
     runs-on: ubuntu-latest
     timeout-minutes: 45
     permissions:
@@ -115,7 +116,7 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
 
-  # scripts/seeds.sh in the units the changes job planned (scripts/gate-plan.sh --seeds), each job on
+  # Stage 1. scripts/seeds.sh in the units the changes job planned (scripts/gate-plan.sh --seeds), each job on
   # its runner. A Mac runner keeps its own Go caches. A failing seed, fresh or of the range main passed last, is replayed
   # at main's tip as it happens, and fails the gate at once when main passes it (FRESH_MAIN); a seed main
   # fails too opens a sweep issue instead, once the units ended (scripts/seeds-fresh.sh).
@@ -126,14 +127,14 @@ jobs:
       matrix:
         include: ${{ fromJSON(needs.changes.outputs.seeds) }}
     needs: changes
-    if: needs.changes.outputs.code == 'true' && needs.changes.outputs.seeds != '[]'
+    if: needs.changes.outputs.seeds != '[]'
     runs-on: ${{ matrix.runner != 'hosted' && github.event_name != 'pull_request' && fromJSON(format('["self-hosted", "{0}"]', matrix.runner)) || 'ubuntu-latest' }}
     timeout-minutes: 60
     permissions:
       contents: read
       actions: write
       issues: write
-    steps:
+    steps: &seeds-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -168,9 +169,26 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
 
-  # Whether conform runs, whether test and seeds do, the seeds jobs, and which earlier gate runs the
-  # plan waits for.
-  # Except on a pull request, changes, plan, lint and gate run on the SYS-2's sys2-gate runner, so none
+  # Stage 2.
+  more-seeds:
+    name: seeds (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.changes.outputs.moreseeds) }}
+    needs: [changes, first]
+    if: ${{ !cancelled() && needs.first.result == 'success' && needs.changes.outputs.moreseeds != '[]' }}
+    runs-on: ${{ matrix.runner != 'hosted' && github.event_name != 'pull_request' && fromJSON(format('["self-hosted", "{0}"]', matrix.runner)) || 'ubuntu-latest' }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: write
+      issues: write
+    steps: *seeds-steps
+
+  # Every list of jobs but stage 2's models (seedload: moreseeds's runners and seconds, which fit an environment variable),
+  # and which earlier gate runs the plan waits for.
+  # Except on a pull request, changes, first, plan, lint and gate run on the SYS-2's sys2-gate runner, so none
   # waits for one of the account's hosted runners; a pull request's run hosted, as a fork's code must
   # not reach the SYS-2.
   changes:
@@ -182,8 +200,13 @@ jobs:
       conform: ${{ steps.conform.outputs.conform }}
       code: ${{ steps.conform.outputs.code }}
       earlier: ${{ steps.earlier.outputs.runs }}
-      tests: ${{ steps.seeds.outputs.tests }}
-      seeds: ${{ steps.seeds.outputs.jobs }}
+      tests: ${{ steps.jobs.outputs.tests }}
+      seeds: ${{ steps.jobs.outputs.seeds }}
+      moreseeds: ${{ steps.jobs.outputs.moreseeds }}
+      seedload: ${{ steps.jobs.outputs.seedload }}
+      models: ${{ steps.jobs.outputs.models }}
+      sweeps: ${{ steps.jobs.outputs.sweeps }}
+      plants: ${{ steps.jobs.outputs.plants }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -212,13 +235,14 @@ jobs:
           go-version-file: go.mod
           cache: ${{ github.event_name == 'pull_request' }}
           cache-dependency-path: go.sum
-      - id: seeds
-        if: steps.conform.outputs.code == 'true'
+      - id: jobs
         env:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
           EVENT: ${{ github.event_name }}
           MAC_RUNNERS: ${{ vars.MAC_RUNNERS }}
+          RECHECK: ${{ inputs.recheck }}
+          CODE: ${{ steps.conform.outputs.code }}
           CONFORM: ${{ steps.conform.outputs.conform }}
         run: scripts/gate-changes.sh --jobs "$RUNNER_TEMP" >>"$GITHUB_OUTPUT"
 
@@ -241,11 +265,29 @@ jobs:
           EARLIER: ${{ needs.changes.outputs.earlier }}
         run: scripts/gate-plan.sh --wait $EARLIER
 
-  # Lists the model jobs (scripts/gate-plan.sh). A pull request's passes go to its own cache scope, which
-  # the plan doesn't read.
-  plan:
-    needs: [changes, wait]
+  # Passes once every job of stage 1 did. Apart from plan, so only stage 2's models wait on an earlier gate.
+  first:
+    needs: [changes, lint, seeds, models, conform]
     if: ${{ !cancelled() }}
+    runs-on: ${{ github.event_name != 'pull_request' && fromJSON('["self-hosted", "sys2-gate"]') || 'ubuntu-latest' }}
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: scripts/gate-verdict.sh
+        env:
+          JOBS: |
+            changes ${{ needs.changes.result }}
+            lint ${{ needs.lint.result }}
+            seeds ${{ needs.seeds.result }} ${{ needs.changes.outputs.seeds == '[]' }}
+            models ${{ needs.models.result }} ${{ needs.changes.outputs.models == '[]' }}
+            conform ${{ needs.conform.result }} ${{ needs.changes.outputs.sweeps == '[]' }}
+
+  # Lists stage 2's model jobs (scripts/gate-plan.sh): every configuration with neither a pass cached nor one from
+  # stage 1. A pull request's passes go to its own cache scope, which the plan doesn't read.
+  plan:
+    needs: [changes, wait, first]
+    if: ${{ !cancelled() && needs.first.result == 'success' }}
     runs-on: ${{ github.event_name != 'pull_request' && fromJSON('["self-hosted", "sys2-gate"]') || 'ubuntu-latest' }}
     permissions:
       contents: read
@@ -261,30 +303,32 @@ jobs:
           EVENT: ${{ github.event_name }}
           MAC_RUNNERS: ${{ vars.MAC_RUNNERS }}
           RECHECK: ${{ inputs.recheck }}
+          STAGE: 2
+          DONE: ${{ needs.changes.outputs.models }}
           CODE: ${{ needs.changes.outputs.code }}
           CONFORM: ${{ needs.changes.outputs.conform }}
           TESTS: ${{ needs.changes.outputs.tests }}
-          SEEDS: ${{ needs.changes.outputs.seeds }}
+          SEEDS: ${{ needs.changes.outputs.seedload }}
         run: |
           jobs=$(scripts/gate-plan.sh)
           echo "models=$jobs" >>"$GITHUB_OUTPUT"
 
-  # A job checks its configurations one after another and saves each pass under its own key; a ci
+  # Stage 1. A job checks its configurations one after another and saves each pass under its own key; a ci
   # configuration takes at most 600 s on the M4 Pro and the runner checks about 3 times slower.
   models:
-    needs: plan
-    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.models != '[]' }}
+    needs: changes
+    if: needs.changes.outputs.models != '[]'
     name: models (${{ matrix.name }})
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(needs.plan.outputs.models) }}
+        include: ${{ fromJSON(needs.changes.outputs.models) }}
     runs-on: ${{ matrix.runner != 'hosted' && github.event_name != 'pull_request' && fromJSON(format('["self-hosted", "{0}"]', matrix.runner)) || 'ubuntu-latest' }}
     timeout-minutes: 60
     permissions:
       contents: read
       actions: write
-    steps:
+    steps: &models-steps
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
@@ -333,15 +377,44 @@ jobs:
           GH_TOKEN: ${{ github.token }}
           GH_REPO: ${{ github.repository }}
 
+  # Stage 2.
+  more-models:
+    needs: plan
+    if: ${{ !cancelled() && needs.plan.result == 'success' && needs.plan.outputs.models != '[]' }}
+    name: models (${{ matrix.name }})
+    strategy:
+      fail-fast: false
+      matrix:
+        include: ${{ fromJSON(needs.plan.outputs.models) }}
+    runs-on: ${{ matrix.runner != 'hosted' && github.event_name != 'pull_request' && fromJSON(format('["self-hosted", "{0}"]', matrix.runner)) || 'ubuntu-latest' }}
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      actions: write
+    steps: *models-steps
+
+  # Stage 1: the scripted traces and the seeded ones.
   conform:
     needs: changes
-    if: needs.changes.outputs.conform == 'true'
+    if: needs.changes.outputs.sweeps != '[]'
     permissions:
       contents: read
       actions: write
     uses: ./.github/workflows/conform.yml
     with:
-      scripted: true
+      traces: ${{ needs.changes.outputs.sweeps }}
+
+  # Stage 2: the plants.
+  plants:
+    name: conform
+    needs: [changes, first]
+    if: ${{ !cancelled() && needs.first.result == 'success' && needs.changes.outputs.plants != '[]' }}
+    permissions:
+      contents: read
+      actions: write
+    uses: ./.github/workflows/conform.yml
+    with:
+      traces: ${{ needs.changes.outputs.plants }}
 
   # The verdict, after the seeds report: each test's seconds against its row, FLAG where a kind took over 1.5 times
   # it. When a push's seeds passed, the newest gate's measured seconds with this run's over them are this run's
@@ -349,7 +422,7 @@ jobs:
   # these steps fails the gate.
   gate:
     if: always()
-    needs: [changes, lint, test, seeds, plan, models, conform]
+    needs: [changes, lint, seeds, models, conform, first, test, more-seeds, plan, more-models, plants]
     runs-on: ${{ github.event_name != 'pull_request' && fromJSON('["self-hosted", "sys2-gate"]') || 'ubuntu-latest' }}
     permissions:
       contents: read
@@ -359,7 +432,7 @@ jobs:
         with:
           persist-credentials: false
       - id: measured
-        if: needs.seeds.result != 'skipped'
+        if: needs.seeds.result != 'skipped' || needs.more-seeds.result != 'skipped'
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
@@ -369,7 +442,7 @@ jobs:
           { echo "### Seeds: seconds by test"; SEED_TIMES=$RUNNER_TEMP/measured.tsv scripts/gate-plan.sh --seed-report "$GITHUB_RUN_ID"; } >>"$GITHUB_STEP_SUMMARY"
       # Only over the newest artifact read whole, as this run's rows alone would drop every other test's.
       - id: seedtimes
-        if: needs.seeds.result == 'success' && github.event_name == 'push' && steps.measured.outputs.ok == 'true'
+        if: needs.more-seeds.result == 'success' && github.event_name == 'push' && steps.measured.outputs.ok == 'true'
         continue-on-error: true
         env:
           GH_TOKEN: ${{ github.token }}
@@ -384,18 +457,17 @@ jobs:
           name: seed-times
           path: ${{ runner.temp }}/seed-times/seed-times.tsv
           if-no-files-found: error
-      # A job left out by a skipped one it needs reads as skipped, so lint must pass, and each other
-      # job unless the plan had none of it.
-      - env:
-          RESULTS: ${{ join(needs.*.result, ' ') }}
-          LINT: ${{ needs.lint.result }}
-          CODE: ${{ needs.changes.outputs.code }}
-          TEST: ${{ needs.test.result }}
-          TESTS: ${{ needs.changes.outputs.tests }}
-          SEEDS: ${{ needs.seeds.result }}
-          UNITS: ${{ needs.changes.outputs.seeds }}
-          CONFORM: ${{ needs.conform.result }}
-          CONFORMS: ${{ needs.changes.outputs.conform }}
-          MODELS: ${{ needs.models.result }}
-          PLANNED: ${{ needs.plan.outputs.models }}
-        run: scripts/gate-verdict.sh
+      - run: scripts/gate-verdict.sh
+        env:
+          JOBS: |
+            changes ${{ needs.changes.result }}
+            lint ${{ needs.lint.result }}
+            seeds ${{ needs.seeds.result }} ${{ needs.changes.outputs.seeds == '[]' }}
+            models ${{ needs.models.result }} ${{ needs.changes.outputs.models == '[]' }}
+            conform ${{ needs.conform.result }} ${{ needs.changes.outputs.sweeps == '[]' }}
+            first ${{ needs.first.result }}
+            test ${{ needs.test.result }} ${{ needs.changes.outputs.tests == '[]' }}
+            more-seeds ${{ needs.more-seeds.result }} ${{ needs.changes.outputs.moreseeds == '[]' }}
+            plan ${{ needs.plan.result }}
+            more-models ${{ needs.more-models.result }} ${{ needs.plan.outputs.models == '[]' }}
+            plants ${{ needs.plants.result }} ${{ needs.changes.outputs.plants == '[]' }}

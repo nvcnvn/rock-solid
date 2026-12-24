@@ -47,32 +47,26 @@ change docs/x.md >/dev/null
 is "a base that is HEAD, its parent instead" "code=false conform=false" "$(scripts/gate-changes.sh .git "$(git rev-parse HEAD)" | paste -s -d' ' -)"
 is "a conform path git would quote" "code=true conform=true" "$(change internal/a/é.txt)"
 
-# verdict WANT RESULTS LINT MODELS PLANNED, with the other jobs, where the caller sets none, passed as planned
+# verdict WANT LINE...: gate-verdict.sh on the jobs' lines, each a job, its result and whether its plan is empty.
 verdict() {
-	local got=pass
-	CODE=${CODE-true} TEST=${TEST-success} TESTS=${TESTS-'["rest"]'} SEEDS=${SEEDS-success} UNITS=${UNITS-'[{}]'} CONFORM=${CONFORM-success} CONFORMS=${CONFORMS-true} \
-		RESULTS=$2 LINT=$3 MODELS=$4 PLANNED=$5 "$repo/scripts/gate-verdict.sh" >/dev/null 2>&1 || got=fail
-	is "verdict of \"$2\", lint $3, models $4, planned $5" "$1" $got
+	local want=$1 got=pass
+	shift
+	JOBS=$(printf '%s\n' "$@") "$repo/scripts/gate-verdict.sh" >/dev/null 2>&1 || got=fail
+	is "verdict of $(printf '"%s" ' "$@")" "$want" $got
 }
-verdict pass "success skipped" success success '[{}]'
-verdict pass "success skipped" success skipped '[]'
-verdict fail "success skipped" success skipped '[{}]'
-verdict fail "success skipped" success skipped ''
-verdict fail "success skipped" skipped success '[{}]'
-verdict fail "success failure" success success '[{}]'
-verdict fail "success cancelled" success success '[{}]'
-verdict fail "" success success '[{}]'
-# other JOB PLAN NONE SOME: JOB, skipped, passes only when PLAN says it had nothing to run.
-other() {
-	local v
-	(export "$1=skipped" "$2=$3"; verdict pass "success skipped" success success '[{}]')
-	for v in "$4" ""; do (export "$1=skipped" "$2=$v"; verdict fail "success skipped" success success '[{}]'); done
-}
-other TEST TESTS '[]' '["rest"]'
-other SEEDS UNITS '[]' '[{}]'
-other CONFORM CONFORMS false true
-CODE=false TEST=skipped TESTS='' SEEDS=skipped UNITS='' CONFORM=skipped CONFORMS=false verdict pass "success skipped" success success '[{}]'
-CODE='' TEST=skipped TESTS='' verdict fail "success skipped" success success '[{}]'
+verdict pass "lint success" "seeds success false" "models skipped true"
+verdict pass "lint success" "seeds success true"
+for r in failure cancelled skipped ""; do
+	verdict fail "lint $r" "seeds success false"
+	verdict fail "lint success" "seeds $r false" "models success false"
+	verdict fail "lint success" "seeds success false" "models $r"
+done
+for r in failure cancelled ""; do verdict fail "lint success" "models $r true"; done
+verdict fail ""
+verdict fail " "
+# The jobs of a run whose stage 1 failed, or was cancelled before the first job: stage 2 is skipped, its plans never made or not empty.
+verdict fail "changes success" "lint success" "seeds failure false" "first failure" "test skipped false" "more-seeds skipped false" "plan skipped" "more-models skipped false"
+verdict fail "changes success" "lint success" "seeds success false" "first skipped" "test skipped true" "more-seeds skipped false" "plan skipped" "more-models skipped false"
 
 printf 'ok   m/ci.cfg: 5s\nFAIL m/ci-b.cfg: over\nok   n/neg.cfg: violates X\n' >models.log
 passes() { rm -rf pass; "$repo/scripts/model-passes.sh" models.log "$@"; for f in pass/*/result; do echo "$f=$(cat "$f")"; done | paste -s -d'|' -; }

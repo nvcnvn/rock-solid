@@ -779,7 +779,7 @@ def batch_drop(name, drop, force):
 # ---------------------------------------------------------------- the plan
 
 FULL = 4  # lanes a batch holds
-BOOKING = ("changes", "wait", "plan", "gate")  # gate.yml's jobs that plan and book: changes starts at once, the verdict last
+BOOKING = ("changes", "wait", "first", "plan", "gate", "lint")  # gate.yml's jobs that plan and book, and lint, minutes on the box's own runner that start at once
 
 
 def ready(name, reviewed, unchecked=None):

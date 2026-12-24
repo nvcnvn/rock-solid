@@ -4,7 +4,7 @@ ledger, boxrun's queue times, then ADVICE lines for work that could be placed be
 (for polling), --advice-keys the same as "key<TAB>text" for the watchdog (opscheck.py); --hosted N says whether N try jobs may go to hosted now, and prints only "yes|sweep|no free queued sweep tries cap gates":
 sweep is yes once the seed sweep is cancelled; then hosted slots free, hosted jobs queued, hosted jobs the sweep holds, try jobs
 queued or running on hosted, the cap on those, and gate runs with a hosted job queued, while which it says no. The cap is TRY_BUSY while a
-gate's jobs wait or are to come (its plan, or lane.py's lint before its push, is under way), else TRY_IDLE; with queue, N jobs within TRY_BUSY may go though no slot is
+gate's jobs wait or are to come (its second stage is not planned yet, or lane.py's lint before its push is under way), else TRY_IDLE; with queue, N jobs within TRY_BUSY may go though no slot is
 free, to wait at GitHub. It counts from poll.py's file, as everything here does, less the slots given out since (runs/hosted-claims.json),
 under a lock: every waiting boxrun and tryrun asks it, twenty at one moment. While that file is old it prints only why.
 On a cloud machine it counts what GitHub shows that session, which is no runner but hosted; N jobs may go, if need be to wait at GitHub, while no gate waits, the caps above hold and
@@ -107,9 +107,11 @@ for run in runs:
     if (wf == "gate" or (wf in ("posix", "maelstrom", "getting-started") and br.startswith("gate/"))) \
             and age < 7200:
         gates_wait += rq["hosted"] > 0
-        # While its wait job runs, up to an hour, its plan and model jobs are not about to come.
-        going = {j["name"] for j in listed if j["status"] != "completed"}
-        gates_come += not listed or (bool(going & {"changes", "plan"}) and "wait" not in going)
+        # Its second stage comes once its first job ended, and that stage's models once its plan did; while its wait job runs, up
+        # to an hour, the plan is not about to.
+        done = {j["name"] for j in listed if j["status"] == "completed"}
+        waits = any(j["name"] == "wait" and j["status"] != "completed" for j in listed)
+        gates_come += not listed or (wf == "gate" and ("first" not in done or ("plan" not in done and not waits)))
     sweep_hosted += rr["hosted"] if wf == "sweep" else 0
     try_hosted += rr["hosted"] + rq["hosted"] if wf == "try" else 0
     # Agents' try runs and deeprun's dispatched models runs (each on a try/ branch) are dev work, never hogs; a models run

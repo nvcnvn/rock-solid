@@ -116,6 +116,7 @@ script_test home-cluster-test.sh 'scripts/home-cluster*'
 script_test land-test.sh 'scripts/land*' '.github/workflows/*'
 script_test plants-test.sh scripts/plants-test.sh 'tools/sansio/*' '*.go'
 script_test gate-branch-test.sh scripts/dev/hosted-jobs 'scripts/gate-branch*' 'scripts/gate-plan*' scripts/seeds.sh scripts/seed-times.tsv scripts/mac-runners.sh scripts/models.sh scripts/gate-changes.sh .github/workflows/gate.yml .github/workflows/try.yml '.github/workflows/conform*.yml'
+script_test gate-stages-test.sh 'scripts/gate-stages*' 'scripts/gate-plan*' scripts/gate-changes.sh scripts/seeds.sh scripts/seed-times.tsv scripts/model-times.tsv scripts/models.sh .github/workflows/gate.yml
 script_test workflow-scripts-test.sh 'scripts/workflow-s*' scripts/release.sh scripts/gate-changes.sh scripts/gate-verdict.sh scripts/model-passes.sh scripts/try-part.sh scripts/models-nightly.sh scripts/models-fetch.sh scripts/gate-test.sh scripts/raft-tests.sh scripts/conform-part.sh scripts/conform-paths
 script_test conform-test.sh 'scripts/conform*' scripts/next-actions.py
 script_test sweep-test.sh 'scripts/sweep-*' scripts/retriage.sh scripts/test-health.sh 'tools/sweep/*'

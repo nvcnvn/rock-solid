@@ -10,10 +10,10 @@ on:
         required: false
   workflow_call:
     inputs:
-      scripted:
-        description: Run seeds 0 to 39 with the scripted traces, and the plants in parts, as the gate workflow does
-        type: boolean
-        default: false
+      traces:
+        description: The gate's jobs to run, as scripts/gate-plan.sh --conform lists them, each a mode and part of scripts/conform-part.sh gate
+        type: string
+        default: ""
       explore:
         description: Sweep a window of fresh seeds that moves with the date, as conform-explore does, and no plants
         type: boolean
@@ -31,17 +31,16 @@ defaults:
     shell: bash
 
 jobs:
-  # A gate's run takes eight hosted runners side by side: the scripted traces, the sweep in three
-  # parts of seeds and the plants in four of conform.sh's parts. A hosted runner's traces take about 1.6 times the SYS-2's. A nightly run, hours long, stays on the
+  # A gate's traces run on hosted runners side by side, a job each part of its list. A hosted runner's traces take about 1.6 times the SYS-2's. A nightly run, hours long, stays on the
   # SYS-2, never for a pull request: a fork's code must not run on it. It keeps its Go cache on its own disk.
   traces:
-    if: inputs.scripted || github.event_name != 'pull_request'
+    if: inputs.traces || github.event_name != 'pull_request'
     name: traces (${{ matrix.mode }}${{ matrix.part != '' && format(' {0}', matrix.part) || '' }})
     strategy:
       fail-fast: false
       matrix:
-        include: ${{ fromJSON(inputs.scripted && '[{"mode":"sweep","part":"scripted"},{"mode":"sweep","part":"0-12"},{"mode":"sweep","part":"13-25"},{"mode":"sweep","part":"26-39"},{"mode":"plants","part":"slow"},{"mode":"plants","part":"rest1"},{"mode":"plants","part":"rest2"},{"mode":"plants","part":"resend"}]' || inputs.explore && '[{"mode":"sweep","part":"explore"}]' || '[{"mode":"sweep","part":""},{"mode":"plants","part":""}]') }}
-    runs-on: ${{ inputs.scripted && 'ubuntu-latest' || fromJSON('["self-hosted", "sys2"]') }}
+        include: ${{ fromJSON(inputs.traces || inputs.explore && '[{"mode":"sweep","part":"explore"}]' || '[{"mode":"sweep","part":""},{"mode":"plants","part":""}]') }}
+    runs-on: ${{ inputs.traces && 'ubuntu-latest' || fromJSON('["self-hosted", "sys2"]') }}
     timeout-minutes: 340
     permissions:
       contents: read
@@ -52,14 +51,14 @@ jobs:
         with:
           go-version-file: go.mod
           cache-dependency-path: go.sum
-          cache: ${{ inputs.scripted == true }}
+          cache: ${{ inputs.traces != '' }}
       - uses: actions/setup-java@de7274f081f381c8f8158605e0321c36c376e2e6 # v6.0.1
         with:
           distribution: temurin
           java-version: "17"
       - run: scripts/conform-part.sh "$KIND" "$MODE" $PART
         env:
-          KIND: ${{ inputs.scripted && 'gate' || inputs.explore && 'explore' || 'nightly' }}
+          KIND: ${{ inputs.traces && 'gate' || inputs.explore && 'explore' || 'nightly' }}
           MODE: ${{ matrix.mode }}
           PART: ${{ matrix.part != 'explore' && (matrix.part || matrix.mode == 'sweep' && inputs.first) || '' }}
       - if: always()
@@ -73,9 +72,9 @@ jobs:
           overwrite: true
           retention-days: 30
       # In a gate, a failure cancels the gate's run, as gate.yml's own check jobs do.
-      - if: failure() && inputs.scripted
+      - if: failure() && inputs.traces
         run: echo "::error::$GITHUB_JOB failed and cancels the run (fail-fast), so every job it ends reads cancelled, this one included"
-      - if: (failure() || cancelled()) && inputs.scripted
+      - if: (failure() || cancelled()) && inputs.traces
         run: gh run cancel "$GITHUB_RUN_ID"
         env:
           GH_TOKEN: ${{ github.token }}

@@ -7,14 +7,16 @@
 #       code=     false when every changed path is a document, a spec or a model table, which no Go test reads but
 #                 TestRuleReasonsResolve, run by lint when the design changes; the tests and seeds then have nothing to run
 #       conform=  true when a path in scripts/conform-paths changed
-#   scripts/gate-changes.sh --jobs DIR   prints tests= and jobs=, the JSON matrices of the gate's test and seeds jobs for
-#                                        DIR's change: gate-plan.sh --tests and --seeds, the latter with the sweep's ledger
-#                                        (the regression range each test runs, the last main passed; range 0 with none) and
-#                                        the newest gate's seed-times artifact (each test's seconds as last measured)
+#   scripts/gate-changes.sh --jobs DIR   prints the lists of the gate's jobs for DIR's change, each [] when there is none, from
+#                                        gate-plan.sh: stage 1's seeds=, models= and sweeps= (conformance), and stage 2's
+#                                        tests=, moreseeds= and plants= (conformance), with seedload=, moreseeds's runners and
+#                                        seconds alone, by which plan lists stage 2's models. The parts go by the sweep's ledger (the regression
+#                                        range each test runs, the last main passed; range 0 with none) and the newest gate's
+#                                        seed-times artifact (each test's seconds as last measured)
 #   scripts/gate-changes.sh --end-sweep  a gate comes before the seed sweep: cancels each sweep run not yet down to its
 #                                        record job, as an agent's try run does
-# --jobs and --end-sweep read GitHub through gh; --jobs needs GH_REPO and gate-plan.sh's EVENT, MAC_RUNNERS and CONFORM
-# (EVENT=pull_request plans for hosted runners alone, as on a machine that can't see the others).
+# --jobs and --end-sweep read GitHub through gh; --jobs needs GH_REPO and gate-plan.sh's EVENT, MAC_RUNNERS, RECHECK, CODE and
+# CONFORM (EVENT=pull_request plans for hosted runners alone, as on a machine that can't see the others).
 set -euo pipefail
 usage="usage: $0 DIR [BASE] | --jobs DIR | --end-sweep"
 
@@ -30,11 +32,20 @@ case ${1:?$usage} in
 --jobs)
 	dir=${2:?$usage}
 	export CHANGED_FILE=$dir/changed SEEDS_DIFF=$dir/seeds.diff
-	tests=$(scripts/gate-plan.sh --tests)
-	if git fetch -q origin sweep-ledger; then git show FETCH_HEAD:ledger.tsv >"$dir/ledger.tsv"; else : >"$dir/ledger.tsv"; fi
-	scripts/gate-plan.sh --measured >"$dir/seed-times.tsv" || : >"$dir/seed-times.tsv"
-	jobs=$(TESTS=$tests LEDGER=$dir/ledger.tsv SEED_TIMES=$dir/seed-times.tsv scripts/gate-plan.sh --seeds)
-	printf 'tests=%s\njobs=%s\n' "$tests" "$jobs"
+	tests='[]' seeds=$'[]\n[]'
+	if [ "${CODE:-}" != false ]; then
+		tests=$(scripts/gate-plan.sh --tests)
+		if git fetch -q origin sweep-ledger; then git show FETCH_HEAD:ledger.tsv >"$dir/ledger.tsv"; else : >"$dir/ledger.tsv"; fi
+		scripts/gate-plan.sh --measured >"$dir/seed-times.tsv" || : >"$dir/seed-times.tsv"
+		seeds=$(TESTS=$tests LEDGER=$dir/ledger.tsv SEED_TIMES=$dir/seed-times.tsv scripts/gate-plan.sh --seeds 1 2)
+	fi
+	more=${seeds#*$'\n'} seeds=${seeds%%$'\n'*}
+	# Linux takes no environment variable of 128 KiB, which a list of every package's seeds can pass.
+	load() { jq -c 'map({runner, secs})' <<<"$1"; }
+	models=$(STAGE=1 SEEDS=$(load "$seeds") scripts/gate-plan.sh)
+	sweeps=$(STAGE=1 scripts/gate-plan.sh --conform)
+	plants=$(STAGE=2 scripts/gate-plan.sh --conform)
+	printf '%s\n' "tests=$tests" "seeds=$seeds" "moreseeds=$more" "seedload=$(load "$more")" "models=$models" "sweeps=$sweeps" "plants=$plants"
 	exit 0
 	;;
 -*) echo "$usage" >&2; exit 2 ;;

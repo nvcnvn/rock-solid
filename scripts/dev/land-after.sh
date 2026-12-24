@@ -4,7 +4,7 @@
 # Exits 2 when main moved past base by more than blogs/, with base or without it (replaced, or landed as another commit),
 # or land.sh says the gate does not fast-forward (rebase and regate).
 # Exits 1 when a completed run failed, counting a run that cancelled itself after a failed job (gate.yml's fail-fast) as failed.
-# Exits 1 too when base's newest gate run ended with a failed step of a job other than gate while waiting: gate/<suffix>'s open
+# Exits 1 too when base's newest gate run ended with a failed step of a job other than the verdicts, first and gate, while waiting: gate/<suffix>'s open
 # runs on its tip at start, or on a head that holds base, are cancelled then (logged in runs/cancelled.log), not left to fail or pass for nothing.
 # A base whose newest gate run ended without a pass and with no failed step (cancelled, a lost runner) will not land either: the same then, at
 # once when land-after.sh cancelled it, for its own base, else once it stood so for BASE_GONE seconds (600), as a run cancelled to be planned
@@ -29,7 +29,7 @@ basefailed() {
     | [$gates[] | select(.head_sha == $sha)] | group_by(.head_branch) | map(max_by(.id)) | select(any(lives) | not) | max_by(.id) // empty | . as $r
     | "\(.id) \(.conclusion) \(any($gates[]; .head_branch == $r.head_branch and .id > $r.id and lives))"' "$ghrun_runs")
   [ -n "$fid" ] || { gone_at=; return 1; }
-  steps=$(gh api --paginate "repos/$dev_repo/actions/runs/$fid/jobs?per_page=100" -q '.jobs[] | select(.name != "gate") | .steps[]? | select(.conclusion == "failure") | .name' 2>/dev/null) || return 1
+  steps=$(gh api --paginate "repos/$dev_repo/actions/runs/$fid/jobs?per_page=100" -q '.jobs[] | select(.name != "gate" and .name != "first") | .steps[]? | select(.conclusion == "failure") | .name' 2>/dev/null) || return 1
   how="failed its gate"
   [ -z "$steps" ] || return 0
   [ "$again" = false ] || { gone_at=; return 1; }

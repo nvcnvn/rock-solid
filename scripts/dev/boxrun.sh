@@ -391,8 +391,8 @@ exit \$rc" </dev/null 2>&1 1>&3 || rc=$?
 # macs_idle says whether no job for the Mac's GitHub runners is queued, under way or about to be planned.
 macs_idle() {
 	! pgrep -f 'lane\.py (ship|batch|batch-drop|plan --go)( |$)' >/dev/null && dev_github -e '.jobs as $j | [.runs[] | select(.status != "completed")
-		| {gate: (.path | endswith("/gate.yml")), jobs: [$j["\(.id)"] // [] | .[] | select(.status != "completed")], none: (($j["\(.id)"] // []) == [])}]
-		| all(.[]; all(.jobs[]; .labels | index("rs-mac") | not) and ((.gate | not) or (.none or any(.jobs[]; .name == "changes" or .name == "wait" or .name == "plan") | not)))' >/dev/null
+		| {gate: (.path | endswith("/gate.yml")), jobs: [$j["\(.id)"] // [] | .[] | select(.status != "completed")], planned: any($j["\(.id)"] // [] | .[]; .name == "plan" and .status == "completed")}]
+		| all(.[]; all(.jobs[]; .labels | index("rs-mac") | not) and ((.gate | not) or .planned))' >/dev/null
 }
 
 # local_run <waited s> runs the command on the Mac itself, in a worktree of its own, if the Mac's ledger admits it

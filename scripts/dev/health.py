@@ -153,7 +153,7 @@ def measure(start, end, now):
     row.update(gates_pushed=len(pushes), gates_landed=sum(sha in main for _, sha in pushes), gates_failed=failed,
                landable_med_m=pct(landable, .5), landable_p90_m=pct(landable, .9))
     # Time to first failure of a failed gate push: from its run attempt's first job to the end of the first failed step of a
-    # check job (not gate). A failed job cancels its run, so the job itself reads cancelled; its step reads failure.
+    # check job (no verdict). A failed job cancels its run, so the job itself reads cancelled; its step reads failure.
     ttf = []
     for rs in pushes.values():
         ids = {r["id"] for r in rs}
@@ -162,7 +162,7 @@ def measure(start, end, now):
             if r2["id"] in ids:
                 a = (r2["id"], j.get("run_attempt"))
                 first[a] = min(first.get(a, c), c)
-        ends = [ts(st["completed_at"]) - first[(r2["id"], j.get("run_attempt"))] for r2, j, *_ in jobs if r2["id"] in ids and j["name"] != "gate"
+        ends = [ts(st["completed_at"]) - first[(r2["id"], j.get("run_attempt"))] for r2, j, *_ in jobs if r2["id"] in ids and j["name"] not in ("first", "gate")
                 for st in j.get("steps") or [] if st.get("conclusion") == "failure" and st.get("completed_at")]
         if ends:
             ttf.append(min(ends) / 60)

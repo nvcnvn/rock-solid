@@ -34,5 +34,6 @@ scripts/conform.sh
 scripts/models-fetch.sh
 scripts/conform-part.sh
 scripts/gate-changes.sh
+scripts/gate-plan.sh
 .github/workflows/conform.yml
 .github/workflows/gate.yml

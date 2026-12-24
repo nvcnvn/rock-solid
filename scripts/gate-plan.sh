@@ -3,8 +3,12 @@
 # negative configurations with no pass cached under the hash of the modules their check reads, the configuration
 # and models.sh. Only passes saved by a run on main, gate/** or try/** count; RECHECK=true ignores them all.
 # It fails when a key cannot be computed, or when the planned and cached configurations are not every one of models/.
-# Reads EVENT, MAC_RUNNERS, RECHECK, GH_REPO, CODE, CONFORM and SEEDS, the --seeds plan; appends what it decided to
+# Reads EVENT, MAC_RUNNERS, RECHECK, GH_REPO, CODE, CONFORM and SEEDS, the --seeds plan's jobs, of which it takes the runner and secs; appends what it decided to
 # GITHUB_STEP_SUMMARY.
+# STAGE=1 or 2 plans one of the gate's two stages (docs/design/automation.md, "The gate's two stages"), unset the whole
+# list. --seeds, --conform and the models' plan each put a unit of work in one. STAGE=2 leaves out the
+# configurations of DONE, stage 1's plan, whose passes the cache may not show yet, or on a pull request ever.
+# gate-plan.sh --conform prints the JSON matrix of the gate's conformance jobs (conform.yml's traces), [] unless CONFORM=true.
 # gate-plan.sh --self-hosted prints instead how many rs-mac and sys2 runners take a job now by the same
 # rules ("rs-mac 1 sys2 0"), for tryrun.sh, which sets SYS2_ONLINE=yes where systemctl can't tell and GH_SNAPSHOT, the file of
 # scripts/dev/poll.py, to read the runs under way from rather than ask GitHub.
@@ -36,6 +40,8 @@
 # the first of range 2^31 + the commit's (GITHUB_SHA, else HEAD) first 12 hex digits mod 2^20, a band no
 # sweep runs, so two gates rarely share seeds and a rerun replays them. While the plan's slowest runner would
 # end past CAP_SECS (default 2400), FRESH_SECS falls by quarters, down to their own count.
+# gate-plan.sh --seeds 1 2 prints such a matrix for each stage it names, a line each, from the one list of parts. Stage 1's
+# hosted jobs take about 300 s each.
 # gate-plan.sh --tests prints the JSON matrix of gate.yml's test jobs: those of testjobs's list holding a package
 # reached() keeps for the change in CHANGED_FILE (all of them with none given), and rest when scripts/raft-tests.sh,
 # which rest's job runs, changes. gate-plan.sh --rest prints rest's packages, go list's but the named jobs'.
@@ -200,12 +206,27 @@ testjobs='./internal/chunkstore
 ./internal/lsm ./internal/fsclient
 rest'
 
-# gatejobs: how many hosted jobs the gate runs beside its model and seeds jobs: its test jobs (TESTS, the --tests
-# plan, else all of them) unless CODE=false, and with CONFORM=true its conform jobs.
+# The gate's conformance jobs, "stage mode part": conform-part.sh's.
+conformjobs='1 sweep scripted
+1 sweep 0-6
+1 sweep 7-13
+1 sweep 14-20
+1 sweep 21-27
+1 sweep 28-33
+1 sweep 34-39
+2 plants slow
+2 plants rest1
+2 plants rest2
+2 plants resend'
+# A configuration of at most this many seconds in scripts/model-times.tsv is checked in stage 1.
+quick=120
+
+# gatejobs: how many hosted jobs the gate, or its stage STAGE, runs beside its model and seeds jobs: its test jobs, all in
+# stage 2 (TESTS, the --tests plan, else all of them) unless CODE=false, and with CONFORM=true its conform jobs.
 gatejobs() {
 	local n=0
-	[ "${CODE:-}" = false ] || n=$(if [ -n "${TESTS:-}" ]; then jq length <<<"$TESTS"; else grep -c . <<<"$testjobs"; fi)
-	[ "${CONFORM:-}" != true ] || n=$((n + $(grep -o "inputs.scripted && '\[[^']*'" .github/workflows/conform.yml | grep -o '{' | grep -c .)))
+	[ "${CODE:-}" = false ] || [ "${STAGE:-}" = 1 ] || n=$(if [ -n "${TESTS:-}" ]; then jq length <<<"$TESTS"; else grep -c . <<<"$testjobs"; fi)
+	[ "${CONFORM:-}" != true ] || n=$((n + $(grep -c "^${STAGE:-}" <<<"$conformjobs")))
 	echo "$n"
 }
 
@@ -262,6 +283,11 @@ case ${1:-} in
 			done
 		fi
 	done <<<"$testjobs" | jq -Rnc '[inputs]'
+	exit 0
+	;;
+--conform)
+	[ "${CONFORM:-}" = true ] || { echo '[]'; exit 0; }
+	grep "^${STAGE:-}" <<<"$conformjobs" | jq -Rnc '[inputs | split(" ") | {mode: .[1], part: .[2]}]'
 	exit 0
 	;;
 --rest)
@@ -417,17 +443,39 @@ if [ "${1:-}" = --self-hosted ]; then
 	exit 0
 fi
 if [ "${1:-}" = --seeds ]; then
+	shift
 	h=$(grep -cx hosted <<<"$busy" || true) n=$(grep -cx nightly <<<"$busy" || true) q=$(grep -cx queued <<<"$busy" || true)
 	# Running hosted jobs delay ours only while no runner is free, which a queued one shows.
 	wait=$((q > 0 ? h * 300 / (n < hostedjobs ? hostedjobs - n : 1) : 0))
-	fixed=$(gatejobs)
+	# pack: the jobs for the list of parts on stdin, {end: the seconds the slowest runner ends at, jobs}.
+	pack() {
+		jq -c --argjson hostedjobs "$hostedjobs" --argjson mac "$mac" --argjson sys2 "$sys2" --argjson fixed "$(gatejobs)" --argjson wait "$wait" --argjson each "$([ "${STAGE:-}" = 1 ] && echo 300 || echo 600)" --arg stage "${STAGE:-}" \
+			--argjson bm "$(grep -cx rs-mac <<<"$busy" || true)" --argjson bs "$(grep -cx sys2 <<<"$busy" || true)" "$packjq"
+	}
+	packjq='[.[] | split(" ") | select($stage == "" or .[0] == $stage)
+			| {unit: (.[3:] | join(" ")), secs: (.[1] | tonumber), near: (.[2] == "1"), fresh: (length == 8)}]
+		| sort_by(-.secs) as $units
+		| ([$units[].secs] | add // 0) as $total
+		| 8 as $macrate
+		| (if $mac > 0 then $bm * 300 / $mac else 0 end) as $dm | ($bs * 300) as $ds
+		| ([1, ([(($total - $mac * $macrate * ([0, $each + $wait - $dm] | max) - $sys2 * 4 * ([0, $each + $wait - $ds] | max)) / (4 * $each) | ceil), $hostedjobs - $fixed] | min)] | max) as $hosted
+		| reduce $units[] as $u ([range($mac) | {runner: "rs-mac", rate: $macrate, load: ($dm * $macrate), units: []}] + [range($sys2) | {runner: "sys2", rate: 4, load: ($ds * 4), units: []}]
+				+ [range($hosted) | {runner: "hosted", rate: 4, load: ($wait * 4), units: []}];
+			(to_entries | min_by((.value.load + $u.secs) / .value.rate) | .key) as $i
+			| .[$i].load += $u.secs | .[$i].units += [$u])
+		| {end: (map(.load / .rate) | max // 0 | floor), jobs: map(. as $r | reduce (.units | sort_by([(.near | not), .fresh, -.secs]))[] as $u ([];
+				if length > 0 and ($r.runner == "hosted" or .[-1].load + $u.secs <= $r.rate * 900) then .[-1].load += $u.secs | .[-1].units += [$u.unit]
+				else . + [{load: $u.secs, units: [$u.unit]}] end)
+			| to_entries[] | {k: .key, runner: $r.runner, secs: (.value.load / $r.rate | floor), units: (.value.units | join("\n"))})
+		| sort_by(.k) | to_entries
+		| map({name: "\(if $stage == "" then "" else $stage + "." end)\(.key + 1)\(if .value.runner == "hosted" then "" else " \(.value.runner)" end)"} + (.value | del(.k)))}'
 	seedtimes
 	# A self-hosted job is planned at most 900 s, the --minutes 15 a Mac runner's RS_WRAP books in the Mac's ledger:
 	# its 60-minute timeout also covers its wait there (12-08: up to 11.5 minutes), and 12-08's ran up to 2.25 times
 	# their plan. A runner given more takes its jobs one after another.
 	keep=$(reached | grep -xF "$(sed -n '/^tests="$/,/^"$/p' scripts/seeds.sh | awk 'NF == 3 { print $1 }'; echo all)" | paste -s -d ' ' -) || true
 	echo "seeded packages the change reaches: ${keep:-none}" >>"$summary"
-	[ -n "$keep" ] || { echo '[]'; exit 0; }
+	[ -n "$keep" ] || { for s in "${@:-}"; do echo '[]'; done; exit 0; }
 	sha=${GITHUB_SHA:-$(git rev-parse HEAD)}
 	fresh=$(((1 << 31) + 16#${sha:0:12} % (1 << 20)))
 	regress=$([ -z "${LEDGER:-}" ] || go run ./tools/sweep regress "$LEDGER") || regress=
@@ -444,24 +492,10 @@ if [ "${1:-}" = --seeds ]; then
 		awk -v mod="$mod" 'NR == FNR { d = $0; if (!sub("/testdata/.*", "", d)) sub("/[^/]*$", "", d); dirs[mod d] = 1; next }
 			{ for (i = 1; i <= NF; i++) if ($i in dirs) { print substr($1, length(mod) + 1); next } }' "${CHANGED_FILE:-/dev/null}" - | paste -s -d ' ' -) || near=
 	echo "seeded packages whose units start first in their jobs: ${near:-none}" >>"$summary"
-	seedsjq='		[inputs | split(" ") | {pkg: .[0], test: .[1], n: (.[2] | tonumber), secs: (.[3] | tonumber), tail: (.[4:] | map(" " + .) | add // "")}
+	# A part's stage: the first two fifths of a touched test's fresh seeds are stage 1's, every other part stage 2's.
+	unitsjq='[inputs | split(" ") | {pkg: .[0], test: .[1], n: (.[2] | tonumber), secs: (.[3] | tonumber), tail: (.[4:] | map(" " + .) | add // "")}
 			| ([.n, ([1, (.secs / 120 | ceil)] | max)] | min) as $k | . as $t | range($k)
-			| {unit: "\($t.pkg) \($t.test) \(.)/\($k)\($t.tail)", secs: ($t.secs / $k), near: ($near | contains(" \($t.pkg) ")), fresh: ($t.tail | test("^ [0-9]+ [0-9]+$"))}]
-		| sort_by(-.secs) as $units
-		| ([$units[].secs] | add) as $total
-		| 8 as $macrate
-		| (if $mac > 0 then $bm * 300 / $mac else 0 end) as $dm | ($bs * 300) as $ds
-		| ([1, ([(($total - $mac * $macrate * ([0, 600 + $wait - $dm] | max) - $sys2 * 4 * ([0, 600 + $wait - $ds] | max)) / (4 * 600) | ceil), $hostedjobs - $fixed] | min)] | max) as $hosted
-		| reduce $units[] as $u ([range($mac) | {runner: "rs-mac", rate: $macrate, load: ($dm * $macrate), units: []}] + [range($sys2) | {runner: "sys2", rate: 4, load: ($ds * 4), units: []}]
-				+ [range($hosted) | {runner: "hosted", rate: 4, load: ($wait * 4), units: []}];
-			(to_entries | min_by((.value.load + $u.secs) / .value.rate) | .key) as $i
-			| .[$i].load += $u.secs | .[$i].units += [$u])
-		| {end: (map(.load / .rate) | max // 0 | floor), jobs: map(. as $r | reduce (.units | sort_by([(.near | not), .fresh, -.secs]))[] as $u ([];
-				if length > 0 and ($r.runner == "hosted" or .[-1].load + $u.secs <= $r.rate * 900) then .[-1].load += $u.secs | .[-1].units += [$u.unit]
-				else . + [{load: $u.secs, units: [$u.unit]}] end)
-			| to_entries[] | {k: .key, runner: $r.runner, secs: (.value.load / $r.rate | floor), units: (.value.units | join("\n"))})
-		| sort_by(.k) | to_entries
-		| map({name: "\(.key + 1)\(if .value.runner == "hosted" then "" else " \(.value.runner)" end)"} + (.value | del(.k)))}'
+			| "\(if ($t.tail | test("^ [0-9]+ [0-9]+$")) and . * 5 < $k * 2 then 1 else 2 end) \($t.secs / $k) \(if $near | contains(" \($t.pkg) ") then 1 else 0 end) \($t.pkg) \($t.test) \(.)/\($k)\($t.tail)"]'
 	tests=$(sed -n '/^tests="$/,/^"$/p' scripts/seeds.sh | awk -v keep=" $keep " 'NF == 3 && (keep == " all " || index(keep, " " $1 " "))' | while read -r pkg test n; do
 		secs=$(awk -v p="$pkg" -v t="$test" '$1 == p && $2 == t { print $3 }' "$times")
 		secs=${secs:-600}
@@ -486,10 +520,9 @@ if [ "${1:-}" = --seeds ]; then
 	# timeout fails it. Their own count is the floor, what every gate runs of a test and seeds.sh runs before review.
 	# It stops cutting once the plan ends within 120 s, a part, of the floor's end: a queue other runs hold ends the
 	# plan late whatever the fresh seeds, and cutting them then saves nothing.
-	plan() {
-		units "$1" | jq -Rnc --argjson hostedjobs "$hostedjobs" --argjson mac "$mac" --argjson sys2 "$sys2" --argjson fixed "$fixed" --argjson wait "$wait" --arg near " $near " \
-			--argjson bm "$(grep -cx rs-mac <<<"$busy" || true)" --argjson bs "$(grep -cx sys2 <<<"$busy" || true)" "$seedsjq"
-	}
+	# The budget goes by the whole list on every runner, whichever stage is asked for.
+	list() { units "$1" | jq -Rnc --arg near " $near " "$unitsjq"; }
+	plan() { list "$1" | STAGE='' pack; }
 	f=${FRESH_SECS:-600} floor= first=
 	for budget in $f $((f * 3 / 4)) $((f / 2)) $((f / 4)) 0; do
 		plan=$(plan "$budget") end=$(jq .end <<<"$plan")
@@ -505,17 +538,22 @@ if [ "${1:-}" = --seeds ]; then
 		why+=", as their own count alone ends at $floor s"
 	fi
 	echo "seeded packages the change touches, which run $budget s of fresh seeds per test (at least their own count) from range $fresh too: $(paste -s -d ' ' - <<<"${touched:-none}")$why" >>"$summary"
-	jq -c .jobs <<<"$plan"
+	parts=$(list "$budget")
+	for s in "${@:-}"; do STAGE=$s pack <<<"$parts" | jq -c .jobs; done
 	exit 0
 fi
 echo "self-hosted: $mac rs-mac, $sys2 sys2; other runs' jobs: $(grep -cx hosted <<<"$busy" || true) hosted ($(grep -cx running <<<"$busy" || true) running, $(grep -cx queued <<<"$busy" || true) queued) and $(grep -cx nightly <<<"$busy" || true) nightly models ones, $(grep -cx rs-mac <<<"$busy" || true) rs-mac, $(grep -cx sys2 <<<"$busy" || true) sys2" >>"$summary"
 
 # Not read from a process substitution, whose failure set -e ignores: an empty plan skips the models job.
 all=$(keys .)
-todo=$(awk -F'\t' -v OFS='\t' -v summary="$summary" 'FILENAME == ARGV[1] { p[$0]; next } FILENAME == ARGV[2] { secs[$1] = $2; next }
-	$2 in p { print "skip " $1 ": a pass is cached" >>summary; next } { print $1, $2, secs[$1] }' <(echo "$passed") scripts/model-times.tsv <(echo "$all"))
-skipped=$(($(grep -c . <<<"$all") - $(grep -c . <<<"$todo" || true)))
-echo "$(grep -c . <<<"$todo" || true) configurations to check, $skipped skipped" >>"$summary"
+todo=$(awk -F'\t' -v OFS='\t' -v summary="$summary" -v stage="${STAGE:-}" -v quick=$quick 'FILENAME == ARGV[1] { p[$0]; next } FILENAME == ARGV[2] { secs[$1] = $2; next }
+	FILENAME == ARGV[3] { done[$0]; next } $2 in done { next }
+	$2 in p { print "skip " $1 ": a pass is cached" >>summary; next } stage == 1 && !($1 in secs && secs[$1] <= quick) { next } { print $1, $2, secs[$1] }' \
+	<(echo "$passed") scripts/model-times.tsv <(jq -r '.[].keys | fromjson[]' <<<"${DONE:-[]}") <(echo "$all"))
+# Counted apart from the list above, so one it drops for no reason fails the plan; stage 1 leaves the rest to stage 2's plan.
+if [ "${STAGE:-}" = 1 ]; then skipped=$(($(grep -c . <<<"$all") - $(grep -c . <<<"$todo" || true)))
+else skipped=$(cut -f2 <<<"$all" | grep -cxFf <(echo "$passed"; jq -r '.[].keys | fromjson[]' <<<"${DONE:-[]}") || true); fi
+echo "$(grep -c . <<<"$todo" || true) configurations to check, $skipped $([ "${STAGE:-}" = 1 ] && echo "skipped or left to stage 2" || echo skipped)" >>"$summary"
 seeds=${SEEDS:-[]}
 other=$(($(gatejobs) + $(jq '[.[] | select(.runner == "hosted")] | length' <<<"$seeds")))
 seedsmac=$(jq '[.[] | select(.runner == "rs-mac") | .secs] | add // 0' <<<"$seeds")

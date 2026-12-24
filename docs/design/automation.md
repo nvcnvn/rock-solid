@@ -46,6 +46,42 @@ The body line names the rows it covers, and the setting an operator can change, 
 
 What no script checks stays with the reviewer: whether the setting named has anything to do with the row, whether the reason is a good one, whether the system guesses about data, and a fault nobody has written as a scenario. A case a review finds becomes a row of the table, in `internal/node/nodes_faultcost_test.go`.
 
+## The gate's two stages
+
+A change reaches main through the `gate` workflow ([Continuous integration](testing-clusters.md)), which stops at its first failure. It runs in two stages, so that a change that fails does so before most of its work has started:
+
+1. `changes` lists every job of the change. Stage 1 runs what fails most for its cost, in jobs of about 5 to 9 minutes.
+2. `first` passes only when all of stage 1 did.
+3. Stage 2 runs everything else. Its `plan` lists the model configurations with no pass, after waiting for an earlier gate that checks the same ones; its seeds, tests and plants don't wait.
+4. `gate`, the one verdict, passes only when every job of both stages did.
+
+| Check | Stage 1 | Stage 2 |
+| --- | --- | --- |
+| Lint | all of it | |
+| Seeds | the first two fifths of the fresh seeds of each test in a package the change touches | the other fresh seeds, and every test's regression range |
+| Conformance | the traces, scripted and seeded | the plants |
+| Models | configurations of at most 120 s in `scripts/model-times.tsv` | the others, and those with no row |
+| Go tests | | all of them |
+
+The split follows 19 gates that failed on their own in 36 hours to 2026-12-24, against what each check costs a gate that passes:
+
+| Check | Failures | Machine hours in a median gate |
+| --- | --- | --- |
+| Models of at most 120 s | 5 | under 0.1; 2.7 when `scripts/models.sh` changes, for all 372 |
+| Fresh seeds | 6 | 3.9 |
+| Conformance traces, and plants | 2, and 1 | 0.8, and 0.7 |
+| Go tests | 1 | 1.0 |
+| Regression ranges | 2 | 3.3 |
+| Models over 120 s | 2 | none; up to 19 when all 216 are checked |
+
+**Each unit of work is in one stage.** `scripts/gate-plan.sh` makes one list and gives each unit a stage; stage 2's models are whatever has no pass and was not in stage 1's list, so one that stage 1 missed is still checked. `scripts/gate-stages-test.sh` compares the two stages with the plan made without them, and checks that `first` and `gate` judge every job. `scripts/gate-verdict.sh` counts a skipped job as passed only when the list planned for it is empty: a stage 2 left out after a failed, cancelled or unplanned stage 1 fails the gate.
+
+**What it gives and costs.** Of the 19 failures 11 are in stage 1, whose verdict comes after a median of 12 minutes with 20 runners free, not 22. A gate that passes ends 3 to 10 minutes later, as stage 2 starts only when stage 1's longest job is done, and 10 to 12 at the median in a replay of those hours with gates queueing for runners. So stage 1's jobs are short: jobs of 15 minutes find the same failures and add 5 to 8 more. Taking all the fresh seeds into stage 1 finds two more of the 19 there, but gives the median verdict 3 minutes later and costs a failed gate a tenth more machine time; a fifth of them finds three fewer.
+
+**Whose jobs start first.** GitHub has no priorities. It starts queued jobs roughly in the order they were queued: over those 36 hours a third of the jobs that waited over 3 minutes were passed by one queued later. What helps a new gate is that another's stage 2 is not queued until its stage 1 has passed. A `max-parallel` on stage 2's model jobs was rejected: replaying those hours, stage 1 of the other gates started at most 5 minutes sooner, and a gate with 150 model jobs took up to 95 minutes longer.
+
+**Not built: stage 1 alone for a branch in review**, whose pass the gate of the same commit would then not repeat. It needs a pass of stage 1 saved under a hash of the commit and stage 1's lists, which `changes` looks up and `first` takes for the jobs' results.
+
 ## When automation is wrong or stuck
 
 | Case | What handles it | Checked by |

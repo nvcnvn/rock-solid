@@ -99,8 +99,8 @@ While gates wait for runners, nothing that has started is reshuffled. A new lane
 is a batch that has started nothing, has room and shares no package with it: `--go` builds the batch anew with it and, once the new
 gate is pushed, cancels the old gate's queued runs and stops its lander; a rebuild that stops before its push leaves the old gate as
 it was. Otherwise the lane gets a batch of its own, or a lone gate, at the tail. A gate has started once a posix, maelstrom or
-getting-started run of it is under way (they start at the push), or its gate run has a job beyond `changes`, `wait`, `plan` and the
-verdict (which only plan and book); in its first 2 minutes, before GitHub shows its runs, it counts as started. When several gates
+getting-started run of it is under way (they start at the push), or its gate run has a job beyond `changes`, `wait`, `first`, `plan` and the
+verdict (which only plan and book) and lint; in its first 2 minutes, before GitHub shows its runs, it counts as started. When several gates
 wait, the first is never changed: that would rebuild every gate stacked on it, and it is the next to get runners. There is no jumping
 the queue: a fix for lost data waits its turn like any other lane.
 

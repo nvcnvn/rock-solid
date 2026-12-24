@@ -111,12 +111,10 @@ for t in ls perl; do
 done
 # Which way a change of the runners' load tips the self-hosted share is a property of the greedy packing over a
 # given set of times, which any row of scripts/model-times.tsv can flip (two rows did, 12-11): the comparisons of
-# self-hosted seconds plan a fixed tree of their own, 40 configurations of 290 s, 4 test jobs (gate-plan.sh's) and 8
-# conform ones.
+# self-hosted seconds plan a fixed tree of their own, 40 configurations of 290 s, and gate-plan.sh's test and conform jobs.
 fixed=$XDG_CACHE_HOME/fixed
-mkdir -p "$fixed/scripts" "$fixed/models/m" "$fixed/.github/workflows"
+mkdir -p "$fixed/scripts" "$fixed/models/m"
 cp scripts/gate-plan.sh scripts/models.sh "$fixed/scripts"
-echo "inputs.scripted && '[{},{},{},{},{},{},{},{}]'" >"$fixed/.github/workflows/conform.yml"
 : >"$fixed/models/m/m.tla"
 for i in $(seq 40); do
 	c=m/$([ "$i" = 1 ] && echo neg || echo ci)-$i.cfg
@@ -174,7 +172,7 @@ seedsplan "the box's load at 6.5" "hosted rs-mac" SYS2_LOAD=6.5
 seedsplan "the Mac's heartbeat 10 minutes old" "hosted sys2" MAC_RUNNERS=2@999700
 seedsplan "the Mac up, with conform" "hosted rs-mac sys2" CONFORM=true
 [ $(($(jq '[.[] | select(.runner == "hosted")] | length' <<<"$seeds") + $(scripts/gate-plan.sh --tests | jq length) +
-	$(grep -o "inputs.scripted && '\[[^']*'" .github/workflows/conform.yml | grep -o '{' | grep -c .))) -le 20 ] ||
+	$(CONFORM=true scripts/gate-plan.sh --conform | jq length))) -le 20 ] ||
 	{ echo "gate-branch-test: --seeds with conform: over 20 hosted jobs" >&2; exit 1; }
 seedsplan "the Mac up" "hosted rs-mac sys2"
 idleseeds=$seeds idlemac=$(jq '[.[] | select(.runner == "rs-mac") | .units | split("\n")[]] | length' <<<"$seeds")
@@ -366,13 +364,13 @@ got=$(env PATH="$XDG_CACHE_HOME/bin:$PATH" EVENT=push MAC_RUNNERS=2@1000000 SYS2
 	LEDGER="$XDG_CACHE_HOME/ledger.tsv" scripts/gate-plan.sh --seeds | jq -r '.[].units' | awk 'NF < 5 { print $2, $4 }' | sort -u)
 want=$(sed -n '/^tests="$/,/^"$/p' scripts/seeds.sh | awk 'NF == 3 { print $2, ($2 == "TestNoLeaseOutlastsItsGrant" ? 4294967300 : 4294967301) }' | sort -u)
 [ "$got" = "$want" ] || { echo "gate-branch-test: --seeds with a ledger: ranges $(diff <(echo "$got") <(echo "$want") | head -3)" >&2; exit 1; }
-# conform.yml's gate matrix: the scripted traces once, sweep parts holding seeds 0 to 39 once each, and
+# --conform, the gate's conform jobs: the scripted traces once, sweep parts holding seeds 0 to 39 once each, and
 # the plants parts resend, slow, rest1 and rest2, where each primary-change plant is in exactly one part.
-matrix=$(grep -o "inputs.scripted && '\[[^']*'" .github/workflows/conform.yml | sed "s/^[^']*'//; s/'$//")
+matrix=$(CONFORM=true scripts/gate-plan.sh --conform)
 [ "$(jq '[.[] | select(.mode == "sweep" and .part == "scripted")] | length' <<<"$matrix")" = 1 ] &&
 	[ "$(jq '[.[] | select(.mode == "sweep" and .part != "scripted") | .part | split("-") | map(tonumber) | range(.[0]; .[1] + 1)] | sort == [range(40)]' <<<"$matrix")" = true ] &&
 	[ "$(jq -r '[.[] | select(.mode == "plants") | .part] | sort | join(" ")' <<<"$matrix")" = "resend rest1 rest2 slow" ] ||
-	{ echo "gate-branch-test: conform.yml's gate matrix: not the scripted traces, seeds 0 to 39 once and the plants' four parts: $matrix" >&2; exit 1; }
+	{ echo "gate-branch-test: --conform: not the scripted traces, seeds 0 to 39 once and the plants' four parts: $matrix" >&2; exit 1; }
 eval "$(sed -n -e '/^rplants=/p' -e '/^pslow=/p' -e '/^baseline() /p' -e '/^mine() {/,/^}/p' scripts/conform.sh)"
 for plant in $(sed -n 's/^	{"\([a-zA-Z]*\)", func(r \*primaryRun).*/\1/p' internal/chunkstore/conform_test.go); do
 	parts=
@@ -637,12 +635,13 @@ bad=$(awk '/^  [a-z-]+:$/ { j = substr($1, 1, length($1) - 1) }
 # run, so its other jobs free their runners at once, and the job's token may cancel.
 cancellers() {
 	awk '/^  [a-z-]+:$/ { j = substr($1, 1, length($1) - 1) } /^      - / { s[j] = "" } /^      actions: write$/ { w[j] = 1 }
+		/^    steps: &/ { by[substr($2, 2)] = j } /^    steps: \*/ { as[j] = substr($2, 2) }
 		j != "" { s[j] = s[j] $0 "\t" }
-		END { for (j in s) if (w[j] && s[j] ~ /^      - if: \(?failure\(\) \|\| cancelled\(\)[^\t]*\t *run: gh run cancel "\$GITHUB_RUN_ID"\t/) print j }' "$1" | sort | paste -s -d ' ' -
+		END { for (j in as) s[j] = s[by[as[j]]]; for (j in s) if (w[j] && s[j] ~ /^      - if: \(?failure\(\) \|\| cancelled\(\)[^\t]*\t *run: gh run cancel "\$GITHUB_RUN_ID"\t/) print j }' "$1" | sort | paste -s -d ' ' -
 }
 got="$(cancellers .github/workflows/gate.yml); $(cancellers .github/workflows/conform.yml)"
-[ "$got" = "lint models seeds test; traces" ] ||
-	{ echo "gate-branch-test: jobs whose failure cancels the gate: \"$got\", want \"lint models seeds test; traces\"" >&2; exit 1; }
+want="lint models more-models more-seeds seeds test; traces"
+[ "$got" = "$want" ] || { echo "gate-branch-test: jobs whose failure cancels the gate: \"$got\", want \"$want\"" >&2; exit 1; }
 # conform.yml's jobs run in their caller's run on the caller's token, which a called job can narrow but never widen:
 # a caller that grants less than a job asks for fails to start ("The nested job ... is requesting 'actions: write',
 # but is only allowed 'actions: none'"), as conform-explore would every Tuesday and Friday.

@@ -2,7 +2,7 @@
 # One job of the conformance check, scripts/conform.sh with the seeds and limits the gate, the nightly run or the exploring
 # one gives it (conform.yml, and pregate.sh, an agent's checks before review):
 #   scripts/conform-part.sh gate sweep scripted        the scripted traces, which take no seed
-#   scripts/conform-part.sh gate sweep 0-12            the seeded ones on seeds 0 to 12; the gate runs 0 to 39 in three jobs,
+#   scripts/conform-part.sh gate sweep 0-12            the seeded ones on seeds 0 to 12; the gate runs 0 to 39 in parts,
 #                                                      each ending at its first failure (FAIL_FAST)
 #   scripts/conform-part.sh gate plants rest1          a part of the plants (slow, rest1, rest2, resend) on seeds 0 to 9
 #   scripts/conform-part.sh nightly sweep [FIRST]      300 seeds from FIRST (default 0, the window conform.sh's expected lists)

@@ -38,7 +38,7 @@ def line(log):
 def cause(env, run):
     """cause returns why the run failed; raises OSError when GitHub does not say."""
     jobs = [json.loads(l) for l in ask("--paginate", "-q", ".jobs[] | tojson", f"repos/{env['repo']}/actions/runs/{run}/jobs?per_page=100").splitlines()]
-    jobs = [j for j in jobs if j["name"] != "gate"]  # the verdict, which fails with any other
+    jobs = [j for j in jobs if j["name"] not in ("first", "gate")]  # the verdicts, which fail with any other
     failed = [(s.get("completed_at") or "", j["id"], j["name"]) for j in jobs for s in j.get("steps") or [] if s.get("conclusion") == "failure"]
     if failed:
         _, id_, name = min(failed)
