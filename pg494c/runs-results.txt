@@ -1,0 +1,627 @@
+== run 1 20:28:01 strace=
+pass late-fsync a write is lost; fsync through a descriptor opened after the crash: EIO; through the one that wrote: EIO
+pass late-dsync a write is lost; the next one, with O_DSYNC: EIO; after a second crash it is there on the other node
+fail late-size a write that made the file 24576 bytes is lost; opened after the crash, lseek to the end: EIO, fstat: 16384
+pass late-read a write is lost; cat: cat: /home/rsrun/pk/run.WNGDM3/kills-a/late.late-read0: Input/output error; the command: sync: error syncing '/home/rsrun/pk/run.WNGDM3/kills-a/late.late-read0': Input/output error; cat after i
+pass late-read-open a write is lost; cat: cat: /home/rsrun/pk/run.WNGDM3/kills-a/late.late-read-open0: Input/output error; the command: sync: error syncing '/home/rsrun/pk/run.WNGDM3/kills-a/late.late-read-open0': Input/output err
+   21007 transactions seen to commit, 0 lost, 1 committed unseen, 0 twice; balances ['-340059', '-340059', '-340059', '-340059']
+count: pgbench-kills:server round 1, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   18012 transactions seen to commit, 0 lost, 1 committed unseen, 0 twice; balances ['-247512', '-247512', '-247512', '-247512']
+count: pgbench-kills:server round 1, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   pgbench-kills:daemon: 11 kills adopted, 6 met a call in flight, 12 calls resent; 10 lost unsaved writes of an open file
+   8015 transactions seen to commit, 0 lost, 1 committed unseen, 0 twice; balances ['62767', '62767', '62767', '62767']
+count: pgbench-kills:daemon round 1, kills 11, that lost writes 10, rows gone before the server's kill unknown, after recovery 0, panics 2
+   pgbench-kills:lapse: 3 kills adopted, 3 met a call in flight, 11 calls resent; 3 lost unsaved writes of an open file
+   10274 transactions seen to commit, 0 lost, 4 committed unseen, 0 twice; balances ['74695', '74695', '74695', '74695']
+count: pgbench-kills:lapse round 1, kills 3, that lost writes 3, rows gone before the server's kill 0, after recovery 0, panics 5
+   pgbench-kills:both: 1 kills adopted, 1 met a call in flight, 1 calls resent; 1 lost unsaved writes of an open file
+   15621 transactions seen to commit, 0 lost, 4 committed unseen, 0 twice; balances ['61932', '61932', '61932', '61932']
+count: pgbench-kills:both round 1, kills 1, that lost writes 1, rows gone before the server's kill 0, after recovery 0, panics 0
+   22526 transactions seen to commit, 0 lost, 1 committed unseen, 0 twice; balances ['386700', '386700', '386700', '386700']
+count: pgbench-kills:server round 2, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   20638 transactions seen to commit, 0 lost, 3 committed unseen, 0 twice; balances ['-155904', '-155904', '-155904', '-155904']
+count: pgbench-kills:server round 2, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   pgbench-kills:daemon: 11 kills adopted, 4 met a call in flight, 14 calls resent; 10 lost unsaved writes of an open file
+   6249 transactions seen to commit, 0 lost, 0 committed unseen, 0 twice; balances ['539440', '539440', '539440', '539440']
+count: pgbench-kills:daemon round 2, kills 11, that lost writes 10, rows gone before the server's kill unknown, after recovery 0, panics 2
+   pgbench-kills:lapse: 3 kills adopted, 1 met a call in flight, 6 calls resent; 3 lost unsaved writes of an open file
+   8074 transactions seen to commit, 0 lost, 4 committed unseen, 0 twice; balances ['252412', '252412', '252412', '252412']
+count: pgbench-kills:lapse round 2, kills 3, that lost writes 3, rows gone before the server's kill 0, after recovery 0, panics 6
+   pgbench-kills:both: 1 kills adopted, 1 met a call in flight, 3 calls resent; 1 lost unsaved writes of an open file
+   15307 transactions seen to commit, 0 lost, 1 committed unseen, 0 twice; balances ['-199565', '-199565', '-199565', '-199565']
+count: pgbench-kills:both round 2, kills 1, that lost writes 1, rows gone before the server's kill 0, after recovery 0, panics 0
+FAILED: pgbench-kills:late-size (a write that made the file 24576 bytes is lost; opened after the crash, lseek to the end: EIO, fstat: 16384)
+== run 2 20:44:23 strace=
+pass late-fsync a write is lost; fsync through a descriptor opened after the crash: EIO; through the one that wrote: EIO
+pass late-dsync a write is lost; the next one, with O_DSYNC: EIO; after a second crash it is there on the other node
+fail late-size a write that made the file 24576 bytes is lost; opened after the crash, lseek to the end: EIO, fstat: 16384
+pass late-read a write is lost; cat: cat: /home/rsrun/pk/run.tcIGrj/kills-a/late.late-read0: Input/output error; the command: sync: error syncing '/home/rsrun/pk/run.tcIGrj/kills-a/late.late-read0': Input/output error; cat after i
+pass late-read-open a write is lost; cat: cat: /home/rsrun/pk/run.tcIGrj/kills-a/late.late-read-open0: Input/output error; the command: sync: error syncing '/home/rsrun/pk/run.tcIGrj/kills-a/late.late-read-open0': Input/output err
+   17699 transactions seen to commit, 0 lost, 0 committed unseen, 0 twice; balances ['32579', '32579', '32579', '32579']
+count: pgbench-kills:server round 1, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   17212 transactions seen to commit, 0 lost, 0 committed unseen, 0 twice; balances ['-546046', '-546046', '-546046', '-546046']
+count: pgbench-kills:server round 1, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   pgbench-kills:daemon: 11 kills adopted, 7 met a call in flight, 15 calls resent; 11 lost unsaved writes of an open file
+   4366 transactions seen to commit, 0 lost, 0 committed unseen, 0 twice; balances ['405410', '405410', '405410', '405410']
+count: pgbench-kills:daemon round 1, kills 11, that lost writes 11, rows gone before the server's kill unknown, after recovery 0, panics 1
+   pgbench-kills:lapse: 3 kills adopted, 2 met a call in flight, 8 calls resent; 2 lost unsaved writes of an open file
+   12339 transactions seen to commit, 0 lost, 1 committed unseen, 0 twice; balances ['46815', '46815', '46815', '46815']
+count: pgbench-kills:lapse round 1, kills 3, that lost writes 2, rows gone before the server's kill 0, after recovery 0, panics 5
+   pgbench-kills:both: 1 kills adopted, 1 met a call in flight, 2 calls resent; 1 lost unsaved writes of an open file
+   15801 transactions seen to commit, 0 lost, 3 committed unseen, 0 twice; balances ['-46756', '-46756', '-46756', '-46756']
+count: pgbench-kills:both round 1, kills 1, that lost writes 1, rows gone before the server's kill 0, after recovery 0, panics 0
+   21619 transactions seen to commit, 0 lost, 0 committed unseen, 0 twice; balances ['262429', '262429', '262429', '262429']
+count: pgbench-kills:server round 2, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   21000 transactions seen to commit, 0 lost, 2 committed unseen, 0 twice; balances ['-307529', '-307529', '-307529', '-307529']
+count: pgbench-kills:server round 2, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   pgbench-kills:daemon: 11 kills adopted, 7 met a call in flight, 13 calls resent; 8 lost unsaved writes of an open file
+   7284 transactions seen to commit, 0 lost, 1 committed unseen, 0 twice; balances ['-61386', '-61386', '-61386', '-61386']
+count: pgbench-kills:daemon round 2, kills 11, that lost writes 8, rows gone before the server's kill 0, after recovery 0, panics 2
+   pgbench-kills:lapse: 3 kills adopted, 3 met a call in flight, 9 calls resent; 3 lost unsaved writes of an open file
+   5927 transactions seen to commit, 0 lost, 2 committed unseen, 0 twice; balances ['18677', '18677', '18677', '18677']
+count: pgbench-kills:lapse round 2, kills 3, that lost writes 3, rows gone before the server's kill 0, after recovery 0, panics 6
+   pgbench-kills:both: 1 kills adopted, 1 met a call in flight, 3 calls resent; 1 lost unsaved writes of an open file
+   14984 transactions seen to commit, 0 lost, 3 committed unseen, 0 twice; balances ['319571', '319571', '319571', '319571']
+count: pgbench-kills:both round 2, kills 1, that lost writes 1, rows gone before the server's kill 0, after recovery 0, panics 0
+FAILED: pgbench-kills:late-size (a write that made the file 24576 bytes is lost; opened after the crash, lseek to the end: EIO, fstat: 16384)
+== run 3 21:00:48 strace=1
+pass late-fsync a write is lost; fsync through a descriptor opened after the crash: EIO; through the one that wrote: EIO
+pass late-dsync a write is lost; the next one, with O_DSYNC: EIO; after a second crash it is there on the other node
+fail late-size a write that made the file 24576 bytes is lost; opened after the crash, lseek to the end: EIO, fstat: 16384
+pass late-read a write is lost; cat: cat: /home/rsrun/pk/run.dAxI8R/kills-a/late.late-read0: Input/output error; the command: sync: error syncing '/home/rsrun/pk/run.dAxI8R/kills-a/late.late-read0': Input/output error; cat after i
+pass late-read-open a write is lost; cat: cat: /home/rsrun/pk/run.dAxI8R/kills-a/late.late-read-open0: Input/output error; the command: sync: error syncing '/home/rsrun/pk/run.dAxI8R/kills-a/late.late-read-open0': Input/output err
+   14707 transactions seen to commit, 0 lost, 0 committed unseen, 0 twice; balances ['-81115', '-81115', '-81115', '-81115']
+count: pgbench-kills:server round 1, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   14496 transactions seen to commit, 0 lost, 3 committed unseen, 0 twice; balances ['-186387', '-186387', '-186387', '-186387']
+count: pgbench-kills:server round 1, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   pgbench-kills:daemon: 10 kills adopted, 7 met a call in flight, 15 calls resent; 9 lost unsaved writes of an open file
+   3746 transactions seen to commit, 0 lost, 3 committed unseen, 0 twice; balances ['256182', '256182', '256182', '256182']
+count: pgbench-kills:daemon round 1, kills 10, that lost writes 9, rows gone before the server's kill unknown, after recovery 0, panics 3
+   pgbench-kills:lapse: 3 kills adopted, 1 met a call in flight, 4 calls resent; 2 lost unsaved writes of an open file
+   3674 transactions seen to commit, 0 lost, 1 committed unseen, 0 twice; balances ['186686', '186686', '186686', '186686']
+count: pgbench-kills:lapse round 1, kills 3, that lost writes 2, rows gone before the server's kill 0, after recovery 0, panics 4
+   pgbench-kills:both: 1 kills adopted, 1 met a call in flight, 5 calls resent; 1 lost unsaved writes of an open file
+   11760 transactions seen to commit, 0 lost, 4 committed unseen, 0 twice; balances ['-137330', '-137330', '-137330', '-137330']
+count: pgbench-kills:both round 1, kills 1, that lost writes 1, rows gone before the server's kill 0, after recovery 0, panics 0
+   17794 transactions seen to commit, 0 lost, 3 committed unseen, 0 twice; balances ['102025', '102025', '102025', '102025']
+count: pgbench-kills:server round 2, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   17603 transactions seen to commit, 0 lost, 0 committed unseen, 0 twice; balances ['-130755', '-130755', '-130755', '-130755']
+count: pgbench-kills:server round 2, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   pgbench-kills:daemon: 10 kills adopted, 4 met a call in flight, 10 calls resent; 10 lost unsaved writes of an open file
+   7649 transactions seen to commit, 0 lost, 5 committed unseen, 0 twice; balances ['208839', '208839', '208839', '208839']
+count: pgbench-kills:daemon round 2, kills 10, that lost writes 10, rows gone before the server's kill 0, after recovery 0, panics 3
+   pgbench-kills:lapse: 3 kills adopted, 3 met a call in flight, 8 calls resent; 3 lost unsaved writes of an open file
+   6099 transactions seen to commit, 0 lost, 4 committed unseen, 0 twice; balances ['-131639', '-131639', '-131639', '-131639']
+count: pgbench-kills:lapse round 2, kills 3, that lost writes 3, rows gone before the server's kill 0, after recovery 0, panics 7
+   pgbench-kills:both: 1 kills adopted, 0 met a call in flight, 0 calls resent; 1 lost unsaved writes of an open file
+   13340 transactions seen to commit, 0 lost, 1 committed unseen, 0 twice; balances ['34106', '34106', '34106', '34106']
+count: pgbench-kills:both round 2, kills 1, that lost writes 1, rows gone before the server's kill 0, after recovery 0, panics 0
+FAILED: pgbench-kills:late-size (a write that made the file 24576 bytes is lost; opened after the crash, lseek to the end: EIO, fstat: 16384)
+== run 4 21:17:32 strace=
+pass late-fsync a write is lost; fsync through a descriptor opened after the crash: EIO; through the one that wrote: EIO
+pass late-dsync a write is lost; the next one, with O_DSYNC: EIO; after a second crash it is there on the other node
+fail late-size a write that made the file 24576 bytes is lost; opened after the crash, lseek to the end: EIO, fstat: 16384
+pass late-read a write is lost; cat: cat: /home/rsrun/pk/run.Pe03MF/kills-a/late.late-read0: Input/output error; the command: sync: error syncing '/home/rsrun/pk/run.Pe03MF/kills-a/late.late-read0': Input/output error; cat after i
+pass late-read-open a write is lost; cat: cat: /home/rsrun/pk/run.Pe03MF/kills-a/late.late-read-open0: Input/output error; the command: sync: error syncing '/home/rsrun/pk/run.Pe03MF/kills-a/late.late-read-open0': Input/output err
+   21672 transactions seen to commit, 0 lost, 3 committed unseen, 0 twice; balances ['-598157', '-598157', '-598157', '-598157']
+count: pgbench-kills:server round 1, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   23728 transactions seen to commit, 0 lost, 1 committed unseen, 0 twice; balances ['-202152', '-202152', '-202152', '-202152']
+count: pgbench-kills:server round 1, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   pgbench-kills:daemon: 12 kills adopted, 4 met a call in flight, 14 calls resent; 11 lost unsaved writes of an open file
+   14674 transactions seen to commit, 0 lost, 1 committed unseen, 0 twice; balances ['169838', '169838', '169838', '169838']
+count: pgbench-kills:daemon round 1, kills 12, that lost writes 11, rows gone before the server's kill 0, after recovery 0, panics 2
+   pgbench-kills:lapse: 3 kills adopted, 2 met a call in flight, 8 calls resent; 3 lost unsaved writes of an open file
+   13981 transactions seen to commit, 0 lost, 5 committed unseen, 0 twice; balances ['-52196', '-52196', '-52196', '-52196']
+count: pgbench-kills:lapse round 1, kills 3, that lost writes 3, rows gone before the server's kill 0, after recovery 0, panics 6
+   pgbench-kills:both: 1 kills adopted, 1 met a call in flight, 4 calls resent; 1 lost unsaved writes of an open file
+   17526 transactions seen to commit, 0 lost, 1 committed unseen, 0 twice; balances ['444601', '444601', '444601', '444601']
+count: pgbench-kills:both round 1, kills 1, that lost writes 1, rows gone before the server's kill 0, after recovery 0, panics 0
+   28285 transactions seen to commit, 0 lost, 2 committed unseen, 0 twice; balances ['-741174', '-741174', '-741174', '-741174']
+count: pgbench-kills:server round 2, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   27842 transactions seen to commit, 0 lost, 1 committed unseen, 0 twice; balances ['208506', '208506', '208506', '208506']
+count: pgbench-kills:server round 2, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   pgbench-kills:daemon: 11 kills adopted, 9 met a call in flight, 35 calls resent; 9 lost unsaved writes of an open file
+   42138 transactions seen to commit, 0 lost, 16 committed unseen, 0 twice; balances ['-361516', '-361516', '-361516', '-361516']
+count: pgbench-kills:daemon round 2, kills 11, that lost writes 9, rows gone before the server's kill 0, after recovery 0, panics 9
+   pgbench-kills:lapse: 3 kills adopted, 2 met a call in flight, 10 calls resent; 3 lost unsaved writes of an open file
+   13789 transactions seen to commit, 0 lost, 2 committed unseen, 0 twice; balances ['546097', '546097', '546097', '546097']
+count: pgbench-kills:lapse round 2, kills 3, that lost writes 3, rows gone before the server's kill 0, after recovery 0, panics 5
+   pgbench-kills:both: 1 kills adopted, 1 met a call in flight, 5 calls resent; 1 lost unsaved writes of an open file
+   17229 transactions seen to commit, 0 lost, 2 committed unseen, 0 twice; balances ['-632427', '-632427', '-632427', '-632427']
+count: pgbench-kills:both round 2, kills 1, that lost writes 1, rows gone before the server's kill 0, after recovery 0, panics 0
+FAILED: pgbench-kills:late-size (a write that made the file 24576 bytes is lost; opened after the crash, lseek to the end: EIO, fstat: 16384)
+== run 5 21:31:58 strace=
+pass late-fsync a write is lost; fsync through a descriptor opened after the crash: EIO; through the one that wrote: EIO
+pass late-dsync a write is lost; the next one, with O_DSYNC: EIO; after a second crash it is there on the other node
+fail late-size a write that made the file 24576 bytes is lost; opened after the crash, lseek to the end: EIO, fstat: 16384
+pass late-read a write is lost; cat: cat: /home/rsrun/pk/run.fYcy2q/kills-a/late.late-read0: Input/output error; the command: sync: error syncing '/home/rsrun/pk/run.fYcy2q/kills-a/late.late-read0': Input/output error; cat after i
+pass late-read-open a write is lost; cat: cat: /home/rsrun/pk/run.fYcy2q/kills-a/late.late-read-open0: Input/output error; the command: sync: error syncing '/home/rsrun/pk/run.fYcy2q/kills-a/late.late-read-open0': Input/output err
+   20327 transactions seen to commit, 0 lost, 2 committed unseen, 0 twice; balances ['743113', '743113', '743113', '743113']
+count: pgbench-kills:server round 1, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   20563 transactions seen to commit, 0 lost, 2 committed unseen, 0 twice; balances ['94027', '94027', '94027', '94027']
+count: pgbench-kills:server round 1, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   pgbench-kills:daemon: 12 kills adopted, 8 met a call in flight, 28 calls resent; 12 lost unsaved writes of an open file
+   20723 transactions seen to commit, 0 lost, 6 committed unseen, 0 twice; balances ['-194347', '-194347', '-194347', '-194347']
+count: pgbench-kills:daemon round 1, kills 12, that lost writes 12, rows gone before the server's kill 0, after recovery 0, panics 5
+   pgbench-kills:lapse: 3 kills adopted, 3 met a call in flight, 11 calls resent; 3 lost unsaved writes of an open file
+   13357 transactions seen to commit, 0 lost, 5 committed unseen, 0 twice; balances ['50197', '50197', '50197', '50197']
+count: pgbench-kills:lapse round 1, kills 3, that lost writes 3, rows gone before the server's kill 0, after recovery 0, panics 7
+   pgbench-kills:both: 1 kills adopted, 1 met a call in flight, 10 calls resent; 1 lost unsaved writes of an open file
+   20301 transactions seen to commit, 0 lost, 2 committed unseen, 0 twice; balances ['-215791', '-215791', '-215791', '-215791']
+count: pgbench-kills:both round 1, kills 1, that lost writes 1, rows gone before the server's kill 0, after recovery 0, panics 0
+   22151 transactions seen to commit, 0 lost, 1 committed unseen, 0 twice; balances ['699480', '699480', '699480', '699480']
+count: pgbench-kills:server round 2, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   25977 transactions seen to commit, 0 lost, 3 committed unseen, 0 twice; balances ['59610', '59610', '59610', '59610']
+count: pgbench-kills:server round 2, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   pgbench-kills:daemon: 12 kills adopted, 5 met a call in flight, 12 calls resent; 12 lost unsaved writes of an open file
+   10534 transactions seen to commit, 0 lost, 1 committed unseen, 0 twice; balances ['78772', '78772', '78772', '78772']
+count: pgbench-kills:daemon round 2, kills 12, that lost writes 12, rows gone before the server's kill 0, after recovery 0, panics 2
+   pgbench-kills:lapse: 3 kills adopted, 3 met a call in flight, 9 calls resent; 3 lost unsaved writes of an open file
+   12022 transactions seen to commit, 0 lost, 3 committed unseen, 0 twice; balances ['-795068', '-795068', '-795068', '-795068']
+count: pgbench-kills:lapse round 2, kills 3, that lost writes 3, rows gone before the server's kill 0, after recovery 0, panics 7
+   pgbench-kills:both: 1 kills adopted, 1 met a call in flight, 4 calls resent; 1 lost unsaved writes of an open file
+   18363 transactions seen to commit, 0 lost, 2 committed unseen, 0 twice; balances ['160869', '160869', '160869', '160869']
+count: pgbench-kills:both round 2, kills 1, that lost writes 1, rows gone before the server's kill 0, after recovery 0, panics 0
+FAILED: pgbench-kills:late-size (a write that made the file 24576 bytes is lost; opened after the crash, lseek to the end: EIO, fstat: 16384)
+== run 6 21:47:36 strace=1
+pass late-fsync a write is lost; fsync through a descriptor opened after the crash: EIO; through the one that wrote: EIO
+pass late-dsync a write is lost; the next one, with O_DSYNC: EIO; after a second crash it is there on the other node
+fail late-size a write that made the file 24576 bytes is lost; opened after the crash, lseek to the end: EIO, fstat: 16384
+pass late-read a write is lost; cat: cat: /home/rsrun/pk/run.8mnnx8/kills-a/late.late-read0: Input/output error; the command: sync: error syncing '/home/rsrun/pk/run.8mnnx8/kills-a/late.late-read0': Input/output error; cat after i
+pass late-read-open a write is lost; cat: cat: /home/rsrun/pk/run.8mnnx8/kills-a/late.late-read-open0: Input/output error; the command: sync: error syncing '/home/rsrun/pk/run.8mnnx8/kills-a/late.late-read-open0': Input/output err
+   16753 transactions seen to commit, 0 lost, 0 committed unseen, 0 twice; balances ['-177667', '-177667', '-177667', '-177667']
+count: pgbench-kills:server round 1, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   17568 transactions seen to commit, 0 lost, 0 committed unseen, 0 twice; balances ['-440290', '-440290', '-440290', '-440290']
+count: pgbench-kills:server round 1, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   pgbench-kills:daemon: 12 kills adopted, 9 met a call in flight, 23 calls resent; 10 lost unsaved writes of an open file
+   13796 transactions seen to commit, 0 lost, 9 committed unseen, 0 twice; balances ['-348232', '-348232', '-348232', '-348232']
+count: pgbench-kills:daemon round 1, kills 12, that lost writes 10, rows gone before the server's kill 0, after recovery 0, panics 7
+   pgbench-kills:lapse: 3 kills adopted, 3 met a call in flight, 7 calls resent; 3 lost unsaved writes of an open file
+   5230 transactions seen to commit, 0 lost, 5 committed unseen, 0 twice; balances ['-306612', '-306612', '-306612', '-306612']
+count: pgbench-kills:lapse round 1, kills 3, that lost writes 3, rows gone before the server's kill 0, after recovery 0, panics 5
+   pgbench-kills:both: 1 kills adopted, 1 met a call in flight, 5 calls resent; 1 lost unsaved writes of an open file
+   11663 transactions seen to commit, 0 lost, 3 committed unseen, 0 twice; balances ['-2205', '-2205', '-2205', '-2205']
+count: pgbench-kills:both round 1, kills 1, that lost writes 1, rows gone before the server's kill 0, after recovery 0, panics 0
+   15162 transactions seen to commit, 0 lost, 2 committed unseen, 0 twice; balances ['531878', '531878', '531878', '531878']
+count: pgbench-kills:server round 2, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   14876 transactions seen to commit, 0 lost, 2 committed unseen, 0 twice; balances ['-386267', '-386267', '-386267', '-386267']
+count: pgbench-kills:server round 2, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   pgbench-kills:daemon: 12 kills adopted, 7 met a call in flight, 30 calls resent; 11 lost unsaved writes of an open file
+   4435 transactions seen to commit, 0 lost, 5 committed unseen, 0 twice; balances ['-38351', '-38351', '-38351', '-38351']
+count: pgbench-kills:daemon round 2, kills 12, that lost writes 11, rows gone before the server's kill 0, after recovery 0, panics 6
+   pgbench-kills:lapse: 3 kills adopted, 3 met a call in flight, 6 calls resent; 3 lost unsaved writes of an open file
+   3787 transactions seen to commit, 0 lost, 3 committed unseen, 0 twice; balances ['-212029', '-212029', '-212029', '-212029']
+count: pgbench-kills:lapse round 2, kills 3, that lost writes 3, rows gone before the server's kill 0, after recovery 0, panics 6
+   pgbench-kills:both: 1 kills adopted, 1 met a call in flight, 1 calls resent; 1 lost unsaved writes of an open file
+   9492 transactions seen to commit, 0 lost, 3 committed unseen, 0 twice; balances ['6769', '6769', '6769', '6769']
+count: pgbench-kills:both round 2, kills 1, that lost writes 1, rows gone before the server's kill 0, after recovery 0, panics 0
+FAILED: pgbench-kills:late-size (a write that made the file 24576 bytes is lost; opened after the crash, lseek to the end: EIO, fstat: 16384)
+== run 7 22:04:49 strace=
+pass late-fsync a write is lost; fsync through a descriptor opened after the crash: EIO; through the one that wrote: EIO
+pass late-dsync a write is lost; the next one, with O_DSYNC: EIO; after a second crash it is there on the other node
+fail late-size a write that made the file 24576 bytes is lost; opened after the crash, lseek to the end: EIO, fstat: 16384
+pass late-read a write is lost; cat: cat: /home/rsrun/pk/run.tHQha8/kills-a/late.late-read0: Input/output error; the command: sync: error syncing '/home/rsrun/pk/run.tHQha8/kills-a/late.late-read0': Input/output error; cat after i
+pass late-read-open a write is lost; cat: cat: /home/rsrun/pk/run.tHQha8/kills-a/late.late-read-open0: Input/output error; the command: sync: error syncing '/home/rsrun/pk/run.tHQha8/kills-a/late.late-read-open0': Input/output err
+   14384 transactions seen to commit, 0 lost, 0 committed unseen, 0 twice; balances ['300241', '300241', '300241', '300241']
+count: pgbench-kills:server round 1, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   15678 transactions seen to commit, 0 lost, 1 committed unseen, 0 twice; balances ['-343019', '-343019', '-343019', '-343019']
+count: pgbench-kills:server round 1, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   pgbench-kills:daemon: 11 kills adopted, 6 met a call in flight, 9 calls resent; 11 lost unsaved writes of an open file
+   12728 transactions seen to commit, 0 lost, 4 committed unseen, 0 twice; balances ['-279474', '-279474', '-279474', '-279474']
+count: pgbench-kills:daemon round 1, kills 11, that lost writes 11, rows gone before the server's kill 0, after recovery 0, panics 3
+   pgbench-kills:lapse: 3 kills adopted, 3 met a call in flight, 13 calls resent; 3 lost unsaved writes of an open file
+   9259 transactions seen to commit, 0 lost, 4 committed unseen, 0 twice; balances ['-58353', '-58353', '-58353', '-58353']
+count: pgbench-kills:lapse round 1, kills 3, that lost writes 3, rows gone before the server's kill 0, after recovery 0, panics 5
+   pgbench-kills:both: 1 kills adopted, 1 met a call in flight, 5 calls resent; 1 lost unsaved writes of an open file
+   15562 transactions seen to commit, 0 lost, 1 committed unseen, 0 twice; balances ['-391417', '-391417', '-391417', '-391417']
+count: pgbench-kills:both round 1, kills 1, that lost writes 1, rows gone before the server's kill 0, after recovery 0, panics 0
+   22514 transactions seen to commit, 0 lost, 3 committed unseen, 0 twice; balances ['-404599', '-404599', '-404599', '-404599']
+count: pgbench-kills:server round 2, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   21519 transactions seen to commit, 0 lost, 1 committed unseen, 0 twice; balances ['-173470', '-173470', '-173470', '-173470']
+count: pgbench-kills:server round 2, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   pgbench-kills:daemon: 11 kills adopted, 6 met a call in flight, 10 calls resent; 6 lost unsaved writes of an open file
+   5369 transactions seen to commit, 0 lost, 3 committed unseen, 0 twice; balances ['112127', '112127', '112127', '112127']
+count: pgbench-kills:daemon round 2, kills 11, that lost writes 6, rows gone before the server's kill 0, after recovery 0, panics 2
+   pgbench-kills:lapse: 3 kills adopted, 3 met a call in flight, 18 calls resent; 3 lost unsaved writes of an open file
+   8879 transactions seen to commit, 0 lost, 2 committed unseen, 0 twice; balances ['-20060', '-20060', '-20060', '-20060']
+count: pgbench-kills:lapse round 2, kills 3, that lost writes 3, rows gone before the server's kill 0, after recovery 0, panics 5
+   pgbench-kills:both: 1 kills adopted, 1 met a call in flight, 4 calls resent; 1 lost unsaved writes of an open file
+   16950 transactions seen to commit, 0 lost, 4 committed unseen, 0 twice; balances ['-56133', '-56133', '-56133', '-56133']
+count: pgbench-kills:both round 2, kills 1, that lost writes 1, rows gone before the server's kill 0, after recovery 0, panics 0
+FAILED: pgbench-kills:late-size (a write that made the file 24576 bytes is lost; opened after the crash, lseek to the end: EIO, fstat: 16384)
+== run 8 22:20:45 strace=
+pass late-fsync a write is lost; fsync through a descriptor opened after the crash: EIO; through the one that wrote: EIO
+pass late-dsync a write is lost; the next one, with O_DSYNC: EIO; after a second crash it is there on the other node
+fail late-size a write that made the file 24576 bytes is lost; opened after the crash, lseek to the end: EIO, fstat: 16384
+pass late-read a write is lost; cat: cat: /home/rsrun/pk/run.wVPl5x/kills-a/late.late-read0: Input/output error; the command: sync: error syncing '/home/rsrun/pk/run.wVPl5x/kills-a/late.late-read0': Input/output error; cat after i
+pass late-read-open a write is lost; cat: cat: /home/rsrun/pk/run.wVPl5x/kills-a/late.late-read-open0: Input/output error; the command: sync: error syncing '/home/rsrun/pk/run.wVPl5x/kills-a/late.late-read-open0': Input/output err
+   19683 transactions seen to commit, 0 lost, 4 committed unseen, 0 twice; balances ['38507', '38507', '38507', '38507']
+count: pgbench-kills:server round 1, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   19808 transactions seen to commit, 0 lost, 1 committed unseen, 0 twice; balances ['-379925', '-379925', '-379925', '-379925']
+count: pgbench-kills:server round 1, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   pgbench-kills:daemon: 12 kills adopted, 8 met a call in flight, 11 calls resent; 12 lost unsaved writes of an open file
+   6311 transactions seen to commit, 0 lost, 1 committed unseen, 0 twice; balances ['-89603', '-89603', '-89603', '-89603']
+count: pgbench-kills:daemon round 1, kills 12, that lost writes 12, rows gone before the server's kill 0, after recovery 0, panics 4
+   pgbench-kills:lapse: 3 kills adopted, 3 met a call in flight, 10 calls resent; 3 lost unsaved writes of an open file
+   7000 transactions seen to commit, 0 lost, 3 committed unseen, 0 twice; balances ['-231671', '-231671', '-231671', '-231671']
+count: pgbench-kills:lapse round 1, kills 3, that lost writes 3, rows gone before the server's kill 0, after recovery 0, panics 5
+   pgbench-kills:both: 1 kills adopted, 1 met a call in flight, 5 calls resent; 1 lost unsaved writes of an open file
+   14655 transactions seen to commit, 0 lost, 3 committed unseen, 0 twice; balances ['797785', '797785', '797785', '797785']
+count: pgbench-kills:both round 1, kills 1, that lost writes 1, rows gone before the server's kill 0, after recovery 0, panics 0
+   20295 transactions seen to commit, 0 lost, 2 committed unseen, 0 twice; balances ['299560', '299560', '299560', '299560']
+count: pgbench-kills:server round 2, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   16530 transactions seen to commit, 0 lost, 2 committed unseen, 0 twice; balances ['-558467', '-558467', '-558467', '-558467']
+count: pgbench-kills:server round 2, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   pgbench-kills:daemon: 12 kills adopted, 12 met a call in flight, 22 calls resent; 12 lost unsaved writes of an open file
+   8233 transactions seen to commit, 0 lost, 3 committed unseen, 0 twice; balances ['302555', '302555', '302555', '302555']
+count: pgbench-kills:daemon round 2, kills 12, that lost writes 12, rows gone before the server's kill 0, after recovery 0, panics 2
+   pgbench-kills:lapse: 3 kills adopted, 3 met a call in flight, 11 calls resent; 3 lost unsaved writes of an open file
+   7019 transactions seen to commit, 0 lost, 1 committed unseen, 0 twice; balances ['-549809', '-549809', '-549809', '-549809']
+count: pgbench-kills:lapse round 2, kills 3, that lost writes 3, rows gone before the server's kill 0, after recovery 0, panics 5
+   pgbench-kills:both: 1 kills adopted, 1 met a call in flight, 7 calls resent; 1 lost unsaved writes of an open file
+   12142 transactions seen to commit, 0 lost, 1 committed unseen, 0 twice; balances ['304268', '304268', '304268', '304268']
+count: pgbench-kills:both round 2, kills 1, that lost writes 1, rows gone before the server's kill 0, after recovery 0, panics 0
+FAILED: pgbench-kills:late-size (a write that made the file 24576 bytes is lost; opened after the crash, lseek to the end: EIO, fstat: 16384)
+== run 9 22:37:23 strace=1
+pass late-fsync a write is lost; fsync through a descriptor opened after the crash: EIO; through the one that wrote: EIO
+pass late-dsync a write is lost; the next one, with O_DSYNC: EIO; after a second crash it is there on the other node
+fail late-size a write that made the file 24576 bytes is lost; opened after the crash, lseek to the end: EIO, fstat: 16384
+pass late-read a write is lost; cat: cat: /home/rsrun/pk/run.J02gdc/kills-a/late.late-read0: Input/output error; the command: sync: error syncing '/home/rsrun/pk/run.J02gdc/kills-a/late.late-read0': Input/output error; cat after i
+pass late-read-open a write is lost; cat: cat: /home/rsrun/pk/run.J02gdc/kills-a/late.late-read-open0: Input/output error; the command: sync: error syncing '/home/rsrun/pk/run.J02gdc/kills-a/late.late-read-open0': Input/output err
+   14282 transactions seen to commit, 0 lost, 0 committed unseen, 0 twice; balances ['-557995', '-557995', '-557995', '-557995']
+count: pgbench-kills:server round 1, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   17390 transactions seen to commit, 0 lost, 1 committed unseen, 0 twice; balances ['518036', '518036', '518036', '518036']
+count: pgbench-kills:server round 1, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   pgbench-kills:daemon: 11 kills adopted, 6 met a call in flight, 10 calls resent; 11 lost unsaved writes of an open file
+   6231 transactions seen to commit, 0 lost, 7 committed unseen, 0 twice; balances ['-150240', '-150240', '-150240', '-150240']
+count: pgbench-kills:daemon round 1, kills 11, that lost writes 11, rows gone before the server's kill 0, after recovery 0, panics 3
+   pgbench-kills:lapse: 3 kills adopted, 2 met a call in flight, 4 calls resent; 3 lost unsaved writes of an open file
+   6753 transactions seen to commit, 0 lost, 5 committed unseen, 0 twice; balances ['-117551', '-117551', '-117551', '-117551']
+count: pgbench-kills:lapse round 1, kills 3, that lost writes 3, rows gone before the server's kill 0, after recovery 0, panics 6
+   pgbench-kills:both: 1 kills adopted, 1 met a call in flight, 1 calls resent; 1 lost unsaved writes of an open file
+   9883 transactions seen to commit, 0 lost, 2 committed unseen, 0 twice; balances ['358965', '358965', '358965', '358965']
+count: pgbench-kills:both round 1, kills 1, that lost writes 1, rows gone before the server's kill 0, after recovery 0, panics 0
+   18490 transactions seen to commit, 0 lost, 0 committed unseen, 0 twice; balances ['129091', '129091', '129091', '129091']
+count: pgbench-kills:server round 2, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   18095 transactions seen to commit, 0 lost, 0 committed unseen, 0 twice; balances ['475413', '475413', '475413', '475413']
+count: pgbench-kills:server round 2, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   pgbench-kills:daemon: 11 kills adopted, 4 met a call in flight, 9 calls resent; 11 lost unsaved writes of an open file
+   5548 transactions seen to commit, 0 lost, 2 committed unseen, 0 twice; balances ['-149563', '-149563', '-149563', '-149563']
+count: pgbench-kills:daemon round 2, kills 11, that lost writes 11, rows gone before the server's kill 0, after recovery 0, panics 2
+   pgbench-kills:lapse: 3 kills adopted, 3 met a call in flight, 7 calls resent; 3 lost unsaved writes of an open file
+   5493 transactions seen to commit, 0 lost, 3 committed unseen, 0 twice; balances ['-384598', '-384598', '-384598', '-384598']
+count: pgbench-kills:lapse round 2, kills 3, that lost writes 3, rows gone before the server's kill 0, after recovery 0, panics 5
+   pgbench-kills:both: 1 kills adopted, 1 met a call in flight, 3 calls resent; 1 lost unsaved writes of an open file
+   11024 transactions seen to commit, 0 lost, 2 committed unseen, 0 twice; balances ['-24879', '-24879', '-24879', '-24879']
+count: pgbench-kills:both round 2, kills 1, that lost writes 1, rows gone before the server's kill 0, after recovery 0, panics 0
+FAILED: pgbench-kills:late-size (a write that made the file 24576 bytes is lost; opened after the crash, lseek to the end: EIO, fstat: 16384)
+== run 10 22:54:05 strace=
+pass late-fsync a write is lost; fsync through a descriptor opened after the crash: EIO; through the one that wrote: EIO
+pass late-dsync a write is lost; the next one, with O_DSYNC: EIO; after a second crash it is there on the other node
+fail late-size a write that made the file 24576 bytes is lost; opened after the crash, lseek to the end: EIO, fstat: 16384
+pass late-read a write is lost; cat: cat: /home/rsrun/pk/run.9DtHZ7/kills-a/late.late-read0: Input/output error; the command: sync: error syncing '/home/rsrun/pk/run.9DtHZ7/kills-a/late.late-read0': Input/output error; cat after i
+pass late-read-open a write is lost; cat: cat: /home/rsrun/pk/run.9DtHZ7/kills-a/late.late-read-open0: Input/output error; the command: sync: error syncing '/home/rsrun/pk/run.9DtHZ7/kills-a/late.late-read-open0': Input/output err
+   20467 transactions seen to commit, 0 lost, 0 committed unseen, 0 twice; balances ['-256974', '-256974', '-256974', '-256974']
+count: pgbench-kills:server round 1, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   20997 transactions seen to commit, 0 lost, 4 committed unseen, 0 twice; balances ['610661', '610661', '610661', '610661']
+count: pgbench-kills:server round 1, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   pgbench-kills:daemon: 11 kills adopted, 4 met a call in flight, 20 calls resent; 11 lost unsaved writes of an open file
+   24919 transactions seen to commit, 0 lost, 7 committed unseen, 0 twice; balances ['-579365', '-579365', '-579365', '-579365']
+count: pgbench-kills:daemon round 1, kills 11, that lost writes 11, rows gone before the server's kill 0, after recovery 0, panics 4
+   pgbench-kills:lapse: 2 kills adopted, 2 met a call in flight, 7 calls resent; 2 lost unsaved writes of an open file
+   15314 transactions seen to commit, 0 lost, 4 committed unseen, 0 twice; balances ['225414', '225414', '225414', '225414']
+count: pgbench-kills:lapse round 1, kills 2, that lost writes 2, rows gone before the server's kill 0, after recovery 0, panics 6
+   pgbench-kills:both: 1 kills adopted, 1 met a call in flight, 2 calls resent; 1 lost unsaved writes of an open file
+   17858 transactions seen to commit, 0 lost, 1 committed unseen, 0 twice; balances ['118377', '118377', '118377', '118377']
+count: pgbench-kills:both round 1, kills 1, that lost writes 1, rows gone before the server's kill 0, after recovery 0, panics 0
+   27696 transactions seen to commit, 0 lost, 1 committed unseen, 0 twice; balances ['65698', '65698', '65698', '65698']
+count: pgbench-kills:server round 2, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   26118 transactions seen to commit, 0 lost, 0 committed unseen, 0 twice; balances ['-883519', '-883519', '-883519', '-883519']
+count: pgbench-kills:server round 2, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   pgbench-kills:daemon: 10 kills adopted, 6 met a call in flight, 25 calls resent; 10 lost unsaved writes of an open file
+   18784 transactions seen to commit, 0 lost, 5 committed unseen, 0 twice; balances ['269310', '269310', '269310', '269310']
+count: pgbench-kills:daemon round 2, kills 10, that lost writes 10, rows gone before the server's kill 0, after recovery 0, panics 6
+   pgbench-kills:lapse: 2 kills adopted, 2 met a call in flight, 4 calls resent; 2 lost unsaved writes of an open file
+   9037 transactions seen to commit, 0 lost, 3 committed unseen, 0 twice; balances ['-298781', '-298781', '-298781', '-298781']
+count: pgbench-kills:lapse round 2, kills 2, that lost writes 2, rows gone before the server's kill 0, after recovery 0, panics 3
+   pgbench-kills:both: 1 kills adopted, 1 met a call in flight, 3 calls resent; 1 lost unsaved writes of an open file
+   12763 transactions seen to commit, 0 lost, 4 committed unseen, 0 twice; balances ['-177273', '-177273', '-177273', '-177273']
+count: pgbench-kills:both round 2, kills 1, that lost writes 1, rows gone before the server's kill 0, after recovery 0, panics 0
+FAILED: pgbench-kills:late-size (a write that made the file 24576 bytes is lost; opened after the crash, lseek to the end: EIO, fstat: 16384)
+== run 11 23:08:39 strace=
+pass late-fsync a write is lost; fsync through a descriptor opened after the crash: EIO; through the one that wrote: EIO
+pass late-dsync a write is lost; the next one, with O_DSYNC: EIO; after a second crash it is there on the other node
+fail late-size a write that made the file 24576 bytes is lost; opened after the crash, lseek to the end: EIO, fstat: 16384
+pass late-read a write is lost; cat: cat: /home/rsrun/pk/run.thqrUA/kills-a/late.late-read0: Input/output error; the command: sync: error syncing '/home/rsrun/pk/run.thqrUA/kills-a/late.late-read0': Input/output error; cat after i
+pass late-read-open a write is lost; cat: cat: /home/rsrun/pk/run.thqrUA/kills-a/late.late-read-open0: Input/output error; the command: sync: error syncing '/home/rsrun/pk/run.thqrUA/kills-a/late.late-read-open0': Input/output err
+   20555 transactions seen to commit, 0 lost, 1 committed unseen, 0 twice; balances ['-90286', '-90286', '-90286', '-90286']
+count: pgbench-kills:server round 1, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   21668 transactions seen to commit, 0 lost, 0 committed unseen, 0 twice; balances ['293377', '293377', '293377', '293377']
+count: pgbench-kills:server round 1, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   pgbench-kills:daemon: 10 kills adopted, 4 met a call in flight, 19 calls resent; 10 lost unsaved writes of an open file
+   8301 transactions seen to commit, 0 lost, 3 committed unseen, 0 twice; balances ['-110405', '-110405', '-110405', '-110405']
+count: pgbench-kills:daemon round 1, kills 10, that lost writes 10, rows gone before the server's kill 0, after recovery 0, panics 2
+   pgbench-kills:lapse: 3 kills adopted, 2 met a call in flight, 6 calls resent; 3 lost unsaved writes of an open file
+   14172 transactions seen to commit, 0 lost, 2 committed unseen, 0 twice; balances ['80676', '80676', '80676', '80676']
+count: pgbench-kills:lapse round 1, kills 3, that lost writes 3, rows gone before the server's kill 0, after recovery 0, panics 7
+   pgbench-kills:both: 1 kills adopted, 1 met a call in flight, 6 calls resent; 1 lost unsaved writes of an open file
+   15646 transactions seen to commit, 0 lost, 2 committed unseen, 0 twice; balances ['242098', '242098', '242098', '242098']
+count: pgbench-kills:both round 1, kills 1, that lost writes 1, rows gone before the server's kill 0, after recovery 0, panics 0
+   22491 transactions seen to commit, 0 lost, 1 committed unseen, 0 twice; balances ['-370690', '-370690', '-370690', '-370690']
+count: pgbench-kills:server round 2, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   21113 transactions seen to commit, 0 lost, 3 committed unseen, 0 twice; balances ['188925', '188925', '188925', '188925']
+count: pgbench-kills:server round 2, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   pgbench-kills:daemon: 10 kills adopted, 5 met a call in flight, 11 calls resent; 10 lost unsaved writes of an open file
+   9779 transactions seen to commit, 0 lost, 1 committed unseen, 0 twice; balances ['-499660', '-499660', '-499660', '-499660']
+count: pgbench-kills:daemon round 2, kills 10, that lost writes 10, rows gone before the server's kill 0, after recovery 0, panics 2
+   pgbench-kills:lapse: 3 kills adopted, 2 met a call in flight, 13 calls resent; 2 lost unsaved writes of an open file
+   14841 transactions seen to commit, 0 lost, 5 committed unseen, 0 twice; balances ['-98408', '-98408', '-98408', '-98408']
+count: pgbench-kills:lapse round 2, kills 3, that lost writes 2, rows gone before the server's kill 0, after recovery 0, panics 6
+   pgbench-kills:both: 1 kills adopted, 1 met a call in flight, 6 calls resent; 1 lost unsaved writes of an open file
+   19514 transactions seen to commit, 0 lost, 3 committed unseen, 0 twice; balances ['145094', '145094', '145094', '145094']
+count: pgbench-kills:both round 2, kills 1, that lost writes 1, rows gone before the server's kill 0, after recovery 0, panics 0
+FAILED: pgbench-kills:late-size (a write that made the file 24576 bytes is lost; opened after the crash, lseek to the end: EIO, fstat: 16384)
+== run 12 23:23:38 strace=1
+pass late-fsync a write is lost; fsync through a descriptor opened after the crash: EIO; through the one that wrote: EIO
+pass late-dsync a write is lost; the next one, with O_DSYNC: EIO; after a second crash it is there on the other node
+fail late-size a write that made the file 24576 bytes is lost; opened after the crash, lseek to the end: EIO, fstat: 16384
+pass late-read a write is lost; cat: cat: /home/rsrun/pk/run.3J0DNh/kills-a/late.late-read0: Input/output error; the command: sync: error syncing '/home/rsrun/pk/run.3J0DNh/kills-a/late.late-read0': Input/output error; cat after i
+pass late-read-open a write is lost; cat: cat: /home/rsrun/pk/run.3J0DNh/kills-a/late.late-read-open0: Input/output error; the command: sync: error syncing '/home/rsrun/pk/run.3J0DNh/kills-a/late.late-read-open0': Input/output err
+   10584 transactions seen to commit, 0 lost, 0 committed unseen, 0 twice; balances ['-357879', '-357879', '-357879', '-357879']
+count: pgbench-kills:server round 1, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   15656 transactions seen to commit, 0 lost, 3 committed unseen, 0 twice; balances ['480969', '480969', '480969', '480969']
+count: pgbench-kills:server round 1, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   pgbench-kills:daemon: 11 kills adopted, 5 met a call in flight, 8 calls resent; 11 lost unsaved writes of an open file
+   6941 transactions seen to commit, 0 lost, 12 committed unseen, 0 twice; balances ['104258', '104258', '104258', '104258']
+count: pgbench-kills:daemon round 1, kills 11, that lost writes 11, rows gone before the server's kill 0, after recovery 0, panics 3
+   pgbench-kills:lapse: 3 kills adopted, 2 met a call in flight, 2 calls resent; 3 lost unsaved writes of an open file
+   5856 transactions seen to commit, 0 lost, 3 committed unseen, 0 twice; balances ['462879', '462879', '462879', '462879']
+count: pgbench-kills:lapse round 1, kills 3, that lost writes 3, rows gone before the server's kill 0, after recovery 0, panics 7
+   pgbench-kills:both: 1 kills adopted, 1 met a call in flight, 5 calls resent; 1 lost unsaved writes of an open file
+   12970 transactions seen to commit, 0 lost, 3 committed unseen, 0 twice; balances ['362043', '362043', '362043', '362043']
+count: pgbench-kills:both round 1, kills 1, that lost writes 1, rows gone before the server's kill 0, after recovery 0, panics 0
+   16957 transactions seen to commit, 0 lost, 2 committed unseen, 0 twice; balances ['330270', '330270', '330270', '330270']
+count: pgbench-kills:server round 2, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   15198 transactions seen to commit, 0 lost, 5 committed unseen, 0 twice; balances ['470425', '470425', '470425', '470425']
+count: pgbench-kills:server round 2, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   pgbench-kills:daemon: 11 kills adopted, 8 met a call in flight, 13 calls resent; 5 lost unsaved writes of an open file
+   4970 transactions seen to commit, 0 lost, 7 committed unseen, 0 twice; balances ['-88396', '-88396', '-88396', '-88396']
+count: pgbench-kills:daemon round 2, kills 11, that lost writes 5, rows gone before the server's kill 0, after recovery 0, panics 2
+   pgbench-kills:lapse: 3 kills adopted, 2 met a call in flight, 8 calls resent; 3 lost unsaved writes of an open file
+   4305 transactions seen to commit, 0 lost, 7 committed unseen, 0 twice; balances ['72753', '72753', '72753', '72753']
+count: pgbench-kills:lapse round 2, kills 3, that lost writes 3, rows gone before the server's kill 0, after recovery 0, panics 7
+   pgbench-kills:both: 1 kills adopted, 1 met a call in flight, 4 calls resent; 1 lost unsaved writes of an open file
+   12658 transactions seen to commit, 0 lost, 6 committed unseen, 0 twice; balances ['-497401', '-497401', '-497401', '-497401']
+count: pgbench-kills:both round 2, kills 1, that lost writes 1, rows gone before the server's kill 0, after recovery 0, panics 0
+FAILED: pgbench-kills:late-size (a write that made the file 24576 bytes is lost; opened after the crash, lseek to the end: EIO, fstat: 16384)
+== run 13 23:40:25 strace=
+pass late-fsync a write is lost; fsync through a descriptor opened after the crash: EIO; through the one that wrote: EIO
+pass late-dsync a write is lost; the next one, with O_DSYNC: EIO; after a second crash it is there on the other node
+fail late-size a write that made the file 24576 bytes is lost; opened after the crash, lseek to the end: EIO, fstat: 16384
+pass late-read a write is lost; cat: cat: /home/rsrun/pk/run.GDqBlW/kills-a/late.late-read0: Input/output error; the command: sync: error syncing '/home/rsrun/pk/run.GDqBlW/kills-a/late.late-read0': Input/output error; cat after i
+pass late-read-open a write is lost; cat: cat: /home/rsrun/pk/run.GDqBlW/kills-a/late.late-read-open0: Input/output error; the command: sync: error syncing '/home/rsrun/pk/run.GDqBlW/kills-a/late.late-read-open0': Input/output err
+   19370 transactions seen to commit, 0 lost, 1 committed unseen, 0 twice; balances ['40380', '40380', '40380', '40380']
+count: pgbench-kills:server round 1, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   17328 transactions seen to commit, 0 lost, 2 committed unseen, 0 twice; balances ['-42438', '-42438', '-42438', '-42438']
+count: pgbench-kills:server round 1, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   pgbench-kills:daemon: 12 kills adopted, 6 met a call in flight, 17 calls resent; 12 lost unsaved writes of an open file
+   12384 transactions seen to commit, 0 lost, 0 committed unseen, 0 twice; balances ['-194177', '-194177', '-194177', '-194177']
+count: pgbench-kills:daemon round 1, kills 12, that lost writes 12, rows gone before the server's kill 0, after recovery 0, panics 3
+   pgbench-kills:lapse: 3 kills adopted, 3 met a call in flight, 16 calls resent; 3 lost unsaved writes of an open file
+   12071 transactions seen to commit, 0 lost, 6 committed unseen, 0 twice; balances ['347473', '347473', '347473', '347473']
+count: pgbench-kills:lapse round 1, kills 3, that lost writes 3, rows gone before the server's kill 0, after recovery 0, panics 5
+   pgbench-kills:both: 1 kills adopted, 1 met a call in flight, 7 calls resent; 1 lost unsaved writes of an open file
+   16433 transactions seen to commit, 0 lost, 2 committed unseen, 0 twice; balances ['109514', '109514', '109514', '109514']
+count: pgbench-kills:both round 1, kills 1, that lost writes 1, rows gone before the server's kill 0, after recovery 0, panics 0
+   28641 transactions seen to commit, 0 lost, 0 committed unseen, 0 twice; balances ['79987', '79987', '79987', '79987']
+count: pgbench-kills:server round 2, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   21082 transactions seen to commit, 0 lost, 3 committed unseen, 0 twice; balances ['-355640', '-355640', '-355640', '-355640']
+count: pgbench-kills:server round 2, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   pgbench-kills:daemon: 12 kills adopted, 7 met a call in flight, 17 calls resent; 12 lost unsaved writes of an open file
+   18740 transactions seen to commit, 0 lost, 7 committed unseen, 0 twice; balances ['-230078', '-230078', '-230078', '-230078']
+count: pgbench-kills:daemon round 2, kills 12, that lost writes 12, rows gone before the server's kill 0, after recovery 0, panics 4
+   pgbench-kills:lapse: 3 kills adopted, 3 met a call in flight, 9 calls resent; 3 lost unsaved writes of an open file
+   14090 transactions seen to commit, 0 lost, 5 committed unseen, 0 twice; balances ['73483', '73483', '73483', '73483']
+count: pgbench-kills:lapse round 2, kills 3, that lost writes 3, rows gone before the server's kill 0, after recovery 0, panics 7
+   pgbench-kills:both: 1 kills adopted, 1 met a call in flight, 6 calls resent; 1 lost unsaved writes of an open file
+   19412 transactions seen to commit, 0 lost, 2 committed unseen, 0 twice; balances ['-281656', '-281656', '-281656', '-281656']
+count: pgbench-kills:both round 2, kills 1, that lost writes 1, rows gone before the server's kill 0, after recovery 0, panics 0
+FAILED: pgbench-kills:late-size (a write that made the file 24576 bytes is lost; opened after the crash, lseek to the end: EIO, fstat: 16384)
+== run 14 23:55:24 strace=
+pass late-fsync a write is lost; fsync through a descriptor opened after the crash: EIO; through the one that wrote: EIO
+pass late-dsync a write is lost; the next one, with O_DSYNC: EIO; after a second crash it is there on the other node
+fail late-size a write that made the file 24576 bytes is lost; opened after the crash, lseek to the end: EIO, fstat: 16384
+pass late-read a write is lost; cat: cat: /home/rsrun/pk/run.ZVYoKn/kills-a/late.late-read0: Input/output error; the command: sync: error syncing '/home/rsrun/pk/run.ZVYoKn/kills-a/late.late-read0': Input/output error; cat after i
+pass late-read-open a write is lost; cat: cat: /home/rsrun/pk/run.ZVYoKn/kills-a/late.late-read-open0: Input/output error; the command: sync: error syncing '/home/rsrun/pk/run.ZVYoKn/kills-a/late.late-read-open0': Input/output err
+   19278 transactions seen to commit, 0 lost, 2 committed unseen, 0 twice; balances ['137704', '137704', '137704', '137704']
+count: pgbench-kills:server round 1, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   20880 transactions seen to commit, 0 lost, 1 committed unseen, 0 twice; balances ['113142', '113142', '113142', '113142']
+count: pgbench-kills:server round 1, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   pgbench-kills:daemon: 11 kills adopted, 5 met a call in flight, 12 calls resent; 11 lost unsaved writes of an open file
+   12920 transactions seen to commit, 0 lost, 1 committed unseen, 0 twice; balances ['93087', '93087', '93087', '93087']
+count: pgbench-kills:daemon round 1, kills 11, that lost writes 11, rows gone before the server's kill 0, after recovery 0, panics 2
+   pgbench-kills:lapse: 3 kills adopted, 3 met a call in flight, 8 calls resent; 3 lost unsaved writes of an open file
+   16370 transactions seen to commit, 0 lost, 10 committed unseen, 0 twice; balances ['111139', '111139', '111139', '111139']
+count: pgbench-kills:lapse round 1, kills 3, that lost writes 3, rows gone before the server's kill 0, after recovery 0, panics 7
+   pgbench-kills:both: 1 kills adopted, 1 met a call in flight, 3 calls resent; 1 lost unsaved writes of an open file
+   20355 transactions seen to commit, 0 lost, 1 committed unseen, 0 twice; balances ['82646', '82646', '82646', '82646']
+count: pgbench-kills:both round 1, kills 1, that lost writes 1, rows gone before the server's kill 0, after recovery 0, panics 0
+   28365 transactions seen to commit, 0 lost, 2 committed unseen, 0 twice; balances ['894869', '894869', '894869', '894869']
+count: pgbench-kills:server round 2, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   23308 transactions seen to commit, 0 lost, 1 committed unseen, 0 twice; balances ['371010', '371010', '371010', '371010']
+count: pgbench-kills:server round 2, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   pgbench-kills:daemon: 11 kills adopted, 9 met a call in flight, 29 calls resent; 10 lost unsaved writes of an open file
+   34128 transactions seen to commit, 0 lost, 14 committed unseen, 0 twice; balances ['135798', '135798', '135798', '135798']
+count: pgbench-kills:daemon round 2, kills 11, that lost writes 10, rows gone before the server's kill 0, after recovery 0, panics 6
+   pgbench-kills:lapse: 3 kills adopted, 1 met a call in flight, 6 calls resent; 2 lost unsaved writes of an open file
+   15339 transactions seen to commit, 0 lost, 3 committed unseen, 0 twice; balances ['74329', '74329', '74329', '74329']
+count: pgbench-kills:lapse round 2, kills 3, that lost writes 2, rows gone before the server's kill 0, after recovery 0, panics 6
+   pgbench-kills:both: 1 kills adopted, 1 met a call in flight, 7 calls resent; 1 lost unsaved writes of an open file
+   20381 transactions seen to commit, 0 lost, 4 committed unseen, 0 twice; balances ['769934', '769934', '769934', '769934']
+count: pgbench-kills:both round 2, kills 1, that lost writes 1, rows gone before the server's kill 0, after recovery 0, panics 0
+FAILED: pgbench-kills:late-size (a write that made the file 24576 bytes is lost; opened after the crash, lseek to the end: EIO, fstat: 16384)
+== run 15 00:10:47 strace=1
+pass late-fsync a write is lost; fsync through a descriptor opened after the crash: EIO; through the one that wrote: EIO
+pass late-dsync a write is lost; the next one, with O_DSYNC: EIO; after a second crash it is there on the other node
+fail late-size a write that made the file 24576 bytes is lost; opened after the crash, lseek to the end: EIO, fstat: 16384
+pass late-read a write is lost; cat: cat: /home/rsrun/pk/run.Mak4fn/kills-a/late.late-read0: Input/output error; the command: sync: error syncing '/home/rsrun/pk/run.Mak4fn/kills-a/late.late-read0': Input/output error; cat after i
+pass late-read-open a write is lost; cat: cat: /home/rsrun/pk/run.Mak4fn/kills-a/late.late-read-open0: Input/output error; the command: sync: error syncing '/home/rsrun/pk/run.Mak4fn/kills-a/late.late-read-open0': Input/output err
+   17760 transactions seen to commit, 0 lost, 3 committed unseen, 0 twice; balances ['92337', '92337', '92337', '92337']
+count: pgbench-kills:server round 1, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   19075 transactions seen to commit, 0 lost, 2 committed unseen, 0 twice; balances ['-286662', '-286662', '-286662', '-286662']
+count: pgbench-kills:server round 1, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   pgbench-kills:daemon: 12 kills adopted, 11 met a call in flight, 18 calls resent; 12 lost unsaved writes of an open file
+   7130 transactions seen to commit, 0 lost, 3 committed unseen, 0 twice; balances ['499006', '499006', '499006', '499006']
+count: pgbench-kills:daemon round 1, kills 12, that lost writes 12, rows gone before the server's kill 0, after recovery 0, panics 2
+   pgbench-kills:lapse: 3 kills adopted, 2 met a call in flight, 6 calls resent; 3 lost unsaved writes of an open file
+   6495 transactions seen to commit, 0 lost, 4 committed unseen, 0 twice; balances ['158906', '158906', '158906', '158906']
+count: pgbench-kills:lapse round 1, kills 3, that lost writes 3, rows gone before the server's kill 0, after recovery 0, panics 6
+   pgbench-kills:both: 1 kills adopted, 1 met a call in flight, 4 calls resent; 1 lost unsaved writes of an open file
+   13132 transactions seen to commit, 0 lost, 5 committed unseen, 0 twice; balances ['-20021', '-20021', '-20021', '-20021']
+count: pgbench-kills:both round 1, kills 1, that lost writes 1, rows gone before the server's kill 0, after recovery 0, panics 0
+   19314 transactions seen to commit, 0 lost, 1 committed unseen, 0 twice; balances ['-1108556', '-1108556', '-1108556', '-1108556']
+count: pgbench-kills:server round 2, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   18964 transactions seen to commit, 0 lost, 1 committed unseen, 0 twice; balances ['308587', '308587', '308587', '308587']
+count: pgbench-kills:server round 2, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   pgbench-kills:daemon: 12 kills adopted, 10 met a call in flight, 15 calls resent; 12 lost unsaved writes of an open file
+   6930 transactions seen to commit, 0 lost, 3 committed unseen, 0 twice; balances ['-66659', '-66659', '-66659', '-66659']
+count: pgbench-kills:daemon round 2, kills 12, that lost writes 12, rows gone before the server's kill 0, after recovery 0, panics 3
+   pgbench-kills:lapse: 3 kills adopted, 1 met a call in flight, 1 calls resent; 3 lost unsaved writes of an open file
+   6347 transactions seen to commit, 0 lost, 5 committed unseen, 0 twice; balances ['198287', '198287', '198287', '198287']
+count: pgbench-kills:lapse round 2, kills 3, that lost writes 3, rows gone before the server's kill 0, after recovery 0, panics 6
+   pgbench-kills:both: 1 kills adopted, 1 met a call in flight, 2 calls resent; 1 lost unsaved writes of an open file
+   12663 transactions seen to commit, 0 lost, 5 committed unseen, 0 twice; balances ['-62682', '-62682', '-62682', '-62682']
+count: pgbench-kills:both round 2, kills 1, that lost writes 1, rows gone before the server's kill 0, after recovery 0, panics 0
+FAILED: pgbench-kills:late-size (a write that made the file 24576 bytes is lost; opened after the crash, lseek to the end: EIO, fstat: 16384)
+== run 16 00:25:59 strace=
+pass late-fsync a write is lost; fsync through a descriptor opened after the crash: EIO; through the one that wrote: EIO
+pass late-dsync a write is lost; the next one, with O_DSYNC: EIO; after a second crash it is there on the other node
+fail late-size a write that made the file 24576 bytes is lost; opened after the crash, lseek to the end: EIO, fstat: 16384
+pass late-read a write is lost; cat: cat: /home/rsrun/pk/run.ebEJz4/kills-a/late.late-read0: Input/output error; the command: sync: error syncing '/home/rsrun/pk/run.ebEJz4/kills-a/late.late-read0': Input/output error; cat after i
+pass late-read-open a write is lost; cat: cat: /home/rsrun/pk/run.ebEJz4/kills-a/late.late-read-open0: Input/output error; the command: sync: error syncing '/home/rsrun/pk/run.ebEJz4/kills-a/late.late-read-open0': Input/output err
+   20680 transactions seen to commit, 0 lost, 0 committed unseen, 0 twice; balances ['-135179', '-135179', '-135179', '-135179']
+count: pgbench-kills:server round 1, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   23332 transactions seen to commit, 0 lost, 1 committed unseen, 0 twice; balances ['-295366', '-295366', '-295366', '-295366']
+count: pgbench-kills:server round 1, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   pgbench-kills:daemon: 12 kills adopted, 8 met a call in flight, 18 calls resent; 11 lost unsaved writes of an open file
+   13222 transactions seen to commit, 0 lost, 0 committed unseen, 0 twice; balances ['-227635', '-227635', '-227635', '-227635']
+count: pgbench-kills:daemon round 1, kills 12, that lost writes 11, rows gone before the server's kill 0, after recovery 0, panics 3
+   pgbench-kills:lapse: 2 kills adopted, 1 met a call in flight, 6 calls resent; 2 lost unsaved writes of an open file
+   11077 transactions seen to commit, 0 lost, 1 committed unseen, 0 twice; balances ['363025', '363025', '363025', '363025']
+count: pgbench-kills:lapse round 1, kills 2, that lost writes 2, rows gone before the server's kill 0, after recovery 0, panics 5
+   pgbench-kills:both: 1 kills adopted, 1 met a call in flight, 4 calls resent; 1 lost unsaved writes of an open file
+   19277 transactions seen to commit, 0 lost, 5 committed unseen, 0 twice; balances ['11978', '11978', '11978', '11978']
+count: pgbench-kills:both round 1, kills 1, that lost writes 1, rows gone before the server's kill 0, after recovery 0, panics 0
+   20246 transactions seen to commit, 0 lost, 0 committed unseen, 0 twice; balances ['-686361', '-686361', '-686361', '-686361']
+count: pgbench-kills:server round 2, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   19575 transactions seen to commit, 0 lost, 1 committed unseen, 0 twice; balances ['-608663', '-608663', '-608663', '-608663']
+count: pgbench-kills:server round 2, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   pgbench-kills:daemon: 12 kills adopted, 9 met a call in flight, 26 calls resent; 11 lost unsaved writes of an open file
+   26878 transactions seen to commit, 0 lost, 11 committed unseen, 0 twice; balances ['-76990', '-76990', '-76990', '-76990']
+count: pgbench-kills:daemon round 2, kills 12, that lost writes 11, rows gone before the server's kill 0, after recovery 0, panics 7
+   pgbench-kills:lapse: 3 kills adopted, 3 met a call in flight, 12 calls resent; 3 lost unsaved writes of an open file
+   15180 transactions seen to commit, 0 lost, 7 committed unseen, 0 twice; balances ['-327893', '-327893', '-327893', '-327893']
+count: pgbench-kills:lapse round 2, kills 3, that lost writes 3, rows gone before the server's kill 0, after recovery 0, panics 7
+   pgbench-kills:both: 1 kills adopted, 1 met a call in flight, 4 calls resent; 1 lost unsaved writes of an open file
+   21065 transactions seen to commit, 0 lost, 2 committed unseen, 0 twice; balances ['-540972', '-540972', '-540972', '-540972']
+count: pgbench-kills:both round 2, kills 1, that lost writes 1, rows gone before the server's kill 0, after recovery 0, panics 0
+FAILED: pgbench-kills:late-size (a write that made the file 24576 bytes is lost; opened after the crash, lseek to the end: EIO, fstat: 16384)
+== run 17 00:40:48 strace=
+pass late-fsync a write is lost; fsync through a descriptor opened after the crash: EIO; through the one that wrote: EIO
+pass late-dsync a write is lost; the next one, with O_DSYNC: EIO; after a second crash it is there on the other node
+fail late-size a write that made the file 24576 bytes is lost; opened after the crash, lseek to the end: EIO, fstat: 16384
+pass late-read a write is lost; cat: cat: /home/rsrun/pk/run.Yps6md/kills-a/late.late-read0: Input/output error; the command: sync: error syncing '/home/rsrun/pk/run.Yps6md/kills-a/late.late-read0': Input/output error; cat after i
+pass late-read-open a write is lost; cat: cat: /home/rsrun/pk/run.Yps6md/kills-a/late.late-read-open0: Input/output error; the command: sync: error syncing '/home/rsrun/pk/run.Yps6md/kills-a/late.late-read-open0': Input/output err
+   19451 transactions seen to commit, 0 lost, 3 committed unseen, 0 twice; balances ['-429969', '-429969', '-429969', '-429969']
+count: pgbench-kills:server round 1, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   12273 transactions seen to commit, 0 lost, 1 committed unseen, 0 twice; balances ['-573674', '-573674', '-573674', '-573674']
+count: pgbench-kills:server round 1, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   pgbench-kills:daemon: 12 kills adopted, 5 met a call in flight, 11 calls resent; 12 lost unsaved writes of an open file
+   3691 transactions seen to commit, 0 lost, 1 committed unseen, 0 twice; balances ['-33372', '-33372', '-33372', '-33372']
+count: pgbench-kills:daemon round 1, kills 12, that lost writes 12, rows gone before the server's kill 0, after recovery 0, panics 2
+   pgbench-kills:lapse: 3 kills adopted, 3 met a call in flight, 8 calls resent; 3 lost unsaved writes of an open file
+   11108 transactions seen to commit, 0 lost, 4 committed unseen, 0 twice; balances ['-778857', '-778857', '-778857', '-778857']
+count: pgbench-kills:lapse round 1, kills 3, that lost writes 3, rows gone before the server's kill 0, after recovery 0, panics 7
+   pgbench-kills:both: 1 kills adopted, 1 met a call in flight, 4 calls resent; 1 lost unsaved writes of an open file
+   13807 transactions seen to commit, 0 lost, 1 committed unseen, 0 twice; balances ['386261', '386261', '386261', '386261']
+count: pgbench-kills:both round 1, kills 1, that lost writes 1, rows gone before the server's kill 0, after recovery 0, panics 0
+   20715 transactions seen to commit, 0 lost, 1 committed unseen, 0 twice; balances ['-738555', '-738555', '-738555', '-738555']
+count: pgbench-kills:server round 2, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   22258 transactions seen to commit, 0 lost, 1 committed unseen, 0 twice; balances ['-25069', '-25069', '-25069', '-25069']
+count: pgbench-kills:server round 2, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   pgbench-kills:daemon: 12 kills adopted, 11 met a call in flight, 28 calls resent; 12 lost unsaved writes of an open file
+   15943 transactions seen to commit, 0 lost, 5 committed unseen, 0 twice; balances ['-626968', '-626968', '-626968', '-626968']
+count: pgbench-kills:daemon round 2, kills 12, that lost writes 12, rows gone before the server's kill 0, after recovery 0, panics 4
+   pgbench-kills:lapse: 3 kills adopted, 3 met a call in flight, 12 calls resent; 3 lost unsaved writes of an open file
+   11713 transactions seen to commit, 0 lost, 4 committed unseen, 0 twice; balances ['-59552', '-59552', '-59552', '-59552']
+count: pgbench-kills:lapse round 2, kills 3, that lost writes 3, rows gone before the server's kill 0, after recovery 0, panics 4
+   pgbench-kills:both: 1 kills adopted, 1 met a call in flight, 6 calls resent; 1 lost unsaved writes of an open file
+   14112 transactions seen to commit, 0 lost, 1 committed unseen, 0 twice; balances ['165401', '165401', '165401', '165401']
+count: pgbench-kills:both round 2, kills 1, that lost writes 1, rows gone before the server's kill 0, after recovery 0, panics 0
+FAILED: pgbench-kills:late-size (a write that made the file 24576 bytes is lost; opened after the crash, lseek to the end: EIO, fstat: 16384)
+== run 18 00:57:59 strace=1
+pass late-fsync a write is lost; fsync through a descriptor opened after the crash: EIO; through the one that wrote: EIO
+pass late-dsync a write is lost; the next one, with O_DSYNC: EIO; after a second crash it is there on the other node
+fail late-size a write that made the file 24576 bytes is lost; opened after the crash, lseek to the end: EIO, fstat: 16384
+pass late-read a write is lost; cat: cat: /home/rsrun/pk/run.x17ZxH/kills-a/late.late-read0: Input/output error; the command: sync: error syncing '/home/rsrun/pk/run.x17ZxH/kills-a/late.late-read0': Input/output error; cat after i
+pass late-read-open a write is lost; cat: cat: /home/rsrun/pk/run.x17ZxH/kills-a/late.late-read-open0: Input/output error; the command: sync: error syncing '/home/rsrun/pk/run.x17ZxH/kills-a/late.late-read-open0': Input/output err
+   15841 transactions seen to commit, 0 lost, 5 committed unseen, 0 twice; balances ['-260693', '-260693', '-260693', '-260693']
+count: pgbench-kills:server round 1, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   12090 transactions seen to commit, 0 lost, 1 committed unseen, 0 twice; balances ['-10515', '-10515', '-10515', '-10515']
+count: pgbench-kills:server round 1, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   pgbench-kills:daemon: 11 kills adopted, 7 met a call in flight, 11 calls resent; 10 lost unsaved writes of an open file
+   4878 transactions seen to commit, 0 lost, 3 committed unseen, 0 twice; balances ['-10634', '-10634', '-10634', '-10634']
+count: pgbench-kills:daemon round 1, kills 11, that lost writes 10, rows gone before the server's kill 0, after recovery 0, panics 4
+   pgbench-kills:lapse: 3 kills adopted, 3 met a call in flight, 14 calls resent; 3 lost unsaved writes of an open file
+   4303 transactions seen to commit, 0 lost, 5 committed unseen, 0 twice; balances ['223022', '223022', '223022', '223022']
+count: pgbench-kills:lapse round 1, kills 3, that lost writes 3, rows gone before the server's kill 0, after recovery 0, panics 5
+   pgbench-kills:both: 1 kills adopted, 1 met a call in flight, 4 calls resent; 1 lost unsaved writes of an open file
+   9635 transactions seen to commit, 0 lost, 7 committed unseen, 0 twice; balances ['-123078', '-123078', '-123078', '-123078']
+count: pgbench-kills:both round 1, kills 1, that lost writes 1, rows gone before the server's kill 0, after recovery 0, panics 0
+   16851 transactions seen to commit, 0 lost, 3 committed unseen, 0 twice; balances ['-198587', '-198587', '-198587', '-198587']
+count: pgbench-kills:server round 2, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   15790 transactions seen to commit, 0 lost, 1 committed unseen, 0 twice; balances ['306596', '306596', '306596', '306596']
+count: pgbench-kills:server round 2, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   pgbench-kills:daemon: 11 kills adopted, 5 met a call in flight, 10 calls resent; 11 lost unsaved writes of an open file
+   6305 transactions seen to commit, 0 lost, 0 committed unseen, 0 twice; balances ['-63373', '-63373', '-63373', '-63373']
+count: pgbench-kills:daemon round 2, kills 11, that lost writes 11, rows gone before the server's kill 0, after recovery 0, panics 2
+   pgbench-kills:lapse: 3 kills adopted, 1 met a call in flight, 3 calls resent; 3 lost unsaved writes of an open file
+   6008 transactions seen to commit, 0 lost, 5 committed unseen, 0 twice; balances ['-79521', '-79521', '-79521', '-79521']
+count: pgbench-kills:lapse round 2, kills 3, that lost writes 3, rows gone before the server's kill 0, after recovery 0, panics 6
+   pgbench-kills:both: 1 kills adopted, 1 met a call in flight, 3 calls resent; 1 lost unsaved writes of an open file
+   12923 transactions seen to commit, 0 lost, 8 committed unseen, 0 twice; balances ['-449907', '-449907', '-449907', '-449907']
+count: pgbench-kills:both round 2, kills 1, that lost writes 1, rows gone before the server's kill 0, after recovery 0, panics 0
+FAILED: pgbench-kills:late-size (a write that made the file 24576 bytes is lost; opened after the crash, lseek to the end: EIO, fstat: 16384)
+== run 19 01:16:00 strace=
+pass late-fsync a write is lost; fsync through a descriptor opened after the crash: EIO; through the one that wrote: EIO
+pass late-dsync a write is lost; the next one, with O_DSYNC: EIO; after a second crash it is there on the other node
+fail late-size a write that made the file 24576 bytes is lost; opened after the crash, lseek to the end: EIO, fstat: 16384
+pass late-read a write is lost; cat: cat: /home/rsrun/pk/run.7cIERP/kills-a/late.late-read0: Input/output error; the command: sync: error syncing '/home/rsrun/pk/run.7cIERP/kills-a/late.late-read0': Input/output error; cat after i
+pass late-read-open a write is lost; cat: cat: /home/rsrun/pk/run.7cIERP/kills-a/late.late-read-open0: Input/output error; the command: sync: error syncing '/home/rsrun/pk/run.7cIERP/kills-a/late.late-read-open0': Input/output err
+   18497 transactions seen to commit, 0 lost, 4 committed unseen, 0 twice; balances ['-124759', '-124759', '-124759', '-124759']
+count: pgbench-kills:server round 1, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   18286 transactions seen to commit, 0 lost, 5 committed unseen, 0 twice; balances ['93904', '93904', '93904', '93904']
+count: pgbench-kills:server round 1, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   pgbench-kills:daemon: 13 kills adopted, 9 met a call in flight, 24 calls resent; 12 lost unsaved writes of an open file
+   21249 transactions seen to commit, 0 lost, 3 committed unseen, 0 twice; balances ['-438939', '-438939', '-438939', '-438939']
+count: pgbench-kills:daemon round 1, kills 13, that lost writes 12, rows gone before the server's kill 0, after recovery 0, panics 7
+   pgbench-kills:lapse: 3 kills adopted, 3 met a call in flight, 8 calls resent; 3 lost unsaved writes of an open file
+   8614 transactions seen to commit, 0 lost, 1 committed unseen, 0 twice; balances ['-383891', '-383891', '-383891', '-383891']
+count: pgbench-kills:lapse round 1, kills 3, that lost writes 3, rows gone before the server's kill 0, after recovery 0, panics 5
+   pgbench-kills:both: 1 kills adopted, 1 met a call in flight, 4 calls resent; 1 lost unsaved writes of an open file
+   16958 transactions seen to commit, 0 lost, 1 committed unseen, 0 twice; balances ['-198572', '-198572', '-198572', '-198572']
+count: pgbench-kills:both round 1, kills 1, that lost writes 1, rows gone before the server's kill 0, after recovery 0, panics 0
+   25521 transactions seen to commit, 0 lost, 1 committed unseen, 0 twice; balances ['-42299', '-42299', '-42299', '-42299']
+count: pgbench-kills:server round 2, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   26700 transactions seen to commit, 0 lost, 1 committed unseen, 0 twice; balances ['-102262', '-102262', '-102262', '-102262']
+count: pgbench-kills:server round 2, kills 0, that lost writes 0, rows gone before the server's kill 0, after recovery 0, panics 0
+   pgbench-kills:daemon: 13 kills adopted, 8 met a call in flight, 12 calls resent; 13 lost unsaved writes of an open file
+   8429 transactions seen to commit, 0 lost, 2 committed unseen, 0 twice; balances ['218769', '218769', '218769', '218769']
+count: pgbench-kills:daemon round 2, kills 13, that lost writes 13, rows gone before the server's kill 0, after recovery 0, panics 3
+   pgbench-kills:lapse: 3 kills adopted, 2 met a call in flight, 5 calls resent; 2 lost unsaved writes of an open file
+   10394 transactions seen to commit, 0 lost, 4 committed unseen, 0 twice; balances ['-199337', '-199337', '-199337', '-199337']
+count: pgbench-kills:lapse round 2, kills 3, that lost writes 2, rows gone before the server's kill 0, after recovery 0, panics 5
+   pgbench-kills:both: 1 kills adopted, 1 met a call in flight, 4 calls resent; 1 lost unsaved writes of an open file
+   19155 transactions seen to commit, 0 lost, 4 committed unseen, 0 twice; balances ['742888', '742888', '742888', '742888']
+count: pgbench-kills:both round 2, kills 1, that lost writes 1, rows gone before the server's kill 0, after recovery 0, panics 0
+FAILED: pgbench-kills:late-size (a write that made the file 24576 bytes is lost; opened after the crash, lseek to the end: EIO, fstat: 16384)

@@ -1,0 +1,112 @@
+2026-12-23 22:32:15.645 UTC [4002] PANIC:  could not fsync file "base/5/2703": Input/output error
+2026-12-23 22:32:15.653 UTC [3810] LOG:  checkpointer process (PID 4002) was terminated by signal 6: Aborted
+2026-12-23 22:32:15.653 UTC [3810] LOG:  terminating any other active server processes
+2026-12-23 22:32:15.667 UTC [3810] LOG:  all server processes terminated; reinitializing
+2026-12-23 22:32:15.687 UTC [4182] LOG:  database system shutdown was interrupted; last known up at 2026-12-23 22:32:12 UTC
+2026-12-23 22:32:16.321 UTC [4182] LOG:  database system was not properly shut down; automatic recovery in progress
+2026-12-23 22:32:16.330 UTC [4182] LOG:  redo starts at 0/907F558
+2026-12-23 22:32:18.888 UTC [4182] FATAL:  could not read block 5866 in file "base/5/16396": Input/output error
+2026-12-23 22:32:18.888 UTC [4182] CONTEXT:  WAL redo at 0/AABABC8 for Heap2/PRUNE: snapshotConflictHorizon: 1010, nredirected: 0, ndead: 1, nunused: 0, redirected: [], dead: [17], unused: []; blkref 
+2026-12-23 22:32:18.909 UTC [3810] LOG:  startup process (PID 4182) exited with exit code 1
+2026-12-23 22:32:18.909 UTC [3810] LOG:  terminating any other active server processes
+2026-12-23 22:32:18.912 UTC [3810] LOG:  shutting down due to startup process failure
+2026-12-23 22:32:18.917 UTC [3810] LOG:  database system is shut down
+2026-12-23 22:32:19.210 UTC [4301] LOG:  starting PostgreSQL 16.16 (Ubuntu 16.16-0ubuntu0.24.04.1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, 64-bit
+2026-12-23 22:32:19.235 UTC [4305] LOG:  database system was interrupted while in recovery at 2026-12-23 22:32:16 UTC
+2026-12-23 22:32:19.909 UTC [4305] LOG:  database system was not properly shut down; automatic recovery in progress
+2026-12-23 22:32:19.918 UTC [4305] LOG:  redo starts at 0/907F558
+2026-12-23 22:32:22.315 UTC [4305] FATAL:  could not read block 167 in file "base/5/16404": Input/output error
+2026-12-23 22:32:22.315 UTC [4305] CONTEXT:  WAL redo at 0/AA2B5F8 for Btree/INSERT_LEAF: off: 51; blkref #0: rel 1663/5/16404, blk 167
+2026-12-23 22:32:22.337 UTC [4301] LOG:  startup process (PID 4305) exited with exit code 1
+2026-12-23 22:32:22.337 UTC [4301] LOG:  terminating any other active server processes
+2026-12-23 22:32:22.340 UTC [4301] LOG:  shutting down due to startup process failure
+2026-12-23 22:32:22.345 UTC [4301] LOG:  database system is shut down
+2026-12-23 22:32:22.814 UTC [4424] LOG:  starting PostgreSQL 16.16 (Ubuntu 16.16-0ubuntu0.24.04.1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, 64-bit
+2026-12-23 22:32:22.840 UTC [4428] LOG:  database system was interrupted while in recovery at 2026-12-23 22:32:19 UTC
+2026-12-23 22:32:23.549 UTC [4428] LOG:  database system was not properly shut down; automatic recovery in progress
+2026-12-23 22:32:23.558 UTC [4428] LOG:  redo starts at 0/907F558
+2026-12-23 22:32:29.453 UTC [4428] FATAL:  could not read block 484 in file "base/5/16404": Input/output error
+2026-12-23 22:32:29.453 UTC [4428] CONTEXT:  WAL redo at 0/C4998B8 for Btree/INSERT_LEAF: off: 194; blkref #0: rel 1663/5/16404, blk 484
+2026-12-23 22:32:29.494 UTC [4424] LOG:  startup process (PID 4428) exited with exit code 1
+2026-12-23 22:32:29.494 UTC [4424] LOG:  terminating any other active server processes
+2026-12-23 22:32:29.496 UTC [4424] LOG:  shutting down due to startup process failure
+2026-12-23 22:32:29.500 UTC [4424] LOG:  database system is shut down
+2026-12-23 22:32:29.534 UTC [4586] LOG:  starting PostgreSQL 16.16 (Ubuntu 16.16-0ubuntu0.24.04.1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, 64-bit
+2026-12-23 22:32:29.560 UTC [4590] LOG:  database system was interrupted while in recovery at 2026-12-23 22:32:23 UTC
+2026-12-23 22:32:30.517 UTC [4590] LOG:  database system was not properly shut down; automatic recovery in progress
+2026-12-23 22:32:30.533 UTC [4590] LOG:  redo starts at 0/907F558
+2026-12-23 22:32:35.894 UTC [4590] FATAL:  could not read block 10 in file "base/5/16406": Input/output error
+2026-12-23 22:32:35.894 UTC [4590] CONTEXT:  WAL redo at 0/BAF99F0 for Heap/INSERT: off: 173, flags: 0x00; blkref #0: rel 1663/5/16406, blk 10
+2026-12-23 22:32:35.937 UTC [4586] LOG:  startup process (PID 4590) exited with exit code 1
+2026-12-23 22:32:35.937 UTC [4586] LOG:  terminating any other active server processes
+2026-12-23 22:32:35.940 UTC [4586] LOG:  shutting down due to startup process failure
+2026-12-23 22:32:35.947 UTC [4586] LOG:  database system is shut down
+2026-12-23 22:32:36.270 UTC [4750] LOG:  starting PostgreSQL 16.16 (Ubuntu 16.16-0ubuntu0.24.04.1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, 64-bit
+2026-12-23 22:32:36.296 UTC [4754] LOG:  database system was interrupted while in recovery at 2026-12-23 22:32:30 UTC
+2026-12-23 22:32:37.249 UTC [4754] LOG:  database system was not properly shut down; automatic recovery in progress
+2026-12-23 22:32:37.260 UTC [4754] LOG:  redo starts at 0/907F558
+2026-12-23 22:32:39.432 UTC [4754] FATAL:  could not read block 2543 in file "base/5/16404": Input/output error
+2026-12-23 22:32:39.432 UTC [4754] CONTEXT:  WAL redo at 0/A3A4BA8 for Btree/INSERT_LEAF: off: 175; blkref #0: rel 1663/5/16404, blk 2543
+2026-12-23 22:32:39.457 UTC [4750] LOG:  startup process (PID 4754) exited with exit code 1
+2026-12-23 22:32:39.457 UTC [4750] LOG:  terminating any other active server processes
+2026-12-23 22:32:39.461 UTC [4750] LOG:  shutting down due to startup process failure
+2026-12-23 22:32:39.469 UTC [4750] LOG:  database system is shut down
+2026-12-23 22:32:39.865 UTC [4867] LOG:  starting PostgreSQL 16.16 (Ubuntu 16.16-0ubuntu0.24.04.1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, 64-bit
+2026-12-23 22:32:39.895 UTC [4876] LOG:  database system was interrupted while in recovery at 2026-12-23 22:32:37 UTC
+2026-12-23 22:32:40.763 UTC [4876] LOG:  database system was not properly shut down; automatic recovery in progress
+2026-12-23 22:32:40.782 UTC [4876] LOG:  redo starts at 0/907F558
+2026-12-23 22:32:43.254 UTC [4876] FATAL:  could not read block 2722 in file "base/5/16404": Input/output error
+2026-12-23 22:32:43.254 UTC [4876] CONTEXT:  WAL redo at 0/A4A0DA8 for Btree/INSERT_LEAF: off: 232; blkref #0: rel 1663/5/16404, blk 2722
+2026-12-23 22:32:43.271 UTC [4867] LOG:  startup process (PID 4876) exited with exit code 1
+2026-12-23 22:32:43.271 UTC [4867] LOG:  terminating any other active server processes
+2026-12-23 22:32:43.274 UTC [4867] LOG:  shutting down due to startup process failure
+2026-12-23 22:32:43.278 UTC [4867] LOG:  database system is shut down
+2026-12-23 22:32:43.464 UTC [4990] LOG:  starting PostgreSQL 16.16 (Ubuntu 16.16-0ubuntu0.24.04.1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, 64-bit
+2026-12-23 22:32:43.491 UTC [4994] LOG:  database system was interrupted while in recovery at 2026-12-23 22:32:40 UTC
+2026-12-23 22:32:44.366 UTC [4994] LOG:  database system was not properly shut down; automatic recovery in progress
+2026-12-23 22:32:44.377 UTC [4994] LOG:  redo starts at 0/907F558
+2026-12-23 22:32:49.773 UTC [4994] FATAL:  could not read block 13580 in file "base/5/16396": Input/output error
+2026-12-23 22:32:49.773 UTC [4994] CONTEXT:  WAL redo at 0/C6956E8 for Heap2/PRUNE: snapshotConflictHorizon: 3176, nredirected: 0, ndead: 1, nunused: 0, redirected: [], dead: [43], unused: []; blkref 
+2026-12-23 22:32:49.802 UTC [4990] LOG:  startup process (PID 4994) exited with exit code 1
+2026-12-23 22:32:49.802 UTC [4990] LOG:  terminating any other active server processes
+2026-12-23 22:32:49.809 UTC [4990] LOG:  shutting down due to startup process failure
+2026-12-23 22:32:49.813 UTC [4990] LOG:  database system is shut down
+2026-12-23 22:32:50.135 UTC [5154] LOG:  starting PostgreSQL 16.16 (Ubuntu 16.16-0ubuntu0.24.04.1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, 64-bit
+2026-12-23 22:32:50.161 UTC [5158] LOG:  database system was interrupted while in recovery at 2026-12-23 22:32:44 UTC
+2026-12-23 22:32:50.803 UTC [5158] LOG:  database system was not properly shut down; automatic recovery in progress
+2026-12-23 22:32:50.810 UTC [5158] LOG:  redo starts at 0/907F558
+2026-12-23 22:32:53.518 UTC [5158] FATAL:  could not read block 10579 in file "base/5/16396": Input/output error
+2026-12-23 22:32:53.518 UTC [5158] CONTEXT:  WAL redo at 0/AA9BD88 for Heap2/PRUNE: snapshotConflictHorizon: 810, nredirected: 0, ndead: 1, nunused: 0, redirected: [], dead: [29], unused: []; blkref #
+2026-12-23 22:32:53.541 UTC [5154] LOG:  startup process (PID 5158) exited with exit code 1
+2026-12-23 22:32:53.541 UTC [5154] LOG:  terminating any other active server processes
+2026-12-23 22:32:53.544 UTC [5154] LOG:  shutting down due to startup process failure
+2026-12-23 22:32:53.550 UTC [5154] LOG:  database system is shut down
+2026-12-23 22:32:53.740 UTC [5272] LOG:  starting PostgreSQL 16.16 (Ubuntu 16.16-0ubuntu0.24.04.1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, 64-bit
+2026-12-23 22:32:53.768 UTC [5276] LOG:  database system was interrupted while in recovery at 2026-12-23 22:32:50 UTC
+2026-12-23 22:32:54.612 UTC [5276] LOG:  database system was not properly shut down; automatic recovery in progress
+2026-12-23 22:32:54.620 UTC [5276] LOG:  redo starts at 0/907F558
+2026-12-23 22:33:00.408 UTC [5276] FATAL:  could not read block 306 in file "base/5/16404": Input/output error
+2026-12-23 22:33:00.408 UTC [5276] CONTEXT:  WAL redo at 0/C1C2BD0 for Btree/INSERT_LEAF: off: 124; blkref #0: rel 1663/5/16404, blk 306
+2026-12-23 22:33:00.436 UTC [5272] LOG:  startup process (PID 5276) exited with exit code 1
+2026-12-23 22:33:00.436 UTC [5272] LOG:  terminating any other active server processes
+2026-12-23 22:33:00.442 UTC [5272] LOG:  shutting down due to startup process failure
+2026-12-23 22:33:00.447 UTC [5272] LOG:  database system is shut down
+2026-12-23 22:33:00.944 UTC [5444] LOG:  starting PostgreSQL 16.16 (Ubuntu 16.16-0ubuntu0.24.04.1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, 64-bit
+2026-12-23 22:33:00.965 UTC [5448] LOG:  database system was interrupted while in recovery at 2026-12-23 22:32:54 UTC
+2026-12-23 22:33:01.726 UTC [5448] LOG:  database system was not properly shut down; automatic recovery in progress
+2026-12-23 22:33:01.736 UTC [5448] LOG:  redo starts at 0/907F558
+2026-12-23 22:33:06.463 UTC [5448] FATAL:  could not read block 10 in file "base/5/16406": Input/output error
+2026-12-23 22:33:06.463 UTC [5448] CONTEXT:  WAL redo at 0/BB119A8 for Heap/INSERT: off: 174, flags: 0x00; blkref #0: rel 1663/5/16406, blk 10
+2026-12-23 22:33:06.484 UTC [5444] LOG:  startup process (PID 5448) exited with exit code 1
+2026-12-23 22:33:06.484 UTC [5444] LOG:  terminating any other active server processes
+2026-12-23 22:33:06.487 UTC [5444] LOG:  shutting down due to startup process failure
+2026-12-23 22:33:06.492 UTC [5444] LOG:  database system is shut down
+2026-12-23 22:33:06.602 UTC [5596] LOG:  starting PostgreSQL 16.16 (Ubuntu 16.16-0ubuntu0.24.04.1) on x86_64-pc-linux-gnu, compiled by gcc (Ubuntu 13.3.0-6ubuntu2~24.04.1) 13.3.0, 64-bit
+2026-12-23 22:33:06.634 UTC [5600] LOG:  database system was interrupted while in recovery at 2026-12-23 22:33:01 UTC
+2026-12-23 22:33:07.342 UTC [5600] LOG:  database system was not properly shut down; automatic recovery in progress
+2026-12-23 22:33:07.348 UTC [5600] LOG:  redo starts at 0/907F558
+2026-12-23 22:33:10.494 UTC [5600] LOG:  invalid record length at 0/C697820: expected at least 24, got 0
+2026-12-23 22:33:10.494 UTC [5600] LOG:  redo done at 0/C6977D8 system usage: CPU: user: 0.18 s, system: 0.19 s, elapsed: 3.14 s
+2026-12-23 22:33:10.504 UTC [5598] LOG:  checkpoint starting: end-of-recovery immediate wait
+2026-12-23 22:33:11.609 UTC [5598] LOG:  checkpoint complete: wrote 1584 buffers (77.3%); 0 WAL file(s) added, 0 removed, 3 recycled; write=1.028 s, sync=0.050 s, total=1.108 s; sync files=38, longest
+2026-12-23 22:33:11.617 UTC [5596] LOG:  database system is ready to accept connections

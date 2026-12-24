@@ -6,10 +6,17 @@ R = re.compile(r"(\d+)\s+(\d+\.\d+) (?:(\w+)\((\d+<([^>]*)>)?(.*)|(\+\+\+ .*))")
 hm = lambda t: datetime.datetime.fromtimestamp(t, datetime.timezone.utc).strftime("%H:%M:%S.%f")[:12]
 w = []
 for p in sys.argv[1:]:
-    ev, last = [], {}
+    ev, held = [], {}
     for l in open(p, errors="replace"):
+        # A call another process's line cut in two is put together at its end: the time strace gives it leaves out a wait.
+        pid = l.split(" ", 1)[0]
+        if "<unfinished ...>" in l: held[pid] = l[:l.rindex("<unfinished ...>")]
+        r = re.match(r"\d+\s+[\d.]+ <\.\.\. \w+ resumed>(.*)", l)
+        if r and pid in held: l = re.sub(r"^(\S+\s+)[\d.]+", lambda m: m[1] + l.split()[1], held.pop(pid)) + re.sub(r"<[\d.]+>\s*$", "", r[1])
+        elif "<unfinished ...>" in l: continue
         m = R.match(l)
         if m: ev.append((float(m[2]), m[1], m[3], m[5] or "", m[6] or m[7]))
+    ev.sort(key=lambda e: e[0])
     first, end, abrt = {}, {}, {}
     for t, pid, call, f, rest in ev:
         first.setdefault(pid, t)
