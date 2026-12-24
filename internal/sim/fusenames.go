@@ -60,7 +60,6 @@ func (p *Process) Create(name string, flags uint32) {
 				done([OpWords]uint64{uint64(errno)})
 				return
 			}
-			version := m.attrVersion
 			m.send(&fuseproto.Request{Opcode: fuseproto.OpCreate, NodeID: 1, PID: p.client, Name: []byte(name), Mode: 0o100644, Flags: flags}, func(errno int32, body []byte) error {
 				if errno != 0 {
 					done([OpWords]uint64{uint64(errno)})
@@ -77,7 +76,7 @@ func (p *Process) Create(name string, flags uint32) {
 					return err
 				}
 				in := m.inode(e.NodeID)
-				p.changeAttributes(in, &e.Attr, m.expiry(e.AttrValid, e.AttrValidNsec), version)
+				p.changeAttributes(in, &e.Attr, m.expiry(e.AttrValid, e.AttrValidNsec), 0)
 				m.setDentry(name, dentry{ino: e.NodeID, expiry: m.expiry(e.EntryValid, e.EntryValidNsec)})
 				m.dirLocked = false
 				p.opened(in, o, flags)

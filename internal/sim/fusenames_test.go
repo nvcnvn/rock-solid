@@ -46,6 +46,36 @@ func TestNamesChangeAsTheDaemonAnswers(t *testing.T) {
 	}
 }
 
+// The kernel takes the attributes a CREATE brings whatever their age (fuse_create_open passes no attr_version): another node
+// renames the new file and closes 8 bytes in it, and a process here opens it by the new name, before the CREATE's answer,
+// of size 0, is taken. That process's append then goes to 0, over those bytes.
+func TestAnOldCreatesAttributesAreTaken(t *testing.T) {
+	c := newMounts(t, 1, 2, tier1)
+	maker, opener, other := c.proc(0), c.proc(0), c.proc(1)
+	d := c.d[0]
+	maker.Create("t0", oCreatExcl)
+	d.take()
+	d.serve(d.queue[0])
+	d.queue = nil
+	d.take()
+	d.hold(d.queue[0])
+	d.queue = nil
+	c.do(other, func() { other.Rename("t0", "f") })
+	c.session(other, oRDWR, func() { other.Write(0, words(2, 0, 8)) })
+	c.do(opener, func() { opener.Open("f", oAppendWronly) })
+	d.deliver(d.held[0])
+	d.held = nil
+	c.pump()
+	if maker.Busy() || maker.Errno != 0 {
+		t.Fatalf("the create is busy %v, errno %d", maker.Busy(), maker.Errno)
+	}
+	c.do(opener, func() { opener.Append(words(3, 0, 8)) })
+	ops := c.h.Ops()
+	if at := ops[len(ops)-1].Output[3]; at != 0 {
+		t.Errorf("the append went to %d, not to the size of the CREATE's answer", at)
+	}
+}
+
 func (d *daemon) changeName(r *fuseproto.Request) []byte {
 	f := d.st.names[string(r.Name)]
 	if r.Opcode == fuseproto.OpCreate {

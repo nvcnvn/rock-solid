@@ -25,7 +25,6 @@ func (p *Process) Truncate(size int64) {
 func (p *Process) Recreate(name string) {
 	m, in := p.m, p.file.in
 	p.start([OpWords]uint64{FileTruncate | p.held(), 0})
-	version := m.attrVersion
 	m.send(&fuseproto.Request{Opcode: fuseproto.OpCreate, NodeID: 1, PID: p.client, Name: []byte(name), Mode: 0o100644, Flags: 0o1101}, func(errno int32, body []byte) error {
 		if errno != 0 {
 			p.finish([OpWords]uint64{uint64(errno)})
@@ -43,7 +42,7 @@ func (p *Process) Recreate(name string) {
 		if err != nil {
 			return err
 		}
-		p.changeAttributes(in, &e.Attr, m.expiry(e.AttrValid, e.AttrValidNsec), version)
+		p.changeAttributes(in, &e.Attr, m.expiry(e.AttrValid, e.AttrValidNsec), 0)
 		if o.Flags&fuseproto.OpenKeepCache == 0 {
 			in.invalidate(0, -1)
 		}
