@@ -126,6 +126,7 @@ Line(l) ==
               \/ cm[n].on /\ CommitLost(n, FALSE, FALSE) /\ took' = "CommitLost"
            /\ UNCHANGED ask
         \/ /\ l.k = "refused" /\ l.of \in {"truncate", "resize", "times"}
+           /\ l.known => a.tx # "done"
            /\ Same /\ Ask(n, [a EXCEPT !.tx = "no"]) /\ took' = "stutter"
         \/ /\ l.k = "refused" /\ l.of = "free"
            /\ Same /\ UNCHANGED ask /\ took' = "stutter"
