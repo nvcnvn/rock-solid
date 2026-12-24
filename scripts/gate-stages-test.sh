@@ -7,8 +7,15 @@ tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 fail() { echo "gate-stages-test: $*" >&2; exit 1; }
 mkdir "$tmp/bin"
-# gh lists the cached passes in passed, and no run, job or artifact.
-printf '#!/bin/sh\n[ "$1" != cache ] || exec cat "%s/passed"\n' "$tmp" >"$tmp/bin/gh"
+# gh lists the cached passes in passed, and no run or job; with LONG set, a seed-times artifact by which every seeded test takes 40 hours.
+cat >"$tmp/bin/gh" <<GH
+#!/bin/bash
+case "\$1 \$2" in
+"cache "*) exec cat "$tmp/passed" ;;
+*/artifacts*) [ -z "\${LONG:-}" ] || echo 1 ;;
+"run download") sed -n '/^tests="\$/,/^"\$/p' scripts/seeds.sh | awk -v OFS='\t' 'NF == 3 { print \$1, \$2, 144000 }' | { mkdir -p "\$7"; cat >"\$7/seed-times.tsv"; } ;;
+esac
+GH
 printf '#!/bin/sh\nexit 0\n' >"$tmp/bin/systemctl"
 printf '#!/bin/sh\ncase "$*" in *%%s) echo 1000300 ;; *%%w) echo 3 ;; *) echo 1200 ;; esac\n' >"$tmp/bin/date"
 printf '#!/bin/sh\n[ "$1" != fetch ] || exit 1\nexec %s "$@"\n' "$(command -v git)" >"$tmp/bin/git"
@@ -31,7 +38,7 @@ stages() {
 	list() { sed -n "s/^$1=//p" <<<"$lists"; }
 	one=$(for l in seeds models sweeps; do list $l; done | units)
 	two=$({ list tests; list plants; list moreseeds; STAGE=2 TESTS=$(list tests) SEEDS=$(list seedload) DONE=$(list models) scripts/gate-plan.sh; } | units)
-	whole=$({ if [ "$CODE" = true ]; then scripts/gate-plan.sh --tests; scripts/gate-plan.sh --seeds; fi; scripts/gate-plan.sh --conform; scripts/gate-plan.sh; } | units)
+	whole=$({ if [ "$CODE" = true ]; then scripts/gate-plan.sh --tests; SEED_TIMES=$dir/seed-times.tsv scripts/gate-plan.sh --seeds; fi; scripts/gate-plan.sh --conform; scripts/gate-plan.sh; } | units)
 	both=$(printf '%s\n%s\n' "$one" "$two" | grep . | sort || true)
 	[ "$both" = "$whole" ] && [ -z "$(uniq -d <<<"$both" | grep . || true)" ] ||
 		fail "stages, $what: not the whole plan once: $(diff <(echo "$both") <(echo "$whole") | grep '^[<>]' | head -3)"
@@ -41,14 +48,16 @@ stages() {
 	[ -z "$(awk 'NR == FNR { s[$1] = $2; next } $1 == "model" && !($2 in s && s[$2] <= 120)' scripts/model-times.tsv - <<<"$one")" ] ||
 		fail "stages, $what: stage 1 checks a configuration of over 120 s"
 	list moreseeds | wc -c >"$dir/bytes"
+	# The gate runs no seeds but its tests' own ranges: a unit with a first seed and a count would be random ones.
+	[ -z "$(printf '%s\n' "$whole" | awk '$1 == "seeds" && NF > 5')" ] || fail "stages, $what: a unit of seeds of its own: $(awk '$1 == "seeds" && NF > 5' <<<"$whole" | head -1)"
 }
 # Every third pass is cached; the cases run side by side.
 : >"$tmp/passed"
 (EVENT=pull_request RECHECK=true scripts/gate-plan.sh | jq -r '.[].keys | fromjson[]' | awk 'NR % 3 == 0') >"$tmp/third" && mv "$tmp/third" "$tmp/passed"
 pids=
 (stages "a protocol package" true true push internal/node/node.go internal/meta/meta.go) & pids+=" $!"
-# With so many fresh seeds that stage 2's list is past the 128 KiB Linux takes in one environment variable.
-(export FRESH_SECS=500000 CAP_SECS=1000000000; stages "a pull request of go.mod" true true pull_request go.mod internal/lease/lease.go) & pids+=" $!"
+# With seeded tests so long, and so in so many parts, that stage 2's list is past the 128 KiB Linux takes in one environment variable.
+(export LONG=1; stages "a pull request of go.mod" true true pull_request go.mod internal/lease/lease.go) & pids+=" $!"
 (stages "a document" false false push docs/design/x.md) & pids+=" $!"
 for p in $pids; do wait "$p" || exit 1; done
 got=$(cat "$tmp"/*/kinds)
