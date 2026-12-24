@@ -2,6 +2,7 @@ package fsclient
 
 import (
 	"encoding/binary"
+	"slices"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
@@ -97,23 +98,56 @@ func (m *Machine) sumEnded(o *op, out *Output) {
 	m.internalDone(o, out)
 }
 
+// size starts a read of the attributes of ino, a file open since before a restart that the daemon knows no size of,
+// unless one is in flight.
+func (m *Machine) size(ino uint64, out *Output) {
+	if m.sizing(ino) {
+		return
+	}
+	o := m.newOp()
+	o.req.Opcode, o.req.NodeID = opSize, ino
+	m.fetch(o, ino, false, out)
+}
+
+// sizing reports that a read size started is in flight.
+func (m *Machine) sizing(ino uint64) bool {
+	return slices.ContainsFunc(m.ops, func(o *op) bool { return o.req.Opcode == opSize && o.req.NodeID == ino })
+}
+
+// sizeStep ends a read size started, and runs the requests waiting for it; one of a file that is gone
+// leaves its size unknown, and they find that out themselves.
+func (m *Machine) sizeStep(o *op, out *Output) {
+	if m.older(o, o.req.NodeID) {
+		m.fetch(o, o.req.NodeID, false, out)
+		return
+	}
+	m.took(o, o.req.NodeID)
+	m.internalDone(o, out)
+}
+
 // fits checks once that o, growing n to end, stays within the volume's size, counting the growth,
 // and reports whether o goes on; it starts a sum when the last is older than StatfsCache. An o the
 // figures known refuse, or that comes before any sum succeeded, waits for a sum or record read in
 // flight, held in m.blocked at step writeQuota with a WRITE's data in a pool buffer, so a grown
 // volume's new size reaches it; with none in flight it fails past the size, or EIO with no sum. It
 // waits holding no file: the read may be of a metadata group without a leader, and a drain of the
-// file, which the mount's word does not cover meanwhile, would have its node evicted.
+// file, which the mount's word does not cover meanwhile, would have its node evicted. So does an o of a file the daemon
+// knows no size of yet, as after a restart, until it was read once.
 func (m *Machine) fits(o *op, n *node, end uint64, data []byte, out *Output) bool {
 	if o.sized || m.cfg.Size == 0 {
 		return true
 	}
+	ino, first := m.dataIno(o), o.step != writeQuota
+	unknown := n.attr.Mode == 0 && (first || m.sizing(ino))
 	grow := end - min(end, shown(n).Size)
-	if grow == 0 {
+	if grow == 0 && !unknown {
 		return true
 	}
-	if !m.fresh() && o.step != writeQuota {
+	if first && !m.fresh() {
 		m.sum(out)
+	}
+	if first && unknown {
+		m.size(ino, out)
 	}
 	if m.use.first == 0 {
 		m.use.first = m.cfg.Size
@@ -126,6 +160,7 @@ func (m *Machine) fits(o *op, n *node, end uint64, data []byte, out *Output) boo
 		counted = m.use.used
 	}
 	switch {
+	case unknown:
 	case m.use.summed && (grow <= size-min(size, counted) || m.plant.overQuota):
 		m.use.grown += grow
 		o.sized = true

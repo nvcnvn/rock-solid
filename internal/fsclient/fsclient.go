@@ -757,6 +757,10 @@ func (m *Machine) failed(o *op, out *Output) {
 		m.internalDone(o, out)
 		return
 	}
+	if o.req.Opcode == opSize {
+		m.internalDone(o, out)
+		return
+	}
 	if o.req.Opcode == opReadFree {
 		m.alloc.SlotsFailed()
 		m.internalDone(o, out)
@@ -801,6 +805,8 @@ func (m *Machine) run(o *op, out *Output) {
 		m.sumStep(o, out)
 	case opVolume:
 		m.recordStep(o, out)
+	case opSize:
+		m.sizeStep(o, out)
 	case opDrain:
 		m.drain(o, out)
 	case opStill:
