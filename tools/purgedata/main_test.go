@@ -184,7 +184,7 @@ func TestAFileIsReleasedWithItsLastHandle(t *testing.T) {
 
 // The line of a settle names the calls that sent one since the file's last, each with its last byte and whether it writes.
 // The write of the crashed client whose bytes it settles, though it ends where the write that settles it does, has the last
-// byte that was found; when that write's client lives, the lines end before the settle.
+// byte that was found; when that write's client lives and it ends past the gap, the lines end before the settle.
 func TestASettleNamesTheCallsThatSentOne(t *testing.T) {
 	file := func(session uint64, s trace.FileStep, v, w uint64) trace.Record {
 		r := step(7, session, s)
@@ -192,20 +192,24 @@ func TestASettleNamesTheCallsThatSentOne(t *testing.T) {
 		return r
 	}
 	const stale = 150
-	settle := func(then trace.Record) string {
+	settle := func(then trace.Record, end uint64) string {
 		return lines(t, rec(0, 0, trace.PurgeBegins, 5, 0, 0), rec(0, 0, trace.PurgeBegins, 6, 0, 0), file(4, trace.FileSent, 200, 0), then,
-			file(5, trace.FileSettles, 200, stale<<1|1), file(6, trace.FileSettles, 300, stale<<1), file(6, trace.FileSettles, 300, stale<<1),
+			file(5, trace.FileSettles, 200, stale<<1|1), file(6, trace.FileSettles, end, stale<<1), file(6, trace.FileSettles, end, stale<<1),
 			rec(1, 0, trace.PurgeTxn, 8, 0, 0), rec(1, 7, trace.PurgeSize, 100, 1, 0), rec(1, 7, trace.PurgeEntry, 100, 1, 1),
 			rec(1, 0, trace.PurgeTxn, 9, 0, 0), rec(1, 7, trace.PurgeNoEntry, 0, 0, 0))
 	}
-	d := settle(rec(0, 0, trace.PurgeBegins, 4, 0, 0))
+	d := settle(rec(0, 0, trace.PurgeBegins, 4, 0, 0), 300)
 	for _, want := range []string{`"sent", n |-> "s4", i |-> 1, b |-> 1]`, `by |-> {<<"s5", 2, TRUE>>, <<"s6", 3, FALSE>>}]`, `entry |-> None]>>, b |-> 0, up |-> FALSE, by |-> {}]`} {
 		if !strings.Contains(d, want) {
 			t.Errorf("no %q in\n%s", want, d)
 		}
 	}
-	if d := settle(file(4, trace.FileWrote, 200, 0)); strings.Contains(d, `"txn"`) {
-		t.Errorf("a settle of a live client's bytes, whose write ends past them, has a line in\n%s", d)
+	wrote := file(4, trace.FileWrote, 200, 0)
+	if d := settle(wrote, 160); strings.Contains(d, `"txn"`) {
+		t.Errorf("a settle of a live client's bytes, whose write ends past the gap, has a line in\n%s", d)
+	}
+	if d := settle(wrote, 300); !strings.Contains(d, `"txn"`) {
+		t.Errorf("a settle of a gap that a live client's write ends in has no line in\n%s", d)
 	}
 	late := lines(t, rec(0, 0, trace.PurgeBegins, 4, 0, 0), file(4, trace.FileSent, 200, 0), file(5, trace.FileSettles, 200, stale<<1|1),
 		file(4, trace.FileWrote, 200, 0))
@@ -214,31 +218,32 @@ func TestASettleNamesTheCallsThatSentOne(t *testing.T) {
 	}
 }
 
-// The lines end before a settle that found bytes no write explains but one that a truncate cut before, or one of the
-// settler's own, which it looks past.
-func TestASettleIsNotExplainedByACutWriteOrTheSettlersOwn(t *testing.T) {
+// The lines end before a settle that found bytes no write explains but one that a truncate cut or a settle zeroed before,
+// or one of the settler's own, which it looks past. A settle zeroes nothing below the byte its punches start at.
+func TestASettleIsNotExplainedByAWriteGoneOrTheSettlersOwn(t *testing.T) {
 	file := func(session uint64, s trace.FileStep, v, w uint64) trace.Record {
 		r := step(7, session, s)
 		r.Fields[3], r.Fields[4] = v, w
 		return r
 	}
-	entry := func(index, settles uint64) []trace.Record {
+	entry := func(index, settles, from uint64) []trace.Record {
 		return []trace.Record{rec(1, 0, trace.PurgeTxn, index, 0, 0), rec(1, 7, trace.PurgeSize, 100, 1, 0), rec(1, 7, trace.PurgeEntry, 100, 1, settles),
-			rec(1, 0, trace.PurgeTxn, index+1, 0, 0), rec(1, 7, trace.PurgeNoEntry, 0, 0, 0)}
+			rec(1, 7, trace.PurgeRun, 0, 1, from), rec(1, 0, trace.PurgeTxn, index+1, 0, 0), rec(1, 7, trace.PurgeNoEntry, 0, 0, 0)}
+	}
+	settled := func(from uint64) []trace.Record {
+		return append([]trace.Record{file(6, trace.FileSettles, 300, 200<<1|1)}, entry(8, 1, from)...)
 	}
 	for _, tc := range []struct {
 		name  string
 		by    uint64
-		cut   bool
+		gone  []trace.Record
 		lines int
-	}{{"another's write", 5, false, 2}, {"a write cut since", 5, true, 2}, {"the settler's own", 6, false, 0}} {
+	}{{"another's write", 5, nil, 2}, {"a write cut since", 5, entry(8, 0, 100), 2}, {"a write settled since", 5, settled(100), 2},
+		{"a write a settle spared", 5, settled(150), 4}, {"the settler's own", 6, nil, 0}} {
 		recs := []trace.Record{rec(0, 0, trace.PurgeBegins, 5, 0, 0), rec(0, 0, trace.PurgeBegins, 6, 0, 0),
 			file(tc.by, trace.FileSent, 150, 0), file(tc.by, trace.FileWrote, 150, 0)}
-		if tc.cut {
-			recs = append(recs, entry(8, 0)...)
-		}
-		recs = append(recs, file(6, trace.FileSettles, 300, 200<<1|1))
-		if got := strings.Count(lines(t, append(recs, entry(10, 1)...)...), `"txn"`); got != tc.lines {
+		recs = append(append(recs, tc.gone...), file(6, trace.FileSettles, 300, 200<<1|1))
+		if got := strings.Count(lines(t, append(recs, entry(10, 1, 200)...)...), `"txn"`); got != tc.lines {
 			t.Errorf("%s: %d Txn lines, want %d", tc.name, got, tc.lines)
 		}
 	}
