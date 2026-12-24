@@ -25,6 +25,8 @@ const (
 	// bootTimer is the event that starts a loop's machine, mailTimer the one that wakes it for its mail.
 	bootTimer core.TimerID = 0x6374626f6f74
 	mailTimer core.TimerID = 0x6d61696c
+	// claimTimer is a device's loop's next try to open a drive something else holds.
+	claimTimer core.TimerID = 0x636c61696d
 )
 
 // wake reports whether ev only wakes a loop, to start its machine or take its mail.
@@ -65,13 +67,13 @@ func (m *mail) run(ctx *core.Context) {
 	}
 }
 
-// loopDriver sends over TCP and runs disk actions on the ring.
+// loopDriver sends over TCP and runs disk actions on the ring; its disk is nil until the loop claimed it.
 type loopDriver struct {
 	*tcp.Driver
 	disk *uring.Disk
 }
 
-func (d loopDriver) Execute(a *core.Action) {
+func (d *loopDriver) Execute(a *core.Action) {
 	if a.Kind == core.ActNetSend {
 		d.Driver.Execute(a)
 		return
@@ -79,9 +81,10 @@ func (d loopDriver) Execute(a *core.Action) {
 	d.disk.Execute(a)
 }
 
-// openDisk opens a disk for the daemon. A killed process's ring keeps a raw device's O_EXCL
-// claim until the kernel's teardown of the ring, in a worker after its I/O in flight, and the dead
-// process leaves nothing to wait on, so a busy device is retried every 10 ms for up to 2 s.
+// openDisk opens a voter's disk. A killed process's ring keeps its files open, and so their locks and a raw device's O_EXCL
+// claim, until the kernel's teardown of the ring, in a worker after its I/O in flight, and the dead
+// process leaves nothing to wait on, so a busy disk is retried every 10 ms for up to 2 s; past that the voter, which has
+// nothing else to serve, exits for its supervisor to start again. A storage node's drive waits in its loop (claim).
 func openDisk(r *uring.Ring, path string) (*uring.Disk, error) {
 	d, err := r.Open(path, false)
 	for deadline := time.Now().Add(2 * time.Second); errors.Is(err, unix.EBUSY) && time.Now().Before(deadline); {

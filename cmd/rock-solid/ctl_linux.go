@@ -140,7 +140,7 @@ func newCtl(cfg ctlConfig) (_ *ctl, err error) {
 	}})
 	p.m = &ctlMachine{p: p, disk: disk, td: td}
 	msgType := func(m *core.Msg) uint64 { return chunkstore.MsgType(p.pool, m) }
-	p.l = loop.New(loop.Config{Node: cfg.Node, Pool: p.pool, Trace: p.rec.ring, Kept: p.rec.kept, MsgType: msgType}, p.k, p.m, loopDriver{td, disk})
+	p.l = loop.New(loop.Config{Node: cfg.Node, Pool: p.pool, Trace: p.rec.ring, Kept: p.rec.kept, MsgType: msgType}, p.k, p.m, &loopDriver{td, disk})
 	td.L, p.mail.in = p.l, p.l.Inbox()
 	if err := p.l.AttachDisk(p.ring); err != nil {
 		return nil, err

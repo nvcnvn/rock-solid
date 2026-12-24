@@ -89,12 +89,8 @@ func (r *nodesRun) read(id uint32) ops.Read {
 			f.Mounts = append(f.Mounts, m)
 		}
 		for _, dm := range sr.dms {
-			if dm.dl.D == nil {
-				f.Disks = append(f.Disks, ops.Disk{Loop: dm.dl.Cfg.Loop, State: "waiting"})
-				continue
-			}
 			var p ops.Facts
-			dm.dl.D.Facts(&ctx, &p)
+			dm.dl.Facts(&ctx, &p)
 			f.Add(&p)
 		}
 	}
