@@ -124,13 +124,16 @@ func TestASyncedWriteOfAnEndedSessionReportsItsLoss(t *testing.T) {
 }
 
 // A synced WRITE whose commit takes another write's buffered bytes along reports what those lose, as an
-// fsync would: its own bytes are stored, and the next fdatasync has nothing to say.
+// fsync would: its own bytes are stored, and the next fdatasync has nothing to say. Through a direct handle
+// the kernel may drop that error, so the next fdatasync fails as well.
 func TestASyncedWriteReportsTheBufferItsCommitLoses(t *testing.T) {
-	for _, late := range []bool{false, true} {
+	for i := range 4 {
+		late, uncached := i%2 == 1, i >= 2
 		h := newMount(t, Config{Grants: granted(0, 8), WriteBack: 1 << 20})
 		ino, fh := h.create(meta.RootInode, "f")
 		h.ok(h.write(ino, fh, 0, make([]byte, 16384)))
 		h.ok(h.datasync(ino, fh))
+		h.m.handles[fh].direct = uncached
 		var plain, u uint64
 		if !late {
 			plain = h.write(ino, fh, 0, words(3, 0, 4096))
@@ -157,7 +160,10 @@ func TestASyncedWriteReportsTheBufferItsCommitLoses(t *testing.T) {
 		h.ok(plain)
 		h.errno(u, ENOSPC)
 		if !bytes.Equal(h.data[ino][8192:12288], words(4, 8192, 4096)) {
-			t.Errorf("late %t: the synced WRITE's bytes are not stored", late)
+			t.Errorf("late %t, direct handle %t: the synced WRITE's bytes are not stored", late, uncached)
+		}
+		if uncached {
+			h.errno(h.datasync(ino, fh), ENOSPC)
 		}
 		h.ok(h.datasync(ino, fh))
 	}
