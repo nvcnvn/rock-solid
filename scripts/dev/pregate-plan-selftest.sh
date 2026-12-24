@@ -2,7 +2,7 @@
 # pregate-plan-selftest.sh: pregate.sh --dry in a throwaway module whose gate-plan.sh --tests fails: it ends with an error or runs the
 # tests, and never says that the change reaches none or that a changed package is untouched. Then what the default leaves to the gate, and
 # that it says so, against --full.
-here=$(cd "$(dirname "$0")" && pwd)
+unset PREGATE_BASE; here=$(cd "$(dirname "$0")" && pwd)
 t=$(cd "$(mktemp -d)" && pwd -P); trap 'rm -rf "$t"' EXIT
 export GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=x GIT_AUTHOR_EMAIL=x@x GIT_COMMITTER_NAME=x GIT_COMMITTER_EMAIL=x@x RS_DEV_STATE=$t/state RS_DEV_HOSTS=$t/none GOWORK=off GOFLAGS=-mod=mod
 git init -q --bare -b main "$t/origin"; git init -q -b main "$t/r"; cd "$t/r" || exit
