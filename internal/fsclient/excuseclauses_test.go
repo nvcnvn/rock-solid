@@ -260,3 +260,41 @@ func TestADeadClientsBytesAreExcusedUnderASyncedWriteThatDidNotSucceed(t *testin
 		}
 	}
 }
+
+// A synced write whose first WRITE told of a flush the devices had refused, and whose daemon then crashed, returns that
+// ENOSPC, as Linux returns the first error of a call's WRITEs. The adoption run takes it for the report also when the flush was
+// refused before the call, while the handle still owed it, and takes no other ENOSPC for one.
+func TestASyncedWriteMayReportARefusalFromBeforeItsCallAfterARestart(t *testing.T) {
+	const ino = 0x183
+	for _, c := range []struct {
+		name           string
+		refused, owed  core.Tick
+		synced, passes bool
+	}{
+		{"refused before the call and owed", 5, 5, true, true},
+		{"refused before the call and told", 5, 0, true, false},
+		{"refused in the call, before the restart", 15, 0, true, true},
+		{"refused by no device", 0, 0, true, false},
+		{"an fsync, the refusal owed before the restart", 5, 5, false, false},
+	} {
+		r := &fsRun{s: sim.New(1, sim.DefaultSettings()), clients: 1, nodeOf: []int{0}, writeBack: true, reps: [3]*metaRep{{}, {}, {}}}
+		r.hist = sim.NewHistory(r.s, 1)
+		d := &daemon{r: r}
+		r.refusedAt[0] = map[uint64][]core.Tick{}
+		if c.refused != 0 {
+			r.refusedAt[0][ino] = []core.Tick{c.refused}
+		}
+		kind, out := uint64(sim.FileFsync), [sim.OpWords]uint64{uint64(ENOSPC)}
+		if c.synced {
+			kind, out[3] = sim.FileWrite, 1
+		}
+		r.s.Advance(10)
+		op := r.hist.Invoke(0, [sim.OpWords]uint64{kind | ino<<8, 0, 8})
+		r.s.Advance(30)
+		r.hist.Complete(op, out)
+		pr := &runProc{d: d, p: &sim.Process{Errno: int32(ENOSPC)}, open: true, ino: ino, op: op, lost: true, lostAt: 20, owed: c.owed}
+		if told := r.lostCall(pr); told != c.passes || (r.adopt.err == nil) != c.passes {
+			t.Errorf("%s: taken for the report %v, want %v; the run says %v", c.name, told, c.passes, r.adopt.err)
+		}
+	}
+}
