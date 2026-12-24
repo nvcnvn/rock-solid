@@ -912,6 +912,9 @@ func (m *Machine) leave(locks []Lock) {
 // last close (RELEASE), and an owner's bytes at their unlock. The kernel answers an unlock of a
 // lock it never held, so a process that saw its writes fail can always let go.
 func (m *Machine) letGo(r *fuseproto.Request) {
+	if m.plant.leftKept {
+		return
+	}
 	changed := false
 	for i := range len(m.leftLocks) {
 		l := &m.leftLocks[i]

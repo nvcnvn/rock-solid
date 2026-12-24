@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/fsclient"
 	"github.com/nvcnvn/rock-solid/internal/meta"
 	"github.com/nvcnvn/rock-solid/internal/sim"
 )
@@ -81,5 +82,68 @@ func TestTheSwarmsDaemonsAnswerACallDoneTwoDaemonsAgoAsItWasDone(t *testing.T) {
 				}
 			})
 		}
+	}
+}
+
+// One process holds a file's lock as its daemon dies for longer than the lease. Under the mount's next session every
+// change of the other processes fails EIO, though each starts after the session did, until the holder closes the file; then they
+// are served again. The swarm run's rule excuses the first and not a mount that refuses for good.
+func TestTheSwarmRunExcusesAChangeWhileALockOfALeftSessionIsHeld(t *testing.T) {
+	for name, kept := range map[string]bool{"let go at the close": false, "planted, never let go": true} {
+		t.Run(name, func(t *testing.T) {
+			w := handOnRun(t)
+			m := w.mounts[1]
+			if kept {
+				plant := w.planted
+				w.planted = func() { plant(); m.g.PlantLeftLocksKept() }
+			}
+			holder, other := m.procs[0], m.procs[1]
+			for _, p := range m.procs {
+				p.job = jobNames
+			}
+			do := func(p *swarmProc, call func(p *sim.Process)) sim.Op {
+				t.Helper()
+				call(p.p)
+				m.drain()
+				if !w.until(callsWithin, func() bool { return !p.p.Busy() }) {
+					t.Fatal("a call never returned")
+				}
+				return w.lastOp()
+			}
+			create := func(name string) sim.Op {
+				t.Helper()
+				return do(other, func(p *sim.Process) { p.Create(name, flagsCreate) })
+			}
+			do(holder, func(p *sim.Process) { p.Create("locked", flagsCreate) })
+			if op := do(holder, func(p *sim.Process) { p.Lock(true) }); op.Output[0] != 0 {
+				t.Fatalf("the lock fails with errno %d", op.Output[0])
+			}
+			first := m.session
+			w.down(m.node, 15_000_000)
+			if !w.until(callsWithin, func() bool { return m.session != first && m.leaseEnd != 0 }) {
+				t.Fatal("the mount took no new session")
+			}
+			w.until(1_000_000, func() bool { return false })
+
+			refused := create("while")
+			if refused.Output[0] != uint64(fsclient.EIO) {
+				t.Fatalf("a create beside a lock of the session before answers errno %d, want EIO", refused.Output[0])
+			}
+			if !other.took(refused) {
+				t.Fatalf("the run fails a create the mount is to refuse: %v", w.err)
+			}
+			read, there := refused, refused
+			read.Input[0] = sim.FileRead
+			if m.refuses(read) || w.mounts[0].refuses(there) {
+				t.Fatal("the run excuses a read too, or a change through the other mount")
+			}
+
+			do(holder, (*sim.Process).Close)
+			w.until(1_000_000, func() bool { return false })
+			after := create("after")
+			if passed := other.took(after); passed == kept || (after.Output[0] != 0) != kept {
+				t.Fatalf("a create once the holder closed the file answers errno %d, and the run takes it: %v", after.Output[0], passed)
+			}
+		})
 	}
 }
