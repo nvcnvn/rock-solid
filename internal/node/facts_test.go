@@ -514,6 +514,19 @@ func TestADisksFactsNameItsLostPGsPastACheckpoint(t *testing.T) {
 	if fl := f.Disks[0].Floor; lost == 0 || fl.Lost != lost || !slices.Equal(fl.LostPGs, want) {
 		t.Fatalf("after the lossy restart: lost LSN %d, floor %+v; want PGs 1.0 and 1.1 lost", lost, fl)
 	}
+	past := []chunkstore.PastInterval{{Interval: 1, MinLive: 1, Members: []chunkstore.Member{{Disk: 5}}}}
+	p := open()
+	p.out.Reset()
+	p.d.Table(&p.ctx, &chunkstore.Table{Epoch: 3, Pools: []chunkstore.PoolTable{{ID: 1, Replicas: 1, MinLive: 1,
+		PGs: []chunkstore.PGEntry{{Members: []chunkstore.Member{{Disk: 5}}, Interval: 2, Activated: 1, Past: past},
+			{Members: []chunkstore.Member{{Disk: 6}, {Disk: 5}}, Interval: 1, Activated: 1}}}}}, &p.out)
+	p.take()
+	p.settle()
+	f = ops.Facts{}
+	p.d.Facts(&p.ctx, &f)
+	if m := f.Members[0]; m.PG != 0 || m.State != "peering" || !slices.Equal(m.PeerLost, []uint32{5}) {
+		t.Errorf("PG 1.0, whose one disk passed a lost record: %+v; want it peering with disk 5 named lost", m)
+	}
 	for i := uint32(1); d.d.st.Log().ReplayFloor() <= lost; i++ {
 		if i == 2000 {
 			t.Fatalf("replay floor %d, not past the lost record %d", d.d.st.Log().ReplayFloor(), lost)
