@@ -98,7 +98,7 @@ func (m *Machine) room(w *wbuf, base, hi uint64) bool {
 
 // count counts o's write as acknowledged, for the size the next commit sets.
 func (m *Machine) count(o *op, n *node) {
-	was, wrote := uncommitted(n), n.wrote
+	was, owed := uncommitted(n), n.wrote && !n.heard
 	end := o.req.Offset + uint64(o.req.Size)
 	if o.step == writeChunk {
 		n.wb.landed = max(n.wb.landed, end)
@@ -111,7 +111,7 @@ func (m *Machine) count(o *op, n *node) {
 		n.acked = max(n.acked, end)
 	}
 	n.wrote, n.heard, n.lastWrite, n.writes = true, false, max(n.lastWrite, o.now), n.writes+1
-	m.changed = m.changed || !wrote || !was && uncommitted(n)
+	m.changed = m.changed || !owed || !was && uncommitted(n)
 	step := trace.FileWrote
 	if o.step != writeChunk {
 		step = trace.FileBuffered

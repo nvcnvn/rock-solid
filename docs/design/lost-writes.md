@@ -31,7 +31,7 @@ A crash, a new session and the kernel's forgetting the inode keep a loss. The un
 
 A write does not end it, even one over the lost range: after a crash nobody knows which range that was.
 
-The handoff state carries the losses past the part an older release reads, so a rollback adopts the mount and forgets them. It names the handles still to be told, so a restart fails those alone.
+The handoff state carries the losses past the part an older release reads, so a rollback adopts the mount and forgets them. It names the handles still to be told, and the files whose loss every handle heard of or is to hear of, so a restart fails those handles alone and counts no loss again, however many restarts follow. A rollback forgets the second too, and can report one loss twice.
 
 The node keeps the losses of 65,536 files, as one of a file removed on another node waits for ever. Past that it lets go of the oldest, which no `fsync` then reports; the daemon logs how many, and `explain mount` counts them.
 
