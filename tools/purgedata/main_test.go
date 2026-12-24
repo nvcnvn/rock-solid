@@ -193,6 +193,7 @@ func TestASettleNamesTheCallsThatSentOne(t *testing.T) {
 	}
 	const stale = 150
 	d := lines(t, rec(0, 0, trace.PurgeBegins, 5, 0, 0), rec(0, 0, trace.PurgeBegins, 6, 0, 0), file(4, trace.FileSent, 200, 0), rec(0, 0, trace.PurgeBegins, 4, 0, 0),
+		rec(0, 0, trace.PurgeFences, 4, 2, 0), rec(0, 0, trace.PurgeTable, 2, 2, 0),
 		file(5, trace.FileSettles, 200, stale<<1|1), file(6, trace.FileSettles, 300, stale<<1), file(6, trace.FileSettles, 300, stale<<1),
 		rec(1, 0, trace.PurgeTxn, 8, 0, 0), rec(1, 7, trace.PurgeSize, 100, 1, 0), rec(1, 7, trace.PurgeEntry, 100, 1, 1),
 		rec(1, 0, trace.PurgeTxn, 9, 0, 0), rec(1, 7, trace.PurgeNoEntry, 0, 0, 0))
@@ -209,8 +210,7 @@ func TestASettleNamesTheCallsThatSentOne(t *testing.T) {
 }
 
 // A punch zeroes what was written before it, so a settle after it is over what was written since: a write that landed
-// in the gap, wherever the call found bytes, or, up to there, one whose answer is to come. Over none of them, the lines
-// end before it.
+// in the gap, wherever the call found bytes, or one of a client that is fenced. Over none of them, the lines end before it.
 func TestASettleIsOverWhatNoPunchZeroed(t *testing.T) {
 	file := func(session uint64, s trace.FileStep, v, w uint64) trace.Record {
 		r := step(7, session, s)
@@ -227,7 +227,8 @@ func TestASettleIsOverWhatNoPunchZeroed(t *testing.T) {
 	}{
 		{"none", nil, 300, nil, false},
 		{"one that landed", []trace.Record{sent, wrote}, 300, nil, true},
-		{"one that lands later, past what the call found", []trace.Record{sent}, 300, []trace.Record{wrote}, false},
+		{"one whose answer is to come", []trace.Record{sent}, 300, []trace.Record{wrote}, false},
+		{"one of a fenced client", []trace.Record{sent, rec(0, 0, trace.PurgeFences, 4, 2, 0), rec(1, 0, trace.PurgeTable, 2, 2, 0)}, 300, nil, true},
 		{"one that landed past the gap", []trace.Record{sent, wrote}, 220, nil, false},
 	} {
 		recs := []trace.Record{rec(0, 0, trace.PurgeBegins, 4, 0, 0), rec(0, 0, trace.PurgeBegins, 5, 0, 0), rec(1, 0, trace.PurgeOwns, 2, 0, 0),
