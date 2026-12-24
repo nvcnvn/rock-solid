@@ -246,11 +246,18 @@ NextFile ==
 SettledLater(i) == \E j \in line .. Len(Trace) :
     Trace[j].k = "txn" /\ Trace[j].f[i].entry # None /\ Trace[j].f[i].entry[3]
 
+\* Whether a later Txn of write w's node raises the size past it.
+CommitsLater(w) == \E j \in line .. Len(Trace) :
+    Trace[j].k = "txn" /\ Trace[j].n = w.n /\ Trace[j].f[w.i].size > Max(size[w.i], w.b)
+
 Between(l) ==
     \* A write of a client that crashed has no line of where it landed, which a later settle finds.
     \/ /\ l.k = "ack" /\ \E w \in writes : w.n = l.n /\ SettledLater(w.i) /\ Land(w)
        /\ took' = "Land" /\ UNCHANGED kept
     \/ (\E s \in LateTxns(l) : SettleAside(s[1], s[2])) /\ UNCHANGED kept
+    \* A node whose commit was refused, as another changed the file, read the attributes and sent it again before its fence.
+    \/ /\ l.k = "fence" /\ UNCHANGED kept
+       /\ \E w \in writes : /\ w.n = l.n /\ w.av # aver[w.i] /\ CommitsLater(w) /\ CommitSize(w) /\ took' = "CommitSize"
     \/ l.k = "ack" /\ FenceApply(l.n) /\ took' = "FenceApply" /\ UNCHANGED kept
     \/ l.k = "open" /\ opening[l.n][l.i] = "changed" /\ Answer(l.n, l.i) /\ took' = "Answer" /\ UNCHANGED kept
     \/ l.k = "reclaimed" /\ \E i \in Inodes \ re[l.n] : l.n \notin reg[i] /\ Unheard(l.n, i)
