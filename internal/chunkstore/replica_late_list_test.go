@@ -8,7 +8,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/core"
 )
 
-// heldPeering is what holdLists kept from a disk: its missing lists, and copies of the asks for its answers, by PG.
+// heldPeering is what holdLists kept from a disk: its missing lists, one short part each, and copies of the asks for its first pages, by PG.
 type heldPeering struct{ lists, asks map[core.PGID]sent }
 
 // holdLists keeps from node n's disk the missing lists it is sent from here on.
@@ -24,8 +24,13 @@ func (c *rcluster) holdLists(n int) heldPeering {
 			c.t.Fatal(err)
 		}
 		if p.Kind == KindPeer {
-			h.asks[p.PG.PG] = m
+			if p.Page == 0 {
+				h.asks[p.PG.PG] = m
+			}
 			return false
+		}
+		if !p.Last {
+			c.t.Fatalf("PG %v has a list of more than one part: the shape needs short ones", p.PG.PG)
 		}
 		h.lists[p.PG.PG] = m
 		return true
@@ -219,7 +224,7 @@ func TestAMemberTakesTheListOfTheNewestPeeringItHeard(t *testing.T) {
 	}
 	ask := func(id core.RequestID) { gets(Peering{Kind: KindPeer, ID: id}) }
 	list := func(id core.RequestID) {
-		gets(Peering{Kind: KindPersist, ID: id, Missing: []ChunkVersion{{Chunk: ch, Version: MakeVersion(1, 1)}}})
+		gets(Peering{Kind: KindPersist, ID: id, Missing: []ChunkVersion{{Chunk: ch, Version: MakeVersion(1, 1)}}, Last: true})
 	}
 	decided := func() uint32 { return c.reps[1].Store().Decided(testPool, 0, 1) }
 	ask(900)
