@@ -202,10 +202,17 @@ LateTxns(l) ==
                 \cup {<<<<l.n, Trace[j].f[i].size - 1, FALSE>>, i>> :
                       i \in {x \in Inodes : Trace[j].up /\ Trace[j].n = l.n /\ Trace[j].f[x].size > size[x]}} :
                 j \in {h \in line .. Len(Trace) : Trace[h].k = "txn"}}
+\* The truncates up that sessions fenced on a later line had sent, and that commit after that.
+LateUps == UNION {{<<<<Trace[j].n, Trace[j].f[i].size - 1, FALSE>>, i>> :
+                      i \in {x \in Inodes : x \in opens[Trace[j].n] /\ Trace[j].f[x].size > size[x]}} :
+                  j \in {h \in line .. Len(Trace) : /\ Trace[h].k = "txn" /\ Trace[h].up
+                                                    /\ \E f \in line .. h : Trace[f].k = "fence" /\ Trace[f].n = Trace[h].n}}
+
 \* A write or a truncate that settles its file looks at its gap first. One that raised the size over a gap has no line
-\* of its look, nor of what it found.
+\* of its look, nor of what it found, but one that commits after its session's fence found nothing.
 Looking == /\ line <= Len(Trace)
            /\ \/ Trace[line].k = "txn" /\ \E i \in Inodes : Settles(Trace[line], i)
+              \/ Trace[line].k = "txn" /\ Trace[line].up /\ Trace[line].n \in Nodes /\ ~Live(Trace[line].n)
               \/ LateTxns(Trace[line]) # {}
 
 \* A truncate up that finds the file as long, or longer, ends, or cuts it: before a Txn of its node's that cuts the
@@ -255,6 +262,9 @@ Between(l) ==
     \* A write of a client that crashed has no line of where it landed, which a later settle finds.
     \/ /\ l.k = "ack" /\ \E w \in writes : w.n = l.n /\ SettledLater(w.i) /\ Land(w)
        /\ took' = "Land" /\ UNCHANGED kept
+    \* A truncate up that commits after its own node's fence may have looked at its gap before that write landed.
+    \/ /\ l.k = "ack" /\ \E w \in writes : w.n = l.n /\ w.st = "land" /\ SettledLater(w.i)
+       /\ (\E s \in LateUps : SettleAside(s[1], s[2])) /\ UNCHANGED kept
     \/ (\E s \in LateTxns(l) : SettleAside(s[1], s[2])) /\ UNCHANGED kept
     \/ l.k = "ack" /\ FenceApply(l.n) /\ took' = "FenceApply" /\ UNCHANGED kept
     \/ l.k = "open" /\ opening[l.n][l.i] = "changed" /\ Answer(l.n, l.i) /\ took' = "Answer" /\ UNCHANGED kept
