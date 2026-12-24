@@ -82,6 +82,9 @@ When each run happens in CI is under **Continuous integration** below.
 | Peering in pages | `AnswerWhole` | `chunkstore`'s `invWholePages` |
 | | `ListWhole` | None: `TestAMemberPersistsAListWholeAndOfOneDecision` hands a member every order of parts that matters |
 | Volume deletion | `NoChunkOfDeletedVolume` | `chunkstore`'s `invVolumeSwept`, over sweepers that restart mid-sweep |
+| Lost writes | `FsyncHonest` | `fsclient`'s `invLossReported` |
+| | `NoStaleRead`, `NeverBuiltOnLoss` | `fsclient`'s `invLossUnread`, for the reads; for the sizes none yet: **The loss model's other rules have plants** ([phase 6 restarts](../checklist/phase-6-restarts.md)) |
+| | `NoStaleSize` | None yet: the same item |
 | Voter replacement (`raftshard`) | `AtMostOneLeader` | `invOneLeader` |
 | | `CommittedNeverLost`, `CommittedAgree` | `invNeverLost` |
 | | `VotersCaughtUp` | `invCaughtUp` |
