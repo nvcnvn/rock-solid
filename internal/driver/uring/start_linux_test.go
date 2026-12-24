@@ -17,6 +17,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/chunkstore/storetest"
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/disklog"
 )
 
 // TestStartChild is a storage node starting its device, the disk file RS_START_CHILD, with log IDs
@@ -122,12 +123,12 @@ func startChild(t *testing.T, path string, noTrim bool, seed, format, kill uint6
 	return recs
 }
 
-// The review of "Storage node disk startup": a node's process formatting its device again over a
-// log and killed after each of the first and last rounds of format's completions and one between,
+// The review of "Storage node disk startup": a node's process formatting a device that
+// held a log until its first 64 MiB were cleared, killed after each of the first and last rounds of format's completions and one between,
 // then started and killed after as many rounds of the format that start runs, comes back at each
-// start with its old log whole, or formatted under a log ID no format drew before, which the record
-// takes as a new disk; with trims, and with none, as a node formats a disk that is a file.
-func TestAStartKilledTwiceMidFormatComesBackWholeOrNew(t *testing.T) {
+// start formatted under a log ID no format drew before, which the record takes as a new disk, and is
+// never left to the operator; with trims, and with none, as a node formats a disk that is a file.
+func TestAStartKilledTwiceMidFormatComesBackNew(t *testing.T) {
 	for _, noTrim := range []bool{false, true} {
 		t.Run(fmt.Sprint("NoTrim=", noTrim), func(t *testing.T) { killFormatsTwice(t, noTrim) })
 	}
@@ -136,14 +137,24 @@ func TestAStartKilledTwiceMidFormatComesBackWholeOrNew(t *testing.T) {
 func killFormatsTwice(t *testing.T, noTrim bool) {
 	path := diskFile(t, storetest.DiskBytes/bs)
 	data := storetest.Fill(3*core.BlockSize, 7)
-	oldLog := func() {
+	usedDisk := func() {
 		sd := &suiteDisk{t: t, path: path}
 		sd.start()
 		r := storetest.NewRig(t, sd, startConfig(noTrim))
 		r.OK(r.Write(storetest.Chunk(1), 0, data, 0))
 		sd.stop()
+		f, err := os.OpenFile(path, os.O_WRONLY, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := f.WriteAt(make([]byte, min(disklog.StartBytes, storetest.DiskBytes)), 0); err != nil {
+			t.Fatal(err)
+		}
+		if err := f.Close(); err != nil {
+			t.Fatal(err)
+		}
 	}
-	oldLog()
+	usedDisk()
 	recs := startChild(t, path, noTrim, 1, 0xc0, 0)
 	if len(recs) != 3 || recs[1].kind != 'n' {
 		t.Fatalf("an unkilled format: records %q", kinds(recs))
@@ -156,9 +167,9 @@ func killFormatsTwice(t *testing.T, noTrim bool) {
 	ks = slices.DeleteFunc(ks, func(k int) bool { return k < 1 || k > total })
 	slices.Sort(ks)
 	ks = slices.Compact(ks)
-	var old, fresh int
+	fresh := 0
 	for _, k := range ks {
-		oldLog()
+		usedDisk()
 		var rec chunkstore.DiskRecord
 		id, _ := rec.Report(0, 1, 0x5eed, "")
 		cut := core.NewRand(uint64(k)).Uint64()
@@ -179,8 +190,6 @@ func killFormatsTwice(t *testing.T, noTrim bool) {
 					switch {
 					case err != nil:
 						t.Fatalf("kill after %d rounds: start %d opened log %#x, refused: %v", k, start, rc.v, err)
-					case rc.v == 0x5eed && nid == id && bytes.Equal(rc.chunk[:len(data)], data):
-						old++
 					case rc.v != 0x5eed && slices.Contains(logs, rc.v) && nid > id && !slices.ContainsFunc(rc.chunk, func(b byte) bool { return b != 0 }):
 						fresh++
 					default:
@@ -195,12 +204,7 @@ func killFormatsTwice(t *testing.T, noTrim bool) {
 			t.Fatalf("kill after %d rounds: the unkilled start did not open the device", k)
 		}
 	}
-	t.Logf("format took %d rounds; %d starts found the old log, %d a new one", total, old, fresh)
-	// With no trims a format's first write is the new block 0, and a kill lets every write that
-	// completed land, so no kill after a round finds the old log.
-	if old == 0 && !noTrim || fresh == 0 {
-		t.Fatalf("old log %d, new log %d", old, fresh)
-	}
+	t.Logf("format took %d rounds; %d starts found a new log", total, fresh)
 }
 
 // The review of "Storage node disk startup": a device whose superblock and copy both fail their

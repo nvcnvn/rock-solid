@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"math/rand/v2"
 	"net"
@@ -199,11 +200,11 @@ func serveFormat(cfg ctlConfig) (func(), error) {
 
 // createDisk makes the file -format formats, of size bytes, and reports whether the file holds a
 // log already, which the voter opens as if -format were absent, since its supervisor passes
-// -format on every start. A file already there is made again only if both its superblock blocks
+// -format on every start. A file already there is made again only if its first 64 MiB
 // read as zeros, as a format cut short leaves them and as a device's start formats one
-// (chunkstore.StartDevice); a file whose superblock blocks hold neither zeros nor a superblock is
-// refused, so -format never overwrites data. Anything but a regular file is refused: a device's
-// size reads 0, so only its block 0 would be checked, and making it again would replace the device
+// (chunkstore.StartDevice); one that holds anything else there is refused, so -format never
+// overwrites data. Anything but a regular file is refused: a device's
+// size reads 0, and making it again would replace the device
 // node with a file.
 func createDisk(path string, size int64) (bool, error) {
 	err := uring.CreateFile(path, size)
@@ -215,14 +216,14 @@ func createDisk(path string, size int64) (bool, error) {
 	} else if !st.Mode().IsRegular() {
 		return false, fmt.Errorf("ctl: -format: %s is a %v, not a regular file: -format makes and opens only files: %w", path, st.Mode().Type(), err)
 	}
-	blank, held, berr := superblocks(path)
-	switch {
-	case berr != nil:
-		return false, berr
-	case held:
-		return true, nil
-	case !blank:
-		return false, fmt.Errorf("ctl: -format: %s holds data other than a log, so it is never formatted over: %w", path, err)
+	if held, serr := holdsLog(path); held || serr != nil {
+		return held, serr
+	}
+	switch at, serr := firstNonZero(path); {
+	case serr != nil:
+		return false, serr
+	case at >= 0:
+		return false, fmt.Errorf("ctl: -format: %s holds data other than a log, its byte %d is not zero, so it is never formatted over: remove the file if nothing in it is needed: %w", path, at, err)
 	}
 	if err := os.Remove(path); err != nil {
 		return false, err
@@ -431,4 +432,27 @@ func (m *ctlMachine) boot(ctx *core.Context, ev *core.Event) (*meta.CtlHost, err
 		return nil, err
 	}
 	return m.ask.Format(ctx, mc, lc, g, &m.out)
+}
+
+// firstNonZero is the place of the first byte in the file's first disklog.StartBytes that is not zero, or -1.
+func firstNonZero(path string) (int64, error) {
+	f, err := os.Open(path)
+	if err != nil {
+		return 0, err
+	}
+	defer func() { _ = f.Close() }()
+	b := make([]byte, 1<<20)
+	for off := int64(0); off < disklog.StartBytes; off += int64(len(b)) {
+		n, err := f.ReadAt(b, off)
+		if i := disklog.FirstNonZero(b[:n]); i >= 0 {
+			return off + int64(i), nil
+		}
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			return 0, err
+		}
+	}
+	return -1, nil
 }

@@ -17,7 +17,7 @@ included, exits 64 (`EX_USAGE`), a code no command gives for anything else ([Hea
 | `-admin` |  | the address of the admin port, which answers GET /facts, /rings and /recorder from this daemon's own state, and /debug/pprof/profile, its CPU profile; empty for none |
 | `-disk` |  | the file the group's log lives in |
 | `-disk-bytes` | `1073741824` | the size of the disk file -format creates, 512 MiB or more |
-| `-format` |  | create the disk file and format it, as at a voter's first start; a file already holding a log is opened, one whose superblocks were never written made again, any other refused |
+| `-format` |  | create the disk file and format it, as at a voter's first start; a file already holding a log is opened, one whose first 64 MiB read as zeros made again, any other refused |
 | `-group` | `1` | the control-plane group's ID |
 | `-join` |  | with -format, make the log with no configuration, as a voter `rock-solid meta replace-voter` added to a running group, whose leader brings it in |
 | `-listen` |  | the address to take connections on (default: this voter's address in -voters) |

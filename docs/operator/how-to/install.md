@@ -69,6 +69,9 @@ the drive holds: check the by-id path first (`lsblk -o NAME,SIZE,MODEL,SERIAL`, 
 dd if=/dev/zero of=/dev/disk/by-id/nvme-EXAMPLE bs=1M count=64 oflag=direct
 ```
 
+That is enough for any drive but a member of an old Linux RAID array, which may need [`wipefs -a`
+too](disks.md#which-drives-a-node-formats).
+
 ```yaml
 # rock-solid.yaml
 mode: incluster
