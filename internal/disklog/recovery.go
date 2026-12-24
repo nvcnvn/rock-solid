@@ -865,6 +865,9 @@ func (r *Recovery) advance(ctx *core.Context, s int, out *Output) {
 			return
 		}
 		damaged := sectorSum(img[:min(len(img), int(p.headerBlocks)*core.BlockSize)]) != [sectorSize]byte{}
+		if damaged && r.again(s, seg, pos) {
+			continue
+		}
 		if _, err := checkedHeader(img); err != nil {
 			if healed, ok := r.healed(ctx, s, seg, pos, seq, false, out); !ok {
 				return
