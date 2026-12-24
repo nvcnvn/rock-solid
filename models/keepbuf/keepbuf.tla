@@ -33,6 +33,8 @@
 \*   resends and fences), and no older incarnation's lands once the session table that lists the new
 \*   one is acknowledged (sessions, neg-answer-on-commit), whose arrival is Settle. A write or flush in
 \*   flight lands at any time before that, or never. So a new primary is a late landing here.
+\* - An append's place is the daemon's to choose. Under no lock of the file it is the kernel's, which the resent
+\*   one names again, as any write does. A call the kernel sends in parts has a place for each, all listed.
 \* - The deletion of the volume is a refusal of every later flush (voldel, neg-write-after-deleting),
 \*   as a full log's is: Refuse.
 \* - A lease's end and the fence are one step, Fence: the daemon sends nothing between (sessions).
@@ -87,9 +89,9 @@ CONSTANTS
     LeaveDrops,         \* a daemon that leaves its session drops what it buffered under it
     LeaveNewGen,        \* and names a new generation in the same state write, so that
                         \* no entry of the session counts, whoever reads it
-    PlaceInEntry,       \* an entry names the append it was last set for, and a resent one takes its place again
-    PlaceUntilAnswered, \* and stays, though nothing is owed, until that append is answered
-    PlaceAnyGeneration, \* and counts whatever generation the state names: the kernel numbers its requests once
+    ListedFirst,        \* the state lists an append in hand with its place before the entry counts its bytes, and
+                        \* a resent one takes that place again
+    ListedUntilAnswered,\* and every state written lists it until it is answered
     CloseSettled,       \* the file is closed at its owner only once the daemon owes it no byte and no size
     CommitRefusedKept,  \* a commit its compare refused is made again from the file as it now is, not taken as done
     CommitComparesSize, \* a commit compares the size it was built on, not the ctime alone
@@ -101,13 +103,13 @@ CONSTANTS
 
 Regions == {0, 1}
 Junk == -1
-NoEnt == [on |-> FALSE, torn |-> FALSE, g |-> 0, R |-> {}, end |-> 0, c |-> 0, last |-> 0, sum |-> <<0, 0>>]
+NoEnt == [on |-> FALSE, torn |-> FALSE, g |-> 0, R |-> {}, end |-> 0, c |-> 0, sum |-> <<0, 0>>]
 Torn == [NoEnt EXCEPT !.torn = TRUE]
 NoThru == [s |-> "no", c |-> 0]
 NoPend == [id |-> 0, r |-> 0, a |-> FALSE]
 \* The daemon's own: the regions buffered, the end of the writes no commit carried (0 none) and the
 \* ctime they were made under, and the file's ctime and size as it last read them.
-\* last is the append whose place it knows, 0 for none.
+\* last is the append in hand whose place it knows, 0 for none.
 NoV == [R |-> {}, end |-> 0, c |-> 0, last |-> 0, kc |-> 0, ks |-> 1]
 Max(a, b) == IF a >= b THEN a ELSE b
 
@@ -123,7 +125,8 @@ VARIABLES
     thru,               \* the write sent through: s "no", "sent", or its answer, "ok" or "refused", and c the
                         \* ctime of the file it was sent under
     dat, ent,           \* kept: the buffer's bytes, and the entry
-    st,                 \* kept: the mount's state, its session and the generation of its entries
+    st,                 \* kept: the mount's state, its session, the generation of its entries, and the append it
+                        \* lists as in hand, 0 for none
     up, old, inc, settled, v, q, wait, lazy,   \* the daemon
     pend, begun,        \* the kernel's write in hand, and whether this daemon took it
     acked, told,        \* the writes answered, and the ones whose loss the state holds
@@ -140,7 +143,7 @@ Init ==
     /\ cut = FALSE /\ linked = TRUE /\ freed = FALSE
     /\ lk = (IF Locked THEN "me" ELSE "no") /\ opened = TRUE /\ drain = FALSE
     /\ fenced = 0 /\ sinc = 1 /\ net = {} /\ ack = "no" /\ thru = NoThru
-    /\ dat = [r \in Regions |-> Junk] /\ ent = NoEnt /\ st = [s |-> 1, g |-> 1]
+    /\ dat = [r \in Regions |-> Junk] /\ ent = NoEnt /\ st = [s |-> 1, g |-> 1, ap |-> 0]
     /\ up = TRUE /\ old = FALSE /\ inc = 1 /\ settled = TRUE
     /\ v = [NoV EXCEPT !.ks = size] /\ q = <<>> /\ wait = "no" /\ lazy = FALSE
     /\ pend = NoPend /\ begun = FALSE /\ acked = {} /\ told = {}
@@ -166,21 +169,17 @@ Held(w, R, e) == /\ w.r \in R => dat[w.r] >= w.id
 Lost == {w.id : w \in {x \in acked : ~Durable(x) /\ x.id \notin told}}
 
 \* The entry for what x holds: none once nothing is owed.
-\* It stays, owing nothing, for an append the kernel still waits on.
 Ent(x, g) ==
-    LET nothing == x.R = {} /\ (x.end <= x.ks \/ ~EntryHoldsEnd)
-        hand == PlaceInEntry /\ PlaceUntilAnswered /\ x.last # 0 /\ x.last = pend.id
-    IN IF nothing /\ ~hand THEN NoEnt
-       ELSE [on |-> TRUE, torn |-> FALSE, g |-> g, R |-> x.R, end |-> IF nothing THEN 0 ELSE x.end,
-             c |-> IF EntryHoldsCtime THEN x.c ELSE 0, last |-> IF PlaceInEntry THEN x.last ELSE 0,
-             sum |-> <<0, 0>>]
+    IF x.R = {} /\ (x.end <= x.ks \/ ~EntryHoldsEnd) THEN NoEnt
+    ELSE [on |-> TRUE, torn |-> FALSE, g |-> g, R |-> x.R, end |-> x.end,
+          c |-> IF EntryHoldsCtime THEN x.c ELSE 0, sum |-> <<0, 0>>]
 \* An entry a successor takes: whole, and of the generation the newest state names.
 Usable == /\ ent.on
           /\ ~GenInState \/ (st.g # 0 /\ ent.g = st.g)
           /\ NoSumOverData \/ \A r \in ent.R : ent.sum[r + 1] = dat[r]
 Loaded == IF Usable THEN [R |-> ent.R, end |-> ent.end, c |-> IF EntryHoldsCtime THEN ent.c ELSE ct,
-                          last |-> ent.last, kc |-> ct, ks |-> size]
-          ELSE [NoV EXCEPT !.kc = ct, !.ks = size, !.last = IF PlaceAnyGeneration THEN ent.last ELSE 0]
+                          last |-> st.ap, kc |-> ct, ks |-> size]
+          ELSE [NoV EXCEPT !.kc = ct, !.ks = size, !.last = st.ap]
 
 EntOp(x) == IF old THEN <<>>
             ELSE IF EntryTwoCopies THEN <<[o |-> "ent", e |-> Ent(x, st.g)]>>
@@ -191,6 +190,8 @@ ClearOps(x, R) == IF R = {} THEN EntOp(x)
                   ELSE <<[o |-> "reuse", R |-> R]>> \o EntOp(x)
 Go(what) == <<[o |-> "go", what |-> what]>>
 
+\* The append a state written now lists: the one the newest listed, while it is in hand.
+InHand == IF ListedUntilAnswered /\ pend.a /\ st.ap = pend.id THEN pend.id ELSE 0
 \* The daemon runs its queue.
 Step ==
     /\ up /\ q # <<>>
@@ -200,7 +201,7 @@ Step ==
                    [] h.o = "reuse" -> [r \in Regions |-> IF r \in h.R THEN Junk ELSE dat[r]]
                    [] OTHER -> dat
        /\ ent' = IF h.o = "ent" THEN [h.e EXCEPT !.sum = <<dat[0], dat[1]>>] ELSE ent
-       /\ st' = IF h.o = "st" THEN [s |-> h.s, g |-> h.g] ELSE st
+       /\ st' = IF h.o = "st" THEN [s |-> h.s, g |-> h.g, ap |-> h.ap] ELSE st
        /\ told' = IF h.o = "st" THEN told \cup h.lost ELSE told
        /\ acked' = IF h.o = "ans" THEN acked \cup {h.w} ELSE acked
        /\ pend' = IF h.o = "ans" THEN NoPend ELSE pend
@@ -236,13 +237,12 @@ Writable == /\ Ready /\ pend # NoPend /\ ~begun /\ Placed
 \* The ctime an entry holds is that of the write that reached furthest, whose claim on the size it is.
 Wrote(x, c) == LET y == [x EXCEPT !.last = IF pend.a THEN pend.id ELSE 0]
             IN IF pend.r + 1 >= x.end THEN [y EXCEPT !.end = pend.r + 1, !.c = c] ELSE y
-\* A resent append whose first send is in the file already, as its predecessor's entry or the size says,
-\* and that nothing tells the daemon the place of: it goes to the end, after its own first copy. Once a
-\* daemon of a release that knows no entries had the mount this counts no more: it notes no place.
+\* A resent append whose first send is in the file already, as the predecessor's entry or the size says,
+\* and that nothing tells the daemon the place of: it goes to the end, after its own first copy.
 AppendAgain ==
     /\ Ready /\ wait = "no" /\ pend # NoPend /\ ~begun /\ ~Placed
     /\ (IF 1 \in v.R THEN dat[1] ELSE store[1].id) = pend.id
-    /\ hist' = [hist EXCEPT !.twice = @ \/ budget.d = MaxOld]
+    /\ hist' = [hist EXCEPT !.twice = TRUE]
     /\ pend' = NoPend
     /\ UNCHANGED <<file, owner, fenced, sinc, net, ack, thru, kept, daemon, begun, acked, told, gmax, budget>>
 Answer(c) == [o |-> "ans", w |-> [id |-> pend.id, r |-> pend.r, c |-> c]]
@@ -252,19 +252,24 @@ TakeBuffered ==
            d == <<[o |-> "dat", r |-> pend.r, id |-> pend.id]>>
            e == EntOp(x)
            a == <<Answer(v.kc)>>
+           l == IF pend.a /\ ListedFirst /\ st.ap # pend.id
+                THEN <<[o |-> "st", s |-> st.s, g |-> st.g, ap |-> pend.id, lost |-> {}]>> ELSE <<>>
        IN /\ v' = x
-          /\ q' = IF ~DataBeforeEntry THEN e \o d \o a
-                  ELSE IF ~EntryBeforeAnswer THEN d \o a \o e ELSE d \o e \o a
+          /\ q' = l \o (IF ~DataBeforeEntry THEN e \o d \o a
+                        ELSE IF ~EntryBeforeAnswer THEN d \o a \o e ELSE d \o e \o a)
     /\ begun' = TRUE /\ lazy' = FALSE
     /\ UNCHANGED <<file, owner, fenced, sinc, net, ack, thru, kept, up, old, inc, settled, wait, pend, acked,
                    told, gmax, hist, budget>>
 Msg(k, vals, c, to) == [k |-> k, t |-> FALSE, s |-> st.s, i |-> inc, vals |-> vals, c |-> c, kc |-> v.kc, was |-> v.ks, to |-> to]
 NoVals == [r \in Regions |-> 0]
+\* The state lists an append sent through before the message goes: the daemon writes it at the end of the pass, and
+\* sends after.
 TakeThrough ==
     /\ Writable /\ v.R = {} /\ (wait = "no" \/ (Beside /\ wait = "commit"))
     /\ net' = net \cup {[Msg("data", [NoVals EXCEPT ![pend.r] = pend.id], v.kc, 0) EXCEPT !.t = TRUE]}
     /\ thru' = [s |-> "sent", c |-> v.kc] /\ begun' = TRUE
-    /\ UNCHANGED <<file, owner, fenced, sinc, ack, kept, up, old, inc, settled, v, q, wait, lazy, pend, acked,
+    /\ st' = IF pend.a /\ ListedFirst THEN [st EXCEPT !.ap = pend.id] ELSE st
+    /\ UNCHANGED <<file, owner, fenced, sinc, ack, dat, ent, up, old, inc, settled, v, q, wait, lazy, pend, acked,
                    told, gmax, hist, budget>>
 
 Flush ==
@@ -342,7 +347,7 @@ ClearLate ==
     /\ q' = EntOp(v) /\ lazy' = FALSE
     /\ UNCHANGED <<file, owner, fenced, sinc, net, ack, thru, kept, up, old, inc, settled, v, wait, app, gmax, hist, budget>>
 \* A refused flush loses what it carried and the claim on the size: the state says so.
-Losing == [o |-> "st", s |-> st.s, g |-> st.g, lost |-> Lost]
+Losing == [o |-> "st", s |-> st.s, g |-> st.g, ap |-> InHand, lost |-> Lost]
 AckRefused ==
     /\ up /\ q = <<>> /\ ack = "refused"
     /\ wait' = "no" /\ ack' = "no"
@@ -453,15 +458,16 @@ Crash ==
 \* does one of this release after it, which names a new one.
 \* One that gives up takes no entry, tells of the loss and names a new generation in one state write,
 \* before it looks at a buffer; why it does, as a count of starts that ended early, is left open.
+\* Each writes its state before it sends anything, and lists the append its predecessor's listed.
 Adopt(o, giveUp) ==
     /\ ~up /\ (o => budget.d > 0) /\ (giveUp => ~o /\ Usable /\ budget.g > 0)
     /\ up' = TRUE /\ old' = o /\ inc' = inc + 1
     /\ budget' = [budget EXCEPT !.d = IF o THEN @ - 1 ELSE @, !.g = IF giveUp THEN @ - 1 ELSE @]
     /\ LET blind == o \/ giveUp \/ (GenInState /\ st.g = 0)
            next == IF giveUp /\ ~GiveUpNewGen THEN st.g ELSE gmax + 1 IN
-       /\ v' = IF blind THEN [NoV EXCEPT !.kc = ct, !.ks = size, !.last = IF PlaceAnyGeneration /\ ~o THEN ent.last ELSE 0]
-               ELSE Loaded
-       /\ q' = IF blind THEN <<[o |-> "st", s |-> st.s, g |-> IF o THEN 0 ELSE next, lost |-> Lost]>> ELSE <<>>
+       /\ v' = IF blind THEN [NoV EXCEPT !.kc = ct, !.ks = size, !.last = st.ap] ELSE Loaded
+       /\ q' = <<[o |-> "st", s |-> st.s, g |-> IF o THEN 0 ELSE IF blind THEN next ELSE st.g,
+                    ap |-> IF ListedUntilAnswered THEN st.ap ELSE 0, lost |-> IF blind THEN Lost ELSE {}]>>
        /\ gmax' = IF blind /\ ~o THEN Max(gmax, next) ELSE gmax
        /\ hist' = [hist EXCEPT !.why = @ \/ blind]
     /\ UNCHANGED <<file, owner, fenced, sinc, net, ack, thru, kept, settled, wait, lazy, app>>
@@ -481,7 +487,7 @@ Fence ==
 Leave ==
     /\ up /\ ~Live /\ q = <<>>
     /\ LET g == IF st.g = 0 THEN 0 ELSE IF LeaveNewGen THEN gmax + 1 ELSE st.g
-           s == <<[o |-> "st", s |-> st.s + 1, g |-> g, lost |-> IF LeaveDrops THEN Lost ELSE {}]>>
+           s == <<[o |-> "st", s |-> st.s + 1, g |-> g, ap |-> InHand, lost |-> IF LeaveDrops THEN Lost ELSE {}]>>
            x == [v EXCEPT !.R = {}, !.end = 0]
        IN /\ gmax' = Max(gmax, g)
           /\ IF LeaveDrops THEN v' = x /\ q' = s \o ClearOps(x, v.R)
@@ -523,7 +529,7 @@ CutStaysCut == ~hist.back /\ ~hist.regrown
 NoChunkOfDeletedInode == ~hist.freed
 \* 6. No bytes of another file are ever stored in this one.
 NoStrangeBytes == ~hist.junk
-\* 7. An append the kernel sends again is in the file once, while no older release had the mount.
+\* 7. An append the kernel sends again is in the file once.
 AppendOnce == ~hist.twice
 \* 8. No commit takes back a size another node's write reached.
 NoSizeLowered == ~hist.shrunk

@@ -62,7 +62,6 @@ The state memfd is sparse, and its two state slots end at 2 GiB. Behind them lie
 | The end of the file's writes no commit carried | The size to commit, also when the bytes are flushed already or were written through |
 | The `ctime` the furthest write was made under | A truncate's drain cuts the claims of writes from before it, and only those |
 | How far past the kernel's offset the last append under a lock was placed | The kernel undoes a [failed direct write](failed-direct-writes.md#failed-direct-writes) by a truncate to the size it holds, which knows nothing of that; without it the successor would take an answered append for the failed call's |
-| The request number and the place of the last append the daemon placed | A resent append [takes its place again](#an-append-sent-again) |
 
 Two things a running daemon knows are not in it, as a successor does without. The `mtime` it commits is the time of the `fsync` or `close` that commits. And once the disks refuse a successor's flush, the file shows the committed size, where a live daemon shows the end of the writes that landed; the loss is told either way.
 
@@ -74,26 +73,27 @@ Two things a running daemon knows are not in it, as a successor does without. Th
 
 Each line is a step the next one relies on, with the configuration that breaks without it:
 
-1. **A write:** the bytes, the entry, the answer (`neg-entry-before-data`, `neg-answer-before-entry`). A write sent through past the size sets its entry's end between the chunk's answer and its own (`neg-entry-no-end`).
+1. **A write:** the bytes, the entry, the answer (`neg-entry-before-data`, `neg-answer-before-entry`), and before the entry, for an append the daemon placed, [the state that lists it](#an-append-sent-again) (`neg-append-again`). A write sent through past the size sets its entry's end between the chunk's answer and its own (`neg-entry-no-end`).
 2. **A buffer that grows:** the new buffer filled, the entry, the old buffer freed (`neg-reuse-first`).
 3. **A flush:** sent, answered, the entry without its bytes, the buffer freed (`neg-clear-at-send`).
 4. **A commit:** answered, the entry gone. One the metadata leader refuses, as another node changed the file meanwhile, is made again from the file as it now is, and the entry stays (`neg-commit-changed-clears`). A successor may find the size committed already, by a commit whose answer its predecessor never saw; that entry goes too, though nothing is left to send (`neg-covered-kept`).
 5. **Letting go:** only after that, whatever counts on the flush: the next write of those bytes sent through, a punch, a truncate of the node's own, a copy into the file, an unlock, a drain's answer, a release at the owner (`neg-clear-late-own`, `-lock`, `-cut`, `-close`, `neg-close-unsettled`).
 6. **A loss:** the state that tells of it, the entry gone, the buffer freed (`neg-clear-before-loss`).
 
-**The state is written in the middle of a step for a loss.** The daemon writes its state once per pass, after the machine has handled an event and before any answer leaves. That is too late here: in the one step that learns of a refused flush, the machine also frees the buffer and takes in the write that waited behind it, whose entry would replace the lost bytes' own while no state tells of them. A crash there would lose an acknowledged write in silence. So the machine reaches the area through three calls, and the third writes the state now: set an entry, clear an entry, write the state. It makes the third before it touches the entry or the buffer, for a refused flush, a release's commit that failed and a session left. These are rare, so a state write in the step costs nothing that matters.
+**The state is written in the middle of a step for a loss.** The daemon writes its state once per pass, after the machine has handled an event and before any answer leaves. That is too late here: in the one step that learns of a refused flush, the machine also frees the buffer and takes in the write that waited behind it, whose entry would replace the lost bytes' own while no state tells of them. A crash there would lose an acknowledged write in silence. So the machine reaches the area through three calls, and the third writes the state now: set an entry, clear an entry, write the state. It makes the third before it touches the entry or the buffer, for a refused flush, a release's commit that failed and a session left. These are rare, so a state write in the step costs nothing that matters. An append under a lock makes the third call too.
 
 **The same holds on arm64.** The order that counts is the program's own, not the order another core sees while the daemon runs, since the successor looks only after the daemon has ended. A kill falls between two instructions, on both architectures: every earlier store was made and no later one. The kernel's own barriers at the exit and at the lock's hand-over put those stores before the successor's reads. So no barrier is needed for a crash. What must not happen is that the compiler moves a store: the entry's number is stored with `sync/atomic`, which Go moves nothing across. On each of x86 and arm64, 1,500 kills lost no answered write and left no entry before its bytes ([kept buffers spike](spikes.md#appendix-kept-buffers-spike)).
 
 ### An append sent again
 
-The kernel sends a write again if the daemon died before it answered. That is harmless where the kernel gives the offset: the bytes land over their own first copy. But an `O_APPEND` write made under a lock of the file is placed by the daemon, at the end of the file as it knows it ([Locks](cache-coherence.md#locks)), and a successor's end already counts the kept first copy. The append would go in after itself (`neg-append-again`). Three rules prevent that:
+The kernel sends a write again if the daemon died before it answered. That is harmless where the kernel gives the offset: the bytes land over their own first copy. But an `O_APPEND` write made under a lock of the file is placed by the daemon, at the end of the file as it knows it ([Locks](cache-coherence.md#locks)), and a successor's end already counts the kept first copy. The append would go in after itself (`neg-append-again`).
 
-1. **The entry names the append:** its request number, without the bit that marks a resend, and its place. A resent append with that number takes that place.
-2. **The entry stays until the append is answered,** though its bytes are flushed and its size committed meanwhile, as a second crash may come before the answer (`neg-append-forgotten`).
-3. **The place counts under any generation,** where all else in an entry counts only under the newest. The kernel never uses a request number twice on a mount, so an old entry can name no other write (`neg-append-generation`).
+The mount's state lists each append in hand with its request number and its place, and a successor puts a resent one back there. Two rules make that list enough, with nothing in the entry:
 
-One place per file is enough, as the daemon places the next append of a file only once it has answered the last. The kernel already sends a program's appends to one file one after another, so this holds up only the pieces of one large append sent at once.
+1. **The state lists the append before its entry is set.** The state is otherwise written at the end of a request, before its answer, and an append that is buffered and answered in one go was in no state at all.
+2. **Every state lists it until it is answered,** a successor's too, though its bytes are flushed and its size committed meanwhile, as a second crash may come before the answer (`neg-append-forgotten`). The list is no part of the entries, so no generation voids it, and a daemon of the release before, which knows the list but no entries, hands it on.
+
+**The first rule costs a state write in the middle of a request,** and the list's end one more: 0.4 µs each with 10 files open, 1.2 µs with 100 and 17 µs with 1,000. So the daemon makes it only where the list decides the place: not where the file has no lock and no lock request, the append went to the kernel's own offset and the newest state is current, as for most loggers. Such an append finds the same offset again.
 
 ### Which entries count
 
@@ -145,6 +145,7 @@ It is built together with the first holder that restarts so fast, systemd's desc
 - **Rejected: the whole state written for each write** (issue #493). It takes 0.5 µs with 100 files open and grows with their number, and the bytes would still need a place.
 - **Rejected: a journal on the node's disk.** It would survive the node's crash too, but only with a disk flush per write; without one it promises what memory does. Client nodes need no disk of ours, and a journal found after the session's end is as useless as the buffer.
 - **Rejected: flushing after the session ended**, if the file looks unchanged. Its owner freed the lock and closed the open, so nothing holds back a truncate or a deletion between the look and the flush.
+- **Rejected: an append's number and place in the entry,** which would save the state write. It takes three more rules: the entry stays past its commit until the append is answered, its place counts under any generation, and a file's next append waits for the answer to the last, which holds up the pieces of one large append. The list has to exist beside it, for an append sent through, which has no entry until its bytes are stored.
 - **Rejected: failing or redoing an append at its new place.** Failing it gives an error for a write that is in the file. Dropping the kept first copy, as a crash does today, drops an entry that may hold earlier, answered writes too.
 - **Rejected: the last write's time in the entry.** A successor commits the time of the call that commits, as today, which is later, so other nodes drop their pages all the same.
 - **Rejected: a session number in each entry** beside a rule for older releases. The generation covers both.
@@ -159,7 +160,7 @@ It is built together with the first holder that restarts so fast, systemd's desc
 | A crash in the copy of an entry | Two copies | `neg-entry-in-place` |
 | The dead daemon's flush lands late | The successor sends nothing until its incarnation is acknowledged | `neg-flush-unsettled` |
 | The dead daemon's commit lands late | The metadata leader refuses it once a successor is served; before that, its transaction compares the size and the `ctime` | `ci-cut`, `neg-commit-size-unchecked` |
-| The kernel sends an append again | [Its place is in the entry](#an-append-sent-again) | `ci-append`, `ci-append-drop` |
+| The kernel sends an append again | [The state lists it with its place](#an-append-sent-again) | `ci-append`, `ci-append-drop` |
 | The owner asks again for a drain that ended | It cuts only writes from before its truncate, by their `ctime` | `neg-late-ask-cuts` |
 | Another node writes, truncates or changes the mode of the file under no lock | As for a live daemon | `ci-nolock`, `ci-shared` |
 | Another node takes the lock, truncates or deletes the file | It waits for the session, as for a live daemon; the entry goes before the daemon lets go | `ci`, `ci-cut`, `ci-unlink` |
