@@ -1,0 +1,11 @@
+# A pool made while drives still format gets too few placement groups for good (#542), and what else counts on a new drive being known at once (#536)
+Read briefs/common.md on origin/cloud/briefs first (`git show origin/cloud/briefs:briefs/common.md`): it holds the rules for every session. Your NAME is pool542. Start your branch cloud/pool542 at origin/cloud/base-batch1225k. Read issues #542 and #536, and section 4 of `git show origin/cloud/drivetests-c:CLOUD-REPORT.md`.
+The base holds #526's fix: a drive is reported open only once its format is on the disk, so the control plane doesn't know it until then. The coordinator's decisions, unless the code shows a simpler way that keeps them:
+1. A node says in what it already reports how many of its drives still format. One field, appended so that older nodes and control planes ignore it; golden bytes.
+2. `pool` without `-pg-count`, for a pool that does not exist yet, is refused while a node heard from says that drives of it still format. The message names the node, how many, and the two ways on: run it again, or give `-pg-count`. The chart's Job retries by its restarts already: check that its 20 tries outlast a format of several minutes, and what `helm install --wait` does then; say it in the operator's guide if the operator must act. A format that hangs must not hold the pool back for ever without a word: the message is the word, and `-pg-count` the way out.
+3. `status` names a drive that still formats, in the view it has (#536), and since when if that costs nothing.
+4. `upgrade` does not take a node whose drives all still format for a mount daemon.
+5. "no node that holds metadata has joined", and what `maintenance`, `hold` and `refill` say of such a node, tell the truth.
+Leave out what turns out to need more than a few lines and say so. No protocol changes: `Model: none` with the reason that the gate asks for.
+CHECKS: scripts/lint.sh with MODEL_GATE_BASE at your base; internal/meta, internal/node, internal/ops, internal/chunkstore, cmd/rock-solid whole; the operator pages' tests; scripts/fuse-review.sh kernel if your machine has /dev/fuse.
+REPORT: READY first, `Fixes #542` and `Fixes #536` in the commits that do; what you did not check.
