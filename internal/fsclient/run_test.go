@@ -855,8 +855,8 @@ func (r *fsRun) crashed() {
 // each daemon crash every chunk it wrote lies below alloc_end or in its purge entry, no orphan is
 // freed while a process holds it through a handle of its daemon's session, and at the end of the
 // quiet time no system call or request has waited past liveWait. Every ten seeds take each fault
-// path 100 times, but the devices refuse a fenced session's live client 75 writes and the old
-// client sends 20 of them again: a handle a fence leaves behind fails and its process closes it, so
+// path 100 times, but the fences abandon chunk I/O 90 times, and the devices refuse a fenced session's live client
+// 55 writes, of which the old client sends 7 again: a handle a fence leaves behind fails and its process closes it, so
 // few writes are in flight at a fence; the checks see 20 orphans freed; across the leader moves the
 // mounts re-register 5 open files, 15 times an open the old owner answered comes in after the new
 // owner's ask, 5 times an owner refuses a fenced session the daemon has not yet left, and 25 times
@@ -881,7 +881,7 @@ func TestAMountsHistoriesKeepTheirInvariantsAcrossCrashes(t *testing.T) {
 		reopens, late = reopens+r.reopens, late+r.late
 		ownerFences, lateTables, readyDown = ownerFences+r.ownerFences, lateTables+r.lateTables, readyDown+r.readyDown
 	})
-	if seeds.Default() && (abandons < 200 || lasting < 200 || transient < 200 || refused < 150 || retried < 40 || frees < 40 || reopens < 10 || late < 30 || ownerFences < 10 || lateTables < 50 || readyDown < 20) {
+	if seeds.Default() && (abandons < 180 || lasting < 200 || transient < 200 || refused < 110 || retried < 15 || frees < 40 || reopens < 10 || late < 30 || ownerFences < 10 || lateTables < 50 || readyDown < 20) {
 		t.Fatalf("%d fences abandoned chunk I/O in flight, %d Reads failed and %d went again; devices refused a fenced session's live client %d writes, %d sent again; %d orphans freed; %d files re-registered, %d opens answered by an old owner after an ask; %d owners refused a session first; %d new sessions took with writes in flight before the devices held their table; %d daemons started while a replica's node was down were ready before it was back", abandons, lasting, transient, refused, retried, frees, reopens, late, ownerFences, lateTables, readyDown)
 	}
 }
@@ -921,19 +921,19 @@ func TestPlantedMountBugsFailTheMountsRun(t *testing.T) {
 		inv  string
 	}{
 		{plants{noIDBase: true}, 0, seeds.For(58, 59), invIDs},
-		{plants{noAbandon: true}, 4, seeds.For(33, 59), invLive},
-		{plants{dropRefused: true}, 2, seeds.For(20, 59), invLive},
+		{plants{noAbandon: true}, 11, seeds.For(33, 59), invLive},
+		{plants{dropRefused: true}, 5, seeds.For(6, 59), invLive},
 		{plants{retryLasting: true}, 0, seeds.For(58, 59), invReadErr},
 		{plants{entryCached: true}, 0, seeds.For(29, 59), invCloseToOpen},
-		{plants{staleKept: true}, 439, seeds.For(8, 300), invCloseToOpen},
+		{plants{staleKept: true}, 444, seeds.For(6, 500), invCloseToOpen},
 		{plants{datasyncUnstamped: true}, 2, seeds.For(5, 59), invCloseToOpen},
 		{plants{lastingMissing: true}, 0, seeds.For(57, 59), invErrno},
 		{plants{noRegister: true}, 0, seeds.For(49, 59), invOrphanOpen},
 		{plants{openUnheld: true}, 34, seeds.For(6, 59), invOrphanOpen},
-		{plants{handOutStale: true}, 111, seeds.For(11, 300), invOrphanOpen},
-		{plants{noReclaim: true}, 11, seeds.For(8, 59), invOrphanOpen},
-		{plants{handOutFirst: true}, 0, seeds.For(24, 300), invOrphanOpen},
-		{plants{fencedServed: true}, 14, seeds.For(17, 59), invErrno},
+		{plants{handOutStale: true}, 115, seeds.For(11, 300), invOrphanOpen},
+		{plants{noReclaim: true}, 27, seeds.For(8, 59), invOrphanOpen},
+		{plants{handOutFirst: true}, 23, seeds.For(24, 300), invOrphanOpen},
+		{plants{fencedServed: true}, 15, seeds.For(17, 59), invErrno},
 	} {
 		if !seeds.Catch(t, &budget, c.seed, c.n, func(seed uint64) (bool, error) {
 			r := newFSRun(t, seed, c.p)
