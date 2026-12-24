@@ -17,6 +17,10 @@ type giveUpPlants struct {
 	skipPastFound, giveUpKeepsActivated, lostCopyWiped bool
 	// giveUpSkipsSilent has it wait for no disk a give-up left to hear.
 	giveUpSkipsSilent bool
+	// everyCopyKept leaves off the list each member that says it holds a given-up chunk's kept version, not the chosen one alone.
+	everyCopyKept bool
+	// copyChosenAgain chooses a given-up chunk's copy anew at each later peering, whichever members persisted the choice.
+	copyChosenAgain bool
 }
 
 // peerReply is a member's answer to peering: its disk, the newest interval whose decision it persisted for the PG, whether it answers lost (Peering.Lost), the run of its store (Peering.Run), its chunks and the versions their copies are images of (Peering.Images), and, for an up member of the interval peered, the missing list the decision gives it and the chunks it persists image entries of.
@@ -118,6 +122,11 @@ func keep(e *PGEntry, replies []peerReply, all []replyChunk, dst []keptChunk, pl
 				return vouches(&replies[c.reply], plant) && downIn(e, replies[c.reply].disk) && fullSource(&c.ChunkPeer, k.kept)
 			})
 		dst = append(dst, k)
+		off := func(i int) bool {
+			j := slices.IndexFunc(g, func(c replyChunk) bool { return c.reply == i })
+			return j >= 0 && (leftOff(&g[j].ChunkPeer, k.kept) || isImage(&replies[i], &g[j].ChunkPeer, k.kept, replies[i].disk == own, plant))
+		}
+		one := chosen(e, replies, k, off, plant)
 		for i := range replies {
 			r := &replies[i]
 			if !upIn(e, r.disk, e.Interval) {
@@ -130,6 +139,8 @@ func keep(e *PGEntry, replies []peerReply, all []replyChunk, dst []keptChunk, pl
 				if k.kept != 0 {
 					r.list = append(r.list, cv)
 				}
+			case off(i) && !one(i):
+				r.list = append(r.list, cv)
 			case leftOff(&g[j].ChunkPeer, k.kept) && !(k.kept == 0 && r.lost && g[j].Doubt != 0 && !plant.lostHoldsZero) || plant.relistNever && g[j].Whole == k.kept && g[j].Logged == k.kept || plant.noListAbove && g[j].Whole > k.kept && !g[j].Listed:
 			case isImage(r, &g[j].ChunkPeer, k.kept, r.disk == own, plant):
 				r.imaged = append(r.imaged, cv)
@@ -140,6 +151,32 @@ func keep(e *PGEntry, replies []peerReply, all []replyChunk, dst []keptChunk, pl
 		lo = hi
 	}
 	return all, dst
+}
+
+// chosen is which up members' copies of k's chunk the decision takes, of those that hold the kept version and would go off
+// its list (off): each, but for a chunk an operator gave up as unfound. There each disk that says it holds the version may
+// miss another write under it, so two may differ under one version, and one disk's copy wins, the others listed and
+// refilled from it. Members that persisted the newest decision, if it came after the give-up, hold the copy it chose; else
+// none is chosen yet, and the primary's is, or the first holder's in member order where the primary holds none.
+func chosen(e *PGEntry, replies []peerReply, k keptChunk, off func(int) bool, plant replicaPlants) func(int) bool {
+	given := e.unfoundGivenUp(k.chunk)
+	if given == 0 || k.kept == 0 || plant.everyCopyKept {
+		return func(int) bool { return true }
+	}
+	var newest uint32
+	first, at := -1, len(e.Members)
+	for i := range replies {
+		if m := slices.IndexFunc(e.Members, func(m Member) bool { return m.Disk == replies[i].disk && m.Mark == MarkUp }); m >= 0 && off(i) {
+			newest = max(newest, replies[i].decided)
+			if m < at {
+				first, at = i, m
+			}
+		}
+	}
+	stands := newest > given && !plant.copyChosenAgain
+	return func(i int) bool {
+		return stands && replies[i].decided == newest || !stands && i == first
+	}
 }
 
 // clean reports whether a member holds version v as its newest, logged nothing later and lists nothing.

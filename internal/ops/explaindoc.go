@@ -99,7 +99,7 @@ func (st *Status) ExplainDoc(kind, name string) (*ExplainDoc, error) {
 				d.Sources = append(d.Sources, Source{Disk: m.Disk, Verdict: v, Why: why})
 			}
 			if p.waits() {
-				d.PeeringWaited = st.peeringWaited(p)
+				d.PeeringWaited = st.peeringDisks(p.PeerWaits)
 			}
 			d.Mounts = st.poolMounts(p.Pool)
 		}
