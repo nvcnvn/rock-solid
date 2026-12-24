@@ -45,7 +45,7 @@ func (m *Machine) fallocate(o *op, out *Output) {
 		// The bytes are zeroed, so a file truncated meanwhile is not refused for space.
 		o.step, o.sized = 0, true
 		o.req.Setattr = fuseproto.Setattr{Valid: fuseproto.AttrMtimeNow}
-		if grows && end > shown(n).Size {
+		if grows && end > m.sure(n) {
 			o.req.Setattr = fuseproto.Setattr{Valid: fuseproto.AttrSize | fuseproto.AttrMtimeNow, Size: end}
 		}
 		m.setattr(o, out)
@@ -84,7 +84,7 @@ func (m *Machine) fallocate(o *op, out *Output) {
 			}
 		}
 		switch {
-		case grows && end > a.Size && (!punch || off >= stop):
+		case grows && end > m.sure(n) && (!punch || off >= stop):
 			o.step = 0
 			o.req.Setattr = fuseproto.Setattr{Valid: fuseproto.AttrSize, Size: end}
 			m.setattr(o, out)
@@ -95,6 +95,15 @@ func (m *Machine) fallocate(o *op, out *Output) {
 			m.chunks(o, ChunkCall{Off: off, Punch: stop - off}, out)
 		}
 	}
+}
+
+// sure is the size n shows, but for its own writes past the stored one when a purge that may be pending can be
+// that of a truncate which cut them: a call that finds the file long enough by those alone would leave it short.
+func (m *Machine) sure(n *node) uint64 {
+	if m.unpurged(n) {
+		return n.attr.Size
+	}
+	return shown(n).Size
 }
 
 // lseek answers SEEK_DATA and SEEK_HOLE from the file's attributes, fetched first: past alloc_end,
