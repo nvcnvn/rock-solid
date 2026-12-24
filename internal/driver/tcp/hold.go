@@ -10,7 +10,7 @@ import (
 
 // send gathers a frame carrying inline and buf's bytes, if any, into c's last batch buffer, or a
 // new one; a kindReserve frame, a recovery's image, has its data queued in place (inPlace), which
-// takes no room beside it. A frame the pool has no buffer for, or c no room to queue, waits, as do
+// takes no room beside it, as has a write's to a member once batches of those find only room kept from them. A frame the pool has no buffer for, or c no room to queue, waits, as do
 // those sent after it, and c is held: its header and inline bytes on the Go heap, its data in buf,
 // which the driver keeps until it is queued, as its machine may free it first. One the
 // connection's limits cannot take closes c, its PeerLost deferred, as Execute may not deliver.
@@ -32,7 +32,7 @@ func (d *Driver) send(c loop.ConnID, kind byte, inline []byte, buf core.IOBuf) b
 	}
 	if waiting == 0 && reserve {
 		if q := d.inPlace(c, kind, inline, buf, data); q != sentNone {
-			return q == sentAll || d.holdData(c, buf, len(data))
+			return q == sentAll || d.holdData(c, buf, len(data), reserve)
 		}
 	}
 	if waiting == 0 {
@@ -43,7 +43,16 @@ func (d *Driver) send(c loop.ConnID, kind byte, inline []byte, buf core.IOBuf) b
 				return true
 			}
 		}
-		b, err := pool.Alloc(max(n, min(max(queued, firstBatch), batchBytes)))
+		use := core.UseAny
+		if d.cfg.Use != nil && d.cfg.Use(inline) != core.UseAny {
+			use = core.UseWork
+		}
+		b, err := pool.AllocFor(max(n, min(max(queued, firstBatch), batchBytes)), use)
+		if err != nil && use != core.UseAny && len(data) > copyMax {
+			if q := d.inPlace(c, kind, inline, buf, data); q != sentNone {
+				return q == sentAll || d.holdData(c, buf, len(data), reserve)
+			}
+		}
 		if err != nil {
 			b, err = pool.Alloc(n)
 		}
@@ -85,7 +94,11 @@ func (d *Driver) inPlace(c loop.ConnID, kind byte, inline []byte, buf core.IOBuf
 		putHead(pool.Bytes(b)[used:], kind, inline, data)
 		d.L.Grow(c, head)
 	} else {
-		b, err := pool.AllocReserved(head)
+		alloc := pool.Alloc
+		if kind == kindReserve {
+			alloc = pool.AllocReserved
+		}
+		b, err := alloc(head)
 		if err != nil {
 			return sentNone
 		}
@@ -101,15 +114,15 @@ func (d *Driver) inPlace(c loop.ConnID, kind byte, inline []byte, buf core.IOBuf
 	return sentAll
 }
 
-// holdData holds c with n bytes of buf, a recovery image's data whose head is queued, first in what
+// holdData holds c with n bytes of buf, a frame's data whose head is queued, first in what
 // it waits to queue, or closes c if it may hold no longer.
-func (d *Driver) holdData(c loop.ConnID, buf core.IOBuf, n int) bool {
+func (d *Driver) holdData(c loop.ConnID, buf core.IOBuf, n int, reserve bool) bool {
 	cs := d.conn(c)
 	if cs.need = n; !d.hold(c, nil) {
 		return d.refuse(c, trace.CloseNoBuffer)
 	}
 	d.L.Context().Pool.Keep(buf)
-	cs.bufs = append(cs.bufs, heldBuf{buf: buf, n: n, reserve: true})
+	cs.bufs = append(cs.bufs, heldBuf{buf: buf, n: n, reserve: reserve})
 	return true
 }
 

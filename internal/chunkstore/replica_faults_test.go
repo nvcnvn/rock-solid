@@ -794,6 +794,9 @@ func runFaultsWith(t *testing.T, seed uint64, clients, writes int, plant *faultP
 	case smallMember:
 		set.PoolBytes, geos, seen = 256<<20, smallMemberGeos(seed, geo), &slotsSeen{}
 	}
+	if plant == nil {
+		drawRoom(seed, &set, 4)
+	}
 	s := sim.New(seed, set)
 	a := &authority{pool: Pool{Replicas: 3, MinLive: 2, FailureDomain: DomainNode, MaxPerDomain: 1, Locality: LocalitySpread, Overcommit: true, WriteLimit: 90, PGCount: 4},
 		down: map[uint32]core.Tick{}, opened: map[uint32][]OpenedLog{}}

@@ -117,7 +117,7 @@ type admission struct {
 }
 
 // Admitting reports whether the store takes chunk writes at once: false while its token bucket
-// holds one back, when the loop stops reading the connections that send them.
+// holds one back.
 func (s *Store) Admitting() bool { return s.adm.heldHead == len(s.adm.held) }
 
 func (a *admission) firstHeld() int32 {
@@ -156,6 +156,24 @@ func (s *Store) charging(now core.Tick) (float64, bool) {
 	s.adm.floor = admitFloor(free, s.sb.SegmentBlocks)
 	s.adm.tick(now, uint64(s.cl.stats.Freed)*uint64(s.sb.SegmentBlocks), spent, scale, free < s.cfg.cleanFree())
 	return scale, s.chargeable(slowed)
+}
+
+// keepWrites and keepCopies are the parts of a storage loop's pool PoolKeeps names.
+const keepWrites, keepCopies = 4, 8
+
+// PoolKeeps is what a storage loop's pool of size bytes keeps free (core.Pool.KeepFree): a quarter of clients' writes and
+// an eighth of members' copies. Between the two there is room for the longest copy, and below the second for reads.
+func PoolKeeps(size int) (writes, copies int) { return size / keepWrites, size / keepCopies }
+
+// MsgUse is what the data of a message that starts with frame is, for the driver to take a buffer for.
+func MsgUse(frame []byte) core.BufUse {
+	switch k, _ := Peek(frame); k {
+	case KindWrite:
+		return core.UseWrite
+	case KindReplicaWrite:
+		return core.UseCopy
+	}
+	return core.UseAny
 }
 
 // admitWrite charges the chunk's next write its blocks, or holds it back, keeping it first among

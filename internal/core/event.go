@@ -56,6 +56,9 @@ type BufPool interface {
 	// AllocCleaning is Alloc that falls back on blocks kept for the work that frees log space, which
 	// writes waiting for that space must never hold.
 	AllocCleaning(n int) (IOBuf, error)
+	// AllocFor is Alloc for use u, refused while writes hold as much of the pool as u may bring them to, so that however
+	// many come, reads and what keeps the cluster alive find buffers.
+	AllocFor(n int, u BufUse) (IOBuf, error)
 	// Bytes gives access to a buffer's memory; a freed or stale handle is a fatal error. It may be
 	// called off the loop, as a worker running a job does, for a buffer the loop hands over and
 	// neither frees nor touches until the job comes back, while the loop allocates and frees others.
@@ -78,17 +81,39 @@ type BufPool interface {
 	Size() int
 }
 
+// BufUse is what a buffer is for, to BufPool.AllocFor. Every use but UseAny is a write's.
+type BufUse uint8
+
+const (
+	// UseAny is everything else: reads, leases, Raft, acknowledgments, the disk log's own.
+	UseAny BufUse = iota
+	// UseWrite is a client's write as it arrives, taken in only with room for as much again, its UseWork.
+	UseWrite
+	// UseWork is what a primary makes of a client's write for its members: the buffer they are sent and frames of it.
+	UseWork
+	// UseCopy is a member's copy of a write as it arrives. It may take room clients' writes may not: those wait for copies on
+	// other loops, so two loops full of them would otherwise keep each other's copies out for good.
+	UseCopy
+	// UseStored is a long write cut up for the log, which takes the place of the buffer it came in: no limit refuses it, only a pool with no room left.
+	UseStored
+	useEnd
+)
+
 // PoolExhaustedError reports an allocation the pool cannot satisfy now: the bytes requested, the
 // bytes free where it may allocate (0 when the pool's cap on buffers refused it), and whether it
-// was AllocReserved's, which may take the reserve too.
+// was AllocReserved's, which may take the reserve too, or AllocFor's, of what is kept from its use, which names no sizes.
 type PoolExhaustedError struct {
 	Requested int
 	Available int
 	Reserve   bool
+	Kept      bool
 }
 
 // Error names the size requested and the bytes free to it.
 func (e *PoolExhaustedError) Error() string {
+	if e.Kept {
+		return "buffer pool exhausted: the rest is kept from writes"
+	}
 	if e.Reserve {
 		return fmt.Sprintf("buffer pool exhausted: requested %d bytes from the reserve, %d free with it", e.Requested, e.Available)
 	}
