@@ -1,0 +1,12 @@
+# Review: writes leave room in a storage loop's buffer pool, so reads find a buffer (#362)
+Read briefs/common.md on origin/cloud/briefs first (`git show origin/cloud/briefs:briefs/common.md`) for the machine, the mailbox, the limits on pushing and the report. You are a reviewer: you did not write this and you fix nothing. Your NAME is review-roomlean. The change is the top two commits of origin/cloud/base-roomlean; below them is other reviewed work.
+Read the two commits' messages and issue #362. The author's report, with its measures: `git show origin/cloud/roomlean:CLOUD-REPORT.md`. Do not take its conclusions for granted: prove or disprove them by a run.
+LOOK FOR:
+1. A write, a copy or a read that now waits for ever: two or three storage loops full of writes that owe each other copies, of mixed sizes, up to the longest (4 MiB), with pools smaller than the default (scripts and tests use some; what is the smallest a node may be configured with?), a member down or slow, recovery and rebuild traffic beside them. Build the worst mixture and run it.
+2. The account: `writes` in core.Pool after Shrink, Keep/Release, a freed buffer that is held, a connection reset in the middle of a frame, a moved connection. Any path that leaves it too high ends all writes some day; too low, and the room is gone. Write a random test of the pool against a plain model if there is none.
+3. Every place that takes a buffer for a write and does not say so, or says so for something else (grep for Alloc( and AllocFor(); a new message kind that carries data: what happens to it by default, and does a test notice?
+4. The second commit: a refused write is answered at once. Can its client send the same write again while the first is still in the chunk's list, and can the two be applied in an order the client did not see? Its version number is given back: who may take it, and is that in models/epoch? Can a member have a version nobody answers for?
+5. What it costs: BenchmarkS of the write path on base and tip (0 allocations), scripts/pathcost.sh --check, scripts/fault-cost.sh.
+6. The operator page's numbers: do they follow from the code's constants?
+Each new test: change the line it guards and see it fail; name each verdict. 100 fresh seeds, from a first seed you draw, of each seeded test of internal/chunkstore and internal/node that reaches full pools.
+REPORT: LAND or FIX first; each finding with file:line, a repro (a failing test, pushed on your own branch cloud/review-roomlean), a suggested fix, BLOCKING or MINOR, run or read; what you could not check.
