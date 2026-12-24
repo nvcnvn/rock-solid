@@ -23,6 +23,11 @@ func (p *Pool) AllocReserved(n int) (core.IOBuf, error) { return p.poison(p.Pool
 // AllocCleaning is Alloc that may take the blocks kept for cleaning too.
 func (p *Pool) AllocCleaning(n int) (core.IOBuf, error) { return p.poison(p.Pool.AllocCleaning(n)) }
 
+// AllocFor poisons like Alloc.
+func (p *Pool) AllocFor(n int, u core.BufUse) (core.IOBuf, error) {
+	return p.poison(p.Pool.AllocFor(n, u))
+}
+
 // Free is core.Pool's, poisoning the buffer unless it is kept or quarantined, as a driver may still
 // use one then.
 func (p *Pool) Free(b core.IOBuf) {
