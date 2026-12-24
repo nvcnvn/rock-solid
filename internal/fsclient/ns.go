@@ -539,6 +539,9 @@ func (m *Machine) setattr(o *op, out *Output) {
 			b.Ctime = o.now
 		}
 		o.attr, o.writes = b, n.writes
+		if n.claim(b.Size); s.Valid&fuseproto.AttrSize != 0 {
+			n.since = 0 // It cuts the writes it does not cover.
+		}
 		o.step = 3
 		switch {
 		case s.Valid&fuseproto.AttrSize != 0:
@@ -580,8 +583,8 @@ func (m *Machine) setattr(o *op, out *Output) {
 		if cut {
 			n.written, n.others, n.lowered = min(n.written, s.Size), min(n.others, s.Size), m.seq
 		}
-		if s.Valid&fuseproto.AttrSize != 0 {
-			m.sizeStored(o, n)
+		if s.Valid&fuseproto.AttrSize != 0 && !m.plant.truncKeepsClaim && n.unclaim() {
+			m.changed = true
 		}
 		if s.Valid&fuseproto.AttrSize != 0 && o.attr.Size == 0 && !m.mayBeUndoing(o) {
 			m.lossGone(ino)

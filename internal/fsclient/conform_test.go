@@ -581,6 +581,8 @@ func TestConformScriptedRecall(t *testing.T) {
 	for _, own := range cutTwiceSizes {
 		cutTwice(t, plants{}, own).write(t, fmt.Sprintf("recall-scripted-cut-%d", own))
 	}
+	cutToCut(t).write(t, "recall-scripted-cut-to-cut")
+	cutPastCommit(t, plants{}).write(t, "recall-scripted-cut-past-commit")
 	lateWriter(t).write(t, "recall-scripted-late-writer")
 	settleScript(t, plants{}).write(t, "recall-scripted-settle")
 	commits, _, _, _ := commitTwice(t)
@@ -627,6 +629,7 @@ func TestRecallPlantsKeepTraces(t *testing.T) {
 	for _, own := range cutTwiceSizes {
 		cutTwice(t, plants{truncKeepsClaim: true}, own).write(t, fmt.Sprintf("recall-plant-truncKeepsClaim-%d", own))
 	}
+	cutPastCommit(t, plants{commitKeepsClaim: true}).write(t, "recall-plant-commitKeepsClaim")
 	latePeer().write(t, "recall-plant-freesUnderPeer")
 	refusedLanded().write(t, "recall-plant-refusesLanded")
 	refusedCut().write(t, "recall-plant-refusesCut")

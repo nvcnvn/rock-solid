@@ -1,6 +1,7 @@
 package fsclient
 
 import (
+	"fmt"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -84,14 +85,109 @@ func TestAWriteAfterTheNodesOwnTruncateKeepsItsClaim(t *testing.T) {
 	}
 }
 
-// A WRITE acknowledged while the node's truncate is on its way may lie past the size stored, so its claim stays.
-func TestAWriteDuringTheNodesOwnTruncateKeepsItsClaim(t *testing.T) {
+// A WRITE acknowledged while a call that stores the size is on its way may lie past the size stored, so its claim stays, and
+// so does that of a write the size does not cover.
+func TestAWriteBesideAStoreOfTheSizeKeepsItsClaim(t *testing.T) {
 	h, ino, _ := gapMount(t)
-	h.ok(h.write(ino, h.open(ino).Fh, 4096, pattern(4096)))
-	n := h.m.node(ino)
-	o := &op{writes: n.writes, attr: meta.Attr{Size: 2 * core.ChunkSize}}
-	n.writes++
-	if h.m.sizeStored(o, n); n.written != 8192 {
-		t.Errorf("the claim is %d, not the 8192 the writes reach", n.written)
+	fh, n := h.open(ino).Fh, h.m.node(ino)
+	h.ok(h.write(ino, fh, 4096, pattern(4096)))
+	n.claim(8192)
+	h.ok(h.write(ino, fh, 8192, pattern(1000)))
+	if n.unclaim(); n.written != 9192 {
+		t.Errorf("the claim is %d, not the 9192 the write acknowledged since reaches", n.written)
+	}
+	n.claim(4096)
+	if n.unclaim(); n.written != 9192 {
+		t.Errorf("the claim is %d after a size of 4096 was stored, not 9192", n.written)
+	}
+}
+
+// cutToCut is a mount with uncommitted writes past the size another's truncate has just set, truncating the file to that size.
+func cutToCut(t *testing.T) *fileTrace {
+	f := &fileTrace{}
+	h := newMount(t, Config{Trace: f.on(1)})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, pattern(20480)))
+	h.ok(h.sync(fuseproto.OpFsync, ino, fh))
+	o := otherNode(h)
+	o.m.cfg.Trace = f.on(2)
+	o.entry(o.lookup(meta.RootInode, "f"))
+	o.ok(o.write(ino, o.open(ino).Fh, 8192, pattern(4096)))
+	h.resize(ino, 4096)
+	o.resize(ino, 4096)
+	return f
+}
+
+// cutPastCommit is a mount that writes past the end and commits that size, another write acknowledged before the commit's
+// answer, then another mount cutting the file, and the first cutting it lower: it compares the size the other set.
+func cutPastCommit(t *testing.T, p plants) *fileTrace {
+	f := &fileTrace{}
+	h := newMount(t, Config{Trace: f.on(1)})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, pattern(20480)))
+	h.ok(h.sync(fuseproto.OpFsync, ino, fh))
+	o := otherNode(h)
+	o.m.cfg.Trace, o.m.plant = f.on(2), p
+	o.entry(o.lookup(meta.RootInode, "f"))
+	ofh := o.open(ino).Fh
+	o.ok(o.write(ino, ofh, 20480, pattern(4096)))
+	o.fsyncsBeside(ino, ofh, 0)
+	h.resize(ino, 16384)
+	o.resize(ino, 8192)
+	return f
+}
+
+// fsyncsBeside has a process fsync f, and another write 512 bytes at off, acknowledged before the commit's answer.
+func (h *mount) fsyncsBeside(ino, fh, off uint64) {
+	h.t.Helper()
+	h.held = true
+	sync := h.sync(fuseproto.OpFsync, ino, fh)
+	h.settleToTxn()
+	txn := h.takeSent()[0]
+	w := h.write(ino, fh, off, pattern(512))
+	h.chunksLand()
+	h.ok(w)
+	h.held = false
+	h.answerTxn(txn)
+	h.serve()
+	h.ok(sync)
+}
+
+// A process writes past the end of f and calls fsync, or a write into the file's hole has the daemon store the size, and
+// another write is acknowledged before the store's answer. The size is stored: another node's lower truncate since shows to a
+// process that opens f here, with the drain still to come, but for what the later write itself reaches.
+func TestANodeShowsALowerCutAfterACommitItWroteOnBeside(t *testing.T) {
+	const far = 3*core.ChunkSize + 4096
+	for _, c := range []struct {
+		name string
+		want uint64
+		run  func(h *mount, ino, fh uint64)
+	}{
+		{"an fsync", 1000, func(h *mount, ino, fh uint64) {
+			h.ok(h.write(ino, fh, 4096, pattern(4096)))
+			h.fsyncsBeside(ino, fh, 0)
+		}},
+		{"a write into the hole", core.ChunkSize + 100, func(h *mount, ino, fh uint64) {
+			h.ok(h.write(ino, fh, far-4096, pattern(4096)))
+			h.ok(h.write(ino, fh, core.ChunkSize, pattern(100)))
+		}},
+	} {
+		for _, planted := range []bool{false, true} {
+			t.Run(fmt.Sprintf("%s, planted %v", c.name, planted), func(t *testing.T) {
+				h, ino, fh := gapMount(t)
+				h.m.plant.commitKeepsClaim = planted
+				c.run(h, ino, fh)
+				if !h.m.node(ino).wrote {
+					t.Fatal("the later write owes nothing")
+				}
+				stored := h.attr(ino).Size
+				otherNode(h).resize(ino, 1000)
+				h.open(ino)
+				size := h.sizeAnswered(ino)
+				if want := map[bool]uint64{false: c.want, true: stored}[planted]; size != want {
+					t.Errorf("the node shows size %d after it stored %d and another cut the file to 1000, not %d", size, stored, want)
+				}
+			})
+		}
 	}
 }

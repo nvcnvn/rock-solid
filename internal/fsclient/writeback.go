@@ -107,6 +107,9 @@ func (m *Machine) count(o *op, n *node) {
 	if end >= n.written {
 		n.written, n.wctime = end, o.wctime
 	}
+	if end >= n.since {
+		n.since, n.sctime = end, o.wctime
+	}
 	n.wrote, n.heard, n.lastWrite, n.writes = true, false, max(n.lastWrite, o.now), n.writes+1
 	m.changed = m.changed || !owed || !was && uncommitted(n)
 	step := trace.FileWrote
