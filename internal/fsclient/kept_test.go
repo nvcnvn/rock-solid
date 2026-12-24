@@ -32,6 +32,17 @@ func (h *mount) keptSuccessor(ino uint64, keep bool) {
 	}
 }
 
+// resentFsync has an fsync that another process had in hand at the crash reach the successor: the kernel sends
+// what it resends in no order, but all of it before any new request.
+func (h *mount) resentFsync(ino, fh uint64) {
+	h.t.Helper()
+	h.unique++
+	u := h.unique | fuseproto.UniqueResend
+	h.m.Request(&h.ctx, h.now, &fuseproto.Request{Opcode: fuseproto.OpFsync, Unique: u, NodeID: ino, Fh: fh}, &h.out)
+	h.serve()
+	h.ok(u)
+}
+
 // An append under a lock is in the file once, though its daemon died between the entry that names its
 // bytes and its answer, so that the kernel sends it again: state in, a synced file "aaaa" and an append of "bbbb"
 // taken but not answered; state out, "aaaabbbb". With the first copy dropped, as a crash does today, it lands at the end
@@ -65,7 +76,7 @@ func TestAnAppendResentToAKeptBuffersSuccessor(t *testing.T) {
 		}
 		h.keptSuccessor(ino, tc.keep)
 		if tc.committed {
-			h.ok(h.sync(fuseproto.OpFsync, ino, fh))
+			h.resentFsync(ino, fh)
 			if a := h.attr(ino); a.Size != 8 {
 				t.Fatalf("the successor committed %d bytes, want 8", a.Size)
 			}
@@ -110,7 +121,7 @@ func TestAKeptAppendOutlivesTheUndoingOfAFailedDirectCall(t *testing.T) {
 
 // A cut of the node's own whose answer the crash took holds, though the entry still names the end of the
 // writes from before it: state in, 8 bytes written and a truncate to 4 stored but not answered; state out,
-// 4 bytes, whether the kernel's resent truncate or another process's fsync reaches the successor first.
+// 4 bytes, whether the truncate or another process's fsync, both resent, reaches the successor first.
 func TestATruncateResentToAKeptBuffersSuccessorHolds(t *testing.T) {
 	for _, syncFirst := range []bool{false, true} {
 		h := newMount(t, Config{Grants: granted(0, 16), WriteBack: 1 << 20})
@@ -127,7 +138,7 @@ func TestATruncateResentToAKeptBuffersSuccessorHolds(t *testing.T) {
 		if syncFirst {
 			h.m.Drain(&h.ctx, h.ask(ino), &h.out)
 			h.serve()
-			h.ok(h.sync(fuseproto.OpFsync, ino, fh))
+			h.resentFsync(ino, fh)
 		}
 		r.Unique = u | fuseproto.UniqueResend
 		h.m.Request(&h.ctx, h.now, &r, &h.out)
