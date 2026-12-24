@@ -87,4 +87,7 @@ const (
 	FileUndone
 	// FileShown: 0 dirty, a LOOKUP or GETATTR answered while the session's lease has run out, which no mount may do.
 	FileShown
+	// FileGone: 0 dirty, a sync found the file freed, as its owner may once the session is fenced and no name is left,
+	// and has nothing to commit.
+	FileGone
 )
