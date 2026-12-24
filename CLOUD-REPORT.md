@@ -142,8 +142,8 @@ reported, the leader hiding the lost disks, a member that may return not named).
 | conformance, 20 seeds of the sweep and resend runs | passed |
 | conformance, the scripted plants, voter, lease, recall and purge ones | passed, every plant caught that should be |
 | the suggested fixes for F1 to F4 together, the give-up, lost, former, full, unfound and peering tests of `chunkstore` | passed; 1,300 histories, in both modes, pass |
-| TLC, 52 configurations | below |
-| seeded tests, 21, at their own count | below |
+| TLC, 97 configurations | below |
+| seeded tests, 22, at their own count | below |
 
 Everything shared 4 CPUs, 4 jobs at a time, one TLC worker each.
 
@@ -171,6 +171,7 @@ Everything shared 4 CPUs, 4 jobs at a time, one TLC worker each.
 | `TestPeeringKeepsAcknowledgedWritesAcrossPrimaries` | ok, 500 seeds, 853 s |
 | `TestPeeringKeepsAcknowledgedWritesAcrossPrimariesAtMinLiveOne` | ok, 500 seeds, 843 s |
 | `TestPeeringKeepsAcknowledgedWritesAcrossPrimariesOnTheRealGroup` | ok, 120 seeds, 436 s |
+| `TestPeeringKeepsAcknowledgedWritesInTwoPools` | ok, 200 seeds, 892 s |
 | `TestRotAmongFaultsIsRepairedOrTrulyLost` | ok, 200 seeds, 441 s |
 
 ### TLC
@@ -229,6 +230,51 @@ Everything shared 4 CPUs, 4 jobs at a time, one TLC worker each.
 | `ci-unfound-doubt-beside-lost` | ok: depth 25, 77104 distinct states, 205s |
 | `ci-parks` | ok: depth 30, 67024 distinct states, 181s |
 | `ci-rot-every-copy` | ok: depth 28, 87195 distinct states, 261s |
+| `neg-revert-non-whole` | ok: violates GiveUpKeepsImage, 150s |
+| `neg-doubt-in-memory` | ok: violates NothingCommittedDropped, 241s |
+| `neg-skip-past-give-up` | ok: violates NothingCommittedDropped, 370s |
+| `neg-doubt-reached-only` | ok: violates NothingCommittedDropped, 449s |
+| `neg-replay-forgets-drops` | ok: violates NoStranded, 278s |
+| `ci-lost` | ok: depth 23, 134391 distinct states, 261s |
+| `neg-source-unproven` | ok: violates ReadsAcked, 270s |
+| `ci-sources-lister` | ok: depth 34, 121401 distinct states, 302s |
+| `ci-sources-move` | ok: depth 28, 127849 distinct states, 303s |
+| `ci-parks-lost` | ok: depth 29, 167600 distinct states, 347s |
+| `ci-full-source-restart` | ok: depth 31, 198380 distinct states, 424s |
+| `ci-sources` | ok: depth 26, 388242 distinct states, 850s |
+| `neg-unfound-ahead` | ok: violates PrimarySource, 463s |
+| `ci-lost-fill-source` | ok: depth 31, 279292 distinct states, 620s |
+| `neg-replay-clears-later-list` | ok: violates ReadsAcked, 673s |
+| `ci-sources-lister-one` | ok: depth 34, 289589 distinct states, 808s |
+| `ci-giveup-lose-lost` | ok: depth 37, 208926 distinct states, 480s |
+| `ci-lost-image-upto1` | ok: depth 36, 376386 distinct states, 916s |
+| `ci-lost-image` | ok: depth 37, 261552 distinct states, 647s |
+| `ci-lost-image-in1` | ok: depth 35, 289477 distinct states, 763s |
+| `ci-giveup-revert` | ok: depth 32, 484026 distinct states, 929s |
+| `ci-unfound-ahead` | ok: depth 32, 623626 distinct states, 1395s |
+| `ci-giveup-restart` | ok: depth 38, 561295 distinct states, 1215s |
+| `ci-giveup-stopped` | ok: depth 30, 856165 distinct states, 1783s |
+| `neg-recover-no-source` | ok: violates MergesOnKept, 879s |
+| `ci-giveup-two-chunks` | ok: depth 30, 593318 distinct states, 1648s |
+| `ci-lost-two-blocks` | ok: depth 28, 903964 distinct states, 1579s |
+| `neg-map-on-replay` | ok: violates NoStranded, 1246s |
+| `ci-giveup-lose` | ok: depth 34, 835144 distinct states, 1796s |
+| `ci-giveup-found-lost` | ok: depth 33, 268807 distinct states, 734s |
+| `ci-giveup-lost` | ok: depth 36, 381117 distinct states, 823s |
+| `ci-giveup-lost-blocks` | ok: depth 36, 381117 distinct states, 863s |
+| `ci-giveup-removed` | ok: depth 29, 596339 distinct states, 854s |
+| `ci-giveup-removed-in2` | ok: depth 29, 1334398 distinct states, 1905s |
+| `ci-giveup-removed-later` | ok: depth 29, 396574 distinct states, 499s |
+| `ci-giveup-restart-before` | ok: depth 36, 234063 distinct states, 525s |
+| `ci-giveup-two-chunks-later` | ok: depth 26, 146131 distinct states, 326s |
+| `ci-giveup-two-chunks-other-first` | ok: depth 30, 593318 distinct states, 1521s |
+| `ci-giveup-window` | ok: depth 32, 262373 distinct states, 584s |
+| `ci-lost-dropped-listed` | ok: depth 22, 146021 distinct states, 273s |
+| `neg-give-up-keeps-activated` | ok: violates GiveUpKeepsHeld, 22s |
+| `neg-give-up-skips-silent` | ok: violates GiveUpKeepsHeld, 13s |
+| `neg-give-up-wipes-lost` | ok: violates GiveUpKeepsHeld, 30s |
+| `neg-lost-dropped-returns` | ok: violates ReadsAcked, 167s |
+| `neg-skip-past-found` | ok: violates NothingCommittedDropped, 465s |
 
 ## The suggested fixes as I ran them
 
@@ -315,6 +361,6 @@ index 901dfa76..73975846 100644
 
 ## Left
 
-- Checks: not finished: `TestPeeringKeepsAcknowledgedWritesInTwoPools`, `neg-revert-non-whole`, `neg-doubt-in-memory`, `neg-skip-past-give-up`, `neg-doubt-reached-only`, `neg-replay-forgets-drops`, `ci-lost`, `neg-source-unproven`, `ci-sources-lister`, `ci-sources-move`, `ci-parks-lost`, `ci-full-source-restart`, `ci-sources`, `neg-unfound-ahead`, `ci-lost-fill-source`, `neg-replay-clears-later-list`, `ci-sources-lister-one`, `ci-giveup-lose-lost`, `ci-lost-image-upto1`, `ci-lost-image`, `ci-lost-image-in1`, `ci-giveup-revert`, `ci-unfound-ahead`, `ci-giveup-restart`, `ci-giveup-stopped`, `neg-recover-no-source`, `ci-giveup-two-chunks`, `ci-lost-two-blocks`, `neg-map-on-replay`, `ci-giveup-lose`, `ci-giveup-found-lost`, `ci-giveup-lost`, `ci-giveup-lost-blocks`, `ci-giveup-removed`, `ci-giveup-removed-in2`, `ci-giveup-removed-later`, `ci-giveup-restart-before`, `ci-giveup-two-chunks-later`, `ci-giveup-two-chunks-other-first`, `ci-giveup-window`, `ci-lost-dropped-listed`, `neg-give-up-keeps-activated`, `neg-give-up-skips-silent`, `neg-give-up-wipes-lost`, `neg-lost-dropped-returns`, `neg-skip-past-found`, `ci-giveup-restart-back`.
+- Checks: not finished: `ci-giveup-restart-back`.
 - F1 to F4 are shown by Go tests, none in TLC; what I say of the spec is read.
 - Not run: `cmd/rock-solid` whole, `fault-cost.sh`, `pathcost.sh`, and the author's other 50 seeded tests, which the brief does not ask for.
