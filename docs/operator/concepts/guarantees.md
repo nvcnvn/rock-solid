@@ -74,6 +74,8 @@ line is linked; this page says what to expect.
       [What to run, and what databases need](../how-to/troubleshoot.md#a-files-reads-fail-with-eio-after-a-daemon-crash).
     - **After that `fsync`,** programs that open the file read what reached the disks. One that had it open
       before gets `EIO` until its own `fsync` has failed or it opens the file again.
+    - **Lost bytes past the file's end can turn up later.** They may have reached the disks though the file's new
+      size did not, and can be read once a program makes the file longer.
     - **Known gaps.** `stat` and `fstat` may show the older, smaller size with no error, and a program that adds
       at that size, as SQLite does, or appends after such a `stat`, writes over the place of the lost bytes. A
       read can end short with no error just before the failure. After a full pool the file keeps its size, and the lost bytes read as zeros once

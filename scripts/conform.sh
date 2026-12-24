@@ -57,7 +57,6 @@
 
 # expected: the failures of the nightly window on main, seeds 0 to 299 of the gate's RUN and the plants on 0 to 39.
 expected=(
-	"recall-mixed-26-2: invariant ExtensionNeverExposes broken by line 139 of 2945|#519, the recall model has no step that frees bytes: a client that dies after another's settle spared its bytes may leave them to show"
 )
 set -euo pipefail
 cd "$(dirname "$0")/.."
