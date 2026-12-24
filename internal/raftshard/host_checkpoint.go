@@ -4,6 +4,8 @@ import (
 	"errors"
 	"slices"
 
+	"go.etcd.io/raft/v3/raftpb"
+
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
 )
@@ -100,4 +102,26 @@ func (h *Host) FlushFailed() {
 		rs.unnamed, rs.flush = append(rs.unnamed, f.pieces...), nil
 		h.mail = append(h.mail, Mail{Kind: MailFlushFailed, Loop: rs.loop, Shard: rs.id})
 	}
+}
+
+// rewrite decides what of hd, with no round of its own in flight or waiting and no full rewrite
+// going out, a checkpoint whose last manifest's base is lsn writes again: a round of its hard
+// state or, with none yet, of its base, returned, or a full rewrite, which it starts in hd.rw.
+func (hd *hosted) rewrite(lsn uint64) (Round, bool) {
+	if len(hd.refs) == 0 || hd.refs[0].LSN > lsn {
+		return Round{}, false
+	}
+	if hd.newest < 0 {
+		return Round{Snapshot: raftpb.Snapshot{Metadata: hd.st.Base()}}, hd.onlyBoot()
+	}
+	newest := &hd.rounds[hd.newest]
+	switch {
+	case hd.rounds[0].last > newest.state.Commit:
+		if hd.st.took == hd.done {
+			hd.rw = newRewriting(hd.st, newest)
+		}
+	case hd.newest == 0 && hd.rounds[0].last <= hd.compacted:
+		return Round{HardState: newest.state, Removed: newest.removed, Deleted: newest.deleted}, true
+	}
+	return Round{}, false
 }
