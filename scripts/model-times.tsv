@@ -641,3 +641,5 @@ replay/neg-mark-in-memory.cfg	1
 replay/neg-no-mark.cfg	1
 replay/neg-no-window.cfg	1
 replay/neg-remove-marks.cfg	1
+purge/neg-replayed-cut-shown.cfg	3
+recall/neg-landed-read.cfg	10
