@@ -115,6 +115,11 @@ type Mount struct {
 	// adopted is the handles the predecessor gave the kernel, until the machine takes them.
 	adopted    []Handle
 	unreported []Unreported
+	// kept are the entries of the kept area the predecessor's state counts, until the machine takes them, and
+	// resumedKept says that it named a generation, so that the Lost of adopted is what adoptKept reads it as.
+	kept        []Entry
+	keptPool    core.PoolID
+	resumedKept bool
 	// adoptedLocks is the locks the predecessor's owners held, until the machine takes them.
 	adoptedLocks []Lock
 
@@ -204,6 +209,11 @@ func NewMount(cfg Config, inc uint64) *Mount {
 // SetGrants makes the mount buffer WRITEs under the node's space grants g, in up to writeBack bytes
 // of its loop's pool.
 func (g *Mount) SetGrants(gc *meta.GrantClient, writeBack int) {
+	if g.cfg.Grants == nil {
+		for _, e := range g.kept {
+			gc.Adopt(g.keptPool, blocks(e.Base, e.Hi))
+		}
+	}
 	g.cfg.Grants, g.cfg.WriteBack = gc, writeBack
 	if g.m != nil {
 		g.m.cfg.Grants, g.m.cfg.WriteBack = gc, writeBack
@@ -307,31 +317,6 @@ func (g *Mount) Resume(session, inc uint64, p fuseproto.Params, handles []Handle
 	}
 }
 
-// ResumeSleep hands a mount that resumed a predecessor's session the Sleep its predecessor's state
-// carried, before the session's first SetSession.
-func (g *Mount) ResumeSleep(s Sleep) { g.slept = s }
-
-// Sleep is what the mount's state carries for a successor: where the host's suspends had brought
-// its clocks when the kernel last held no attributes the mount gave before one. A resume's drop
-// moves it on once written (Flush), so a successor of a crash before that drops them again.
-func (g *Mount) Sleep() Sleep { return g.slept }
-
-// Handles appends to dst the file handles a successor adopting the mount takes (Machine.Handles).
-func (g *Mount) Handles(dst []Handle) []Handle {
-	if g.m == nil {
-		return append(dst, g.adopted...)
-	}
-	return g.m.Handles(dst)
-}
-
-// Locks appends to dst the locks a successor adopting the mount takes (Machine.Locks).
-func (g *Mount) Locks(dst []Lock) []Lock {
-	if g.m == nil {
-		return append(dst, g.adoptedLocks...)
-	}
-	return g.m.Locks(dst)
-}
-
 // Session is the session the mount serves under, or resumes before the first SetSession; 0 before
 // either.
 func (g *Mount) Session() uint64 {
@@ -408,7 +393,7 @@ func (g *Mount) take(ctx *core.Context, session uint64) {
 	first := g.m == nil
 	if first {
 		cfg := g.cfg
-		cfg.Session = session
+		cfg.Session, cfg.Pool = session, cmp.Or(cfg.Pool, g.keptPool)
 		g.m = New(cfg)
 		g.m.nextFh, g.m.lockVal, g.m.inc = g.resumedInc, binary.BigEndian.AppendUint64(nil, g.resumedInc), g.resumedInc
 		g.m.floor, g.m.gen, g.m.firstSent, g.m.plant = g.resumedFloor, g.smap.Generation(), g.resumedSent, g.plant
@@ -425,8 +410,12 @@ func (g *Mount) take(ctx *core.Context, session uint64) {
 				g.adopted[i].Fenced = true
 			}
 		}
-		g.feed(ctx, func(o *Output) { g.m.adopt(g.adopted, o) })
-		g.adopted = nil
+		if g.resumedKept && session == g.resumed {
+			g.feed(ctx, func(o *Output) { g.m.adoptKept(g.adopted, g.kept, o) })
+		} else {
+			g.feed(ctx, func(o *Output) { g.m.adopt(g.adopted, o) })
+		}
+		g.adopted, g.kept = nil, nil
 	}
 	if first {
 		g.m.adoptUnreported(g.unreported)
