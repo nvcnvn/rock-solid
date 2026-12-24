@@ -19,8 +19,15 @@ func (m *Machine) note(o *op, step trace.FileStep, ino, v uint64) {
 	if m.cfg.Trace == nil {
 		return
 	}
-	n := m.nodes[ino]
-	m.noted(o, step, ino, v, n != nil && n.wrote || o.under != m.cfg.Session)
+	m.record(o, step, ino, v, m.dirty(o, ino))
+}
+
+// dirty is 1 if the node holds writes of file ino no commit carried, or may, of the session it left that o is of.
+func (m *Machine) dirty(o *op, ino uint64) uint64 {
+	if n := m.nodes[ino]; n != nil && n.wrote || o.under != m.cfg.Session {
+		return 1
+	}
+	return 0
 }
 
 // wroteAt records step, one of a WRITE of o's of the bytes from off to end.
@@ -28,12 +35,7 @@ func (m *Machine) wroteAt(o *op, step trace.FileStep, off, end uint64) {
 	if m.cfg.Trace == nil {
 		return
 	}
-	n := m.nodes[o.req.NodeID]
-	w := off << 1
-	if n != nil && n.wrote || o.under != m.cfg.Session {
-		w |= 1
-	}
-	m.record(o, step, o.req.NodeID, end, w)
+	m.record(o, step, o.req.NodeID, end, off<<1|m.dirty(o, o.req.NodeID))
 }
 
 func (m *Machine) noted(o *op, step trace.FileStep, ino, v uint64, w bool) {
@@ -175,9 +177,14 @@ func (fl *fileLocks) left(o *op) (n uint64) {
 	return n
 }
 
-// synced records step of o, its arrival or its answer, if it is a FLUSH or an FSYNC.
+// synced records step of o, its arrival or its answer, if it is a FLUSH, an FSYNC or a WRITE that syncs.
 func (m *Machine) synced(o *op, step trace.FileStep) {
-	if (o.req.Opcode == fuseproto.OpFlush || o.req.Opcode == fuseproto.OpFsync) && !m.readersFlush(&o.req) {
-		m.note(o, step, o.req.NodeID, o.req.Unique)
+	if (o.req.Opcode != fuseproto.OpFlush && o.req.Opcode != fuseproto.OpFsync) || m.readersFlush(&o.req) || m.cfg.Trace == nil {
+		return
 	}
+	w := m.dirty(o, o.req.NodeID)
+	if step == trace.FileSync && o.write {
+		w |= 2
+	}
+	m.record(o, step, o.req.NodeID, o.req.Unique, w)
 }

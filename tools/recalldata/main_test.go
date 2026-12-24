@@ -25,7 +25,7 @@ func TestAModuleNamesTheRunsSizesByRank(t *testing.T) {
 	}
 	for _, want := range []string{
 		`TNodes == {"s7", "s8"}`, "TRegions == 0 .. 2\n", "TMaxLapses == 1\n",
-		`[k |-> "wrote", n |-> "s7", v |-> 3, dirty |-> TRUE],
+		`[k |-> "wrote", n |-> "s7", v |-> 3, waits |-> FALSE, dirty |-> TRUE],
 [k |-> "truncate", n |-> "s8", v |-> 2, was |-> 3, dirty |-> TRUE],
 [k |-> "refused", n |-> "s7", of |-> "free", known |-> TRUE, dirty |-> FALSE],
 [k |-> "lapsed", n |-> "s7", dirty |-> TRUE],
@@ -40,12 +40,29 @@ func TestAModuleNamesTheRunsSizesByRank(t *testing.T) {
 // A write is one of each region it covers, those that another write's end cut out of it too.
 func TestAWriteOverAShorterOnesEndIsOneOfEachRegion(t *testing.T) {
 	m, err := module("m", []trace.Record{rec(7, trace.FileWrote, 100, 1), rec(8, trace.FileSent, 300, 0), rec(8, trace.FileWrote, 300, 1), rec(8, trace.FileWrote, 400, 300<<1|1)})
-	want := `[k |-> "wrote", n |-> "s7", v |-> 2, dirty |-> TRUE],
+	want := `[k |-> "wrote", n |-> "s7", v |-> 2, waits |-> FALSE, dirty |-> TRUE],
 [k |-> "sent", n |-> "s8", v |-> 2, dirty |-> TRUE],
 [k |-> "sent", n |-> "s8", v |-> 3, dirty |-> TRUE],
-[k |-> "wrote", n |-> "s8", v |-> 2, dirty |-> TRUE],
-[k |-> "wrote", n |-> "s8", v |-> 3, dirty |-> TRUE],
-[k |-> "wrote", n |-> "s8", v |-> 4, dirty |-> TRUE]
+[k |-> "wrote", n |-> "s8", v |-> 2, waits |-> FALSE, dirty |-> TRUE],
+[k |-> "wrote", n |-> "s8", v |-> 3, waits |-> FALSE, dirty |-> TRUE],
+[k |-> "wrote", n |-> "s8", v |-> 4, waits |-> FALSE, dirty |-> TRUE]
+`
+	if err != nil || !strings.Contains(m, want) {
+		t.Errorf("%v\n%s", err, m)
+	}
+}
+
+// The write of a WRITE that waits for the sync recorded right after it says so, and that sync that it is a WRITE's; one before a FLUSH or FSYNC of
+// another request, or beside another node's, does not.
+func TestAWriteThatSyncsWaitsForItsCommit(t *testing.T) {
+	m, err := module("m", []trace.Record{rec(7, trace.FileWrote, 100, 1), rec(7, trace.FileSync, 40, 1), rec(7, trace.FileWrote, 100, 1), rec(8, trace.FileSync, 42, 3), rec(7, trace.FileWrote, 100, 1), rec(7, trace.FileSync, 44, 3), rec(7, trace.FileSync, 46, 2)})
+	want := `[k |-> "wrote", n |-> "s7", v |-> 2, waits |-> FALSE, dirty |-> TRUE],
+[k |-> "sync", n |-> "s7", id |-> 1, write |-> FALSE, dirty |-> TRUE],
+[k |-> "wrote", n |-> "s7", v |-> 2, waits |-> FALSE, dirty |-> TRUE],
+[k |-> "sync", n |-> "s8", id |-> 2, write |-> TRUE, dirty |-> TRUE],
+[k |-> "wrote", n |-> "s7", v |-> 2, waits |-> TRUE, dirty |-> TRUE],
+[k |-> "sync", n |-> "s7", id |-> 3, write |-> TRUE, dirty |-> TRUE],
+[k |-> "sync", n |-> "s7", id |-> 4, write |-> TRUE, dirty |-> FALSE]
 `
 	if err != nil || !strings.Contains(m, want) {
 		t.Errorf("%v\n%s", err, m)
