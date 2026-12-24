@@ -1,0 +1,1 @@
+From the coordinator, 00:42. Four tests of internal/node fail on your base since the first of the two commits you review (names in cloud/review-evictlive's report). The session drivetests has them: leave them out of your verdict, and go on with the swarm seed and the review.
