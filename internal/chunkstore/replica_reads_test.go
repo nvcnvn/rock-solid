@@ -968,8 +968,8 @@ func TestPlantedReadBugsBreakTheReadRun(t *testing.T) {
 	}{
 		{"commit on the primary's own log", 0, seeds.For(61, 99), false, readPlant{inv: invReadVersion, set: func(r *readRun) { r.d.replicaPlants.commitOnOwnLog = true }}},
 		{"a refused version served", 0, seeds.For(54, 99), false, readPlant{inv: invReadVersion, set: func(r *readRun) { r.d.replicaPlants.serveRefused = true }}},
-		{"a member above the kept version left off the list", 28, seeds.For(11, 99), false, readPlant{inv: invLinearizable, set: func(r *readRun) { r.d.replicaPlants.noListAbove = true }}},
-		{"session checked on arrival", 306, seeds.For(2, 500), true, readPlant{inv: invFencedWrite, set: func(r *readRun) { r.d.replicaPlants.fenceOnArrival = true }}},
+		{"a member above the kept version left off the list", 49, seeds.For(11, 99), false, readPlant{inv: invLinearizable, set: func(r *readRun) { r.d.replicaPlants.noListAbove = true }}},
+		{"session checked on arrival", 86, seeds.For(2, 500), true, readPlant{inv: invFencedWrite, set: func(r *readRun) { r.d.replicaPlants.fenceOnArrival = true }}},
 		{"member takes a fenced session's write", 5, seeds.For(37, 99), true, readPlant{inv: invFencedWrite, set: func(r *readRun) { r.d.replicaPlants.memberNoFence = true }}},
 	} {
 		if !seeds.Catch(t, &budget, p.seed, p.n, func(seed uint64) (bool, error) { return breaks(runReadsWith(t, seed, p.fence, &p.readPlant), p.inv) }) {

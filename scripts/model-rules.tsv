@@ -149,16 +149,16 @@ epoch/neg-stop-previous-only	chunkstore.stopPreviousOnly	TestPlantedBugsBreakThe
 epoch/neg-transfer-keeps-lease	raftshard.transferKeepsLease	TestPlantedLeaseBugsBreakTheLeaseReaderInvariant
 epoch/neg-abort-keeps-term	raftshard.abortKeepsTerm	TestALateMsgTimeoutNowElectsNoSecondLeaseReader
 epoch/neg-widen-past-two-drift	lease.widenLate	TestPlantedLeaseBugsBreakThePair
-peerpages/neg-first-part-logs	open	Peering's answers in pages
-peerpages/neg-half-member	open	Peering's answers in pages
+peerpages/neg-first-part-logs	chunkstore.firstPartLogs	TestAMemberPersistsAListWholeAndOfOneDecision
+peerpages/neg-half-member	chunkstore.halfAnswers	TestAMembersAnswerIsWholeAndOfOneMoment
 peerpages/neg-list-twice	chunkstore.listTwice	TestACopyOfAListThatWaitedForATableIsNotLoggedBehindAWrite
-peerpages/neg-old-interval	open	Peering's answers in pages
+peerpages/neg-old-interval	chunkstore.pageOfAnyPeering	TestAMembersAnswerIsWholeAndOfOneMoment
 peerpages/neg-old-run-list	chunkstore.listPastRestart	TestAListPastARestartDropsAnAckedWrite
 peerpages/neg-older-list	chunkstore.olderList	TestAListOfAnEarlierDecisionIsNotLoggedBehindAWrite
-peerpages/neg-silent-change	open	Peering's answers in pages
-peerpages/neg-silent-list	open	Peering's answers in pages
-peerpages/neg-two-answers	open	Peering's answers in pages
-peerpages/neg-two-decisions	open	Peering's answers in pages
+peerpages/neg-silent-change	chunkstore.silentAnswer	TestAnAnswerThatChangedWithoutARestartIsNumberedAnew
+peerpages/neg-silent-list	chunkstore.silentList,olderList	TestAnAckedWriteSurvivesAListThatLandsBetweenTwoPages
+peerpages/neg-two-answers	chunkstore.mixAnswers	TestAMembersAnswerIsWholeAndOfOneMoment
+peerpages/neg-two-decisions	chunkstore.mixLists	TestAMemberPersistsAListWholeAndOfOneDecision
 sessions/neg-answer-without-lease	meta.answerWithoutLease	TestPlantedSessionBugsFenceEarly
 sessions/neg-no-full-lease	meta.noFullLease	TestPlantedSessionBugsFenceEarly
 sessions/neg-count-on-own-clock	meta.countOnOwnClock	TestPlantedSessionBugsFenceEarly

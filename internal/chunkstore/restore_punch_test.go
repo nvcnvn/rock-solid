@@ -34,6 +34,15 @@ func (c *rcluster) handUp(edit func(t *Table)) {
 // ended, as a node that stood still through a metadata restore does, and peer in interval 2 with that disk marked down. It
 // returns the cluster, with that disk still away, the chunk, and the requests of the punch and, for a purger, of a client's write behind it.
 func oldPunch(t *testing.T, replicas int, session uint64, ended SessionTable, planted bool) (c *rcluster, ch core.ChunkID, ids []core.RequestID) {
+	ch = chunkIn(pg0, 1, 0)
+	c, ids = punchedAway(t, replicas, session, []core.ChunkID{ch}, 0, planted)
+	c.setSessions(ended, 0, replicas-2)
+	c.handUp(func(t *Table) { mark(t, pg0, uint32(replicas), MarkDown) })
+	return c, ch, ids
+}
+
+// punchedAway is oldPunch up to the crash, before any disk hears a newer table, with chunks written and the one at punched punched.
+func punchedAway(t *testing.T, replicas int, session uint64, chunks []core.ChunkID, punched int, planted bool) (c *rcluster, ids []core.RequestID) {
 	tbl := rtable(1, uint8(replicas-1))
 	p := &tbl.Pools[0]
 	p.Replicas = uint8(replicas)
@@ -44,10 +53,12 @@ func oldPunch(t *testing.T, replicas int, session uint64, ended SessionTable, pl
 	for _, r := range c.reps[:replicas] {
 		r.Store().plant.endedCompletes = planted
 	}
-	ch = chunkIn(pg0, 1, 0)
+	ch := chunks[punched]
 	c.handUp(func(t *Table) { setInterval(t, pg0, 2) })
 	was := SessionTable{Version: 5, Next: 2, Live: []uint64{1}, Purgers: 3}
-	c.writeWhole(pg0, ch, 0, 1, 0x11)
+	for _, x := range chunks {
+		c.writeWhole(pg0, x, 0, 1, 0x11)
+	}
 	if sweeps(session) {
 		was.Deleting = []DeletingVolume{{Pool: testPool, Volume: ch.Volume, Since: 5, Round: 5}}
 	}
@@ -73,9 +84,7 @@ func oldPunch(t *testing.T, replicas int, session uint64, ended SessionTable, pl
 			t.Fatalf("request %d is answered %+v with disk %d away", id, rp, away+1)
 		}
 	}
-	c.setSessions(ended, 0, replicas-2)
-	c.handUp(func(t *Table) { mark(t, pg0, uint32(away+1), MarkDown) })
-	return c, ch, ids
+	return c, ids
 }
 
 // A machine that stood still through a metadata restore leads a placement group when it wakes, and orders the punch of its
