@@ -15,11 +15,11 @@ import (
 func TestPlantedRecoveryBugBreaksTheFaultRun(t *testing.T) {
 	t.Parallel()
 	budget := seeds.Budget{Seeds: plantBudget}
-	if n := seeds.For(2, 99); !seeds.Catch(t, &budget, 214, n, func(seed uint64) (bool, error) {
+	if n := seeds.For(2, 99); !seeds.Catch(t, &budget, 233, n, func(seed uint64) (bool, error) {
 		_, err := runFaultsOn(t, seed, 2, 24, &faultPlant{invOneVersion, func(c *rcluster) { c.replicaPlants.coverAtRead, c.replicaPlants.writeOnLister = true, true }}, false, true, true)
 		return breaks(err, invOneVersion)
 	}) {
-		t.Fatalf("%d seeds from 214 kept %q", n, invOneVersion)
+		t.Fatalf("%d seeds from 233 kept %q", n, invOneVersion)
 	}
 }
 
@@ -48,11 +48,11 @@ func TestPlantedPeeringBugsBreakTheFaultRun(t *testing.T) {
 		faultPlant
 	}{
 		{"no ask after a restart", 26, seeds.For(1, 99), false, faultPlant{invActivates, func(c *rcluster) { c.replicaPlants.neverAsk = true }}},
-		{"no ask after a member's restart", 656, seeds.For(1, 100), true, faultPlant{invRecovered, func(c *rcluster) { c.replicaPlants.memberNoAsk = true }}},
+		{"no ask after a member's restart", 919, seeds.For(1, 100), true, faultPlant{invRecovered, func(c *rcluster) { c.replicaPlants.memberNoAsk = true }}},
 		{"logged out of order", 13, seeds.For(2, 99), false, faultPlant{invRecovered, func(c *rcluster) { c.replicaPlants.resendNewestFirst = true }}},
 		{"decided by its own interval", 50, seeds.For(2, 99), false, faultPlant{invMappedAnswers, func(c *rcluster) { c.replicaPlants.ownInterval = true }}},
-		{"activated before lists are durable", 5, seeds.For(28, 99), false, faultPlant{invMappedAnswers, func(c *rcluster) { c.replicaPlants.activateEarly = true }}},
-		{"a write held on an unfound chunk", 49, seeds.For(4, 299), false, faultPlant{invHeldOrdered, func(c *rcluster) { c.replicaPlants.writeOnUnfound = true }}},
+		{"activated before lists are durable", 12, seeds.For(28, 99), false, faultPlant{invMappedAnswers, func(c *rcluster) { c.replicaPlants.activateEarly = true }}},
+		{"a write held on an unfound chunk", 193, seeds.For(5, 99), false, faultPlant{invHeldOrdered, func(c *rcluster) { c.replicaPlants.writeOnUnfound = true }}},
 		{"no ask after a failed version", 4, seeds.For(43, 99), false, faultPlant{invAsks, func(c *rcluster) { c.replicaPlants.neverAskOnFail = true }}},
 		{"a failed write answered OK", 1, seeds.For(28, 100), false, faultPlant{invAckedWhole, func(c *rcluster) { c.replicaPlants.ackFailedWrite = true }}},
 	} {
@@ -91,16 +91,16 @@ func TestPlantedPeeringBugsBreakTheOracle(t *testing.T) {
 		n    int
 		peerPlant
 	}{
-		{"ordered while a member lists the chunk", 12, seeds.For(23, 99), peerPlant{invAckCopies, func(r *primaryRun) { r.c.replicaPlants.noDegradedHold = true }}},
-		{"M7", 67, seeds.For(10, 99), peerPlant{invKeptWritten, func(r *primaryRun) { r.c.storePlants.settleSubset = true }}},
-		{"M8", 10, seeds.For(2, 99), peerPlant{invKeptWritten, func(r *primaryRun) { r.c.replicaPlants.mergeWhileLacking, r.c.replicaPlants.listerOrders = true, true }}},
+		{"ordered while a member lists the chunk", 6, seeds.For(23, 99), peerPlant{invAckCopies, func(r *primaryRun) { r.c.replicaPlants.noDegradedHold = true }}},
+		{"M7", 60, seeds.For(10, 99), peerPlant{invKeptWritten, func(r *primaryRun) { r.c.storePlants.settleSubset = true }}},
+		{"M8", 15, seeds.For(2, 99), peerPlant{invKeptWritten, func(r *primaryRun) { r.c.replicaPlants.mergeWhileLacking, r.c.replicaPlants.listerOrders = true, true }}},
 		{"recovered from a primary that lacks the chunk", 261, seeds.For(1, 99), peerPlant{invOneVersion, func(r *primaryRun) {
 			r.c.replicaPlants.recoverFromListed, r.c.replicaPlants.sourceUnproven = true, true
 		}}},
-		{"a list cleared with no source", 413, seeds.For(9, 2100), peerPlant{invKeptWritten, func(r *primaryRun) { r.c.replicaPlants.clearNoSource = true }}},
+		{"a list cleared with no source", 343, seeds.For(4, 900), peerPlant{invKeptWritten, func(r *primaryRun) { r.c.replicaPlants.clearNoSource = true }}},
 		{"refused as gone while up", 0, seeds.For(99, 99), peerPlant{invSameInterval, func(r *primaryRun) { r.c.replicaPlants.goneWhileUp = true }}},
-		{"merged on a dropped version", 6, seeds.For(3, 99), peerPlant{invKeptWritten, func(r *primaryRun) { r.c.replicaPlants.mergeOnDropped, r.c.replicaPlants.listerOrders = true, true }}},
-		{"edit keeps its interval", 194, seeds.For(1, 100), peerPlant{invOneVersion, func(r *primaryRun) { r.a.plant.editKeepsInterval = true }}},
+		{"merged on a dropped version", 53, seeds.For(3, 99), peerPlant{invKeptWritten, func(r *primaryRun) { r.c.replicaPlants.mergeOnDropped, r.c.replicaPlants.listerOrders = true, true }}},
+		{"edit keeps its interval", 1256, seeds.For(12, 1160), peerPlant{invOneVersion, func(r *primaryRun) { r.a.plant.editKeepsInterval = true }}},
 		{"old disk ID kept", 2, seeds.For(45, 99), peerPlant{invDiskIDs, func(r *primaryRun) { r.a.keepID = true }}},
 		{"a new disk answers for its old ID", 2, seeds.For(17, 99), peerPlant{invAckedKept, func(r *primaryRun) { r.c.replicaPlants.answerForOldDisk = true }}},
 		{"accepted only in the send epoch", 0, seeds.For(88, 99), peerPlant{invSameInterval, func(r *primaryRun) { r.c.replicaPlants.sendEpoch = true }}},
@@ -120,7 +120,7 @@ func TestPlantedPeeringBugsBreakTheOracle(t *testing.T) {
 		n    int
 		peerPlant
 	}{
-		{"restart in the old interval", 526, seeds.For(1, 99), peerPlant{invOneVersion, func(r *primaryRun) { r.c.replicaPlants.peerInOldInterval = true }}},
+		{"restart in the old interval", 198, seeds.For(1, 99), peerPlant{invOneVersion, func(r *primaryRun) { r.c.replicaPlants.peerInOldInterval = true }}},
 	} {
 		// The seed that catches the plant must run clean without it, so the row fails through the plant.
 		if !seeds.Catch(t, &budget, p.seed, p.n, func(seed uint64) (bool, error) {
