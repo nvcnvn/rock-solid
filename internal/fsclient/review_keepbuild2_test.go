@@ -539,3 +539,54 @@ func TestReviewADroppedBufferIsLoggedOnceWhereNobodyHearsOfIt(t *testing.T) {
 		}
 	}
 }
+
+// Review: a file past the index's bound whose last handle is being released as its daemon dies lost its writes, which the log names, as nobody
+// has it open to be told: state in, that handle and one write; state out, the loss counted and the next open's fsync failed.
+func TestReviewAReleasedFilePastTheIndexIsNotLostInSilence(t *testing.T) {
+	cfg := keptConfig(t)
+	cfg.Kept = newArea(t, 16<<20, 1)
+	h := newMount(t, cfg)
+	f, fh := h.create(meta.RootInode, "f")
+	g, gh := h.create(meta.RootInode, "g")
+	h.ok(h.write(f, fh, 0, pattern(100)))
+	h.ok(h.write(g, gh, 0, pattern(100)))
+	h.held = true
+	h.release(g, gh)
+	st := h.m.cfg.Kept.(*area).stateNow()
+	h.held = false
+	h.takeOver(st, st.session)
+	h.wantLost(g)
+	h.errno(h.sync(fuseproto.OpFsync, g, h.openAs(g, rdwr).Fh), EIO)
+}
+
+// Review: a mount whose state lists no handle at all, only an entry, still drops and tells of what the entry holds.
+func TestReviewAMountWithNoHandleDropsWhatWasKept(t *testing.T) {
+	ctx := &core.Context{Now: 1, Pool: sim.NewPool(64<<20, 1<<16)}
+	a := newArea(t, 16<<20, 16)
+	g := NewMount(Config{Volume: vol, Mount: 1, SlotLimit: 1 << 20, Kept: a}, 1)
+	a.machine = func() *Machine { return g.m }
+	buf, err := a.Alloc(4096)
+	if err != nil {
+		t.Fatal(err)
+	}
+	g.Resume(7, 9, fuseproto.Params{}, nil, nil, 0)
+	g.ResumeKept(1, []Entry{{Index: 1, Ino: 5, Buf: buf, Size: 4096, Hi: 100, End: 100, Ctime: 1}})
+	grants := &meta.GrantClient{}
+	g.SetGrants(grants, 1<<20)
+	g.SetSession(ctx, 7, meta.SessionLease, &MountOutput{})
+	if _, n, _ := grants.Granted(1); n != 0 || len(g.Unreported(nil)) != 1 || len(g.Losses(nil)) != 1 {
+		t.Errorf("%d blocks count as buffered, the state's losses are %+v; did %v", n, g.Unreported(nil), a.log)
+	}
+}
+
+// Review: a handle that turns O_DIRECT after its open (fcntl) is so in the state written before its first direct WRITE's answer.
+func TestReviewAHandleThatTurnsDirectIsSoInTheNextState(t *testing.T) {
+	h := newMount(t, keptConfig(t))
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, make([]byte, core.BlockSize)))
+	h.m.changed = false
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpWrite, NodeID: ino, Fh: fh, Size: core.BlockSize, Data: make([]byte, core.BlockSize), Flags: openDirect}))
+	if hs := h.m.Handles(nil); !h.m.changed || !hs[0].ODirect {
+		t.Errorf("changed %t, the handle %+v", h.m.changed, hs[0])
+	}
+}
