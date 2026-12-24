@@ -1,4 +1,4 @@
-RUNNING: only the fresh seeds of internal/node are still under way.
+READY: LAND 090ca5cd7 and dde99defc (restored files lost chunks; main has the bug) and 6de4d36c6 (tests). Rebase over main's 1021183fb first: without it 8 metadata restore tests fail, for a reason that is not #526.
 
 **Branch: cloud/drivetests-c**, on origin/cloud/drivebusy~1 (b810b1c36) as your note asked. cloud/drivetests and cloud/drivetests-b hold earlier states on base-batch1224e-4; drop them.
 
@@ -21,7 +21,7 @@ RUNNING: only the fresh seeds of internal/node are still under way.
 
 - **Since when:** read, not run: since restores exist (77a8f601a, 5 December). **Main has it (run at fc7e4c9c6):** of 23 seeds, 16 and 22 lose 3 chunks each after 30 s, 20 after 50 s. #526 only moved the pause in the test's one seed.
 - **Who is hit:** a cluster with a storage node in a QEMU guest on kvm-clock, paused (`virsh suspend`, an internal snapshot, a cancelled migration) during a restore, while it purges files the export still holds. A stopped process, a suspend, or a pause the clocks count is safe: 0 of 46 runs each on main.
-- **How much:** the punches it had out, 3 or 4 chunks in these runs. It is rare: backup.md has the operator stop every storage node first.
+- **How much:** at most the punches it had out, 3 chunks in each of these runs. It is rare: backup.md has the operator stop every storage node first.
 
 **The fix.** The session table names the lowest live metadata group, and a store refuses purgers of lower ones, or any purger while it holds no table. The new field is appended to the message, which older nodes ignore.
 
@@ -74,7 +74,7 @@ First fresh seed 5704552078. On this branch unless it says otherwise.
 | The same, 10 fresh seeds; 10 fresh of `TestConformSweepSeeds` | pass, 180 s and 24 s |
 | `scripts/lint.sh` | on cloud/drivetests-b passes, 145 s. Here it stops at the base's unused field, internal/chunkstore/client_lists_test.go:56 |
 | `scripts/fault-cost.sh` (on cloud/drivetests-b); `pathcost.sh --check` in lint | pass |
-| SEEDS_ROW |
+| 200 fresh seeds of each of the 26 seeded tests of internal/node | 5,199 of 5,200 pass, 101 min; swarm seed 5704552178 fails, on main too (below) |
 
 **The swarm seed:** main fails it too, with the same symptom (a read held 9 s is answered short). It is the bug the review of evictlive met at seed 93524631663. The bases b810b1c36 and 916ebc343 pass this seed, as another order of events misses it there. I did not look for its cause.
 
@@ -87,4 +87,4 @@ First fresh seed 5704552078. On this branch unless it says otherwise.
 - An older control plane or node beside a new one is covered by the wire tests alone.
 - Epoch traces beyond the scripted run named above: no epoch rule changed.
 
-Mailbox: one note, of 01:55; both points are done.
+Mailbox: one note, of 01:55; both points are done. Nothing newer at the end.
