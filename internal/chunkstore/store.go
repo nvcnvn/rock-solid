@@ -189,8 +189,6 @@ type op struct {
 	mapped bool
 	// torn marks a gated version held in part: replay's missing the last entry a crash lost, or a failed write's.
 	torn bool
-	// unsent marks a primary's gated op that failed before any member was sent it: it gives its number back and is answered at once, as the versions before it may wait for an interval asked for only after that.
-	unsent bool
 	// remote counts the blocks of its base the op waits for from another member.
 	remote int
 }
@@ -1041,9 +1039,15 @@ func (s *Store) submit(ctx *core.Context, oi int32, out *Output) {
 		}
 	}
 	if o.err != nil && o.req.Gated && o.req.Version == 0 && !o.req.Recover {
-		o.unsent, o.answered = true, true
-		s.giveBack(cs, o)
-		out.Replies = append(out.Replies, Reply{ID: o.req.ID, Err: o.err})
+		// Neither logged nor sent: it is answered at once, as the versions before it may wait for an interval asked for only after that.
+		cs.version, cs.epoch, o.version = o.prevVer, o.prevEpoch, 0
+		for j := range o.items {
+			if b := o.items[j].buf; b != core.NoBuf {
+				ctx.Pool.Free(b)
+			}
+		}
+		s.finishUnordered(ctx, oi, out)
+		return
 	}
 	cs.pending = append(cs.pending, oi)
 	o.left = len(o.items)

@@ -319,8 +319,8 @@ func TestAPrimaryOrdersAPunchOfAChunkItHoldsNothingOf(t *testing.T) {
 	}
 }
 
-// A gated write the store fails before ordering it, for want of a pool buffer for its second
-// record, neither covers blocks of a recovery write nor lends it its version: the recovery write
+// A gated write the store fails before ordering it, for want of a pool buffer to send its
+// members, neither covers blocks of a recovery write nor lends it its version: the recovery write
 // ordered next carries every block and takes the kept version, so the member it recovers holds the
 // image the others hold.
 func TestAWriteFailedBeforeItIsOrderedCoversNothing(t *testing.T) {
