@@ -117,6 +117,7 @@ internal/chunkstore TestAStoppedNodesDiskIsNotMarkedStalled 300
 internal/chunkstore TestASlowDiskIsNotMarkedStalled 300
 internal/chunkstore TestAClonedDiskIsRefused 30
 internal/chunkstore TestGiveUpsUnderFaultsLoseOnlyWhatIsLost 200
+internal/chunkstore TestAVersionReportedWholePastLostRecordsIsWhole 200
 internal/chunkstore TestWriteAdmissionHoldsAt90And95PercentFull 4
 internal/chunkstore TestAbsentFreezeE3 50
 internal/chunkstore TestADiskCutOffBrieflyRejoinsAfterTheHeal 6
