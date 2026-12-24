@@ -98,8 +98,10 @@ The files in reading order, each with its sections:
   - [The web UI and Learn](operator-tools.md#the-web-ui-and-learn): Only the operator's browser · Learn
 - [Modularity: sans-IO core, pluggable drivers](modularity.md)
   - Rules for state machines · Driver contract · Transport negotiation
-  - [Runtime in Go](modularity.md#runtime-in-go): Event loops · The kernel seam · Disk I/O goes through io_uring · A FUSE mount's device is read and written one request at a time · Network I/O goes through the TCP driver · Memory · Concurrency outside the loops · Libraries and build
+  - [Runtime in Go](modularity.md#runtime-in-go): Event loops · The kernel seam · Disk I/O goes through io_uring · A FUSE mount's device is read and written one request at a time · Memory · Concurrency outside the loops · Libraries and build
   - [Package layout](modularity.md#package-layout)
+- [Network: the TCP driver](tcp-driver.md)
+  - Connections · A short pool holds a link back · What writes leave of the pool to others
 - [Testing strategy](testing.md)
   - 1. Deterministic simulation · Planted bugs · Metamorphic runs · Kernel transcripts · Faults each area's runs inject · Invariants · Crash oracle · Driver tests
   - [Simulated kernels](testing-kernels.md): Releases · Older lines · The adversarial kernel
