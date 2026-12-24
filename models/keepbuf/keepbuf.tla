@@ -42,6 +42,10 @@
 \* - The machine's crash and the holder's death take the memory with the daemon: as today.
 \* - After a refused flush the daemon drops the claim on the size. The code keeps it while a writer has the
 \*   file open, for a commit that shows zeros; the loss is told either way.
+\* - No direct write fails. The kernel undoes one by a truncate to the size it holds, and the daemon lowers the
+\*   end it owes by what that call wrote, before it answers; the entry holds how far it moved the last append
+\*   past the kernel's offset, or a successor would take that append for the failed call's
+\*   (TestAKeptAppendOutlivesTheUndoingOfAFailedDirectCall).
 \* - That a kept buffer is flushed in the end is not checked: every property here is one of safety.
 
 EXTENDS Integers, FiniteSets, Sequences
@@ -150,8 +154,9 @@ Init ==
 ----
 \* Where an acknowledged write is.
 
-\* It is stored, or a newer one is, inside the size; or a truncate or an unlink took it.
-Durable(w) == \/ freed \/ ~linked
+\* It is stored, or a newer one is, inside the size; or a truncate took it, or the removal of the file's name
+\* once nobody has it open: until then a program can still read it, so its loss is told as any other's (nameGone).
+Durable(w) == \/ freed \/ (~linked /\ ~opened)
               \/ w.r = 1 /\ w.c < tc
               \/ store[w.r].id >= w.id /\ (w.r = 0 \/ size >= 2)
 \* What a daemon that owes regions R and end e still holds of it.

@@ -20,6 +20,11 @@
 \*   which is Crash after a write past the end.
 \* - A lost flush for want of space (Refused) is a crash that spares the daemon: what follows is the
 \*   same but for the size, which lost-writes.md keeps then.
+\* - Nothing cuts the file to no bytes or removes it. Either ends the loss, as nothing lost is in the file then:
+\*   the removal of the last name only once no handle is open on it and no open is under way, and a cut only if it
+\*   can't be the kernel's own after a failed direct write, whose size says nothing of the lost bytes.
+\* - A handle is one process's, so its close ends it. A copy of it in a forked child may close first: that error
+\*   is no report either, and the handle still fails its next fsync, its reads and its size.
 
 EXTENDS Naturals, FiniteSets
 
