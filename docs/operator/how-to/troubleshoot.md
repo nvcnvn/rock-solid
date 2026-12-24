@@ -172,6 +172,11 @@ uses it.
     line names to the PG's primary, and that node's disks for a slow one.
 
   It clears within seconds once the PG takes the request again, or within a few minutes when several PGs were slow.
+- **A file's purge entry can't be read** (`purge_stalled`, "it can't read the purge entry of inode 0x2a"): the metadata
+  group's leader found a note of space to free that its version can't read, and keeps it. A truncate of that file fails
+  with `EIO`, a write that extends it waits, and deleting it frees no space; reads and other files are not affected. If
+  the node the line names runs an older version than others, upgrade it. Else take a
+  [support bundle](#collect-a-support-bundle) and open an issue. Deleting the whole volume still frees all of its space.
 - **A deleted volume's space can't be freed yet** (`sweep_stalled`, "deleted volume 3: disk 1 (node-1) can't free
   chunk 4"): one of the volume's PGs does not take the request. The rest of the volume and other deleted volumes are freed
   meanwhile. The line says why, as for a deleted file above, and what to do is the same. It clears once the PG takes
