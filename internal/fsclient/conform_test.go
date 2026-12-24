@@ -484,6 +484,82 @@ func cutTwice(t *testing.T, p plants, own uint64) *fileTrace {
 // cutTwiceSizes are sizes for cutTwice below the mount's own writes, at their end and past them.
 var cutTwiceSizes = []uint64{250, 300, 500}
 
+// unansweredSync is a daemon that dies with a synced WRITE's bytes landed past the size, no commit of them, and beside it a
+// write inside the size that it answered. Its successor tells no loss, as no program was told that the WRITE worked, and
+// answers the WRITE, sent again, with an error. A close then commits the mtime that the write inside owes. With cut, that
+// write reached further, and the node truncated the file: the drain for the purge ended its claim on the size there.
+func unansweredSync(t *testing.T, cut bool) *fileTrace {
+	f := &fileTrace{}
+	h := newMount(t, Config{Trace: f.on(1)})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, pattern(100)))
+	h.ok(h.datasync(ino, fh))
+	if !cut {
+		h.ok(h.write(ino, fh, 0, pattern(100)))
+	} else {
+		h.ok(h.write(ino, fh, 0, pattern(300)))
+		h.resize(ino, 100)
+		h.purgeRuns(ino)
+	}
+	h.held = true
+	r := dsyncReq(ino, fh, 100, pattern(100), 0)
+	r.Unique = h.send(r)
+	for i := 0; i < 5 && len(h.sent) == 0; i++ {
+		h.settleToTxn()
+		h.landChunks()
+	}
+	if len(h.sent) != 1 {
+		t.Fatalf("%d commits of the synced WRITE in hand", len(h.sent))
+	}
+	h.sent, h.reads = nil, nil
+	hs := h.m.Handles(nil)
+	h.held = false
+	h.successor(hs, nil)
+	h.held = true
+	u := h.resend(r)
+	for len(h.chunks) == 0 && len(h.reads)+len(h.sent) > 0 {
+		h.settleToTxn()
+		for _, s := range h.takeSent() {
+			h.answerTxn(s)
+		}
+		h.serve()
+	}
+	if len(h.chunks) != 1 {
+		t.Fatalf("%d chunk writes in hand", len(h.chunks))
+	}
+	c := h.chunks[0]
+	h.chunks, h.held = nil, false
+	h.m.ChunkDone(&h.ctx, &chunkstore.Completion{Token: c.Token, Status: chunkstore.StatusNoSpace, Buf: core.NoBuf}, &h.out)
+	h.serve()
+	h.errno(u, ENOSPC)
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}))
+	if a := h.attr(ino); a.Size != 100 {
+		t.Fatalf("the file has %d bytes", a.Size)
+	}
+	return f
+}
+
+// forgetsAnswered is unansweredSync whose write beside it lies past the size too: a program was told that it worked, and the
+// successor tells no loss of it and commits none.
+func forgetsAnswered() *fileTrace {
+	return written([][4]uint64{
+		{7, stepOpening, 0, 0}, {7, stepOpened, 0, 0}, {7, stepSent, 64, 0}, {7, stepWrote, 64, 1},
+		{7, stepSent, 128, 64 << 1}, {7, stepWrote, 128, 64<<1 | 1}, {7, uint64(trace.FileSync), 40, 3},
+		{7, uint64(trace.FileAdopted), 0, 1}, {7, stepCommit, 0, 0},
+	})
+}
+
+// forgetsOwed is forgetsAnswered whose node truncated the file to the end of the answered write first: its size is
+// stored, but its mtime is not, and the successor says that it has nothing left to commit.
+func forgetsOwed() *fileTrace {
+	return written([][4]uint64{
+		{7, stepOpening, 0, 0}, {7, stepOpened, 0, 0}, {7, stepSent, 64, 0}, {7, stepWrote, 64, 1},
+		{7, uint64(trace.FileResize), 64, 64}, {7, uint64(trace.FileTruncated), 64, 1},
+		{7, stepSent, 128, 64 << 1}, {7, stepWrote, 128, 64<<1 | 1}, {7, uint64(trace.FileSync), 40, 3},
+		{7, uint64(trace.FileAdopted), 0, 0},
+	})
+}
+
 // written is the trace of the steps of one file, each a session, a step and its two values.
 func written(steps [][4]uint64) *fileTrace {
 	f := &fileTrace{}
@@ -587,6 +663,8 @@ func TestConformScriptedRecall(t *testing.T) {
 	commits, _, _, _ := commitTwice(t)
 	commits.write(t, "recall-scripted-commit-twice")
 	settleTwice(t).write(t, "recall-scripted-settle-twice")
+	unansweredSync(t, false).write(t, "recall-scripted-unanswered-sync")
+	unansweredSync(t, true).write(t, "recall-scripted-cut-unanswered-sync")
 }
 
 // clearsLater reports whether a commit's answer left its node with nothing to commit though it had
@@ -635,6 +713,8 @@ func TestRecallPlantsKeepTraces(t *testing.T) {
 	unansweredSynced().write(t, "recall-plant-syncsUnanswered")
 	settleScript(t, plants{unsettled: true}).write(t, "recall-plant-unsettled")
 	settleScript(t, plants{extendOverPurge: true}).write(t, "recall-plant-extendOverPurge")
+	forgetsAnswered().write(t, "recall-plant-forgetsAnswered")
+	forgetsOwed().write(t, "recall-plant-forgetsOwed")
 }
 
 // The mixed clients run, whose locks, appends, closes, fences and adoptions the check reads.
