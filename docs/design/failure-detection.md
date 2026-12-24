@@ -50,6 +50,7 @@ What follows from it:
 - **A leader that stays, or a new one**, marks no disk down for its silence until both its clocks show 8.5 s since the cut: `MoveAfter`, which a live node may wait at a connection that died in the cut, and a heartbeat.
 - **A voter that takes over** claims nobody silent whom it did not hear since the cut; those get the wait of "any other disk" above.
 - **A primary's `member_timeout` report** still marks a member down once the leader's probe goes unanswered: a live primary waits on it, so writes to a PG whose primary lives wait no longer than ever. It can mark a live disk down in the seconds after a cut, which its next heartbeat undoes.
+- **`status` says so:** while a disk silent for `node_down_after` is kept up, the item `leader_cut_off` names the leader, when it was cut off, how long it still waits and which disks are silent, and `explain disk` says it of the disk.
 
 What it costs is time when more than half of the storage nodes die at once:
 

@@ -45,6 +45,7 @@ var Rules = []Rule{
 	{"write_stuck", Degraded, "each PG primary's oldest client write it has not answered, and the disks that write waits on", "#epoch-changes-and-failure-detection", "check the disks explain pg names the write waiting on and the links to their nodes: a member silent past member_timeout should have been marked down"},
 	{"pg_unknown", Degraded, "which PGs neither their primary nor the leader reports", "#health-states", "reach the PG's primary or a control-plane voter"},
 	{"group_short", Degraded, "each group's voters up and placed", "#metadata-layer-metastore", "bring a voter's node back"},
+	{"leader_cut_off", Degraded, "when the control-plane leader last had no majority of the voters in touch, or heard fewer than half of the storage nodes, and the disks silent since", "#failure-detection", "wait until it hears them or marks them down; if it comes again, check the network of the leader's machine first"},
 	{"electing", Degraded, "the control-plane voters that answered, none a leader under its lease, or a metadata group's voters read with a majority up, none naming a leader, for less than a failover", "#health-states", "wait for the election, then reach a voter if it lasts"},
 	{"maintenance", Degraded, "the table's maintenance marks", "#pools-and-redundancy", "none if the node is still to stop or away: the mark ends once it is back; end it by hand if the node is up and no longer to stop"},
 	{"halted_replica", Degraded, "each replica's halt index", "#daemon-restart-and-upgrade", "replace the halted replica"},

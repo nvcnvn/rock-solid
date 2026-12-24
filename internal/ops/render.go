@@ -521,6 +521,9 @@ func (st *Status) Explain(kind, name string) (string, error) {
 		if d.Failing != "" {
 			b.WriteString(fmt.Sprintf("failing  %s\n", d.Failing))
 		}
+		if d.Doubted {
+			b.WriteString("silent   kept up though silent for node_down_after: the control plane's leader was cut off itself lately, so it cannot tell yet whether the disk's node died\n")
+		}
 		if d.SlowKept {
 			b.WriteString("slow     kept up though slower than slow_disk_factor times its pool's median for slow_disk_window: marking it down would leave a PG below min_live, so writes wait on it\n")
 		}
