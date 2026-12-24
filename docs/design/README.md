@@ -105,6 +105,7 @@ The files in reading order, each with its sections:
   - [Simulated kernels](testing-kernels.md): Releases · Older lines · The adversarial kernel
 - [Protocol models](protocol-models.md)
   - 2. Protocol models · Model-to-simulator map · From spec to code · Model gate · Spec conformance check · Where conformance runs
+  - [What the recall and purge traces check](conformance-traces.md)
 - [Consistency checks, real clusters and CI](testing-clusters.md)
   - 3. Consistency checking · 4. Real cluster · 5. Test matrix · 7. Performance · Continuous integration · Starting hardware
   - [Testing the design decisions](testing-clusters.md#testing-the-design-decisions): Traces, not logs
