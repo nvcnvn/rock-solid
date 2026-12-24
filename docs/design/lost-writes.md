@@ -1,6 +1,6 @@
 # Lost writes
 
-What the file frontend does with an acknowledged write it then loses: who is told, what reads return, and which size the file shows. Its write-back cache is in [Client design](file-frontend.md#client-design).
+What the file frontend does with an acknowledged write it then loses: who is told, what reads return, and which size the file shows. Its write-back cache is in [Client design](file-frontend.md#client-design). [What a crash keeps](kept-buffers.md#what-a-crash-keeps) is the design in which a daemon's crash is no such loss any more, not built yet; the rules here stay for what it does not cover.
 
 A write is lost when its flush is refused for space, when the node's session is fenced, or when the daemon crashes with it in the buffer ([Daemon restart and upgrade](file-frontend-ops.md#daemon-restart-and-upgrade)). The program goes on running, where on a local filesystem it would have died with the kernel. The daemon drops the data, which a recall would otherwise wait on for ever, as CephFS's client does when a pool fills. A [block volume](block-and-snapshots.md#block-frontend) holds its writes instead.
 
@@ -42,7 +42,7 @@ An `fsync` under way as the session ends fails and counts as the report.
 
 **The report ends it for its own handle and later ones only.** PostgreSQL's checkpointer panics at the error, and until that has stopped the other backends one of them could still read the old page and log it. A backend that first opens the file in those milliseconds still can: closing that would need a delay after every report, which recovery, reading right after its own `fsync` of every file, would pay too.
 
-**This holds on every mount, with no setting.** A silent loss is worse than an error one command ends. The lasting cure is a buffer that outlives the daemon (issue #497), which leaves these rules to a fenced node.
+**This holds on every mount, with no setting.** A silent loss is worse than an error one command ends. The lasting cure is a buffer that outlives the daemon ([What a crash keeps](kept-buffers.md#what-a-crash-keeps)), which leaves these rules to a session's end and a refused flush.
 
 ### What programs get
 
@@ -63,15 +63,23 @@ So the operator is told what ends it. The daemon logs the file at the first read
 
 **After a crash or a new session, the size fails where a program asks through a handle:** `lseek` to the end, to data or to a hole, and a `read` past the end the kernel holds. A crash can take the writes that extended the file, and the size from before them has no mark on it. PostgreSQL asks `lseek(SEEK_END)` where to add a block, starts it over the one that held committed rows, and logs it as new, so recovery empties it. For such a file every attribute answer has a cache time of 0, as the kernel would else take the size from it unasked.
 
-- **`fstat` and `stat` still give the older size, with no error.** The kernel sends their `GETATTR` with no handle (`fuse_getattr`, 6.18), the same request as an open's permission check (`fuse_perm_getattr`), which must succeed for an `fsync` to report the loss. So `ls -l` and `sync -d` work, and a program that sizes a file by `fstat` and adds to it, as SQLite does, is not protected. This stays open until the bytes and the size outlive the daemon (issue #497). An `mmap` past that size gets `SIGBUS`; `copy_file_range` and `splice` stop at it with no error.
+- **`fstat` and `stat` still give the older size, with no error.** The kernel sends their `GETATTR` with no handle (`fuse_getattr`, 6.18), the same request as an open's permission check (`fuse_perm_getattr`), which must succeed for an `fsync` to report the loss. So `ls -l` and `sync -d` work, and a program that sizes a file by `fstat` and adds to it, as SQLite does, is not protected. This stays open until the bytes and the size [outlive the daemon](kept-buffers.md#what-a-crash-keeps). An `mmap` past that size gets `SIGBUS`; `copy_file_range` and `splice` stop at it with no error.
 - **It fails also where only bytes inside the committed size were lost,** as the handoff state does not tell the two apart. Open: one bit, set when a file first holds a write past that size, would, and PostgreSQL would then pass a full 1 GiB segment and recover by itself. The bit wrongly unset loses rows with no error, where today's error ends with a restart.
-- **A program that extends the file goes on.** At an offset it knew from before the crash, its write leaves the lost range as a hole, which reads as zeros once the loss is reported. An `O_APPEND` write lands at the end the kernel holds, the older one once any attribute answer brought it.
+- **A program that extends the file goes on.** At an offset it knew from before the crash, its write leaves the lost range as a hole, which reads as zeros once the loss is reported. An `O_APPEND` write asks for no size: once any `open`, `stat` or `fstat` of the file, by any program, brought the kernel the older one, the next append lands on the lost range, through a handle from before the loss too ([size rule runs](../../spikes/kept-buffers/README.md)). Failing the `WRITE` instead would stop every logger that never syncs.
 
 **Once reported, the size is the one the daemon still knows:**
 
 - **After a refused flush with a writer's handle left to tell,** the size the acknowledged writes reached, which the next `fsync` or `close` commits: the lost range then reads as zeros on every node. That is ext4's outcome in its default mode, and the CephFS kernel client's.
 - **After a refused flush with no writer left,** the end of the writes that landed, so that no node reads zeros nobody announced, as XFS shows it. The `mtime` moves all the same.
 - **After a crash, a new session, or a lock release whose commit failed,** the committed size, as the Linux NFS client takes the server's once a write fails. The successor never had the other one, the old handles fail every call, and once the lock let go the next holder may append at the committed size ([Locks](cache-coherence.md#locks)). Until the kernel's next attribute fetch it serves the lost bytes it still holds in its pages.
+
+## What the rules leave open
+
+The [loss model](../../models/loss/loss.tla) checks the rules together: no `fsync` answers 0 after a loss nobody was told of, and no read, nor a size asked for through a handle, from before it is served (`FsyncHonest`, `NoStaleRead`, `NoStaleSize`). They keep a program from building on the loss (`NeverBuiltOnLoss`) that stops once its `fsync` failed, even if its other processes run on for a while, as the handles they have go on failing (`ci-stopping`). Three gaps remain:
+
+- **A process that first opens the file after the report,** while the others stop ([above](#what-reads-return)), reads the old page (`neg-told-goes-on`). Holding the reads until nobody has the file open would not close it, as the process that was told can exit first (`neg-told-holds-until-idle`).
+- **Another node is told nothing.** Where programs on two nodes hand a file over by a lock and call no `fsync`, the unlock after a crash succeeds with the write gone, and the next holder builds on the page from before it (`neg-other-node-builds`).
+- **A size taken by `fstat` or by an append,** as [above](#what-size-the-file-shows).
 
 ## The kernel's page cache
 
@@ -97,7 +105,7 @@ Two reads end short with no error, both answered by the kernel alone. One that c
 - **Failing reads of the lost range only.** After a refused flush or a session's end the node knows it, but after a crash the handoff state says only that a file had unflushed bytes.
 - **Failing every read until each handle is told, past an `fsync` that reported the loss:** a writer that keeps the file open and never syncs would hold up everyone.
 - **A successor that counts every adopted handle as cached:** a reader opened in the window would fail on every read after a restart until the writer is told.
-- **Keeping the buffer across a crash by writing it into the handoff state:** a state write on every buffered write. Buffers in shared memory are issue #497.
+- **Keeping the buffer across a crash by writing it into the handoff state:** a state write on every buffered write. An [index entry](kept-buffers.md#the-memory) beside buffers in shared memory costs 23 ns.
 - **After a refused flush, raising the size only for writes that landed,** as XFS does: a change to the commit for an outcome no more correct, as the writer is told either way.
 - **After a crash** (issue #30), each turning the early end of file into an error or zeros:
   - Keeping the acknowledged size in the handoff state. It moves with every extending `WRITE`, so every sequential writer would pay a state write per `write()`. Nor would the read fail on today's kernels, which keep the pages a write-through `WRITE` filled and serve them within that size; only a page drop the loop cannot write (`inval_inode` with pages, [issue #21](cache-coherence.md#the-kernel-rules)) or an attribute answer the kernel may discard ([Old handles](old-handles.md#what-step-4-leaves-open)) would end them.
