@@ -107,4 +107,53 @@ MuteDownOrder ==
     /\ step' = step \/ step # 1 \/ (run[1] = 2 /\ run[2] = 2)
     /\ step' = step \/ step # 3 \/ \E n \in 1..2 : ep[n] = Len(tbl)
 SpecMuteDown == Init /\ [][Next /\ MuteDownOrder]_vars
+
+\* PG 1 on three disks, each restarted past a lost record, in turn. After the second give-up disk 1 goes down, so another
+\* disk's copy is chosen; that disk goes down too, perhaps before disk 3 is refilled, and disk 1 comes back with its own.
+MuteThreePlan(m, f) == [Plan(<<GiveUpM(1), GiveUpM(1)>> \o m, TwoBlocks, {"lostrec", "lostother", "restart"} \cup f) EXCEPT !.k = 3, !.s = 1]
+MuteAwayPlans == {MuteThreePlan(<<Mark(1, "down"), Mark(2, "down"), Mark(1, "up")>>, {})}
+Active == \E x \in act : x.p = 1 /\ x.k = Cur(1)
+\* A disk restarts once the writes are acknowledged and before the first give-up, past a lost record and after the disks
+\* below it; and a node adopts only the newest table.
+RestartedLost(d) == run'[d] = run[d] \/ (1 \in lost'[d] /\ \A e \in 1..d - 1 : run[e] = 2)
+MuteThreeOrder ==
+    /\ run' = run \/ (step = 1 /\ (\A i \in DOMAIN wst : wst[i] = 2) /\ \A d \in 1..3 : RestartedLost(d))
+    /\ step' = step \/ step # 1 \/ \A d \in 1..3 : run[d] = 2
+    /\ step' = step \/ step # 4 \/ Active
+    /\ \A n \in Node : ep'[n] = ep[n] \/ ep'[n] = Len(tbl)
+SpecMuteAway == Init /\ [][Next /\ MuteThreeOrder]_vars
+\* The same with disk 1 down as its log is full, from the second give-up on: recovery may read it.
+MuteFullPlans == {[MuteThreePlan(<<Mark(1, "down"), Mark(2, "down")>>, {"fill"}) EXCEPT !.k = 4]}
+MuteFullOrder ==
+    /\ MuteThreeOrder
+    /\ full' = full \/ (step = 3 /\ full' = {1})
+    /\ step' = step \/ step # 3 \/ full = {1}
+SpecMuteFull == Init /\ [][Next /\ MuteFullOrder]_vars
+
+\* On disks 1 and 2: disk 2 restarts again, past the record of its missing list alone, before it is refilled.
+\* Its first restart comes before it persists a decision after disk 1's: between that decision and its activation it would
+\* leave a chunk with no source before any give-up, which is not what this plan is for.
+MuteListPlans == {[Plan(<<GiveUpM(1), GiveUpM(1)>>, TwoBlocks, {"lostrec", "lostother", "lostlist", "restart"}) EXCEPT !.k = 3, !.s = 2]}
+MuteListOrder ==
+    /\ \/ run' = run
+       \/ step = 1 /\ (\A i \in DOMAIN wst : wst[i] = 2) /\ run'[3] = run[3] /\ run'[1] < 3 /\ run'[2] < 3
+          /\ RestartedLost(1) /\ RestartedLost(2) /\ (run'[2] = 2 => persIv[2][1] = 1)
+       \/ step = 3 /\ run'[2] = 3 /\ miss[2][1] # NoMiss /\ persIv[2][1] = Cur(1) /\ miss'[2][1] = NoMiss
+    /\ step' = step \/ step # 1 \/ \A d \in 1..2 : run[d] = 2
+    /\ \A n \in Node : ep'[n] = ep[n] \/ ep'[n] = Len(tbl)
+SpecMuteList == Init /\ [][Next /\ MuteListOrder]_vars
+
+\* On disks 1 and 2: a third write is acknowledged on both after the second give-up. Disk 2 is away for an interval that
+\* takes no write.
+ThreeBlocks == TwoBlocks \o <<[OneWhole[1] EXCEPT !.whole = FALSE, !.after = 2]>>
+MuteWrittenPlans == {[Plan(<<GiveUpM(1), GiveUpM(1), Mark(2, "down"), Mark(2, "up")>>, ThreeBlocks,
+                           {"lostrec", "lostother", "restart"}) EXCEPT !.k = 2, !.s = 1]}
+MuteWrittenOrder ==
+    /\ run' = run \/ (step = 1 /\ wst[2] = 2 /\ run'[3] = run[3] /\ \A d \in 1..2 : RestartedLost(d))
+    /\ sends'[3] = sends[3] \/ (step = 3 /\ Active)
+    /\ step' = step \/ step # 1 \/ \A d \in 1..2 : run[d] = 2
+    /\ step' = step \/ step # 3 \/ wst[3] = 2
+    /\ step' = step \/ step # 4 \/ Active
+    /\ \A n \in Node : ep'[n] = ep[n] \/ ep'[n] = Len(tbl)
+SpecMuteWritten == Init /\ [][Next /\ MuteWrittenOrder]_vars
 =============================================================================

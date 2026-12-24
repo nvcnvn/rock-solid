@@ -357,6 +357,10 @@ epoch/neg-give-up-wipes-lost	chunkstore.lostCopyWiped	TestPlantedGiveUpsZeroWhat
 epoch/neg-lost-not-stopped	chunkstore.lostNotStopped	TestAGiveUpNeedsEveryMemberMute
 epoch/neg-every-copy-kept	chunkstore.everyCopyKept	TestASecondGiveUpTakesThePrimarysCopyOnEveryDisk
 epoch/neg-copy-chosen-again	chunkstore.copyChosenAgain	TestADiskAwayWhenACopyWasChosenIsRefilledThoughItLeads
+epoch/neg-choice-forgotten	chunkstore.choiceForgotten	TestADiskAwayAtTheChoiceIsNotTakenOnceTheChosenDiskIsGone
+epoch/neg-source-forgets-choice	chunkstore.sourceForgetsChoice	TestAFormerDisksCopyIsNotTakenForTheChosenOne
+epoch/neg-lost-keeps-choice	chunkstore.lostKeepsChoice	TestADiskThatLostItsListingIsListedAgain
+epoch/neg-given-up-for-ever	chunkstore.givenUpForEver	TestAGiveUpChoosesNoCopyOfALaterWrite
 epoch/neg-proof-ignored	chunkstore.proofIgnored	TestAGiveUpKeepsTheCopyADiskCanProveWhole
 epoch/neg-lost-record-returns	disklog.LostReturns	TestLostReturnsBringsALostRecordBack
 epoch/neg-give-up-skips-silent	chunkstore.giveUpSkipsSilent	TestPlantedGiveUpSkipsASilentDisk
