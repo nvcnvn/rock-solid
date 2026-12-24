@@ -229,7 +229,7 @@ func (m *Machine) adoptUnreported(ls []Unreported) {
 			m.reported(l.Ino)
 		} else if l.Fh == Heard {
 			if n := m.nodes[l.Ino]; n != nil {
-				n.heard = n.wrote
+				n.heard = n.wrote && n.entry.Index == 0 // A write since the state has an entry, and nobody heard of its loss.
 			}
 		} else if h := m.handles[l.Fh]; h != nil && h.ino == l.Ino {
 			h.owes = EIO
