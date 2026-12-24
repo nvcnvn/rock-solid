@@ -189,7 +189,9 @@ ghrun_wait() {
 			run=$(ghrun_ask api "repos/$dev_repo/actions/runs/$1") || return 0
 			[ "$(jq -r .status <<<"$run")" != completed ] || break
 		fi
-		sleep 30
+		# In the background, as a caller's trap runs only once a foreground command ended.
+		sleep 30 >/dev/null 2>&1 &
+		wait $! || true
 	done
 	jobs=$(ghrun_ask api "repos/$dev_repo/actions/runs/$1/jobs?per_page=100") || return 0
 	# shellcheck disable=SC2034 # the caller's

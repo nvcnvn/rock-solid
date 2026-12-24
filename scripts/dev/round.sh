@@ -21,6 +21,7 @@
 # lane.py ready, ship and batch ask for it. Any other is a line "round-failed", with a line "round-owes" (commit, time, range, scale, package:test, seeds,
 # seed or -, replay) for each failure of the change's own. The branch's later rounds, and one of the same commit on any branch, run those first, by
 # themselves, and end there if one still fails, until a round is recorded; one that named no seed runs its test again over its range.
+# Stopped early (TERM, INT, HUP), it cancels the runs it started, which would hold the hosted slots the next round waits for.
 # Exit 0 only for a round that passed, or when the TESTs named have no such failure. Logs: runs/round/<branch>/<time>/, kept a week. Test: round-selftest.sh.
 {
 set -euo pipefail
@@ -62,6 +63,30 @@ t=$(mktemp -d)
 # Off a branch, a run at GitHub is named after its worktree's folder.
 tree=$t/head/$(basename "$top")
 trap 'cd "$top"; git worktree remove --force "$tree" 2>/dev/null || true; git worktree remove --force "$t/main" 2>/dev/null || true; rm -rf "$t"' EXIT
+# stop ends the runs this round placed: tryrun.sh and boxrun.sh cancel theirs at GitHub, and res passes the signal on. Its own groups' shells go first,
+# as each would start its run again. Whatever this script waits for runs in the background, or the trap would run only after it.
+below() { local p; for p in $(pgrep -P "$1"); do echo "$p"; below "$p"; done; }
+stop() {
+	local p n all placed=''
+	trap '' INT TERM HUP
+	all=$(below $$)
+	for p in $all; do
+		case $(ps -o command= -p "$p" 2>/dev/null) in
+		*/tryrun.sh\ * | */boxrun.sh\ * | */bin/res\ *) placed+=" $p" ;;
+		*/round.sh*) kill -KILL "$p" 2>/dev/null || true ;;
+		esac
+	done
+	# shellcheck disable=SC2086 # pids
+	[ -z "$placed" ] || kill -TERM $placed 2>/dev/null || true
+	for n in $(seq 60); do
+		# shellcheck disable=SC2086
+		[ -n "$placed" ] && kill -0 $placed 2>/dev/null || break
+		sleep 1
+	done
+	echo "round: stopped, and the runs it had placed with it" >&2
+	exit 130
+}
+trap stop INT TERM HUP
 mkdir "$t/head"
 git worktree add -q --detach "$tree" "$head"
 cd "$tree"
@@ -108,7 +133,7 @@ replay() {
 	makelogs
 	send() {
 		part=$((part + 1)) log=$logs/$where-$part.log
-		if [ $on = mac ]; then (cd "$dir" && res 20 "replays at $where" bash -c "$script") </dev/null >"$log" 2>&1 || true
+		if [ $on = mac ]; then (cd "$dir" && res 20 "replays at $where" bash -c "$script") </dev/null >"$log" 2>&1 & wait $! || true
 		else (cd "$dir" && exec "$H/boxrun.sh" bash -c "$script") </dev/null >"$log" 2>&1 & pids+=($!); fi
 		script=''
 	}
@@ -318,12 +343,9 @@ i=0 pids=()
 while read -r jobs secs r names; do
 	i=$((i + 1))
 	# shellcheck disable=SC2086 # a test's name has no space
-	if [ $on = mac ] || [ -n "$dev_cloud" ]; then
-		run $i "$jobs" "$secs" "$r" $names
-	else
-		run $i "$jobs" "$secs" "$r" $names &
-		pids+=($!)
-	fi
+	run $i "$jobs" "$secs" "$r" $names &
+	pids+=($!)
+	[ $on != mac ] && [ -z "$dev_cloud" ] || wait $! || true
 done <"$t/groups"
 [ ${#pids[@]} = 0 ] || wait "${pids[@]}" || true
 

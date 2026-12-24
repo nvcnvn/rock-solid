@@ -17,7 +17,7 @@
 # workflow to check it out, waits in line, first come, first served, while a gate run has a job waiting for a runner or the account's try jobs would
 # pass their cap (ci-supply.py --hosted: 15 while a gate needs the account's other runners, else 30), cancels the seed sweep when it
 # holds the slots it needs, watches the run, prints each job's result and the tail of each failed job's log,
-# and deletes the branch. JOBS=n asks for fewer jobs. A newer run on the same branch cancels the older; TRY_SUFFIX=x
+# and deletes the branch. Stopped here (TERM, INT, HUP), it cancels its run, which nobody waits for then. JOBS=n asks for fewer jobs. A newer run on the same branch cancels the older; TRY_SUFFIX=x
 # pushes try/<worktree name>-x instead, so runs from one worktree can go side by side.
 # RUNNER=hosted|rs-mac|sys2|auto (default auto) picks where the jobs run. auto takes a self-hosted runner
 # with a free slot for every job, at each look while it waits, by the gate plan's rules (main's gate-plan.sh --self-hosted, never an older branch's, which may ask GitHub itself; fewer would run every
@@ -112,7 +112,17 @@ done
 
 runner=()
 [ "$RUNNER" = hosted ] || runner=(-f runner="$RUNNER")
+stop() {
+	ghrun_cancel "$id" try "$branch" "tryrun.sh was stopped" || true
+	rm -f "$dev_state/runs/preempt-held/$id"
+	exit 130
+}
+# Between the dispatch and the run's id a signal waits, or the run would go on with nobody who knows it.
+stopped=''
+trap 'stopped=1' INT TERM HUP
 ghrun_dispatch try.yml -f command="$cmd" -f parts="[$parts]" ${runner[@]+"${runner[@]}"}
+trap stop INT TERM HUP
+[ -z "$stopped" ] || stop
 echo "tryrun: run $id on $branch at ${sha:0:12} in $jobs jobs on $RUNNER: $cmd" >&2
 rm -f "${ghrun_ticket:-}"
 echo "tryrun: https://github.com/$dev_repo/actions/runs/$id" >&2

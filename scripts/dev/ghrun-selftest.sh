@@ -80,7 +80,7 @@ case "$args" in
 	jq -r "$q" "$T/runs/$id" ;;
 *actions/runners*) echo '{"runners":[]}' ;;
 *contents/*) printf '      sha:\n      runner:\n' ;;
-"workflow run "*) echo "$args" >>"$T/ran"; echo "$(cat "$T/clock") $ref $sha" >"$T/dispatched" ;;
+"workflow run "*) [ ! -e "$T/ondispatch" ] || kill "$(cat "$T/ondispatch")"; echo "$args" >>"$T/ran"; echo "$(cat "$T/clock") $ref $sha" >"$T/dispatched" ;;
 "run list "*) all_runs | jq -s --arg wf "$wf" --arg sha "$sha" --arg br "$br" "[.[] | select((.path | endswith(\$wf)) and (\$sha == \"\" or .head_sha == \$sha) and (\$br == \"\" or .head_branch == \$br)) | $cli]" | jq -r "$q" ;;
 "run view "*--log*) printf 'try (0)\tRun eval x\t2026Z %s\n' "part 0 of 1: x" "the output"
 	[ "$(cat "$T/conclusion")" != success ] || printf 'try (0)\tRun eval x\t2026Z part 0 of 1 passed\n' ;;
@@ -179,6 +179,14 @@ for c in success:0:pass: success:0:pass:third0 failure:1:fail:third1 cancelled:2
 	reset; echo $c >"$T/conclusion"; echo "$m" >"$T/mode"
 	polled; RUNNER=hosted scripts/dev/tryrun.sh true >"$T/out" 2>&1 </dev/null; check "a tryrun that ends $c, refused: ${m:-no}" $? $rc
 done
+# A tryrun that is stopped cancels its run, also when the signal comes while GitHub starts it.
+for when in "as it waits" "at its dispatch"; do
+	reset; polled; rm -f "$T/ondispatch"; mkdir -p "$T/state/runs/preempt-held"; touch "$T/state/runs/preempt-held/900"
+	[ "$when" = "at its dispatch" ] || echo '(($(cat "$T/clock") < C0 + 200)) || kill $PPID' >"$T/onsleep"
+	RUNNER=hosted bash -c '[ "$1" = "as it waits" ] || echo $$ >"$T/ondispatch"; exec scripts/dev/tryrun.sh true' _ "$when" >"$T/out" 2>&1 </dev/null
+	check "a tryrun stopped $when cancels its run" "$? $(cat "$T/cancels" 2>/dev/null) $(ls "$T/state/runs/preempt-held")" "130 900 "
+done
+rm -f "$T/ondispatch"
 # First come, first served: an older tryrun in the line holds back a tryrun, and a boxrun from hosted, until it is gone; one whose process
 # is gone, or a younger one, holds back nobody.
 /bin/sleep 100 & old=$!; (:) & dead=$!; wait $dead
