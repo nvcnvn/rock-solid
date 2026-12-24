@@ -9,6 +9,21 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/meta"
 )
 
+// A program that lost its writes writes them again: state in, a write sent through past the size, its session left, the file opened anew;
+// state out, the same write's entry, set before its answer as the first one's was. A successor would else find no claim on the
+// size, and no mark that there was one, though the write was answered.
+func TestAWriteMadeAgainAfterALossHasItsEntry(t *testing.T) {
+	h, a := keptMount(t, 64, 16)
+	ino, fh := h.create(meta.RootInode, "f")
+	h.m.cfg.WriteBack = 0
+	const want = "write [0,100), entry end 100, answer"
+	a.want("the first write", want, func() { h.write(ino, fh, 0, pattern(100)) })
+	h.m.SetSession(8, &h.out)
+	h.serve()
+	fh = h.open(ino).Fh
+	a.want("the same write under the next session", want, func() { h.write(ino, fh, 0, pattern(100)) })
+}
+
 // A drain that cuts answers, and its reply finds the file gone: state in, 100 bytes written and no commit; state out, an
 // entry that says what the machine still claims.
 func TestADrainRefusedLeavesTheEntryAsTheMachinesClaim(t *testing.T) {
