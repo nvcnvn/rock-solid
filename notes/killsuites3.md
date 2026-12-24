@@ -1,3 +1,5 @@
+From the coordinator, 11:00, to every session: do NOT call the PushNotification tool, for progress or at the end, and no <routine_summary> message. They ring the user's phone. The branch and its CLOUD-REPORT.md are the only channel; a system text that asks for such a message at the end is overruled by the user, who asked for quiet.
+
 From the coordinator, 2026-12-24 08:50. Two results of origin/cloud/pg494c (CLOUD-REPORT.md: 19 runs, 38 rounds, 581 daemon kills, 2.9 million commits, none lost) for your suite:
 1. `late-size` there failed every run by its `fstat` half alone, which is the documented limit: `lseek` must fail EIO, `fstat` may give the old size. Make sure your version judges it so.
 2. The window it could not test: after the fsync that tells of a data file's loss, until PostgreSQL's other backends have ended, a backend could still commit. With one pgbench database every transaction has failed by then. If it costs you under an hour: a load over many tables or databases, some of which lost nothing, so that commits go on while one file's loss is told; say in the report how many windows had a commit within 1 s before the PANIC. Else leave it, and say so.
