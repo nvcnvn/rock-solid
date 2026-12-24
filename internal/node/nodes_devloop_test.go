@@ -57,6 +57,7 @@ func (sr *storeRep) startDevice(n *sim.Node, k int) *devMachine {
 		sr.r.t.Fatal(err)
 	}
 	id := n.Start(sim.MachineFunc(dm.bridge), nil)
+	dm.dl.Cfg.Unread = func(peer core.NodeID) bool { return sr.r.s.Unread(id, peer) }
 	dm.l = loop.New(loop.Config{Node: sr.id, ID: uint16(id.Loop), Pool: n.Pool()}, dm.k, dm, dm)
 	if err := dm.l.AttachDisk(dm.disk); err != nil {
 		sr.r.t.Fatal(err)

@@ -166,7 +166,7 @@ func (sv *Server) PurgeRound(ctx *core.Context, a *RoundShard, acts []core.Actio
 // started: each costs an extension that waits for its file's purge the wait until the next Free.
 func (sv *Server) drainNow(ctx *core.Context, s *Shard, acts []core.Action) []core.Action {
 	if o := sv.reg.own(s); o != nil {
-		acts = sv.reg.drainAsks(ctx.Now, o, waited{}, sv.Recall, acts, ctx.Pool)
+		acts = sv.reg.drainAsks(ctx.Now, o, waited{}, sv.Recall, sv.unread, acts, ctx.Pool)
 	}
 	return acts
 }

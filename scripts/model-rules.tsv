@@ -9,6 +9,7 @@
 # resume margin in every plan that fits the ci budget; the lease pair run plants Resume 0 beside them too.
 asks/neg-bar-each-restart	meta.barEachRestart	TestADaemonThatKeepsRestartingIsEvicted
 asks/neg-evict-barred	meta.evictBarred	TestANewLeaderEvictsNoSessionThatCouldNotRenew
+asks/neg-held-counts	meta.heldCounts	TestAnOwnerEvictsNoMountWhoseConnectionItHoldsBack
 asks/neg-silent-flush	fsclient.silentFlush	TestAMountSaysItsDrainGoesOnOnlyWhileAWriteIsInFlight
 asks/neg-word-answers	meta.wordAnswers	TestAWordThatADrainGoesOnKeepsItsMountAndNoOther
 asks/neg-word-for-all	meta.wordForAll	TestAWordThatADrainGoesOnKeepsItsMountAndNoOther

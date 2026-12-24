@@ -188,6 +188,17 @@ func (d *Driver) hold(c loop.ConnID, rest []byte) bool {
 	return true
 }
 
+// Unread reports whether the connection to peer is held for want of a buffer, so frames the peer sent
+// after the one that waits stay unread.
+func (d *Driver) Unread(peer core.NodeID) bool {
+	i, ok := d.index[peer]
+	if !ok || !d.peers[i].up {
+		return false
+	}
+	cs := d.conn(d.peers[i].conn)
+	return cs != nil && cs.held
+}
+
 // admits reports whether the held connections may keep n bytes more on the Go heap.
 func (d *Driver) admits(n int) bool { return d.heldBytes()+n <= maxHeld }
 
