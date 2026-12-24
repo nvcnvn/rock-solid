@@ -62,6 +62,8 @@ var kinds = map[trace.FileStep]kind{
 	trace.FileAdopted:      {"adopted", false, false, true},
 	trace.FileFenced:       {"fenced", false, false, false},
 	trace.FileShown:        {"shown", false, false, true},
+	trace.FileSettles:      {"settles", true, false, false},
+	trace.FileGapSettled:   {"gapsettled", true, false, true},
 }
 
 // sizes maps byte sizes onto the spec's sizes, counts of regions: a region ends at each size the
@@ -216,10 +218,10 @@ func module(name string, recs []trace.Record) (string, error) {
 			nodes = append(nodes, n)
 		}
 	}
-	// A settle, and who sent a Txn again, are of the purge model's traces alone.
+	// Who sent a Txn again is of the purge model's traces alone.
 	recs = slices.DeleteFunc(recs, func(r trace.Record) bool {
 		step := trace.FileStep(r.Fields[2])
-		return !slices.Contains(nodes, node(r.Fields[1])) || step == trace.FileSettles || step == trace.FileResends
+		return !slices.Contains(nodes, node(r.Fields[1])) || step == trace.FileResends
 	})
 	if len(recs) == 0 {
 		return "", fmt.Errorf("the trace holds no step of a file")

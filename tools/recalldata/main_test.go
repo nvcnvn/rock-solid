@@ -128,10 +128,10 @@ func TestASyncsAnswerNamesItsArrival(t *testing.T) {
 	}
 }
 
-// Every step has a line but a change of the key's mode, a settle and a resend, which the spec does not have.
+// Every step has a line but a change of the key's mode, a resend and an undoing, which the spec does not have.
 func TestEveryStepButARekeyHasAKind(t *testing.T) {
-	for s := trace.FileOpening; s <= trace.FileUnanswered; s++ {
-		if _, ok := kinds[s]; ok == (s == trace.FileRekeyed || s == trace.FileSettles || s == trace.FileResends) {
+	for s := trace.FileOpening; s <= trace.FileGapSettled; s++ {
+		if _, ok := kinds[s]; ok == (s == trace.FileRekeyed || s == trace.FileResends || s == trace.FileUndone) {
 			t.Errorf("step %d: has a kind: %v", s, ok)
 		}
 	}
