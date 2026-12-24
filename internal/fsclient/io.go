@@ -462,7 +462,10 @@ func (m *Machine) read(o *op, out *Output) {
 		o.step = writeReread
 		return
 	}
-	size := shown(m.node(ino)).Size
+	size, wait := m.served(o, m.node(ino), ino, out)
+	if wait {
+		return
+	}
 	switch {
 	case (o.req.Offset >= size || o.req.Size == 0) && o.copy:
 		out.Replies = fuseproto.AppendWrite(out.Replies, o.req.Unique, 0)
@@ -501,6 +504,29 @@ func (m *Machine) read(o *op, out *Output) {
 	if !sent {
 		m.read(o, out)
 	}
+}
+
+// served is the end of what READ o is given of n, file ino: n's own writes past the size too, unless a truncate
+// whose purge is pending may have cut them. The disks still hold what it cut below them, and the drain to come
+// ends their claim (drain), so o ends at the size then. A settle cuts none. wait reports that o reads the
+// purge entry first, as an extension does: it need not once one read after n's attributes last changed was absent.
+func (m *Machine) served(o *op, n *node, ino uint64, out *Output) (size uint64, wait bool) {
+	size = shown(n).Size
+	if size == n.attr.Size || o.req.Offset+uint64(o.req.Size) <= n.attr.Size || !m.unpurged(n) || m.plant.readPastPurge {
+		return size, false
+	}
+	if o.purgeAt == 0 || o.purgeAt < n.lowered {
+		o.step = writePurge
+		m.purge(o, ino, false, out)
+		return 0, true
+	}
+	if m.purged(o, n) {
+		return size, false
+	}
+	if p, err := meta.DecodePurge(o.got[3].v); err == nil && p.Settles {
+		return size, false
+	}
+	return n.attr.Size, false
 }
 
 // behindWrite reports a WRITE of o's bytes in hand that the kernel sent before o.
