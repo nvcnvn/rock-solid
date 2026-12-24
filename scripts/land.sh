@@ -5,10 +5,12 @@
 # commit whose push branches take gate/ branches and whose push paths the change touches (posix, maelstrom,
 # getting-started) passed on it: by the jobs as well as the run's conclusion, as a skipped job passes a run.
 # A push filter it can't read stops it. A required run that is missing, as when the push's new commits
-# touched none of its paths, is dispatched on the branch once (posix's posix job alone, not its parity
-# jobs). A posix or getting-started run that failed on its first attempt is rerun once (retry.yml), and
-# land.sh waits up to 10 minutes for that rerun and counts its result. Then it pushes the tip as main, a
-# fast-forward, and only then fast-forwards local main to it, or fails saying how to. Main commits that touch only blogs/ (text, which no gate checks) do not
+# touched none of its paths, is dispatched on the branch once (posix without its parity jobs). A posix or
+# getting-started run that failed on its first attempt is rerun once (retry.yml), and land.sh waits up to 10 minutes
+# for that rerun and counts its result. But a commit on which a kill suite of any posix run, in any attempt, lost data
+# does not land, whatever another run says (scripts/rerun.sh). Then it pushes the tip as main, a fast-forward, and
+# only then fast-forwards local main to it, or fails saying how to. Main commits that touch only blogs/ (text, which
+# no gate checks) do not
 # need a new gate run: the gated commits after the newest ancestor whose tree differs from main's only under
 # blogs/ are rebased over main, and the rebase lands if it applies cleanly and differs from the gated commit
 # only under blogs/. So a gate stacked on one that landed that way lands too. Once main moved, it deletes on origin each gate/
@@ -30,6 +32,7 @@ check='' start=''
 [[ ${1:-} == --check ]] && check=1 && shift
 [[ ${1:-} == --start ]] && start=${3:?$usage} && shift
 name=${1:?$usage}
+reruns=$(cd "$(dirname "$0")" && pwd)/rerun.sh
 name=${name#gate/}
 root=$(git rev-parse --show-toplevel)
 cd "$root"
@@ -138,6 +141,23 @@ runs() {
 			printf '%s\t%s\t%s\t%s\t%s\n' "$w" "$s" "$c" "$id" "$attempt"
 		done
 }
+# lossy ends land.sh when a posix run on the commit, on whichever branch, has a failed attempt in which a kill suite lost data
+# (rerun.sh), or when that can't be read. Of a run's attempts only the last can have passed; one found clean is not read again.
+clean=" "
+lossy() {
+	local list id s c attempt event lost
+	list=$(gh run list --commit "$sha" --workflow posix --limit 100 --json databaseId,workflowName,status,conclusion,attempt,event \
+		--jq '.[] | select(.workflowName == "posix") | [.databaseId, .status, .conclusion, .attempt, .event] | map(. // "" | tostring) | join("|")') ||
+		{ echo "land.sh: the posix runs on ${sha:0:8} can't be read, so not whether one lost data" >&2; exit 1; }
+	while IFS='|' read -r id s c attempt event; do
+		[[ $event == push || $event == workflow_dispatch ]] || continue
+		[[ $s == completed && $c != success ]] || attempt=$((attempt - 1))
+		((attempt > 0)) && [[ $clean != *" $id/$attempt "* ]] || continue
+		lost=$("$reruns" --losses "$id" "$attempt") || { echo "land.sh: whether posix run $id lost data can't be read" >&2; exit 1; }
+		[[ -z $lost ]] || { echo "land.sh: posix run $id lost data on ${sha:0:8}, which no other run takes back: $(paste -s -d' ' - <<<"$lost")" >&2; exit 1; }
+		clean+="$id/$attempt "
+	done <<<"$list"
+}
 # GitHub filters a new branch's push by the commits new to the repository, so a gate branch whose
 # commits were pushed before under another name starts no path-filtered workflow.
 dispatched=0 retrying=0 looks=0 seen=0
@@ -154,6 +174,7 @@ while :; do
 		fi
 	fi
 	if [[ -z $start ]] && awk -F'\t' 'NF && $2 != "completed" {found=1} END {exit !found}' <<<"$table"; then sleep 60; continue; fi
+	[[ -n $start ]] || lossy
 	if [[ -z $start ]] && ((retrying < 10)) && awk -F'\t' '($1 == "posix" || $1 == "getting-started") && $3 == "failure" && $5 == 1 {f=1} END {exit !f}' <<<"$table"; then
 		retrying=$((retrying + 1))
 		sleep 60

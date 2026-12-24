@@ -115,10 +115,10 @@ script_test private-check-test.sh 'scripts/private-check*'
 script_test dev/selftest.sh 'scripts/dev/*' scripts/mac-runners.sh
 script_test sqlite-test.sh 'scripts/sqlite*'
 script_test home-cluster-test.sh 'scripts/home-cluster*'
-script_test land-test.sh 'scripts/land*' '.github/workflows/*'
+script_test land-test.sh 'scripts/land*' scripts/rerun.sh '.github/workflows/*'
 script_test plants-test.sh scripts/plants-test.sh 'tools/sansio/*' '*.go'
 script_test gate-branch-test.sh scripts/dev/hosted-jobs 'scripts/gate-branch*' 'scripts/gate-plan*' scripts/seeds.sh scripts/seed-times.tsv scripts/mac-runners.sh scripts/models.sh scripts/gate-changes.sh .github/workflows/gate.yml .github/workflows/try.yml '.github/workflows/conform*.yml'
-script_test workflow-scripts-test.sh 'scripts/workflow-s*' scripts/release.sh scripts/gate-changes.sh scripts/gate-verdict.sh scripts/model-passes.sh scripts/try-part.sh scripts/models-nightly.sh scripts/models-fetch.sh scripts/gate-test.sh scripts/raft-tests.sh scripts/conform-part.sh scripts/conform-paths
+script_test workflow-scripts-test.sh 'scripts/workflow-s*' scripts/rerun.sh scripts/release.sh scripts/gate-changes.sh scripts/gate-verdict.sh scripts/model-passes.sh scripts/try-part.sh scripts/models-nightly.sh scripts/models-fetch.sh scripts/gate-test.sh scripts/raft-tests.sh scripts/conform-part.sh scripts/conform-paths
 script_test conform-test.sh 'scripts/conform*' scripts/next-actions.py
 script_test sweep-test.sh 'scripts/sweep-*' scripts/retriage.sh scripts/test-health.sh 'tools/sweep/*'
 script_test seeds-full-due-test.sh 'scripts/seeds-full-due*' scripts/seeds.sh scripts/seeds-fresh.sh scripts/sweep-follow.sh scripts/sweep-part.sh .github/workflows/seeds-main.yml 'tools/sweep/*'

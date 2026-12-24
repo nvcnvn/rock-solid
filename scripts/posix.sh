@@ -342,7 +342,11 @@ case_result() {
 	local listed= e
 	for e in "${expected[@]}"; do [[ $1 != ${e%% *} ]] || listed=$e; done
 	case $2${listed:+1} in
-	fail) failed+=("$1${3:+ ($3)}") ;;
+	fail)
+		failed+=("$1${3:+ ($3)}")
+		# At once too: a run cut off before its end lists no failure, and a rerun would hide a loss (scripts/rerun.sh).
+		[[ $1 != *-kills:* ]] || echo "failed: $1${3:+ ($3)}"
+		;;
 	pass1) [[ ${listed#* } == "may pass"* ]] && echo "passed, listed as $listed" || failed+=("$1 (listed as expected to fail, passed)") ;;
 	fail1) echo "expected failure: $listed${3:+ ($3)}" ;;
 	esac

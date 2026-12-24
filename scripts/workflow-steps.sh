@@ -12,7 +12,6 @@ tools='go|gh|java|docker|helm|python3?|pip3?|npm|make|curl|wget|apt-get|mkdocs'
 ALLOWED='
 *| ^gh run cancel "\$GITHUB_RUN_ID" $| ends the run the job is in; there is nothing to run elsewhere
 *| ^sudo apt-get update | installs the tools a script needs, as every machine does its own way
-retry.yml| ^gh run rerun | one call on the run that failed
 '
 all=
 shopt -s nullglob
