@@ -357,9 +357,9 @@ func (r *fsRun) refusedUnder(k int, ino, off, end uint64, since, until core.Tick
 }
 
 // covers notes that inode ino grew to size. That commits the bytes below it of every write but those
-// of a crashed daemon, whose own Txn it is only when size is the end of one of its writes, or of a
-// WRITE the kernel split one into, at a page's end or, direct, whole pages from its start, or that
-// of a truncate that never returned.
+// of a crashed daemon, unless the Txn may be its own or that of one that crashed before it, landing late:
+// size is the end of a write of theirs, or of a WRITE the kernel split one into, at a page's end or,
+// direct, whole pages from its start, or that of a truncate that never returned.
 func (r *fsRun) covers(ino, size uint64) {
 	cut := slices.ContainsFunc(r.hist.Ops(), func(op sim.Op) bool {
 		return op.Input[0] == sim.FileTruncate|ino<<8 && op.Input[1] == size && !op.Done
@@ -367,7 +367,7 @@ func (r *fsRun) covers(ino, size uint64) {
 	ws := r.tg.byIno[ino]
 	for _, w := range ws {
 		if w.died == 0 || cut || slices.ContainsFunc(ws, func(x *ghostWrite) bool {
-			return x.died == w.died && (size == x.end || x.off < size && size < x.end && (size%sim.PageSize == 0 || (size-x.off)%sim.PageSize == 0))
+			return x.died != 0 && x.died <= w.died && (size == x.end || x.off < size && size < x.end && (size%sim.PageSize == 0 || (size-x.off)%sim.PageSize == 0))
 		}) {
 			w.size = max(w.size, size)
 		}

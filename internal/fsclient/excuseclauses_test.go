@@ -175,3 +175,24 @@ func TestACrashedClientsWordIsStaleOnlyPastItsCommitAndToLaterReads(t *testing.T
 		}
 	}
 }
+
+// The Txn of a client that crashed no later than another commits the other's bytes too, as it may land after both crashes.
+// One of a client that outlived the other does not.
+func TestAnEarlierCrashedClientsLateTxnCommitsALaterOnes(t *testing.T) {
+	const ino, size, crash = 0x46, 32768, 200
+	for _, c := range []struct {
+		other     core.Tick
+		committed uint64
+	}{{150, size}, {crash, size}, {250, 0}} {
+		r := &fsRun{s: sim.New(1, sim.DefaultSettings())}
+		r.hist = sim.NewHistory(r.s, 2)
+		w, x := &ghostWrite{ino: ino, off: 24944, end: 30056}, &ghostWrite{ino: ino, off: 0, end: size, daemon: 1}
+		r.tg = truncGhost{writes: map[uint64]*ghostWrite{1: w, 2: x}, byIno: map[uint64][]*ghostWrite{ino: {w, x}}}
+		r.tg.died(1, c.other)
+		r.tg.died(0, crash)
+		r.covers(ino, size)
+		if w.size != c.committed {
+			t.Errorf("the other client crashed at %d and this one at %d: committed to %d, want %d", c.other, crash, w.size, c.committed)
+		}
+	}
+}
