@@ -53,28 +53,13 @@ func restoreMeta(cfg metaConfig, stdin io.Reader, stdout io.Writer) error {
 	if err := confirm(stdin, stdout, cfg.Yes); err != nil {
 		return err
 	}
-	restore := meta.Admin{Op: meta.AdminRestore}
-	if restore.Above, err = groupsAbove(cfg); err != nil {
+	restore, before := meta.Admin{Op: meta.AdminRestore}, uint64(0)
+	if restore.Above, before, err = groupsAbove(cfg); err != nil {
 		return err
 	}
-	end, waits := time.Now().Add(cfg.Timeout), -1
-	for {
-		an, err := sendAdmin(cfg.adminConfig, &restore, nil)
-		if err != nil {
-			return err
-		}
-		if an.Refused == "" {
-			break
-		}
-		why := slices.IndexFunc([]error{meta.ErrNewLeader, meta.ErrNodesReport}, func(e error) bool { return strings.Contains(an.Refused, e.Error()) })
-		if why < 0 || time.Now().After(end) {
-			return fmt.Errorf("the control plane refused the restore: %s", an.Refused)
-		}
-		if why != waits {
-			_, _ = fmt.Fprintf(stdout, "waiting for the control plane to take the restore, up to %v: %s\n", cfg.Timeout, an.Refused)
-			waits = why
-		}
-		time.Sleep(time.Second)
+	end := time.Now().Add(cfg.Timeout)
+	if err := takeRestore(sendAdmin, cfg, &restore, before, end, stdout); err != nil {
+		return err
 	}
 	var m meta.Membership
 	_, _ = fmt.Fprintln(stdout, "every metadata group is replaced by an empty one, which answers no client until it is loaded: start the storage nodes, and if this command stops before it says the restore is done, run it again")
@@ -109,6 +94,31 @@ func restoreMeta(cfg metaConfig, stdin io.Reader, stdout io.Writer) error {
 	}
 	_, _ = fmt.Fprintln(stdout, "the restore is done: mount the clients again")
 	return nil
+}
+
+// takeRestore has the control plane replace the metadata groups of a map of generation before with restore, waiting until end
+// while nodes still report or its leader is new. A leader that lost the lead once the new map was staged answers nobody, and
+// the next one refuses the command sent again if a node was started since, so a map of a higher generation, which only a
+// restore commits, is this one's answer.
+func takeRestore(send func(adminConfig, *meta.Admin, *meta.Membership) (meta.AdminAnswer, error), cfg metaConfig, restore *meta.Admin, before uint64, end time.Time, stdout io.Writer) error {
+	for waits := -1; ; time.Sleep(time.Second) {
+		an, err := send(cfg.adminConfig, restore, nil)
+		if err != nil || an.Refused == "" {
+			return err
+		}
+		var m meta.Membership
+		if _, err := send(cfg.adminConfig, &meta.Admin{Op: meta.AdminMembership}, &m); err == nil && (&meta.ShardMap{Groups: m.Plans}).Generation() > before {
+			return nil
+		}
+		why := slices.IndexFunc([]error{meta.ErrNewLeader, meta.ErrNodesReport}, func(e error) bool { return strings.Contains(an.Refused, e.Error()) })
+		if why < 0 || time.Now().After(end) {
+			return fmt.Errorf("the control plane refused the restore: %s", an.Refused)
+		}
+		if why != waits {
+			_, _ = fmt.Fprintf(stdout, "waiting for the control plane to take the restore, up to %v: %s\n", cfg.Timeout, an.Refused)
+			waits = why
+		}
+	}
 }
 
 // namedBefore is what a restore says of one run before it, which ended the deletions this one would
@@ -215,14 +225,14 @@ func unfinished(err error) error {
 
 // groupsAbove is the group ID the restore's new groups must be above for their generation to be
 // one no ID handed out so far is in, 0 when the control plane's next group ID is. It refuses a
-// restore past the last generation, before anything is replaced.
-func groupsAbove(cfg metaConfig) (uint64, error) {
+// restore past the last generation, before anything is replaced. generation is the map's own now.
+func groupsAbove(cfg metaConfig) (above, generation uint64, err error) {
 	var m meta.Membership
 	if _, err := sendAdmin(cfg.adminConfig, &meta.Admin{Op: meta.AdminMembership}, &m); err != nil {
-		return 0, err
+		return 0, 0, err
 	}
 	var lowest uint64
-	err := readExport(cfg.From, func(b *meta.ExportBlock) error {
+	err = readExport(cfg.From, func(b *meta.ExportBlock) error {
 		for _, kv := range b.KVs {
 			gen, err := meta.RestoreGeneration(kv.Key, kv.Value)
 			if err != nil {
@@ -233,9 +243,11 @@ func groupsAbove(cfg metaConfig) (uint64, error) {
 		return nil
 	})
 	if err != nil {
-		return 0, err
+		return 0, 0, err
 	}
-	return (&meta.ShardMap{Groups: m.Plans}).RestoreAbove(lowest)
+	sm := meta.ShardMap{Groups: m.Plans}
+	above, err = sm.RestoreAbove(lowest)
+	return above, sm.Generation(), err
 }
 
 // errOtherRestore is a group of this restore another one loads.
