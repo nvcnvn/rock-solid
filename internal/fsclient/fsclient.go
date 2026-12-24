@@ -209,6 +209,8 @@ type plants struct {
 	// truncShownSkipped takes a truncate to the size of the node's own uncommitted writes for one
 	// that changes nothing.
 	truncShownSkipped bool
+	// truncKeepsClaim leaves the node its claim on the size its own truncate committed.
+	truncKeepsClaim bool
 	// freesFirst has a release free the key before it commits the file's writes, and settleFreesFirst
 	// the recall script's last daemon do so for the key its predecessor left.
 	freesFirst, settleFreesFirst bool

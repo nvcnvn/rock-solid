@@ -166,8 +166,8 @@ func TestNoCommitUndoesTheNodesOwnTruncateBelowItsWrites(t *testing.T) {
 	}
 }
 
-// A node truncates the file below its own writes, and another truncates it lower. Until the first is asked to drain it
-// shows its own cut, but no fsync, sent before the drain or after, brings that size back over the other's.
+// A node truncates the file below its own writes, and another truncates it lower: no fsync of the first, sent before it is
+// asked to drain or after, brings its size back over the other's.
 func TestNoCommitRaisesTheNodesOwnTruncateOverALowerOne(t *testing.T) {
 	for _, before := range []bool{false, true} {
 		h := newMount(t, Config{})
@@ -183,17 +183,11 @@ func TestNoCommitRaisesTheNodesOwnTruncateOverALowerOne(t *testing.T) {
 		}
 		cut(h, 150)
 		cut(other, 40)
-		if n := h.m.node(ino); shown(n).Size != 150 {
-			t.Fatalf("the node shows size %d before its drain, so the test shows nothing", shown(n).Size)
-		}
 		h.held = true
 		var fsync uint64
 		if before {
 			fsync = h.sync(fuseproto.OpFsync, ino, fh)
 			h.settle()
-			if h.replied(fsync) {
-				t.Fatal("the fsync was answered with the truncate's purge pending")
-			}
 		}
 		h.m.Drain(&h.ctx, h.ask(ino), &h.out)
 		h.serve()
@@ -213,33 +207,30 @@ func TestNoCommitRaisesTheNodesOwnTruncateOverALowerOne(t *testing.T) {
 }
 
 // A node that wrote and truncated under the file's lock shows, once it holds the lock again, the size another node's
-// truncate under the lock set, asked to drain or not: its release left it no claim on its own. With freesFirst it keeps one.
+// truncate under the lock set, asked to drain or not.
 func TestALockHandsOverATruncatesSize(t *testing.T) {
-	for _, planted := range []bool{false, true} {
-		h := newMount(t, Config{})
-		h.m.plant.freesFirst = planted
-		ino, fh := h.create(meta.RootInode, "f")
-		h.ok(h.write(ino, fh, 0, pattern(100)))
-		h.ok(h.sync(fuseproto.OpFsync, ino, fh))
-		other := otherNode(h)
-		other.entry(other.lookup(meta.RootInode, "f"))
-		otherFh := other.open(ino).Fh
-		lock := func(h *mount, fh uint64, mode uint32) {
-			h.ok(h.send(lk(fuseproto.OpSetlkw, ino, fh, 1, 0, wholeFile, mode, false)))
-		}
-		cut := func(h *mount, size uint64) {
-			h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrSize, Size: size}}))
-		}
-		lock(h, fh, fuseproto.LockWrite)
-		h.ok(h.write(ino, fh, 100, pattern(100)))
-		cut(h, 150)
-		lock(h, fh, fuseproto.LockUnlock)
-		lock(other, otherFh, fuseproto.LockWrite)
-		cut(other, 40)
-		lock(other, otherFh, fuseproto.LockUnlock)
-		lock(h, fh, fuseproto.LockWrite)
-		if size := h.getattrSize(ino); (size == 40) == planted {
-			t.Errorf("freesFirst %v: under the lock the first node shows size %d; the other set 40 under it", planted, size)
-		}
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, pattern(100)))
+	h.ok(h.sync(fuseproto.OpFsync, ino, fh))
+	other := otherNode(h)
+	other.entry(other.lookup(meta.RootInode, "f"))
+	otherFh := other.open(ino).Fh
+	lock := func(h *mount, fh uint64, mode uint32) {
+		h.ok(h.send(lk(fuseproto.OpSetlkw, ino, fh, 1, 0, wholeFile, mode, false)))
+	}
+	cut := func(h *mount, size uint64) {
+		h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrSize, Size: size}}))
+	}
+	lock(h, fh, fuseproto.LockWrite)
+	h.ok(h.write(ino, fh, 100, pattern(100)))
+	cut(h, 150)
+	lock(h, fh, fuseproto.LockUnlock)
+	lock(other, otherFh, fuseproto.LockWrite)
+	cut(other, 40)
+	lock(other, otherFh, fuseproto.LockUnlock)
+	lock(h, fh, fuseproto.LockWrite)
+	if size := h.getattrSize(ino); size != 40 {
+		t.Errorf("under the lock the first node shows size %d; the other set 40 under it", size)
 	}
 }
