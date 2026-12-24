@@ -1,0 +1,39 @@
+# 1: the new excuse holds only of a chunk that is unfound, or whose interval was asked to end; ci-former-lost passes, 898,954 states
+--- a/models/epoch/epoch.tla
++++ b/models/epoch/epoch.tla
+@@ -3036,7 +3036,7 @@
+                 \* Or the last copy but those of disks the PG may forget (Released): d names such a disk.
+                 \cup {[c |-> g.c, v |-> Newest(AckedV(g.c)), last |-> TRUE, d |-> g.e] : g \in
+                         {y \in [c : Chunk, e : Disk \ {d}] :
+-                            /\ Released(ChunkPG[y.c], y.e)
++                            /\ Released(ChunkPG[y.c], y.e) /\ Named(Len(tbl), ChunkPG[y.c], y.e)
+                             /\ RotTook(k, y.c) \/ (X # NoLost /\ X.c = y.c /\ AckedV(y.c) # {})
+                             /\ HoldsWhole(d, y.c)
+                             /\ \A e \in Disk \ {d} : HoldsWhole(e, y.c) => Released(ChunkPG[y.c], e)}}
+@@ -3701,13 +3701,13 @@
+ Forgotten(e, p, d, c) ==
+     /\ Formers
+     /\ ~Named(e, p, d)
+-    /\ [c |-> c, v |-> Newest(AckedV(c)), last |-> TRUE, d |-> d] \in lsrc
++    /\ \E x \in {0, d} : [c |-> c, v |-> Newest(AckedV(c)), last |-> TRUE, d |-> x] \in lsrc
+ 
+ NoStranded ==
+     \A c \in Chunk :
+        LET p == ChunkPG[c]
+            want == Content(c, UNION {Chain(c, v) : v \in AckedV(c)})
+-       IN (AckedV(c) # {} /\ \E d \in Disk : ~Removed(p, d) /\ ~Forgotten(Len(tbl), p, d, c) /\ ~FormerDoubt(d, p, Cur(p), c) /\ ServesCommitted(d, c))
++       IN (AckedV(c) # {} /\ \E d \in Disk : ~Removed(p, d) /\ ~(Forgotten(Len(tbl), p, d, c) /\ (reqIv[p] = Cur(p) \/ \A x \in dec : x.p = p /\ x.k = Cur(p) => c \in x.unf)) /\ ~FormerDoubt(d, p, Cur(p), c) /\ ServesCommitted(d, c))
+           => \/ \E d \in Mem(p, Cur(p)) : CanServe(d, c)
+              \/ /\ Formers
+                 /\ ~\E n \in Node : Decided(n, p, Cur(p))
+@@ -3755,7 +3755,9 @@
+            /\ pr[n][p].act
+            /\ A # {}
+            /\ [c |-> c, v |-> Newest(AckedV(c)), last |-> TRUE, d |-> 0] \notin lsrc
+-           /\ ~\E d \in Disk : Forgotten(ep[n], p, d, c)
++           /\ ~(/\ \E d \in Disk : Forgotten(ep[n], p, d, c)
++                /\ \/ reqIv[p] = IvAt(n, p) \/ Cur(p) > IvAt(n, p)
++                   \/ Decided(n, p, IvAt(n, p)) /\ c \in TheDec(n, p, IvAt(n, p)).unf)
+            /\ Decided(n, p, IvAt(n, p))
+            /\ ~(c \in TheDec(n, p, IvAt(n, p)).unf /\ ForLost(TheDec(n, p, IvAt(n, p)), c)))
+           => \/ \E d \in FormerSources(n, p, c) : HoldsAckedOf(d, c, A)

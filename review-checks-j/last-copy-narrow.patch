@@ -1,0 +1,13 @@
+# 2: the older last-copy excuse ends once a disk the table names holds the write; ci-former-lost passes, 892,786 states
+--- a/models/epoch/epoch.tla
++++ b/models/epoch/epoch.tla
+@@ -3754,7 +3754,8 @@
+            /\ Leads(n, p)
+            /\ pr[n][p].act
+            /\ A # {}
+-           /\ [c |-> c, v |-> Newest(AckedV(c)), last |-> TRUE, d |-> 0] \notin lsrc
++           /\ \/ [c |-> c, v |-> Newest(AckedV(c)), last |-> TRUE, d |-> 0] \notin lsrc
++              \/ \E d \in Disk : HoldsWhole(d, c) /\ ~Unproven(d, c)
+            /\ ~\E d \in Disk : Forgotten(ep[n], p, d, c)
+            /\ Decided(n, p, IvAt(n, p))
+            /\ ~(c \in TheDec(n, p, IvAt(n, p)).unf /\ ForLost(TheDec(n, p, IvAt(n, p)), c)))
