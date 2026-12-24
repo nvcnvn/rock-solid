@@ -1,4 +1,4 @@
-RUNNING: only model configurations are left.
+READY: the review is whole. Part 1 (#418) can land; part 2 (#430) needs one sentence of the operator's page first.
 
 # Review of cloud/base-delete7-b: a chunk that can't be freed holds up only its own file (#418) and its own volume (#430)
 
@@ -100,7 +100,7 @@ deleted file nobody needs. I found no advice that makes things worse.
 
 ## Plants: is each new rule held by a test?
 
-I took out or changed 43 lines, one at a time, and ran the tests meant for each: 27 are caught. These are not:
+I took out or changed 45 lines, one at a time, and ran the tests meant for each: 29 are caught. The 16 others:
 
 - **The rule of two answers** (sweep.go, `contact`): with one answer, with no reset after a gap, or with no look at the gap, every test passes. Only
   taking the whole rule out is caught. `TestAPunchIsGivenUpOnTheSecondAnswerAfterANodeStoodStill` on my branch passes and catches all three. Please take it.
@@ -111,3 +111,32 @@ I took out or changed 43 lines, one at a time, and ran the tests meant for each:
 - Speed alone: the doubling after a halving, the shared rest after a first wait, no punch sent to a silent group (purge and sweep), a sweep's
   new pass when a group is tried again.
 
+## Checks, on the tip of cloud/base-delete7-b
+
+4 CPUs, about 4 to 6 things at once, so times are high. First seeds, drawn: 3159758041 for the seeded runs, 1314579598 for the traces.
+
+| Check | Result | Time |
+|---|---|---|
+| Lint, MODEL_GATE_BASE at cloud/base-pages5 | passed | 241 s |
+| internal/meta whole | passed | 151 s |
+| internal/node whole, 3 parts | passed | 318, 354, 484 s |
+| internal/chunkstore whole, 6 parts | **one failure, the base's**: finding 3 | 499 to 1,357 s |
+| internal/fsclient whole, 6 parts | passed | 85 to 611 s |
+| 300 fresh seeds each: purge run of internal/meta, of internal/node, the four truncate runs, the two sweep runs | passed, 2,400 seeds | 145 to 813 s a part |
+| Purge traces, seeds 0 to 39, and 40 fresh | passed, 160 each | 1,574 and 1,713 s |
+| Scripted purge traces; purge plants of conform.sh | passed | 33 and 930 s |
+| Fault cost; path cost of purge and voldel | passed | 120 and 20 s |
+| models/purge, every ci and neg configuration | 76 of 76 passed, 1 worker each | below |
+
+The six that had run on no later base: ci-fence 3,953 s, ci-list 3,335 s, ci-settle-cut 3,304 s, ci-hole 2,150 s, ci-runs 2,001 s, ci-grow-up 1,546 s, beside other work.
+A 2,000 s gate runner has more workers. Look at ci-fence there: it is the largest, 24.2 million states.
+
+Three failures were my own doing, and the checks pass when run properly: lint's first run, in the background, where a self-test's interrupt is ignored; and ci-skip-mark and
+ci-skip-mark-fence-two, whose output a second queue of mine deleted. Both passed again in folders of their own, 591 and 403 s.
+
+## Not checked
+
+- Finding 5 on real stores, and a restore done twice.
+- Why finding 3's writers get no answer.
+- A sweep's refused punch on real stores: no test has one.
+- The purge spec's changes were read and run, but I wrote no new configuration. Two writes beside both a session fence and a purger crash stay unchecked, as the author says.
