@@ -61,7 +61,8 @@ type PurgePunch struct {
 // again without a new count; lastSlots and lastPass are the slots the last whole pass read and how long it took.
 // leaving is set once a punch of the entry it is at was not answered in time (PunchLeft), why naming the first
 // such chunk, and left holds the entries it left on the list for that (purgerleft.go); again, that it left the
-// entry it is at before, and alone, that its placement group answered then, so its first punch goes alone.
+// entry it is at before, and alone, that its placement group answered then, so its first punch goes alone. most is
+// the entries its next run may have, PurgeRun when 0.
 type purger struct {
 	group, term uint64
 	run         []runEntry
@@ -89,6 +90,7 @@ type purger struct {
 	passLast    []byte
 	lastSlots   uint32
 	lastPass    core.Tick
+	most        int
 	leaving     bool
 	again       bool
 	alone       bool
@@ -367,7 +369,9 @@ type purgeTxn struct {
 // purgeAnswered takes the answer to a purger's Txn: a recorded progress ends the run, the scan
 // going on from the entry after its long one, unless the entry recorded the last progress and
 // neither a wake nor another run came since, when it punches on; a removed run sends the purger back to the lists,
-// and a Txn that failed or failed a check abandons the run, as the entries it read changed.
+// and a Txn that failed or failed a check abandons the run, as the entries it read changed. A run whose removal failed
+// its check is followed by ones of half as many entries, down to one, until a removal goes through: entries added all
+// the while would otherwise fall into a gap of every run and hold it up for good.
 func (sv *Server) purgeAnswered(a *Answer) bool {
 	i := slices.IndexFunc(sv.pending, func(t purgeTxn) bool { return t.token == a.Token })
 	if i < 0 {
@@ -384,6 +388,9 @@ func (sv *Server) purgeAnswered(a *Answer) bool {
 	switch {
 	case a.Err != nil || a.Result.FailedCheck >= 0:
 		p.failed = true
+		if a.Err == nil && !t.progress {
+			p.most = max(len(p.run)/2, 1)
+		}
 	case t.progress:
 		e := &p.run[p.at]
 		again := bytes.Equal(e.key, p.wrote.key) && !p.others
@@ -413,6 +420,9 @@ func (sv *Server) purgeAnswered(a *Answer) bool {
 		}
 		p.run, p.pending = p.run[:0], 0
 		p.progressed = true
+		if p.most *= 2; p.most >= PurgeRun {
+			p.most = 0
+		}
 	}
 	return true
 }
@@ -601,7 +611,7 @@ func (sv *Server) scanHints(now core.Tick, s *Shard, p *purger) (run, failed boo
 
 // takeRun appends to p's run the entries of sv.scan, a read of one slot's purge list in volume
 // whose keys are head bytes and an inode long, that it may run now, up to a long one after the
-// first, and returns the key it read up to; hinted leaves out a long entry, and BadPurges, which the pass counts.
+// first or as many as p.most, and returns the key it read up to; hinted leaves out a long entry, and BadPurges, which the pass counts.
 func (sv *Server) takeRun(now core.Tick, s *Shard, p *purger, volume uint32, head int, hinted bool) (read []byte) {
 	stays := false
 	for _, kv := range sv.scan.KVs {
@@ -629,7 +639,7 @@ func (sv *Server) takeRun(now core.Tick, s *Shard, p *purger, volume uint32, hea
 			stays, read = true, kv.Key
 			continue
 		}
-		if len(p.run) > 0 && long {
+		if len(p.run) > 0 && long || p.most > 0 && len(p.run) == p.most {
 			p.woken = true
 			break
 		}

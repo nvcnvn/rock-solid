@@ -232,3 +232,25 @@ func TestEntriesAroundAWaitingOneAreRemoved(t *testing.T) {
 		t.Error("the stuck entry is gone")
 	}
 }
+
+// Files deleted all the while, each with an entry between two of the run the purger is at, fail the check of the run's
+// removal every time. The run's own entries go all the same.
+func TestEntriesAddedInsideEveryRunHoldNoneUpForGood(t *testing.T) {
+	const first, last = leftSlot | 1, leftSlot | 5000
+	r := newLeftRig(t, func(PurgePunch) bool { return false }, map[uint64]Purge{first: {End: 1}, last: {End: 1}})
+	pending := func(ino uint64) bool { _, ok := r.entry(ino); return ok }
+	turns, added := 0, uint64(0)
+	for ; turns < 200 && (pending(first) || pending(last)); turns++ {
+		if i := slices.IndexFunc(r.sv.purgers, func(p purger) bool { return len(p.run) > 1 }); i >= 0 {
+			added++
+			between := purgeInode(r.sv.purgers[i].run[1].key) - added
+			r.txn(r.l, Txn{Ops: []Op{Put(leftEntry(between), AppendPurge(nil, Purge{End: 1}))}}, 100+added)
+			r.settle()
+		}
+		r.turns(1, 1000)
+	}
+	t.Logf("%d turns, %d entries added", turns, added)
+	if turns == 200 {
+		t.Errorf("after %d turns entry %#x is pending %v and %#x %v", turns, first, pending(first), last, pending(last))
+	}
+}
