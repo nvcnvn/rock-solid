@@ -738,8 +738,14 @@ type PoolState struct {
 	// while no PG copied, 0 while it is evaluated on the figures.
 	ReprotectCopying uint32 `json:"cannot_reprotect_copying_pgs"`
 	// GrantLimit is the most the leader lets the pool's space grants total, 0 while it grants nothing.
-	GrantLimit uint64     `json:"grant_limit_blocks"`
-	Disks      []PoolDisk `json:"disks"`
+	GrantLimit uint64 `json:"grant_limit_blocks"`
+	// UnheardMounts is how many mounts the leader has not heard from since it took the lead, Unheard the
+	// blocks it holds back for what they may still write, which the figures leave out, and WritesWait
+	// whether a disk is at its limit only with those counted: writes that add data there wait.
+	UnheardMounts uint32     `json:"unheard_mounts"`
+	Unheard       uint64     `json:"unheard_blocks"`
+	WritesWait    bool       `json:"writes_wait"`
+	Disks         []PoolDisk `json:"disks"`
 	// Domains is the pool's own data on each failure domain's disks. Held is their total over the
 	// pool's overhead, off what applications stored while a member refills or a PG moves.
 	Domains []PoolDomain `json:"domains"`
