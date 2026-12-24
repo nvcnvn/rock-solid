@@ -12,7 +12,7 @@ import (
 
 // keptSuccessor replaces h's machine as a crash and an adoption do, and, with keep, gives the
 // successor what docs/design/kept-buffers.md has an index entry hold of ino: the buffered bytes, the end of
-// the writes no commit carried and the ctime of the furthest.
+// the writes no commit carried, the ctime of the furthest and how far the last append was moved.
 func (h *mount) keptSuccessor(ino uint64, keep bool) {
 	h.t.Helper()
 	old := h.m
@@ -26,7 +26,7 @@ func (h *mount) keptSuccessor(ino uint64, keep bool) {
 	h.successor(hs, ls)
 	if keep {
 		s := h.m.node(ino)
-		s.wb, s.written, s.wctime, s.wrote, s.lastWrite, s.writes = n.wb, n.written, n.wctime, n.wrote, n.lastWrite, n.writes
+		s.wb, s.written, s.wctime, s.wrote, s.lastWrite, s.writes, s.shift = n.wb, n.written, n.wctime, n.wrote, n.lastWrite, n.writes, n.shift
 		h.m.wbBytes = old.wbBytes
 	}
 }
@@ -58,6 +58,32 @@ func TestAnAppendResentToAKeptBuffersSuccessor(t *testing.T) {
 		got := string(h.data[ino][:h.attr(ino).Size])
 		if got != want {
 			t.Errorf("kept %v: after the append was sent again the file holds %q, want %q", keep, got, want)
+		}
+	}
+}
+
+// The kernel undoes a failed direct call by a truncate to the size it holds, which knows nothing of how far past
+// its own offset the daemon placed an append. State in, a page of this node's, one of another node's and an
+// append placed after both, answered and kept, then a crash and the undoing of a direct call that sent no WRITE; state
+// out, all three pages. A successor not told the shift takes the append for the failed call's, and nobody hears of it.
+func TestAKeptAppendOutlivesTheUndoingOfAFailedDirectCall(t *testing.T) {
+	for told, want := range map[bool]uint64{true: 3 * pieceLen, false: 2 * pieceLen} {
+		h, ino, fh := sharedLog(t, Config{Grants: granted(0, 64), WriteBack: 1 << 20}, true)
+		n := h.m.nodes[ino]
+		if n.wb.buf == core.NoBuf || n.shift != pieceLen {
+			t.Fatalf("the append is not buffered, or its shift is %d", n.shift)
+		}
+		h.keptSuccessor(ino, true)
+		if !told {
+			h.m.nodes[ino].shift = 0
+		}
+		h.attr(ino)
+		if errno, _ := h.cut(ino, fh, 2*pieceLen, CallWrite); errno != 0 {
+			t.Fatalf("the undoing answered %d", errno)
+		}
+		h.ok(h.datasync(ino, fh))
+		if a := h.attr(ino); a.Size != want {
+			t.Errorf("shift told %t: the file is %d bytes, want %d", told, a.Size, want)
 		}
 	}
 }
