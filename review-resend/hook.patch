@@ -1,0 +1,152 @@
+diff --git a/internal/fsclient/mount.go b/internal/fsclient/mount.go
+index ae23af80..e617d7f7 100644
+--- a/internal/fsclient/mount.go
++++ b/internal/fsclient/mount.go
+@@ -1,6 +1,8 @@
+ package fsclient
+ 
+ import (
++	"os"
++	"syscall"
+ 	"bytes"
+ 	"cmp"
+ 	"encoding/binary"
+@@ -224,6 +226,7 @@ func (g *Mount) WantsTable() bool { return g.table.Epoch == 0 || g.fetch > g.tab
+ // gives the kernel no attributes read before (Machine.Leased).
+ func (g *Mount) SetSession(ctx *core.Context, session uint64, left core.Tick, out *MountOutput) {
+ 	g.out = out
++	g.unstash(ctx)
+ 	if session != 0 && session != g.session {
+ 		g.take(ctx, session)
+ 	}
+@@ -462,6 +465,7 @@ func (g *Mount) take(ctx *core.Context, session uint64) {
+ // delta it cannot apply, past a gap or failing its check, makes it want the whole table.
+ func (g *Mount) SetTable(ctx *core.Context, t *chunkstore.Table, delta *chunkstore.Delta, out *MountOutput) {
+ 	g.out = out
++	g.unstash(ctx)
+ 	switch {
+ 	case t != nil && t.Epoch > g.table.Epoch:
+ 		g.table = *t
+@@ -486,6 +490,7 @@ func (g *Mount) SetTable(ctx *core.Context, t *chunkstore.Table, delta *chunksto
+ // within node_down_after has none, and a send there would go to its loop 0, which answers no Txn.
+ func (g *Mount) SetMembership(ctx *core.Context, plans []meta.Group, disks []meta.DiskAddr, out *MountOutput) {
+ 	g.out = out
++	g.unstash(ctx)
+ 	if disks != nil {
+ 		g.disks = slices.Clone(disks)
+ 		g.setAddrs()
+@@ -537,6 +542,7 @@ func (g *Mount) setAddrs() {
+ // fresh answer for the older one (attr_version).
+ func (g *Mount) OnEvent(ctx *core.Context, ev *core.Event, out *MountOutput) {
+ 	g.out = out
++	g.unstash(ctx)
+ 	_, kind, _, _ := meta.Peek(&ev.Msg)
+ 	switch {
+ 	case ev.Kind == core.EvNetRecv && ev.Msg.Group() && kind == meta.KindReclaim:
+@@ -594,6 +600,7 @@ func (g *Mount) OnEvent(ctx *core.Context, ev *core.Event, out *MountOutput) {
+ // and returns why, since the mount cannot go on.
+ func (g *Mount) Request(ctx *core.Context, now int64, frame []byte, out *MountOutput) error {
+ 	g.out = out
++	g.unstash(ctx)
+ 	err := fuseproto.Decode(frame, &g.rq)
+ 	switch {
+ 	case err != nil && len(frame) >= 16:
+@@ -633,6 +640,7 @@ func (g *Mount) Request(ctx *core.Context, now int64, frame []byte, out *MountOu
+ // pass's clocks and calls state again (wake).
+ func (g *Mount) Flush(ctx *core.Context, out *MountOutput, creds func(pid uint32) *Creds, state func(), write func(frame []byte)) {
+ 	g.out = out
++	g.unstash(ctx)
+ 	for i := 0; i < len(out.Openers); i++ {
+ 		token, c := out.Openers[i].Token, creds(out.Openers[i].PID)
+ 		g.feed(ctx, func(o *Output) { g.m.OpenerDone(ctx, token, c, o) })
+@@ -752,6 +760,11 @@ func (g *Mount) chunked(ctx *core.Context, f func(o *chunkstore.ClientOutput)) {
+ // router may answer it inline. A Txn the router refuses is a broken invariant: the mount routes
+ // only by a map it checked, and a refusal handed back would be built and refused again forever.
+ func (g *Mount) txn(ctx *core.Context, s TxnSend) {
++	if w, ok := g.m.waits[s.Token]; ok && w.o.req.Opcode != 0 && resizes(w.o) && exists("killsend") {
++		_ = os.Remove(hookDir + "/killsend")
++		_ = syscall.Kill(syscall.Getpid(), syscall.SIGKILL)
++		select {}
++	}
+ 	if ctx.Now >= g.until {
+ 		g.held = append(g.held, s)
+ 		return
+@@ -977,6 +990,9 @@ func (g *Mount) routed(ctx *core.Context, f func(o *meta.RouterOutput)) {
+ 		if errors.Is(a.Err, meta.ErrFenced) && sent.session == g.session {
+ 			g.lose(ctx.Now)
+ 		}
++		if g.hooked(sent.token, &a.Result, a.Err) {
++			continue
++		}
+ 		g.feed(ctx, func(out *Output) { g.m.TxnDone(ctx, sent.token, &a.Result, a.Err, out) })
+ 	}
+ }
+diff --git a/internal/fsclient/reviewhook.go b/internal/fsclient/reviewhook.go
+new file mode 100644
+index 00000000..963248e2
+--- /dev/null
++++ b/internal/fsclient/reviewhook.go
+@@ -0,0 +1,63 @@
++package fsclient
++
++import (
++	"os"
++	"strconv"
++	"syscall"
++
++	"github.com/nvcnvn/rock-solid/internal/core"
++	"github.com/nvcnvn/rock-solid/internal/fuseproto"
++	"github.com/nvcnvn/rock-solid/internal/meta"
++)
++
++type stashed struct {
++	token uint64
++	r     meta.Result
++	err   error
++}
++
++var stash []stashed
++var hookDir = os.Getenv("RS_REVIEW_DIR")
++
++func exists(n string) bool { _, err := os.Stat(hookDir + "/" + n); return hookDir != "" && err == nil }
++
++func (g *Mount) hooked(token uint64, r *meta.Result, err error) bool {
++	w, ok := g.m.waits[token]
++	if !ok || err != nil || r.FailedCheck >= 0 {
++		return false
++	}
++	o := w.o
++	op := o.req.Opcode
++	if !(op == fuseproto.OpFallocate || op == fuseproto.OpSetattr && o.req.Setattr.Valid&fuseproto.AttrSize != 0 || op == fuseproto.OpCreate && o.trunc) {
++		return false
++	}
++	if exists("kill") {
++		_ = os.Remove(hookDir + "/kill")
++		_ = syscall.Kill(syscall.Getpid(), syscall.SIGKILL)
++		select {}
++	}
++	if o.req.Unique&fuseproto.UniqueResend != 0 && exists("hold") {
++		c := *r
++		c.Updated = append([]uint64(nil), r.Updated...)
++		stash = append(stash, stashed{token, c, err})
++		_ = os.WriteFile(hookDir+"/held", []byte(strconv.Itoa(int(op))+" replayed="+strconv.FormatBool(r.Replayed)), 0o644)
++		return true
++	}
++	return false
++}
++
++func (g *Mount) unstash(ctx *core.Context) {
++	if len(stash) == 0 || exists("hold") {
++		return
++	}
++	s := stash
++	stash = nil
++	for i := range s {
++		g.feed(ctx, func(out *Output) { g.m.TxnDone(ctx, s[i].token, &s[i].r, s[i].err, out) })
++	}
++}
++
++func resizes(o *op) bool {
++	op := o.req.Opcode
++	return op == fuseproto.OpFallocate || op == fuseproto.OpSetattr && o.req.Setattr.Valid&fuseproto.AttrSize != 0
++}
