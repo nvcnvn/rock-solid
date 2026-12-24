@@ -34,7 +34,7 @@ func TestEveryWriterGoesOnBesideARecovery(t *testing.T) {
 	s.publish(s.next(func(t *Table) { mark(t, pg0, 3, MarkUp); mark(t, core.PGID{Pool: testPool, Index: 1}, 3, MarkUp) }), true)
 	s.run(sec / 2)
 	report("disk 3 back")
-	s.run(13 * sec / 4)
+	s.run(3 * sec)
 	report("at the end")
 	for _, q := range s.reqs {
 		if q.done == 0 {

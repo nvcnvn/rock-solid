@@ -18,7 +18,8 @@ func TestReadsBesideLongWritesEndNoInterval(t *testing.T) {
 				s.add(pg, core.BlocksPerChunk, 13)
 			}
 			ids := make([]core.RequestID, 4*tc.readers)
-			for end := s.s.Time() + 700_000; s.s.Time() < end && len(s.asks) == 0; s.run(4_000) {
+			start := s.s.Time()
+			for end := start + 700_000; s.s.Time() < end && len(s.asks) == 0; s.run(4_000) {
 				for i := range ids {
 					if _, answered := s.cl.replies[ids[i]]; ids[i] != 0 && !answered {
 						continue
@@ -33,7 +34,7 @@ func TestReadsBesideLongWritesEndNoInterval(t *testing.T) {
 				}
 			}
 			if len(s.asks) > 0 {
-				t.Errorf("PG %d's interval ended %d ms into the run", s.asks[0].PG.Index, s.s.Time()/1000)
+				t.Errorf("PG %d's interval ended %d ms into the run", s.asks[0].PG.Index, (s.s.Time()-start)/1000)
 			}
 		})
 	}
