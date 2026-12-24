@@ -1,13 +1,16 @@
 package ops
 
 // Inspect is one disk read with its daemon stopped, at Wall: the records its recovery erased as
-// a crash's torn tail, the disk, the PGs and MetaStore replicas it holds, and each chunk its PGs'
+// a crash's torn tail, the first record it passed as lost that its index may miss (0 for none), the lost records a
+// node's start would give up for good, the disk, the PGs and MetaStore replicas it holds, and each chunk its PGs'
 // missing lists name. It holds only what the disk can say: what lives in a node's table or memory
 // (the node, its map, roles, intervals, leaders) is absent, not zero.
 type Inspect struct {
 	Schema   string           `json:"schema" name:"no"`
 	Wall     string           `json:"wall" name:"no"`
 	Torn     uint32           `json:"torn_records"`
+	LostLSN  uint64           `json:"lost_lsn"`
+	GaveUp   []InspectLost    `json:"records_given_up"`
 	Disk     InspectDisk      `json:"disk"`
 	PGCount  uint32           `json:"pg_count"`
 	Chunks   uint32           `json:"chunks"`
@@ -15,6 +18,12 @@ type Inspect struct {
 	Replicas []InspectReplica `json:"replicas"`
 	Listed   []Listed         `json:"listed"`
 	Cleaner  InspectCleaner   `json:"cleaner"`
+}
+
+// InspectLost is a lost log record and a block, of 4 KiB from the start of the device, that may have held it.
+type InspectLost struct {
+	LSN   uint64 `json:"lsn"`
+	Block uint64 `json:"block"`
 }
 
 // InspectCleaner is the disk's log as recovery left it, as its cleaner would judge it: its room,

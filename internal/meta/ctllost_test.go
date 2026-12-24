@@ -1,6 +1,7 @@
 package meta
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"testing"
@@ -104,11 +105,49 @@ func TestACtlVoterPastALostRecordStopsAtEveryRestart(t *testing.T) {
 	r.disks[f].FlipBit(lbas[last], 60, 1)
 	r.failing = true
 	r.pass = func(w *hostWork) bool { return false }
+	before := r.disks[f].Read(0, r.disks[f].Blocks())
 	for restart := range 2 {
 		r.restart(f)
 		var corrupt *disklog.CorruptError
 		if err := r.hs[f].Err(); !errors.As(err, &corrupt) || corrupt.LSN != lsns[last] {
 			t.Fatalf("restart %d: f's vote round (LSN %d) is lost and the host stopped on %v", restart, lsns[last], err)
+		}
+		if !bytes.Equal(r.disks[f].Read(0, r.disks[f].Blocks()), before) {
+			t.Fatalf("restart %d: a voter that refused its log wrote to its disk", restart)
+		}
+	}
+}
+
+// A voter whose log holds a record header no read gets past reads it again after a while: it opens whole if the block then
+// reads well, and stops if it never does.
+func TestAVoterReadsAnUnreadableHeaderAgain(t *testing.T) {
+	for _, heals := range []bool{true, false} {
+		r := newHostRun(t)
+		r.lead()
+		r.run(20 * raftshard.TickInterval)
+		lbas, lsns, top := ctlRoundHeaders(r.disks[0], r.geo)
+		at, bad := lbas[len(lbas)/2], true
+		if lsns[len(lsns)/2] >= top {
+			t.Fatalf("no record after LSN %d", top)
+		}
+		r.disks[0].Inject(sim.Fault{Effect: sim.FailIO, When: func(op sim.DiskOp, _ *core.Rand) bool {
+			return bad && op.Kind == core.ActDiskRead && op.LBA <= at && at < op.LBA+core.LBA(op.Blocks)
+		}})
+		r.failing = true
+		r.restart(0)
+		if r.h.Shard() != nil || r.h.Err() != nil {
+			t.Fatalf("heals %v: the host did not wait to read the block again: %v", heals, r.h.Err())
+		}
+		bad = !heals
+		for range 4 {
+			r.now += 700 * 1000
+			r.do(0, func(ctx *core.Context, out *CtlHostOutput) {
+				r.onEvent(0, ctx, &core.Event{Kind: core.EvTimer, Timer: disklog.TrimTimer}, out)
+			})
+			r.drain()
+		}
+		if err := r.h.Err(); heals && (err != nil || r.h.Shard() == nil) || !heals && err == nil {
+			t.Errorf("heals %v: the host serves %v, stopped on %v", heals, r.h.Shard() != nil, err)
 		}
 	}
 }
