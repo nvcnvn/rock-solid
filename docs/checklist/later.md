@@ -60,6 +60,8 @@ From [operating the cluster](phase-6-operating.md#phase-6-operating-the-cluster)
   *Why later:* a view: a stuck deletion loses no data and already shows as an unswept session-table entry; this names the disk that owes it.
 - [ ] **`volume create` in the audit log** (component, `internal/meta`, `cmd/rock-solid`). Needs **Node actions and the audit log**. A volume's record commits in a metadata group, not the control plane, where the audit log under `ctl/audit/` is not, so `volume create` leaves no audit entry. The create's `Txn` carries one. Tests: `volume create` leaves an entry naming its operator (`TestVolumeCreateIsAudited`).
   *Why later:* the volume record already says what was made; only who made it is missing.
+- [ ] **Encryption per volume, in the mount** (component, test, `internal/fsclient`, `internal/meta`, `csi`). Needs **Drives under dm-crypt**. The client encrypts a volume's blocks before they leave its machine and decrypts what it reads, with a key from a Kubernetes Secret (a file outside Kubernetes), so the storage nodes and the network hold only ciphertext, and a deleted key ends a volume. To settle first, in a spike: the cipher, as XTS keeps a block's size and an authenticated mode needs room for a tag; what is not hidden (names, sizes, times, which blocks change); rotating a key; whole-block writes where a program writes less; the cost per read and write.
+  *Why later:* dm-crypt under the drives covers a lost or returned drive today. This adds a key for each tenant and covers a storage node that is broken into.
 
 From [metadata repair, automation and overrides](phase-6-repair.md#phase-6-metadata-repair-automation-and-overrides):
 

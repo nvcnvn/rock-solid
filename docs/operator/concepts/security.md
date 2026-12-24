@@ -13,7 +13,7 @@ rock-solid trusts the network it runs on. Plan for that.
   CNI's WireGuard mode with node-to-node (host traffic) encryption on, since the daemons use `hostNetwork`,
   or outside Kubernetes a WireGuard mesh between the hosts; rock-solid ships none of its own. A service mesh
   does not help, as its sidecars never see `hostNetwork` traffic. Use disk encryption under the drives
-  (dm-crypt) if the drives may leave your hands.
+  (dm-crypt) if the drives may leave your hands. We have not tested or measured rock-solid on dm-crypt yet.
 - **The audit log is a record, not access control.** Each command that changes the control plane (`disk`,
   `pool`, `pg`, the node actions, `meta replace-voter`, `meta voter-addr` and `upgrade --finalize`) records
   its time, command, arguments and the operator's self-declared name in the control plane's audit log, in
