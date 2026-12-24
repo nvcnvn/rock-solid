@@ -10,7 +10,7 @@
 mac        self    12   52  -                   0:always
 rs-ci      vm      10   18  rs-mac=2            -              -o ConnectTimeout=10
 rs-test    vm      6    14  -                   -              -o ConnectTimeout=10
-lap        lent    8    8   night=1             0:22:00-07:00  -o ConnectTimeout=5
+lap        lent    12   12  night=1             0:always       -o ConnectTimeout=5
 # Windows drops ssh to lap2's IPv6 addresses, which come first and take the whole timeout each.
 lap2       lent    6    9   -                   -              -4 -o ConnectTimeout=5
 box        server  8    20  sys2=1,sys2-gate=2  1:always       -o ConnectTimeout=20
