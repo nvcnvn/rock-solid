@@ -42,7 +42,7 @@ sequenceDiagram
 2. Load the newest manifest a header of this log points at: its snapshot, its edits, the segment usage table, `NextSeq`; the index owners read their runs.
 3. Replay every lane from its replay point in LSN order, each index taking its own entries, until the first LSN not found; the tail rule says whether that is the end of the log or corruption.
 4. Zero the first block of every record header found past the end, flush, and report the log recovered.
-5. Serve: a recovered log opens, a blank device is formatted and opened, anything else is reported failed.
+5. Serve: a recovered log opens, a blank device is formatted, and opened once its superblock and the copy are flushed, anything else is reported failed.
 
 ## Promises
 
