@@ -105,6 +105,16 @@ func (e *PGEntry) givenUp() uint32 {
 	return e.GiveUps[len(e.GiveUps)-1].Interval
 }
 
+// unfoundGivenUp is the interval of e's newest give-up of chunks left unfound that names c, 0 for none.
+func (e *PGEntry) unfoundGivenUp(c core.ChunkID) uint32 {
+	for _, g := range slices.Backward(e.GiveUps) {
+		if g.Drop && (g.All || slices.Contains(g.Chunks, c)) {
+			return g.Interval
+		}
+	}
+	return 0
+}
+
 // decisionGivenUp reports whether an operator gave up e's last activated interval with the stopped ones after it, so that no disk peering reaches need say what that interval decided.
 func (e *PGEntry) decisionGivenUp() bool {
 	return len(e.GiveUps) > 0 && !e.GiveUps[len(e.GiveUps)-1].Drop && e.Activated <= e.givenUp()
@@ -221,6 +231,8 @@ type placementPlants struct {
 	giveUpFound         bool
 	giveUpWithCandidate bool
 	giveUpNotStopped    bool
+	// lostNotStopped has a give-up refused while a member that can prove nothing past a lost record is up.
+	lostNotStopped bool
 	// reportAcrossSplit has Table.Reported keep a report sent under another pg_count of its pool,
 	// from before a split, as if it named a PG of the table's numbering.
 	reportAcrossSplit bool

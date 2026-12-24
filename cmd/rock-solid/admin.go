@@ -67,6 +67,7 @@ func adminWith(send func(adminConfig, *meta.Admin) (meta.AdminAnswer, error), ar
 		return ops.ExitUsage
 	}
 	var unfound uint32
+	var says []uint32
 	if a.Op == meta.AdminGiveUp {
 		an, err := send(cfg, &meta.Admin{Op: meta.AdminPG, Pool: a.Pool, PG: a.PG})
 		if err == nil && an.Refused != "" {
@@ -76,10 +77,10 @@ func adminWith(send func(adminConfig, *meta.Admin) (meta.AdminAnswer, error), ar
 			printFailure(stderr, err)
 			return 1
 		}
-		a.Interval, unfound = an.GiveUp.Interval, an.Unfound
+		a.Interval, unfound, says = an.GiveUp.Interval, an.Unfound, an.GiveUp.Hear
 	}
 	if a.Op == meta.AdminLost || a.Op == meta.AdminGiveUp {
-		printLoss(stdout, &a, unfound)
+		printLoss(stdout, &a, unfound, says)
 		if err := confirm(stdin, stdout, cfg.Yes); err != nil {
 			printFailure(stderr, err)
 			return 1
@@ -160,23 +161,35 @@ func printFailure(stderr io.Writer, err error) {
 	_, _ = fmt.Fprintf(stderr, "rock-solid: %v\n", err)
 }
 
-// printLoss prints what disk lost or pg give-up, command a, gives up for good; for a give-up,
-// unfound is the chunks its PG's primary reports unfound in the interval it gives up.
-func printLoss(stdout io.Writer, a *meta.Admin, unfound uint32) {
+// printLoss prints what disk lost or pg give-up, command a, gives up for good; for a give-up, unfound is the chunks its PG's
+// primary reports unfound in the interval it gives up, and says the disk of that primary or, with none unfound, the disks that
+// answered its peering as past a lost record.
+func printLoss(stdout io.Writer, a *meta.Admin, unfound uint32, says []uint32) {
+	p := func(format string, args ...any) { _, _ = fmt.Fprintf(stdout, format+"\n", args...) }
 	if a.Op == meta.AdminLost {
-		_, _ = fmt.Fprintf(stdout, "disk %d is declared lost for good: the cluster refuses its log from then on, and a chunk only it held stays unfound until pg give-up reverts it\n", a.Disk)
+		p("disk %d is declared lost for good: the cluster refuses its log from then on, and a chunk only it held stays unfound until pg give-up reverts it", a.Disk)
 		return
 	}
-	_, _ = fmt.Fprintf(stdout, "PG %d.%d interval %d is given up: ", a.Pool, a.PG, a.Interval)
-	switch {
-	case unfound > chunkstore.MaxReportUnfound:
-		_, _ = fmt.Fprintf(stdout, "its primary reports %d chunks unfound: the %d its report names go back to the newest version a member left holds whole, or are dropped where none does; the other %d stay unfound for another give-up\n", unfound, chunkstore.MaxReportUnfound, unfound-chunkstore.MaxReportUnfound)
-		return
-	case unfound > 0:
-		_, _ = fmt.Fprintf(stdout, "the %d chunks its primary reports unfound go back to the newest version a member left holds whole, or are dropped where none does\n", unfound)
+	p("PG %d.%d interval %d is given up.", a.Pool, a.PG, a.Interval)
+	if unfound > 0 {
+		p("- Its primary reports %d chunks unfound. Each goes back to the newest version a disk left holds, or is dropped and reads as zeros where none holds any.", min(unfound, chunkstore.MaxReportUnfound))
+		from := "the PG's primary"
+		if len(says) > 0 {
+			from = fmt.Sprintf("%s, the PG's primary", diskList(says))
+		}
+		p("- The data of a chunk is kept from %s. Where that disk does not hold the version, it is kept from another member that does. The other members' copies are replaced by it.", from)
+		p("- A chunk kept so may mix old and new blocks, and its reads then show no error: check the files the chunks belong to.")
+		if unfound > chunkstore.MaxReportUnfound {
+			p("- The other %d chunks stay unfound for another give-up.", unfound-chunkstore.MaxReportUnfound)
+		}
 		return
 	}
-	_, _ = fmt.Fprintln(stdout, "its primary reports no chunk unfound, so if the interval never activated every chunk goes on from what the disks left hold: one may read as it was before its last writes, and a write only the lost disks held is gone. A chunk a disk left holds but cannot prove, as it found a record of its log lost, reads as an error until a second give-up takes that copy as it is")
+	p("- Afterwards a chunk may read old data, or zeros, with no error, and nothing can name that chunk: check all files of the PG.")
+	if len(says) > 0 {
+		p("- These disks could not read a record of their own log, so they cannot say what the PG keeps: %s. If no other disk can, the PG goes on with what they hold.", diskList(says))
+	}
+	p("- A write that only disks declared lost held is gone. A write that no client was ever told was safe, and that the PG had dropped, may show again.")
+	p("- A second pg give-up may be needed: a chunk that a disk holds but cannot prove complete reads as an error until then.")
 }
 
 // printDone prints what command a, answered an, did; for a give-up, an.Unfound is the chunks its PG's primary reported
@@ -210,7 +223,7 @@ func printDone(stdout io.Writer, a *meta.Admin, an *meta.AdminAnswer) {
 		case g.All:
 			_, _ = fmt.Fprintf(stdout, "PG %d.%d interval %d given up, every chunk kept as the disks left hold it\n", a.Pool, a.PG, g.Interval)
 			if len(g.Hear) > 0 {
-				_, _ = fmt.Fprintf(stdout, "it now waits to hear from every disk left, %s, as each may hold the only copy of a write: bring back one that is off, or if it is lost for good run rock-solid disk lost with its number, then this command again; explain pg %d.%d names the disks still silent\n", diskList(g.Hear), a.Pool, a.PG)
+				_, _ = fmt.Fprintf(stdout, "it now waits to hear from every disk left, %s, as each may hold the only copy of a write: explain pg %d.%d names the disks still silent: bring them back, or if one is off and lost for good run rock-solid disk lost with its number, then this command again\n", diskList(g.Hear), a.Pool, a.PG)
 			}
 		default:
 			_, _ = fmt.Fprintf(stdout, "PG %d.%d interval %d given up, %d chunks reverted\n", a.Pool, a.PG, g.Interval, len(g.Chunks))
@@ -219,7 +232,7 @@ func printDone(stdout io.Writer, a *meta.Admin, an *meta.AdminAnswer) {
 			_, _ = fmt.Fprintf(stdout, "chunk %d/%#x/%d reverted\n", c.Volume, c.Inode, c.Index)
 		}
 		if g.Drop {
-			_, _ = fmt.Fprintf(stdout, "a reverted chunk keeps the newest version a member left holds whole, or is dropped where none does: explain pg %d.%d after the next peering shows any still unfound\n", a.Pool, a.PG)
+			_, _ = fmt.Fprintf(stdout, "a reverted chunk keeps one disk's copy at the newest version a member left holds, or is dropped where none holds any: explain pg %d.%d after the next peering shows any still unfound\n", a.Pool, a.PG)
 		}
 		if n := len(g.Chunks); !g.All && int(an.Unfound) > n {
 			_, _ = fmt.Fprintf(stdout, "%d more chunks stay unfound: give up again\n", int(an.Unfound)-n)
