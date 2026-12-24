@@ -74,6 +74,8 @@ When each run happens in CI is under **Continuous integration** below.
 | Replica comparison | `VerdictsJust`, `Settled`, `MarkersChecked` | `meta`'s `invCompareAgrees` on the read, open and purge runs: no replica halts on a run whose replicas agree, and each run finishes a check |
 | | `HaltedStill` | `raftshard`'s `invHaltedStill`, for votes and appends after a restart; the auditor's `NamedHalted` on the nodes run, for the applied index. A halted leader's snapshot has no run: `raftshard`'s `TestAHaltedLeaderSendsNoSnapshot` and `meta`'s `TestAHaltedLeaderSendsNoSnapshotOfItsState` |
 | Format level | `KindsWithinLevel`, `LevelByFinalize`, `NoOldRunning`, `ReadsOnlyKnown`, `NoVoterStranded`, `LevelNeverDown` | `node`'s `invKinds`, `invOld` and `invReads` for the first, third and fourth, on a nodes run that upgrades, rolls back and finalizes; scripted tests for the others |
+| Peering in pages | `AnswerWhole` | `chunkstore`'s `invWholePages` |
+| | `ListWhole` | None: `TestAMemberPersistsAListWholeAndOfOneDecision` hands a member every order of parts that matters |
 | Volume deletion | `NoChunkOfDeletedVolume` | `chunkstore`'s `invVolumeSwept`, over sweepers that restart mid-sweep |
 | Voter replacement (`raftshard`) | `AtMostOneLeader` | `invOneLeader` |
 | | `CommittedNeverLost`, `CommittedAgree` | `invNeverLost` |
