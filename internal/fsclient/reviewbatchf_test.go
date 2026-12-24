@@ -258,3 +258,34 @@ func TestReviewScanTheLossNotedByNobody(t *testing.T) {
 		}
 	}
 }
+
+// A WRITE inside the file, well below the size set, is acknowledged while the node's own truncate up is on its way. The
+// truncate stored a size past every write of the node all the same, so an open after another node's lower truncate shows that one.
+func TestReviewASmallWriteDuringTheOwnTruncateKeepsNoClaim(t *testing.T) {
+	h, ino, fh := gapMount(t)
+	h.ok(h.write(ino, fh, 4096, pattern(4096)))
+	h.held = true
+	u := h.send(fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrSize, Size: 9000}})
+	s := h.until(func(*meta.Txn) bool { return true })
+	w := h.write(ino, fh, 0, pattern(500))
+	for len(h.chunks) > 0 {
+		c := h.chunks[0]
+		h.chunks = h.chunks[1:]
+		h.answerChunk(c)
+		h.serve()
+	}
+	during := h.replied(w)
+	h.held = false
+	h.answerTxn(s)
+	h.serve()
+	h.ok(u)
+	if !during {
+		h.ok(w)
+		t.Skip("the WRITE waits for the truncate, so the case can't arise")
+	}
+	otherNode(h).resize(ino, 1000)
+	h.open(ino)
+	if size := h.sizeAnswered(ino); size != 1000 {
+		t.Errorf("after another node cut the file to 1000 an open shows %d", size)
+	}
+}
