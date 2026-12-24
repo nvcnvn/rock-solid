@@ -16,8 +16,8 @@ import (
 // byte (1 Joint, 2 Removed), a count and each voter, then each halt's cause byte (1 decode, 2
 // comparison), the volumes not yet acknowledged and those being deleted, each a count and each
 // volume's pool and ID, a count and each swept volume's disk, pool, ID and round, and the voters
-// fenced and deleted, each a count and each node, and a byte, 1 from a voter that cannot read the
-// control record. A session fetch has no body; its token is the node's. A session table's
+// fenced and deleted, each a count and each node, a byte, 1 from a voter that cannot read the
+// control record, and how many of the node's drives are under format. A session fetch has no body; its token is the node's. A session table's
 // token is the fetch it answers, 0 when pushed unasked, and its body is its version, next ID, a
 // count and each live ID as its gap above the one before. A placement table's body is
 // chunkstore.AppendTable's encoding and a delta's AppendDelta's, both with token 0; a table fetch
@@ -155,7 +155,7 @@ func appendNodeReport(dst []byte, nr *NodeReport) []byte {
 	if nr.Unread {
 		unread = 1
 	}
-	return append(appendNodes(appendNodes(dst, nr.Fenced), nr.Deleted), unread)
+	return binary.AppendUvarint(append(appendNodes(appendNodes(dst, nr.Fenced), nr.Deleted), unread), uint64(nr.Formatting))
 }
 
 // A list of volumes is its length, then each one's pool and ID, as uvarints.
@@ -250,7 +250,12 @@ func DecodeNodeReport(pool core.BufPool, msg *core.Msg, nr *NodeReport) error {
 		unread = d.byte()
 	}
 	nr.Unread = unread == 1
-	if d.bad || unread > 1 {
+	formatting := uint64(0)
+	if len(d.b) > 0 {
+		formatting = d.uvarint()
+	}
+	nr.Formatting = uint32(formatting)
+	if d.bad || unread > 1 || formatting > math.MaxUint32 {
 		return ErrMalformed
 	}
 	return nil
