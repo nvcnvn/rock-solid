@@ -492,6 +492,18 @@ func (h *harness) recoverOnce(mode disklog.Mode, crash func(core.Action) bool) (
 			if ev.LSN > res.replayLSN {
 				res.index.Apply(ev)
 			}
+		case disklog.LostFound:
+			if h.refuseLost {
+				h.refuseLost, res.err = false, &disklog.CorruptError{LSN: ev.LSN}
+				if err := h.rec.Close(&h.ctx); err != nil {
+					h.t.Fatalf("refuse the log: %v", err)
+				}
+				return
+			}
+			if err := h.rec.PassLost(&h.ctx, res.replayLSN, &h.out); err != nil {
+				h.t.Fatalf("pass lost records: %v", err)
+			}
+			h.absorb()
 		case disklog.Recovered:
 			res.durable = ev.LSN
 		case disklog.RecoveryFailed:
@@ -507,8 +519,9 @@ func (h *harness) recoverOnce(mode disklog.Mode, crash func(core.Action) bool) (
 		h.plant(rec)
 	}
 	h.readBytes = 0
+	h.timerAt = 0
 	h.absorb()
-	for len(h.pending) > 0 {
+	for len(h.pending) > 0 || h.reread() {
 		i := 0
 		if h.ioRand != nil {
 			var ready []int
@@ -562,6 +575,25 @@ func (h *harness) recoverOnce(mode disklog.Mode, crash func(core.Action) bool) (
 	h.own = h.pool.Live()
 	h.trace = nil
 	return res, false
+}
+
+// reread fires the timer recovery waits on to read a block that failed again, and reports whether it now does.
+func (h *harness) reread() bool {
+	h.t.Helper()
+	for len(h.pending) == 0 && h.timerAt != 0 {
+		if h.sched != nil {
+			i := slices.IndexFunc(h.sched.Choices(), func(c sim.Choice) bool { return c.Kind == sim.ChooseTimer && c.Node == h.node.ID() })
+			if i < 0 {
+				h.t.Fatal("recovery waits on a timer the scheduler does not hold")
+			}
+			h.timerAt = 0
+			h.sched.Take(h.sched.Choices()[i])
+			continue
+		}
+		h.ctx.Now, h.timerAt = max(h.ctx.Now, h.timerAt), 0
+		h.feed(core.Event{Kind: core.EvTimer, Timer: disklog.TrimTimer})
+	}
+	return len(h.pending) > 0
 }
 
 // reopen recovers in open mode and fails the test unless recovery succeeds.

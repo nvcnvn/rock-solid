@@ -163,6 +163,7 @@ func (r *Recovery) onBlock(ctx *core.Context, w int, err core.DiskError, out *Ou
 	dst := ctx.Pool.Bytes(win.buf)[win.next*core.BlockSize:][:core.BlockSize]
 	if err == core.DiskOK {
 		copy(dst, ctx.Pool.Bytes(r.one[w]))
+		r.unreadIn(win.seg, win.start+win.next, win.start+win.next+1)
 	} else {
 		clear(dst)
 		if lba := r.sb.LBA(win.seg, win.start+win.next); !slices.Contains(r.unread, lba) {
@@ -224,9 +225,9 @@ const RuleOutsideRecord = "a block outside any record, which may hide one, faile
 // when nothing shows it holds no record replay needs.
 const RuleHeadBlocks = "blocks 0 and 1 of a segment failed their reads, and nothing shows it holds no record replay needs"
 
-// RuleErase is the UnreadError rule of a record header past the log's end that recovery erases or marks before
-// the log opens, as a later start would read it again: the disk took no write there, or no sync after.
-const RuleErase = "a record header past the end of the log, which recovery erases or marks before it opens, was not written"
+// RuleErase is the UnreadError rule of a record header past the log's end, or a lost record's, that recovery writes over
+// before the log opens, as a later start would read it again: the disk took no write there, or no sync after.
+const RuleErase = "a record header past the end of the log or of a lost record, which recovery writes over before the log opens, was not written"
 
 // UnreadError is a disk error that failed recovery, with the rule that could not pass it and the
 // block: the first that failed for a block outside any record, else the header of the record.
@@ -249,8 +250,9 @@ func (r *Recovery) failedIO(p pendingIO, err core.DiskError) error {
 	switch {
 	case p.kind == ioErase:
 		return &UnreadError{Rule: RuleErase, LBA: p.lba, Err: err}
-	case p.kind == ioEraseSync && len(r.erase) > 0:
-		return &UnreadError{Rule: RuleErase, LBA: r.sb.LBA(r.erase[0].segment, r.erase[0].block), Err: err}
+	case p.kind == ioEraseSync && len(r.erase)+len(r.dead) > 0:
+		f := slices.Concat(r.erase, r.dead)[0]
+		return &UnreadError{Rule: RuleErase, LBA: r.sb.LBA(f.segment, f.block), Err: err}
 	case p.kind != ioWindow || r.phase != recQuarantine:
 		return err
 	}
@@ -586,29 +588,18 @@ func (r *Recovery) unreadError() *UnreadError {
 	return &UnreadError{Rule: RuleOutsideRecord, LBA: r.unread[0], Err: r.unreadErr}
 }
 
-// again has lane s read block pos of seg from the disk a second time before its scan believes that
-// no record header lies there: past the last header it finds, the lane writes over what there is.
-func (r *Recovery) again(s int, seg, pos uint32) bool {
-	st, lba := &r.lanes[s], r.sb.LBA(seg, pos)
-	if st.reread == lba || slices.Contains(r.unread, lba) {
-		return false
-	}
-	st.reread, r.win[s].valid = lba, false
-	return true
-}
-
 // noHeader takes block pos of lane s's segment seg, where the lane's next record would start and
 // no record header of the segment lies, or one of LSN rot whose place rotted (placeRot): one whose
 // read failed is a hole, and one that read is a blank, past which no record of the segment was
 // written whole.
-func (r *Recovery) noHeader(s int, seg, pos uint32, rot uint64) {
+func (r *Recovery) noHeader(s int, seg, pos uint32, rot uint64, img []byte) {
 	lba := r.sb.LBA(seg, pos)
 	if rot != 0 {
-		r.badHeader(s, seg, pos, rot, nil)
+		r.badHeader(s, seg, pos, rot, img)
 		return
 	}
 	if slices.Contains(r.unread, lba) {
-		r.holes = append(r.holes, hole{lane: s, seg: seg, lo: r.lanes[s].lastLSN + 1, hi: openHole})
+		r.holes = append(r.holes, hole{lane: s, seg: seg, block: pos, lo: r.lanes[s].lastLSN + 1, hi: openHole})
 		return
 	}
 	r.blanks = append(r.blanks, lba)
