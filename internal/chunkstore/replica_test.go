@@ -90,6 +90,8 @@ type rcluster struct {
 	// planted has step note the first broken invariant in found rather than fail the test.
 	planted bool
 	found   error
+	// tight has links hold tightRoom bytes rather than LinkRoom.
+	tight bool
 	// auth, once reporting is set, is the authority every replica heartbeats, from each start;
 	// forward, when set, sends it the asks, activations and recovered reports of a replica's output.
 	auth      core.NodeID
@@ -365,6 +367,9 @@ func newRClusterOnDisks(t *testing.T, tbl Table, s *sim.Scheduler, edit func(*Co
 				st.SetSessions(c.sessions)
 				c.reps[d] = NewReplica(ReplicaConfig{Disk: c.ids[d], Seed: seed, Start: lease.Now(ctx), Log: c.logs[d], Restarted: !fresh}, st)
 				c.reps[d].plant, c.reps[d].pager.peerSizes = c.replicaPlants, c.sizes
+				if c.tight {
+					c.reps[d].room = tightRoom
+				}
 				if c.intake == nil {
 					// No leader's answer hands this replica grants: it copies against none.
 					c.reps[d].grantsAsOf = math.MaxUint64
