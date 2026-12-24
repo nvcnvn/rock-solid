@@ -36,7 +36,7 @@ TCnt(v) == v % TBase
 \* With "heard" RestartAsk is the leader hearing the ask, but a trace writes its line as the member
 \* asks. The stand-in leader hears every ask by its next table; a trace of the real control plane whose
 \* removal commits between the two is rejected at the removal though no rule is broken.
-TPlanSet == {[free |-> FALSE, m |-> TPlan, w |-> TWrites, f |-> {"restart", "format", "ownfail", "lateask", "heard", "mfail", "lose", "trim", "past", "late", "fill", "rot", "formers", "lostrec", "lostother"},
+TPlanSet == {[free |-> FALSE, m |-> TPlan, w |-> TWrites, f |-> {"restart", "format", "ownfail", "lateask", "heard", "mfail", "lose", "trim", "past", "late", "replaylater", "fill", "rot", "formers", "lostrec", "lostother"},
               t |-> 0, k |-> 100000, s |-> 100000]}
 TMaint == [p \in TPG |-> FALSE]
 TRates == [n \in TNode |-> {1000}]
