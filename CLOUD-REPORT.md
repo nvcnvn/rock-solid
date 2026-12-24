@@ -1,4 +1,4 @@
-RUNNING: both causes found and fixed; the fresh seeds are under way
+READY: both causes found and fixed. The rename's stands on main (fix on cloud/renamewait-b); the ENOSPC is the run's rule, on sync15 alone (fix here)
 
 Two failures of `cloud/base-sync15`, two branches. No note for `renamewait` in the mailbox.
 
@@ -31,3 +31,24 @@ Each was replayed on the untouched base and fails there with the same output.
 3. `cloud/base-batch1224e-3`: `go test ./internal/fsclient -run '^TestALossNotedByNobodyFailsTheMountsRuns$'`: none of the 25 seeds from 9 catches the plant. Main passes it.
 4. `cloud/base-sync15`: `TestPlantedMountBugsFailTheMountsRun`, the plant `handOutFirst`, as `cloud/adoptbugs` reports. Not replayed again on the base.
 5. `cloud/base-sync15`: `internal/chunkstore/pool_room_test.go` is not formatted, so `scripts/lint.sh` stops there.
+6. `cloud/base-batch1224e-3`: `go test ./internal/fsclient -run '^TestTheMountsAdoptionRunMakesEachNameOnce$' -seed 7369054146 -seeds.first=7369053907`: a read returns EIO where the run finds no fault to excuse it. Main passes this seed, which may be only another schedule. Cause not looked for.
+
+## Checks
+4 CPUs, no hosted runner. First fresh seed 7369053907.
+
+| Check | `cloud/renamewait-b` (e34ee98c8) | `cloud/renamewait` (1da1771f3) |
+| --- | --- | --- |
+| `scripts/lint.sh` from its base | passes, 5 min | stops at failure 5; passes with that file formatted in a commit not pushed |
+| `internal/fsclient` whole, 4 parts | all but failure 3; parts of 250 to 566 s | all but failure 4; parts of 348 to 615 s |
+| importers | `driver/tcp`, `frontend/fuse`, `cmd/rock-solid` pass; `node` all but failures 1 and 2, 938 s | not run: only `_test.go` files change |
+| 300 fresh seeds each | all 26 seeded tests of `internal/fsclient`: all pass but failure 6 | the 4 adoption runs that write back (`WritingBack`, `Copying`, `ClosingSilently`, `MakesEachNameOnce`): all pass |
+
+## Not checked
+- The two fixes together, but for seed 1021678630805 on sync15 with the new `rename.go`.
+- Conformance traces, `scripts/pathcost.sh` and `scripts/fault-cost.sh`: no spec changes, and the climb is in none.
+- A real kernel or a real cluster: the reads were counted in tests, the times are the simulator's or worked out from them.
+- `sync15`: the 22 other seeded tests, which this rule does not reach unless they adopt a daemon while writing back.
+
+## What is left
+- Land `cloud/renamewait-b`, and take the fix of 2 into the sync15 line.
+- An owner for failures 1, 2, 3 and 6 of the batch base; 1 to 3 would fail its gate.
