@@ -966,11 +966,11 @@ func TestPeeringKeepsAcknowledgedWritesAcrossPrimariesOnTheRealGroup(t *testing.
 }
 
 // A primary that holds a client's write each time it arrives while held, each copy keeping its pool
-// buffer, fails the run once its seed draws duplicates (seed 11, the run's first to break it).
+// buffer, fails the run once its seed draws duplicates (seed 17, the run's first to break it).
 func TestAPrimaryHoldingAResendsCopyFailsTheReplicaRun(t *testing.T) {
 	t.Parallel()
-	if _, err := runPrimaryRun(t, 11, &peerPlant{invOneHeldCopy, func(r *primaryRun) { r.c.replicaPlants.holdResends = true }}, false); err == nil || !strings.Contains(err.Error(), invOneHeldCopy) {
-		t.Fatalf("holdResends at seed 11: %v", err)
+	if _, err := runPrimaryRun(t, 17, &peerPlant{invOneHeldCopy, func(r *primaryRun) { r.c.replicaPlants.holdResends = true }}, false); err == nil || !strings.Contains(err.Error(), invOneHeldCopy) {
+		t.Fatalf("holdResends at seed 17: %v", err)
 	}
 }
 

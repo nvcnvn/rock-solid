@@ -144,7 +144,12 @@ func TestABlockThePrimaryMapsDuringItsBaseReadIsNotListedLost(t *testing.T) {
 	c.rotAt(p, ch, 0, 0)
 	c.rotAt(a, ch, 0, 0)
 	c.s.Node(uint32(p)).Disk(0).Hang(true)
-	c.runFor(12_000_000)
+	// The primary answers the member only while its leases still run, less than 3 s from the cut, so the scrub is due now.
+	c.call(a, func(ctx *core.Context, r *Replica, out *ReplicaOutput) {
+		r.st.scrub.credit = 0
+		r.OnEvent(ctx, &core.Event{Kind: core.EvTimer, Timer: ScrubTimer}, out)
+	})
+	c.runFor(100_000)
 	if len(c.reps[a].bases) == 0 {
 		t.Fatalf("the member's scrub asked nobody: %+v", c.reps[a].Store().ScrubStats())
 	}

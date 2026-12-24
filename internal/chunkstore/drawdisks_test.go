@@ -9,6 +9,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
 	"github.com/nvcnvn/rock-solid/internal/sim"
+	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
 
 // slowOdds is the odds against a fault run's seed drawing a slow disk.
@@ -251,7 +252,8 @@ func filled(c *rcluster) bool {
 }
 
 // The fenced read run and the peering run each draw a small disk in some seeds, which the filler
-// fills in some of those, while their invariants hold.
+// fills in some of those, while their invariants hold. The peering run fills one in about 8 of 160 seeds, so it goes on
+// past the others until it did.
 func TestTheRunsDrawFullDisks(t *testing.T) {
 	t.Parallel()
 	const runs = 30
@@ -264,6 +266,10 @@ func TestTheRunsDrawFullDisks(t *testing.T) {
 		if rr.fill != nil && filled(rr.d.rcluster) {
 			reads = append(reads, seed)
 		}
+	}
+	peerSeeds := uint64(runs)
+	for seed := uint64(0); seed < runs || len(peers) == 0 && seed < runs+uint64(seeds.For(8, 160)); seed++ {
+		peerSeeds = seed + 1
 		pr, err := runPrimaryRun(t, seed, nil, false)
 		if err != nil {
 			t.Fatalf("peering run, seed %d: %v", seed, err)
@@ -272,9 +278,9 @@ func TestTheRunsDrawFullDisks(t *testing.T) {
 			peers = append(peers, seed)
 		}
 	}
-	t.Logf("of %d seeds, the read run fills a disk in %v, the peering run in %v", runs, reads, peers)
+	t.Logf("the read run fills a disk in %v of %d seeds, the peering run in %v of %d", reads, runs, peers, peerSeeds)
 	if len(reads) == 0 || len(peers) == 0 {
-		t.Fatalf("of %d seeds, the read run fills a disk in %v, the peering run in %v", runs, reads, peers)
+		t.Fatal("a run fills no disk in any of its seeds")
 	}
 }
 

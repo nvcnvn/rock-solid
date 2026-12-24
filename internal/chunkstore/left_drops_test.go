@@ -3,7 +3,6 @@ package chunkstore
 import (
 	"bytes"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -227,10 +226,14 @@ func runLeftDown(t *testing.T, real bool) {
 }
 
 // A disk that never drops the gated writes of a PG it left keeps them past the table naming it in no interval of the PG
-// (seed 8, the first of the run's to break it).
+// (11 of 60 seeds break it).
 func TestALeftPGNeverSettledBreaksItsInvariant(t *testing.T) {
 	t.Parallel()
-	if _, err := runPrimaryRun(t, 8, &peerPlant{invLeftGated, func(r *primaryRun) { r.c.replicaPlants.leftNeverSettles = true }}, true); err == nil || !strings.Contains(err.Error(), invLeftGated) {
-		t.Fatalf("leftNeverSettles at seed 8: %v", err)
+	budget := seeds.Budget{Seeds: plantBudget}
+	if n := seeds.For(11, 60); !seeds.Catch(t, &budget, 3, n, func(seed uint64) (bool, error) {
+		_, err := runPrimaryRun(t, seed, &peerPlant{invLeftGated, func(r *primaryRun) { r.c.replicaPlants.leftNeverSettles = true }}, true)
+		return breaks(err, invLeftGated)
+	}) {
+		t.Fatalf("leftNeverSettles broke no %q in %d seeds from 3", invLeftGated, n)
 	}
 }

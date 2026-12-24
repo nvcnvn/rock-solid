@@ -29,12 +29,7 @@ func unactivatedRun(t *testing.T, set func(*plants), leave ...Member) (*rcluster
 		t.Fatal("the shape needs W on disks 1 and 2 alone")
 	}
 	c.publish(c.next(members(Member{Disk: 1}, Member{Disk: 2}, Member{Disk: 3, Mark: MarkDown})), false)
-	for range 100_000 {
-		if i := c.reps[0].lead(pg0); i >= 0 && c.reps[0].leads[i].peer != nil && c.reps[0].leads[i].peer.decided {
-			break
-		}
-		c.step()
-	}
+	c.untilPersisting(0)
 	c.publish(c.next(members(Member{Disk: 1}, Member{Disk: 2}, Member{Disk: 3})), false)
 	c.s.Partition(0, 1, true)
 	c.runFor(50_000)
@@ -46,6 +41,18 @@ func unactivatedRun(t *testing.T, set func(*plants), leave ...Member) (*rcluster
 	c.s.Heal(0, 1)
 	c.s.Heal(0, 2)
 	return c, ch, w
+}
+
+// untilPersisting runs until node n's store was handed a list to persist: a primary's own, a pass or more after it decided.
+func (c *rcluster) untilPersisting(n int) {
+	c.t.Helper()
+	for range 100_000 {
+		if c.reps[n].Store().Persisting() > 0 {
+			return
+		}
+		c.step()
+	}
+	c.t.Fatalf("disk %d was handed no list", n+1)
 }
 
 func down1() []Member {

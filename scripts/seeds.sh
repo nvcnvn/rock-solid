@@ -69,6 +69,7 @@ internal/disklog TestTheFirstFlushFailedOnEverySeedKeepsTheFailureRule 100
 internal/chunkstore TestReplayPastPendingWrites 2000
 internal/chunkstore TestRestartsKeepTheHeldWritesOfPGsDecidedApart 400
 internal/chunkstore TestP7SplitsAPoolWithWritesInFlight 400
+internal/chunkstore TestPeeringOnASlowNodeEndsAfterARestart 40
 internal/lsm TestMetamorphic 1000
 internal/lsm TestMemtableMatchesModel 12
 internal/lsm TestRangeRemovalsMatchModel 60

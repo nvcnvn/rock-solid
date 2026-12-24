@@ -135,7 +135,7 @@ func TestAPGThatLeavesWithTheDecisionInFlightLeavesTheWriteDropped(t *testing.T)
 }
 
 // decidedKeepingW writes blocks of X on disks 1 to 3 and W, on block 1, on disks 1 and 2 alone, and returns once disk 1
-// has decided an interval without disk 3 that keeps W.
+// is logging its decision of an interval without disk 3, which keeps W.
 func decidedKeepingW(t *testing.T, c *rcluster, ch core.ChunkID, blocks int) {
 	t.Helper()
 	c.until(c.write(pg0, ch, 0, bytes.Repeat([]byte{0x11}, blocks*core.BlockSize)))
@@ -148,13 +148,7 @@ func decidedKeepingW(t *testing.T, c *rcluster, ch core.ChunkID, blocks int) {
 		t.Fatal("the shape needs W on disks 1 and 2 alone")
 	}
 	c.publish(c.next(members(Member{Disk: 1}, Member{Disk: 2}, Member{Disk: 3, Mark: MarkDown})), false)
-	for range 100_000 {
-		if i := c.reps[0].lead(pg0); i >= 0 && c.reps[0].leads[i].peer != nil && c.reps[0].leads[i].peer.decided {
-			return
-		}
-		c.step()
-	}
-	t.Fatal("disk 1 decided nothing")
+	c.untilPersisting(0)
 }
 
 // markerTrace is #426's run kept for the spec: disk 1's decision keeps W and never activates, the others drop W with disk
