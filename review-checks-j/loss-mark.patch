@@ -1,0 +1,12 @@
+# The mark review_j.tla reads: at each loss, whether the table still named disk 3
+--- a/models/epoch/epoch.tla
++++ b/models/epoch/epoch.tla
+@@ -3019,6 +3019,8 @@
+                      ELSE IF Bug("LostReplayClears") THEN [lost EXCEPT ![d] = {p \in PG : persIv[d][p] = 0}]
+                      ELSE [lost EXCEPT ![d] = PG]
+           /\ lsrc' = lsrc
++                \cup {[c |-> x, v |-> faults, last |-> FALSE, d |-> IF Named(Len(tbl), ChunkPG[x], 3) THEN 100 ELSE 200] :
++                        x \in {y \in Chunk : AckedV(y) # {} /\ dlog'[d][y] # dlog[d][y]}}
+                 \cup (IF X.c # 0 /\ \E i \in 1..Len(plan.m) : plan.m[i].k = "giveup"
+                       THEN {[c |-> X.c, v |-> X.v, last |-> FALSE, d |-> d]} ELSE {})
+                 \cup (IF /\ X # NoLost

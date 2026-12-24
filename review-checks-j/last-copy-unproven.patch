@@ -1,0 +1,21 @@
+# 3: a copy its disk cannot vouch for is no other copy, when a fault takes the last one; review_r.cfg passes, 208,088 states
+--- a/models/epoch/epoch.tla
++++ b/models/epoch/epoch.tla
+@@ -3024,7 +3024,7 @@
+                 \cup (IF /\ X # NoLost
+                          /\ AckedV(X.c) # {}
+                          /\ HoldsWhole(d, X.c)
+-                         /\ \A e \in Disk \ {d} : ~HoldsWhole(e, X.c)
++                         /\ \A e \in Disk \ {d} : ~HoldsWhole(e, X.c) \/ (Formers /\ Unproven(e, X.c))
+                        THEN {[c |-> X.c, v |-> Newest(AckedV(X.c)), last |-> TRUE, d |-> 0]} ELSE {})
+                 \* Rot at the log's end may take the last copy too, once a lost record took disk 3's, which never
+                 \* rots (FormerLostPlans): every disk lost the write to a fault, and the chunk is unfound.
+@@ -3032,7 +3032,7 @@
+                         {y \in Chunk : /\ Formers /\ "lostrec" \in plan.f
+                                        /\ RotTook(k, y)
+                                        /\ HoldsWhole(d, y)
+-                                       /\ \A e \in Disk \ {d} : ~HoldsWhole(e, y)}}
++                                       /\ \A e \in Disk \ {d} : ~HoldsWhole(e, y) \/ Unproven(e, y)}}
+                 \* Or the last copy but those of disks the PG may forget (Released): d names such a disk.
+                 \cup {[c |-> g.c, v |-> Newest(AckedV(g.c)), last |-> TRUE, d |-> g.e] : g \in
+                         {y \in [c : Chunk, e : Disk \ {d}] :
