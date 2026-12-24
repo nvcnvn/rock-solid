@@ -374,7 +374,9 @@ func (s *Store) keepLost() {
 // holds the chunk whole all the same. The PG's newest decision was logged before the record, so at it the disk held the kept
 // version or listed the chunk, and it still lists nothing. A disk takes a chunk's versions of that interval without a gap,
 // so those it holds are all when each has the number after the one before, starting at the interval's first or after the
-// one the index maps, and each write is there in full, from the entry naming its writer to its last.
+// one the index maps, and each write is there in full, from the entry naming its writer to its last. That entry does not say
+// where the write begins, so its first blocks must lie in the same record. The next one is not enough: once a restart left the lost
+// blocks out, the store may log the writer and the blocks after them again in two records that follow each other.
 func (s *Store) unbroken(pool core.PoolID, c core.ChunkID) bool {
 	const finest = 1 << 31
 	pg := core.PGIndexOf(c.Hash(), finest)
@@ -388,15 +390,18 @@ func (s *Store) unbroken(pool core.PoolID, c core.ChunkID) bool {
 	}
 	last := max(ch.Version, MakeVersion(in, 0))
 	var open *disklog.Entry
+	var at uint64
 	for _, i := range s.heldOf(PoolChunk{pool, c}) {
-		e := &s.held[i].entry
+		e, lsn := &s.held[i].entry, s.held[i].lsn
 		switch {
 		case open == nil && (e.Kind != disklog.EntryWriter || e.Version != last+1):
+			return false
+		case open != nil && open.Kind == disklog.EntryWriter && lsn != at:
 			return false
 		case open != nil && (e.Version != open.Version || e.Kind == disklog.EntryWriter || open.Kind != disklog.EntryWriter && e.First != open.First+open.Count):
 			return false
 		}
-		if open = e; e.Last {
+		if open, at = e, lsn; e.Last {
 			last, open = e.Version, nil
 		}
 	}
