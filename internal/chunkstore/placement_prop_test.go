@@ -35,13 +35,15 @@ func randomLayout(r *core.Rand) *layout {
 
 func randomSize(r *core.Rand) float64 { return []float64{0.5, 1, 2, 4, 8}[r.Below(5)] }
 
-// history is what the property test remembers of a run: every node a disk had; for each PG and disk the interval of the last table the disk left the PG in, and the interval since which it has been a live member; and for each PG the members that hold all its data, those it started with and those a recovered report covered that stayed live since, and the intervals its primary could report recovered, with their members.
+// history is what the property test remembers of a run: every node a disk had; for each PG and disk the interval of the last table the disk left the PG in, and the interval since which it has been a live member; and for each PG the members that hold all its data, those it started with and those a recovered report covered that stayed live since, and the intervals its primary could report recovered, with their members. late has activated reports arrive in a later table, drawn apart from the run's own draws.
 type history struct {
 	nodeOf      []uint32
 	left        [][]diskAt
 	liveSince   [][]diskAt
 	complete    [][]uint32
 	recoverable [][]PastInterval
+	late        *core.Rand
+	held        []PGInterval
 	stats       *placementStats
 	inv         sim.Invariants
 }
@@ -117,7 +119,7 @@ func TestPlacementHealUnpinsAMovingPG(t *testing.T) {
 func placementRun(t *testing.T, seed uint64, stats *placementStats) {
 	r := core.NewRand(seed)
 	l := randomLayout(r)
-	h := &history{stats: stats}
+	h := &history{stats: stats, late: core.NewRand(seed + 1<<32)}
 	h.inv.Register(invPoolFigures, func() error {
 		// The bounds are claims about a table that places every PG at the pool's width on its
 		// disks: a member left on a disk that left the pool, or short of a raised width, lets
@@ -238,8 +240,29 @@ func (h *history) event(r *core.Rand, l *layout) *Inputs {
 			in.Edits = append(in.Edits, Edit{PG: core.PGID{Pool: 1, Index: uint32(i)}, Disks: disks, Pinned: r.Chance(1, 2)})
 		}
 	}
+	h.delay(in)
 	in.Now, in.Pools = l.now, l.inputs(moves).Pools
 	return in
+}
+
+// delay holds back about a third of in's activated reports and adds about a third of those held before, in any order with the
+// recovered ones and the asks.
+func (h *history) delay(in *Inputs) {
+	was := h.held
+	h.held = nil
+	part := func(rs []PGInterval) (now []PGInterval, held []PGInterval) {
+		for _, r := range rs {
+			if h.late.Chance(1, 3) {
+				held = append(held, r)
+			} else {
+				now = append(now, r)
+			}
+		}
+		return now, held
+	}
+	sent, held := part(in.Activations)
+	kept, came := part(was)
+	in.Activations, h.held = append(sent, came...), append(held, kept...)
 }
 
 // next computes the next table from in and checks it against the previous one.
@@ -258,7 +281,7 @@ func (h *history) next(t *testing.T, l *layout, in *Inputs) {
 	}
 }
 
-// check holds every table to the rules: the pool's width and at most one leaving member beside it, more members only beside a leaving one after replicas went down and never more than the table before, at most perDomain members per domain but a leaving one, live members kept when replicas go down, an interval raised by one exactly when the rules say, a member removed and added back in a new interval, a live leaving member removed exactly in the first table after a recovered report for its current interval that marks no other member down or in maintenance, an entry recovered exactly while its interval has had such a report, a move only from a recovered interval, and no live member that holds all the PG's data removed unless the width still does.
+// check holds every table to the rules: the pool's width and at most one leaving member beside it, more members only beside a leaving one after replicas went down and never more than the table before, at most perDomain members per domain but a leaving one, live members kept when replicas go down, an interval raised by one exactly when the rules say, a member removed and added back in a new interval, a live leaving member removed exactly in the first table after a recovered report for its current interval that marks no other member down or in maintenance, an entry recovered exactly while its interval has had such a report, a move only from a recovered interval, no live member that holds all the PG's data removed unless the width still does, and what the table names (checkNames).
 func (h *history) check(prev *Table, l *layout, in *Inputs) error {
 	p, pt := l.pool, l.pools()
 	var old *PoolTable
@@ -326,6 +349,9 @@ func (h *history) check(prev *Table, l *layout, in *Inputs) error {
 		if err := h.checkCopies(i, old, &b, e, l, in, isLive); err != nil {
 			return err
 		}
+		if err := checkNames(i, &b, e, !split && h.reported(i, &b, l, in)); err != nil {
+			return err
+		}
 		var liveSince []diskAt
 		for _, m := range e.Members {
 			if m.Mark == MarkDown {
@@ -354,6 +380,45 @@ func (h *history) check(prev *Table, l *layout, in *Inputs) error {
 				}
 			}
 		}
+	}
+	return nil
+}
+
+// reported reports whether the leader takes a recovered report for b's interval, PG i's, from in.
+func (h *history) reported(i int, b *PGEntry, l *layout, in *Inputs) bool {
+	return slices.Contains(in.Recovered, PGInterval{pg(i), b.Interval}) && !slices.ContainsFunc(b.Members, func(m Member) bool {
+		return !m.Leaving && !slices.ContainsFunc(l.disks, func(d Disk) bool { return d.ID == m.Disk && d.Mark == MarkUp })
+	})
+}
+
+// checkNames holds PG i's step from b to e to the rule of what the table names: a disk b names stays named, as a member, in a past
+// interval or in Left, until an interval without it recovers, whenever the activated reports come; no other is named; and Left has
+// each disk once and no member. reported is whether the table takes the recovered report of b's interval.
+func checkNames(i int, b, e *PGEntry, reported bool) error {
+	none := func(uint32) bool { return false }
+	named := e.left(none)
+	for _, d := range b.left(none) {
+		member := slices.ContainsFunc(b.Members, func(m Member) bool { return m.Disk == d })
+		past := slices.ContainsFunc(b.Past, func(p PastInterval) bool {
+			return slices.ContainsFunc(p.Members, func(m Member) bool { return m.Disk == d })
+		})
+		may := !member && (e.Interval == b.Interval && e.Recovered || e.Interval != b.Interval && reported && !past)
+		if !slices.Contains(named, d) && !may {
+			return fmt.Errorf("PG %d forgets disk %d with no interval recovered without it: %+v after %+v", i, d, *e, *b)
+		}
+	}
+	for _, d := range named {
+		if !b.Names(d) && !slices.ContainsFunc(e.Members, func(m Member) bool { return m.Disk == d }) {
+			return fmt.Errorf("PG %d names disk %d, no member and not named before: %+v after %+v", i, d, *e, *b)
+		}
+	}
+	for j, d := range e.Left {
+		if j > 0 && e.Left[j-1] >= d || slices.ContainsFunc(e.Members, func(m Member) bool { return m.Disk == d }) {
+			return fmt.Errorf("PG %d at interval %d of members %v has left %v", i, e.Interval, e.Members, e.Left)
+		}
+	}
+	if e.Recovered && e.Activated == e.Interval && len(named) > len(e.Members) {
+		return fmt.Errorf("PG %d recovered and names %v beside its members %v", i, named, e.Members)
 	}
 	return nil
 }
@@ -402,9 +467,7 @@ func (h *history) checkCopies(i int, old *PoolTable, b, e *PGEntry, l *layout, i
 			return fmt.Errorf("PG %d removed live member %d, which holds all its data, leaving %d such of %v", i, m.Disk, held, e.Members)
 		}
 	}
-	reported := slices.Contains(in.Recovered, PGInterval{pg(i), b.Interval}) && !slices.ContainsFunc(b.Members, func(m Member) bool {
-		return !slices.ContainsFunc(l.disks, func(d Disk) bool { return d.ID == m.Disk && d.Mark == MarkUp })
-	})
+	reported := h.reported(i, b, l, in)
 	if e.Recovered != (e.Interval == b.Interval && (b.Recovered || reported)) {
 		return fmt.Errorf("PG %d at interval %d after %d, recovered %v after %v, reported %v", i, e.Interval, b.Interval, e.Recovered, b.Recovered, reported)
 	}

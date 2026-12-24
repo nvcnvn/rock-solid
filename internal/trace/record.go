@@ -245,7 +245,7 @@ const (
 	OutRot
 	// OutFile is a file client's step on a file, by its mount's session: ino session step v w, step a FileStep, which says what v and w are.
 	OutFile
-	// OutLeft is a disk the PG of the OutEntry before it left since it last recovered: pg disk.
+	// OutLeft is a disk the OutEntry before it names as one its PG left: pg disk.
 	OutLeft
 	// OutPurge is a step of a group's files' owner or purger, or what an applied Txn left of a file: ino step a b c, step a PurgeStep, which says what a, b and c are.
 	OutPurge
