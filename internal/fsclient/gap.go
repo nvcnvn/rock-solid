@@ -9,6 +9,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
 	"github.com/nvcnvn/rock-solid/internal/meta"
+	"github.com/nvcnvn/rock-solid/internal/trace"
 )
 
 const (
@@ -241,6 +242,7 @@ func (m *Machine) settleDone(o *op, r *meta.Result, err error, out *Output) {
 		return
 	}
 	if r.FailedCheck >= 0 {
+		m.refused(o)
 		o.step, o.again = 0, true
 		m.run(o, out)
 		return
@@ -257,6 +259,7 @@ func (m *Machine) settleDone(o *op, r *meta.Result, err error, out *Output) {
 		o.look.seen = o.attr.Allocated(o.attr.Size)
 	}
 	n.lowered = m.seq
+	m.answered(o, trace.FileGapSettled, settlesTo(o))
 	m.unlock(o, out)
 	o.step = writePurge
 	m.purge(o, ino, false, out)
