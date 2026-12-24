@@ -80,6 +80,9 @@ When each run happens in CI is under **Continuous integration** below.
 | Connections of a loop pair | `InOrder` | None: the simulator delivers in this order by construction; `driver/tcp`'s `TestAConnectionReadLateCarriesNoMessage`, `TestAConnectionThePeerReplacedDeliversNothing`, and `TestALateCloseOfAnEarlierConnectionFreesNoFileOpenedSince` with a mount and a file's owner at its two ends |
 | Format level | `KindsWithinLevel`, `LevelByFinalize`, `NoOldRunning`, `ReadsOnlyKnown`, `NoVoterStranded`, `LevelNeverDown` | `node`'s `invKinds`, `invOld` and `invReads` for the first, third and fourth, on a nodes run that upgrades, rolls back and finalizes; scripted tests for the others |
 | Volume deletion | `NoChunkOfDeletedVolume` | `chunkstore`'s `invVolumeSwept`, over sweepers that restart mid-sweep |
+| Lost writes | `FsyncHonest` | `fsclient`'s `invLossReported` |
+| | `NoStaleRead`, `NeverBuiltOnLoss` | `fsclient`'s `invLossUnread`, for the reads; for the sizes none yet: **The loss model's other rules have plants** ([phase 6 restarts](../checklist/phase-6-restarts.md)) |
+| | `NoStaleSize` | None yet: the same item |
 | Voter replacement (`raftshard`) | `AtMostOneLeader` | `invOneLeader` |
 | | `CommittedNeverLost`, `CommittedAgree` | `invNeverLost` |
 | | `VotersCaughtUp` | `invCaughtUp` |
