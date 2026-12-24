@@ -183,6 +183,15 @@ func (r *fsRun) bootDaemon(n *sim.Node, k int) {
 	d.g.cfg.Trace = r.conform.at(r.s, d)
 	if r.writeBack {
 		d.g.SetGrants(granted(1, meta.WritebackBuffer), 8<<20)
+		if *keptMounts {
+			a := newArea(r.t, 16<<20, 1<<13)
+			a.machine, a.quiet, d.g.cfg.Kept = func() *Machine { return d.g.m }, true, a
+			a.onState = func() {
+				if d.given && !d.cutDone {
+					d.snapshot()
+				}
+			}
+		}
 	}
 	d.crashAt = r.s.Time() + core.Tick(r.rng.Below(uint64(faultGap)))
 	d.fenceAt = r.s.Time() + core.Tick(r.rng.Below(uint64(fenceGap)))
@@ -336,6 +345,7 @@ func (d *daemon) flush() {
 		d.cutFlush()
 	} else {
 		d.g.Flush(d.ctx, &d.out, d.opener, func() {}, d.reply)
+		d.g.checkKept()
 	}
 	for i := range d.out.Actions {
 		d.act(&d.out.Actions[i])

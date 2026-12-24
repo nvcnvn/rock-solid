@@ -1,6 +1,11 @@
 package fsclient
 
-import "github.com/nvcnvn/rock-solid/internal/core"
+import (
+	"slices"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/fuseproto"
+)
 
 // Kept is the memory a mount's write-back buffers lie in, which its holder keeps too, so that they
 // outlive the daemon, and an index of what each file's writes still owe (docs/design/kept-buffers.md):
@@ -30,4 +35,79 @@ type Entry struct {
 	End          uint64
 	Ctime        int64
 	Shift        uint64
+}
+
+// buffers is the pool the write-back buffers come from.
+func (m *Machine) buffers() core.BufPool {
+	if m.cfg.Kept != nil {
+		return m.cfg.Kept
+	}
+	return m.pool
+}
+
+// keep makes n's entry say what its writes owe now, or ends it once they owe nothing. Each change of
+// that goes through here before anything that counts on it: a WRITE's answer, once its bytes are in place,
+// as they are counted; and an unlock, a drain's answer, a release or a next WRITE sent through, once a flush, a
+// commit, a cut or a loss ended a claim. A loss is told first (tellNow).
+func (m *Machine) keep(n *node) { m.keepTo(n, n.written) }
+
+// keepTo is keep with written for the end of n's writes.
+func (m *Machine) keepTo(n *node, written uint64) {
+	k := m.cfg.Kept
+	if k == nil {
+		return
+	}
+	e := Entry{Index: n.entry.Index, Ino: n.entry.Ino}
+	if w := &n.wb; w.buf != core.NoBuf && w.kept < w.hi {
+		e.Buf, e.Size, e.At, e.Base, e.Hi = w.buf, uint32(w.size), w.at, w.kept, w.hi
+	}
+	if n.wrote && written > n.attr.Size {
+		e.End = written
+	}
+	if e.Buf == core.NoBuf && e.End == 0 {
+		k.Clear(&n.entry)
+		m.unkept(n, false)
+		return
+	}
+	e.Ctime, e.Shift = n.wctime, n.shift
+	if e != n.entry || n.unkept {
+		n.entry = e
+		m.unkept(n, !k.Set(&n.entry))
+	}
+}
+
+// unkept notes whether the index had no place for n's entry, which the state then says of its handles.
+func (m *Machine) unkept(n *node, full bool) {
+	if n.unkept != full {
+		n.unkept, m.changed = full, true
+	}
+}
+
+// tellNow writes the mount's state in the middle of a step that lost acknowledged writes, once every handle
+// and the file have the loss: the entry that holds those writes ends after it, and their buffer goes to
+// the next file.
+func (m *Machine) tellNow() {
+	if m.cfg.Kept == nil {
+		return
+	}
+	m.cfg.Kept.WriteState()
+	for i := range m.appends {
+		m.appends[i].saved = true
+	}
+}
+
+// listFirst writes the state that lists o, an O_APPEND WRITE about to be buffered, before its entry counts its
+// bytes: a successor would else place the resent one after its own first copy. One at the
+// kernel's own offset needs none if its file has no lock, held or asked for, and the newest state is
+// written: a successor finds it no other place.
+func (m *Machine) listFirst(o *op) {
+	if m.cfg.Kept == nil || !o.placed || m.plant.listedLate {
+		return
+	}
+	if !m.changed && o.req.Offset == o.from && !slices.ContainsFunc(m.locks, func(fl *fileLocks) bool { return fl.ino == o.req.NodeID }) {
+		return
+	}
+	if slices.ContainsFunc(m.appends, func(a placed) bool { return !a.saved && a.Unique == o.req.Unique&^fuseproto.UniqueResend }) {
+		m.tellNow()
+	}
 }

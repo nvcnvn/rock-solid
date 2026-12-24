@@ -1,0 +1,228 @@
+package fsclient
+
+import (
+	"encoding/binary"
+	"flag"
+	"fmt"
+	"strings"
+	"testing"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/meta"
+	"github.com/nvcnvn/rock-solid/internal/sim"
+)
+
+// keptMounts has every mount of these tests that buffers writes, a scripted one's or a random run's daemon, buffer them in
+// a kept area, which checks each entry against what the machine holds: go test ./internal/fsclient -kept. A
+// successor finds the area's entries void, as one does a state of another generation.
+var keptMounts = flag.Bool("kept", false, "buffer writes in a checked kept area")
+
+// area is a kept area that records what the machine does to it, beside the mount's replies and calls, in log, and checks
+// that no buffer is freed while an entry names it, no entry names bytes of a buffer freed, and no
+// two files' entries one buffer.
+type area struct {
+	core.BufPool
+	t testing.TB
+	// machine is the one that uses the area, m the one it saw last: a new one finds every entry void.
+	machine func() *Machine
+	m       *Machine
+	entries map[uint32]Entry
+	places  int
+	free    []uint32
+	next    uint32
+	log     []string
+	// told is the handles of each state written in the middle of a step, appends the appends it lists, and
+	// unreported whether the last names a file's loss. onSet sees each entry as it is set.
+	told       [][]Handle
+	appends    [][]Append
+	unreported bool
+	onSet      func(*Entry)
+	// quiet records nothing, as a random run's, whose state onState writes.
+	quiet   bool
+	onState func()
+}
+
+func newArea(t testing.TB, bytes, places int) *area {
+	return &area{BufPool: sim.NewPool(bytes, 0), t: t, places: places, entries: map[uint32]Entry{}}
+}
+
+func (a *area) current() {
+	if m := a.machine(); a.m != m {
+		a.m, a.entries, a.free, a.next = m, map[uint32]Entry{}, nil, 0
+	}
+}
+
+func (a *area) note(s string) {
+	if !a.quiet {
+		a.log = append(a.log, s)
+	}
+}
+
+func (a *area) Set(e *Entry) bool {
+	a.t.Helper()
+	a.current()
+	if e.Index == 0 {
+		switch {
+		case len(a.free) > 0:
+			e.Index, a.free = a.free[0], a.free[1:]
+		case int(a.next) < a.places:
+			a.next++
+			e.Index = a.next
+		default:
+			a.note("full")
+			return false
+		}
+	}
+	if e.Buf != core.NoBuf {
+		held := uint64(len(a.Bytes(e.Buf)))
+		if e.Ino == 0 || e.Base >= e.Hi || e.At > e.Base || e.Hi-e.At > uint64(e.Size) || uint64(e.Size) > held || e.At%core.BlockSize != 0 {
+			a.t.Errorf("an entry of a buffer of %d bytes: %+v", held, *e)
+		}
+		for i, o := range a.entries {
+			if i != e.Index && o.Buf == e.Buf {
+				a.t.Errorf("entries of files %#x and %#x name one buffer", o.Ino, e.Ino)
+			}
+		}
+	}
+	if a.onSet != nil {
+		a.onSet(e)
+	}
+	a.entries[e.Index] = *e
+	s := "entry"
+	if e.Buf != core.NoBuf {
+		s += fmt.Sprintf(" [%d,%d)", e.Base, e.Hi)
+	}
+	if e.End != 0 {
+		s += fmt.Sprintf(" end %d", e.End)
+	}
+	a.note(s)
+	return true
+}
+
+func (a *area) Clear(e *Entry) {
+	if e.Index == 0 {
+		return
+	}
+	a.current()
+	delete(a.entries, e.Index)
+	a.free = append(a.free, e.Index)
+	e.Index = 0
+	a.note("clear")
+}
+
+func (a *area) WriteState() {
+	a.current()
+	if a.note("state"); a.quiet {
+		a.onState()
+		return
+	}
+	a.told, a.appends = append(a.told, a.m.Handles(nil)), append(a.appends, a.m.Appends(nil))
+	a.unreported = len(a.m.Unreported(nil)) > 0
+}
+
+func (a *area) Free(b core.IOBuf) {
+	a.t.Helper()
+	for _, e := range a.entries {
+		if e.Buf == b {
+			a.t.Errorf("the buffer of [%d, %d) of file %#x is freed while its entry names it", e.Base, e.Hi, e.Ino)
+		}
+	}
+	a.BufPool.Free(b)
+	a.note("free")
+}
+
+// check compares each file's entry with what the machine holds of its writes.
+func (a *area) check() {
+	a.t.Helper()
+	if a.current(); a.m == nil {
+		return
+	}
+	named := 0
+	for ino, n := range a.m.nodes {
+		e, w := a.entries[n.entry.Index], &n.wb
+		if n.entry.Index != 0 {
+			named++
+			if e != n.entry || e.Ino != ino {
+				a.t.Errorf("file %#x: its entry is %+v, the machine's %+v", ino, e, n.entry)
+			}
+		}
+		if n.unkept {
+			continue
+		}
+		drains := n.draining && n.busy != nil && n.busy.step == drainAnswer
+		if bytes := w.buf != core.NoBuf && w.kept < w.hi; bytes != (e.Buf != core.NoBuf) || bytes && (e.Buf != w.buf || e.Base != w.kept || e.Hi != w.hi || e.At != w.at) {
+			a.t.Errorf("file %#x: the machine buffers [%d, %d), its entry is %+v", ino, w.kept, w.hi, e)
+		}
+		if owes := uncommitted(n) && !drains; owes && (e.End != n.written || e.Ctime != n.wctime || e.Shift != n.shift) || e.End != 0 && !n.wrote {
+			a.t.Errorf("file %#x: the machine owes the size up to %d of writes under ctime %d, its entry is %+v", ino, n.written, n.wctime, e)
+		}
+	}
+	if named != len(a.entries) {
+		a.t.Errorf("%d entries of %d files", len(a.entries), named)
+	}
+}
+
+// keptMount is a mount whose buffers lie in an area of places entries.
+func keptMount(t testing.TB, blocks uint64, places int) (*mount, *area) {
+	a := newArea(t, 16<<20, places)
+	h := newMount(t, Config{Grants: granted(0, blocks), WriteBack: 1 << 20, Kept: a})
+	return h, a
+}
+
+// saw logs what a step of the machine asks of the world, after its stores, and checks the entries.
+func (a *area) saw(o *Output) {
+	a.t.Helper()
+	a.check()
+	for b := o.Replies; len(b) > 0; b = b[binary.LittleEndian.Uint32(b):] {
+		if errno := int32(binary.LittleEndian.Uint32(b[4:])); binary.LittleEndian.Uint64(b[8:]) == 0 {
+			continue
+		} else if errno != 0 {
+			a.log = append(a.log, fmt.Sprintf("answer %d", -errno))
+		} else {
+			a.log = append(a.log, "answer")
+		}
+	}
+	for range o.Data {
+		a.log = append(a.log, "answer")
+	}
+	for _, c := range o.Chunks {
+		switch {
+		case c.Read:
+			a.log = append(a.log, "read")
+		case c.Punch != 0:
+			a.log = append(a.log, "punch")
+		case c.Granted:
+			a.log = append(a.log, fmt.Sprintf("flush [%d,%d)", c.Off, c.Off+c.len()))
+		default:
+			a.log = append(a.log, fmt.Sprintf("write [%d,%d)", c.Off, c.Off+c.len()))
+		}
+	}
+	for range o.Txns {
+		a.log = append(a.log, "txn")
+	}
+	for _, rd := range o.Reads {
+		switch rd.Reg {
+		case meta.RegDrained:
+			a.log = append(a.log, "drained")
+		case meta.RegRelease:
+			a.log = append(a.log, "closed")
+		}
+	}
+}
+
+// steps runs f and returns what the machine did in it: its stores to the area and, after those of each step,
+// what it answered and sent.
+func (a *area) steps(f func()) string {
+	a.t.Helper()
+	a.log = nil
+	f()
+	a.check()
+	return strings.Join(a.log, ", ")
+}
+
+// checkKept checks a random run's area, if it has one.
+func (g *Mount) checkKept() {
+	if a, ok := g.cfg.Kept.(*area); ok {
+		a.check()
+	}
+}
