@@ -76,7 +76,7 @@ func (k Kernel) Resends() bool { return k.since(release(6, 9, 0)) }
 // operations in h. Its first request is INIT; a process's operation waits for INIT's reply.
 func (k Kernel) Mount(now func() core.Tick, h *History) *Mount {
 	// fuse_conn_init (inode.c) starts attr_version at 1, as a request sent at 0 has its reply's attributes taken unchecked.
-	m := &Mount{k: k, attrVersion: 1, now: now, hist: h, replies: map[uint64]func(int32, []byte) error{}, closing: map[uint64]bool{}, undoing: map[uint32]bool{},
+	m := &Mount{k: k, attrVersion: 1, now: now, hist: h, replies: map[uint64]func(int32, []byte) error{}, closing: map[uint64]bool{}, undoing: map[uint32]undo{},
 		dentries: map[string]dentry{}, inodes: map[uint64]*inode{}}
 	m.send(&fuseproto.Request{Opcode: fuseproto.OpInit, Init: fuseproto.InitIn{Major: 7, Minor: k.minor, MaxReadahead: 128 << 10,
 		Flags: k.flags}}, m.initReply)
@@ -116,6 +116,11 @@ func (k Kernel) directDrops(off, n, written int64, after bool) (first, last int6
 	}
 	return off / PageSize, (off + n - 1) / PageSize
 }
+
+// undoesRing reports whether an io_uring's write through a direct handle goes through fuse_direct_IO without
+// O_DIRECT too, which truncates the file after one past the size that failed (fuse_direct_write_iter, file.c):
+// 6.13 stopped asking for the flag.
+func (k Kernel) undoesRing() bool { return k.since(release(6, 13, 0)) }
 
 // keepsFailedWrite reports whether a WRITE that failed or came back short leaves the pages it
 // filled whole uptodate, holding bytes the daemon did not take: 1a061c554253 (7.3) stopped

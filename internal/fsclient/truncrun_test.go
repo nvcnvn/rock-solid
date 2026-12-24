@@ -625,7 +625,8 @@ func TestTheTruncateRunKeepsItsInvariantsRecreatingFiles(t *testing.T) {
 // that does not wait for the openers' drains (neg-no-drain), writing back, with writes landing at
 // their flush; a drain ask with no purge pending that cuts the writes acknowledged since
 // (neg-drain-late-ask), caught on about 94 seeds in 100; a gap that holds bytes gone over without a
-// settle (neg-extend-unsettled), which shows a crashed client's. Writing through, the run catches
+// settle (neg-extend-unsettled), which shows a crashed client's; the kernel's truncate after an io_uring's failed write
+// taken for a program's where the write had no O_DIRECT. Writing through, the run catches
 // no-drain about once in 300 seeds; meta's TestAPurgeOfAnOpenFileWaitsForItsDrain has it.
 func TestPlantedTruncateBugsFailTheTruncateRun(t *testing.T) {
 	budget := seeds.Budget{Seeds: plantBudget}
@@ -641,6 +642,7 @@ func TestPlantedTruncateBugsFailTheTruncateRun(t *testing.T) {
 		{plants{noDrain: true}, 3, seeds.For(18, 300), true},
 		{plants{shortRead: true}, 0, seeds.For(40, 40), false},
 		{plants{unsettled: true}, 7, seeds.For(7, 20), true},
+		{plants{undoFlagAlone: true}, 3, seeds.For(11, 60), true},
 	} {
 		if !seeds.Catch(t, &budget, c.seed, c.n, func(seed uint64) (bool, error) {
 			r := newTruncRun(t, seed, c.p)

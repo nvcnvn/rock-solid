@@ -575,6 +575,19 @@ func (r *fsRun) fence(d *daemon) {
 	r.take(d)
 }
 
+// opener is a process that holds only its request's credentials, in the call its kernel has it in: an io_uring's can't be
+// told. After a call that began before the daemon adopted the mount it can, or the runs would meet the one loss that
+// docs/operator/concepts/guarantees.md leaves: such a daemon may not know that a part of the call failed, and cuts as asked.
+func (d *daemon) opener(p Opener) *Creds {
+	switch adopted, ring, undoing := d.mount.Undoing(p.PID); {
+	case undoing && ring && !adopted:
+		return &Creds{Call: CallUnknown}
+	case undoing:
+		return &Creds{Call: CallWrite}
+	}
+	return &Creds{Call: CallTruncate}
+}
+
 // evict fences d's session: at once, or in a run that purges and in one whose steps the recall model
 // checks as the control plane does, once the daemon, cut off from renewing until past its lease's
 // end, has let its lease run out, since a drain that ends at the fence, and the model, rely on the

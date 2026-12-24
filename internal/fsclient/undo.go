@@ -55,7 +55,7 @@ func (m *Machine) undone(o *op, n *node) bool {
 // O_DIRECT, or since Linux 6.13 any by io_uring or libaio through a handle opened for direct I/O
 // (fuse_direct_write_iter), which look like a pwrite's, after which it sends none.
 func (m *Machine) undoes(h *handle) bool {
-	return h != nil && (h.odirect || h.direct)
+	return h != nil && (h.odirect || h.direct && !m.plant.undoFlagAlone)
 }
 
 // undoesWrite is undoes for the call that sent o, a WRITE.
