@@ -1194,6 +1194,10 @@
                 "type": "string",
                 "x-rock-solid-name": false
               },
+              "held_us": {
+                "minimum": 0,
+                "type": "integer"
+              },
               "path": {
                 "type": "string",
                 "x-rock-solid-name": true

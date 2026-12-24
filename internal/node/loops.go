@@ -6,6 +6,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/lease"
 	"github.com/nvcnvn/rock-solid/internal/loop"
 	"github.com/nvcnvn/rock-solid/internal/meta"
+	"github.com/nvcnvn/rock-solid/internal/ops"
 )
 
 // NodeLoop is the half of a storage node's first loop that does no I/O: its Node, started at the
@@ -37,7 +38,8 @@ func (m *NodeLoop) Take(ctx *core.Context, device uint64, o *DeviceOutput) {
 // hold, and Out, what the calls since the last Reset output, of which Out.Clone is what the
 // node's loop takes. Until the Device starts the loop keeps the voter the node last moved to and
 // the newest placement table and delta, which the Device takes as it starts, answers a Txn or
-// Read as a server with no replica of its group does, and drops other messages. Cfg.Meta's tree
+// Read as a server with no replica of its group does, and drops other messages. While Cfg.Held says that something else
+// holds the device it starts at no membership but keeps the newest too, until Claimed. Cfg.Meta's tree
 // is the caller's; the loop draws its Raft seed and leases as the Device starts.
 type DeviceLoop struct {
 	Cfg    DeviceConfig
@@ -49,6 +51,8 @@ type DeviceLoop struct {
 	// began is the loop's first Begin, which the restart wait counts from: the device was claimed
 	// before it, so no earlier run grants a lease past it.
 	began lease.Time
+	// heldAt is when the loop of a device held elsewhere began.
+	heldAt core.Tick
 }
 
 type loopPlants struct {
@@ -60,13 +64,45 @@ type loopPlants struct {
 }
 
 // Begin empties Out for a new call and notes when the loop's first came. It panics unless the caller opened the device, which
-// claims it, and so knows its Blocks, or failed to.
+// claims it, and so knows its Blocks, failed to, or found it held.
 func (m *DeviceLoop) Begin(ctx *core.Context) {
-	if m.Cfg.Blocks == 0 && m.Cfg.Err == nil {
+	if m.Cfg.Blocks == 0 && m.Cfg.Err == nil && m.Cfg.Held == nil {
 		panic("node: a device's loop began before its device was claimed")
 	}
 	m.Out.Reset()
+	if m.Cfg.Held == nil {
+		m.note(ctx)
+	} else if m.heldAt == 0 {
+		m.heldAt = ctx.Now
+	}
+}
+
+// Claimed ends the wait for a device something else held: the caller claimed it, of blocks blocks, or could not open it for
+// err. The restart wait counts from ctx, which must be read after the claim, as the last holder may have granted a lease until then.
+func (m *DeviceLoop) Claimed(ctx *core.Context, blocks uint64, err error) {
+	m.Cfg.Held, m.Cfg.Blocks, m.Cfg.Err = nil, blocks, err
 	m.note(ctx)
+	if o := m.early; o.Member {
+		m.early = Output{}
+		m.start(ctx, &o)
+	}
+}
+
+// Facts copies the device's part of the node's facts into f, which until its Device starts is its identity and what it waits for.
+func (m *DeviceLoop) Facts(ctx *core.Context, f *ops.Facts) {
+	if m.D != nil {
+		m.D.Facts(ctx, f)
+		return
+	}
+	k := ops.Disk{Loop: m.Cfg.Loop, Device: m.Cfg.Device, State: "waiting"}
+	switch {
+	case m.Cfg.Held != nil:
+		k.State, k.Error, k.HeldUs = "held", m.Cfg.Held.Error(), ctx.Now-m.heldAt
+	case m.Cfg.Err != nil:
+		k.State, k.Error = "failed", m.Cfg.Err.Error()
+	}
+	f.Disks = append(f.Disks, k)
+	f.Loops = ops.AppendLoop(f.Loops, m.Cfg.Loop, ctx.Pool)
 }
 
 func (m *DeviceLoop) note(ctx *core.Context) {
@@ -119,10 +155,16 @@ func (m *DeviceLoop) Take(ctx *core.Context, o *Output) bool {
 		m.D.Take(ctx, o, &m.Out)
 		return false
 	}
-	if !o.Member {
+	if !o.Member || m.Cfg.Held != nil {
 		m.keep(o)
 		return false
 	}
+	m.start(ctx, o)
+	return true
+}
+
+// start builds the Device at the membership o, and hands it what the loop kept.
+func (m *DeviceLoop) start(ctx *core.Context, o *Output) {
 	m.note(ctx)
 	rng := core.NewRand(^m.Cfg.Seed)
 	raft := &m.Cfg.Meta.Shard.Raft
@@ -135,7 +177,6 @@ func (m *DeviceLoop) Take(ctx *core.Context, o *Output) bool {
 	m.D.Take(ctx, &m.early, &m.Out)
 	m.early = Output{}
 	m.D.Take(ctx, o, &m.Out)
-	return true
 }
 
 // keep keeps what o holds for a Device not yet started.
@@ -143,6 +184,13 @@ func (m *DeviceLoop) keep(o *Output) {
 	e := &m.early
 	if o.Moved && !m.plants.keepFirstVoter {
 		e.Moved, e.Ctl = true, o.Ctl
+	}
+	if o.Member {
+		plans := o.Plans
+		if plans == nil {
+			plans = e.Plans
+		}
+		e.Member, e.Disks, e.Epoch, e.Grants, e.Plans, e.Maint, e.Format = true, o.Disks, o.Epoch, o.Grants, plans, o.Maint, o.Format
 	}
 	if m.plants.dropPreStartTable {
 		return

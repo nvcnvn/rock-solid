@@ -27,7 +27,8 @@ const MetaTimer core.TimerID = 0x6d657461 << 32
 // loop that owns it, its store's settings, the seed of its source, which the daemon takes from
 // the operating system at each start, so a format a crash cut short is formatted again under
 // another log ID, the control-plane group's ID, the voter its replica reports to until
-// Authority names another, and the error opening the device, if any, which leaves it failed;
+// Authority names another, and the error opening the device, if any, which leaves it failed, or Held,
+// the error opening it while something else holds it, which its loop waits out (DeviceLoop.Claimed);
 // Host is the loop that owns the device, Rounds its log there, Metas the settings of the
 // MetaStore replicas the disk may hold, one per group: a store opened restores each replica its
 // manifest names, under the group, replica ID and owner the disk records, with the rest of the
@@ -44,6 +45,7 @@ type DeviceConfig struct {
 	Group  uint64
 	Ctl    core.NodeID
 	Err    error
+	Held   error
 	Host   *loop.Loop
 	Rounds *loop.Log
 	Metas  []meta.RoundConfig
