@@ -1,0 +1,3 @@
+From the coordinator, 05:59: the fresh random round on the stack found two seeds that fail on this change and pass on main. They are yours to know, a fix session (rotfix531) takes them; go on with your own list.
+- `go test ./internal/disklog -run '^TestDamagedSegmentHeadersNeverLoseARoundUnseen$' -seed 4295050824838 -seeds.first=4295050822000`: "a write of 4096 bytes at block 1075 lands on the acknowledged record of LSN 3, at 1075+64"
+- `go test ./internal/disklog -run '^TestRandomCrashesOverChunkSlotsOpen$' -seed 644257623735 -seeds.first=644257623300`: "cycle 7: recovered to LSN 0, log corrupt at LSN 78; LSN 78 was acknowledged"
