@@ -13,8 +13,8 @@
 # UNITS, lines of "package test i/k [r | first count]" as scripts/gate-plan.sh --seeds plans them, runs
 # instead each unit, the i-th of k contiguous parts of that test's seeds (of range r as SEEDS_RANGE=r has
 # them, with r; count seeds from first, with both), in a process of its own, JOBS at a time in the order
-# given, so no process waits for another test's slowest part. A unit given a first seed and a count, a
-# gate's fresh seeds, does not stop the others when it fails, and its FAIL line says "fresh" and ends with
+# given, so no process waits for another test's slowest part. A unit given a first seed and a count, as
+# scripts/seeds-fresh.sh runs the rest of a part (no gate plans one), does not stop the others when it fails, and its FAIL line says "fresh" and ends with
 # the replay command, for scripts/seeds-fresh.sh to judge; with FRESH_MAIN, a checkout of main's tip, the seed
 # is replayed there at once, and a seed main's tip passes (or runs without failing the test) stops the run as
 # a fixed seed's failure does, so a gate fails within minutes of it; a seed main's tip fails too ends its FAIL line

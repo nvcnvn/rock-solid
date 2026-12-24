@@ -248,42 +248,37 @@ echo '+GOMEMLIMIT=${GOMEMLIMIT:-2GiB}' >>"$XDG_CACHE_HOME/seeds.diff"
 SEEDS_DIFF=$XDG_CACHE_HOME/seeds.diff reachplan "a line of seeds.sh off its list" all scripts/seeds.sh
 printf '%s\n' '@@ -3 +3 @@' '+internal/lease TestNotInTheList 5' >"$XDG_CACHE_HOME/seeds.diff"
 SEEDS_DIFF=$XDG_CACHE_HOME/seeds.diff reachplan "an added line that is not the list's" all scripts/seeds.sh
-# A test of a package the change touches, a file in its directory or its testdata, runs fresh seeds as well: as many as
-# its seconds in seed-times.tsv say take FRESH_SECS (600 s), at least its own count, from the first seed of range 2^31 +
-# the commit's first 12 hex digits mod 2^20, each once; one the change only reaches runs none.
-# freshplan WHAT SHA RANGE PACKAGES PATH...: the plan's units with a fifth word start at RANGE times the test's count and
-# hold every seed of exactly PACKAGES' tests once, as many as the budget says.
-freshplan() {
-	local what=$1 sha=$2 want=$3 pkgs=$4 units got
-	shift 4
-	printf '%s\n' "$@" >"$XDG_CACHE_HOME/changed"
-	units=$(env PATH="$XDG_CACHE_HOME/bin:$PATH" EVENT=push MAC_RUNNERS=2@1000000 SYS2_UP=yes SYS2_LOAD=0 NOW=1200 GH_REPO=o/r GITHUB_SHA=$sha \
-		CHANGED_FILE="$XDG_CACHE_HOME/changed" scripts/gate-plan.sh --seeds | jq -r '.[].units' | awk 'NF == 5')
-	got=$(awk 'NR == FNR { if (NF == 3) n[$2] = $3; next } NF { print $4 / n[$2] }' <(sed -n '/^tests="$/,/^"$/p' scripts/seeds.sh) - <<<"$units" |
-		sort -u | paste -s -d ' ' -)
-	[ "$got" = "$want" ] || { echo "gate-branch-test: --seeds, $what: fresh ranges \"$got\", want \"$want\"" >&2; exit 1; }
-	got=$(awk 'NF { split($3, p, "/"); k[$1 " " $2 " " $5] = k[$1 " " $2 " " $5] " " p[2]; seen[$1 " " $2 " " $5 " " $3]++ }
-		END { for (t in k) { n = split(k[t], a, " "); ok = 1; for (i = 1; i <= n; i++) ok = ok && a[i] == n && seen[t " " (i - 1) "/" n] == 1; print t, (ok ? "once" : "not once") } }' <<<"$units" | sort)
-	got=$(diff <(grep . <<<"$got" || true) <(sed -n '/^tests="$/,/^"$/p' scripts/seeds.sh | awk -v p=" $pkgs " 'NF == 3 && index(p, " " $1 " ")' |
-		awk 'NR == FNR { s[$1 " " $2] = $3; next } { t = s[$1 " " $2]; t = t == "" ? 600 : t > 0 ? t : 1; print $1, $2, (t < 600 ? int($3 * 600 / t) : $3), "once" }' scripts/seed-times.tsv - | sort) |
-		grep '^[<>]' | head -3) || true
-	[ -z "$got" ] || { echo "gate-branch-test: --seeds, $what: fresh seeds not the budget's of $pkgs once each: $got" >&2; exit 1; }
-}
-freshplan "a change to the toy simulator" 000000000000ab 2147483648 internal/sim/toy internal/sim/toy/toy.go
-freshplan "cmd/rock-solid's testdata" ffffffffffff00 2148532223 cmd/rock-solid cmd/rock-solid/testdata/operator/x.json
-freshplan "go.mod and internal/lease" 0123456789abff 2147977643 internal/lease go.mod internal/lease/lease.go
-freshplan "a design page" 0123456789abff "" "" docs/design/x.md
+# The gate runs no random seeds: each seeded test of the packages reached has each part of its own count once, with no first seed of its own, and
+# another commit with the same change gets the same units. scripts/dev/round.sh runs random ones before the gate.
+for sha in 000000000000ab ffffffffffff00; do
+	printf '%s\n' go.mod internal/lease/lease.go >"$XDG_CACHE_HOME/changed"
+	env PATH="$XDG_CACHE_HOME/bin:$PATH" EVENT=push MAC_RUNNERS=2@1000000 SYS2_UP=yes SYS2_LOAD=0 NOW=1200 GH_REPO=o/r GITHUB_SHA=$sha \
+		CHANGED_FILE="$XDG_CACHE_HOME/changed" scripts/gate-plan.sh --seeds | jq -r '.[].units' >"$XDG_CACHE_HOME/units.$sha"
+done
+cmp "$XDG_CACHE_HOME/units.000000000000ab" "$XDG_CACHE_HOME/units.ffffffffffff00" ||
+	{ echo "gate-branch-test: --seeds: two commits of one change get other seeds" >&2; exit 1; }
+got=$(awk 'NF != 3 { print "more than a part:", $0; next } { split($3, p, "/"); if (!seen[$1 " " $2 " " p[1]]++) n[$1 " " $2]++; k[$1 " " $2] = p[2] }
+	END { for (t in k) print t, (n[t] == k[t] ? "whole" : "not whole") }' "$XDG_CACHE_HOME/units.000000000000ab" | sort)
+[ "$(sort "$XDG_CACHE_HOME/units.000000000000ab" | uniq -d)" = "" ] && [ "$got" = "$(sed -n '/^tests="$/,/^"$/p' scripts/seeds.sh | awk 'NF == 3 { print $1, $2, "whole" }' | sort)" ] ||
+	{ echo "gate-branch-test: --seeds: not each seeded test's own seeds once and nothing else: $(grep -v ' whole$' <<<"$got" | head -3)" >&2; exit 1; }
+# Stage 1 has every unit of the packages whose own files, testdata included, the change touches; stage 2 the units of those it only reaches.
+printf '%s\n' internal/fsclient/writeback.go cmd/rock-solid/testdata/operator/x.json >"$XDG_CACHE_HOME/changed"
+got=$(env PATH="$XDG_CACHE_HOME/bin:$PATH" EVENT=push MAC_RUNNERS=2@1000000 SYS2_UP=yes SYS2_LOAD=0 NOW=1200 GH_REPO=o/r \
+	CHANGED_FILE="$XDG_CACHE_HOME/changed" scripts/gate-plan.sh --seeds 1 2 | jq -r '[.[].units | split("\n")[] | split(" ")[0]] | unique | join(" ")')
+one=$(head -1 <<<"$got") two=$(tail -n +2 <<<"$got")
+[ "$one" = "cmd/rock-solid internal/fsclient" ] && [[ " $two " == *" internal/node "* && " $two " != *" internal/fsclient "* && " $two " != *" cmd/rock-solid "* ]] ||
+	{ echo "gate-branch-test: --seeds 1 2, a change of two packages: stage 1 has \"$one\", stage 2 \"$two\"" >&2; exit 1; }
 # Each job starts the units of the packages the change touches or whose tests import one (internal/node's import
-# internal/fsclient), their own seeds before fresh ones, then the rest it reaches (none here).
-printf '%s\n' internal/fsclient/writeback.go >"$XDG_CACHE_HOME/changed"
+# internal/fsclient), then the rest it reaches: here a script more, so every package.
+printf '%s\n' internal/fsclient/writeback.go scripts/gate-test.sh >"$XDG_CACHE_HOME/changed"
 seeds=$(env PATH="$XDG_CACHE_HOME/bin:$PATH" EVENT=push MAC_RUNNERS=2@1000000 SYS2_UP=yes SYS2_LOAD=0 NOW=1200 GH_REPO=o/r GITHUB_SHA=00000000000001 \
 	GITHUB_STEP_SUMMARY="$XDG_CACHE_HOME/summary" CHANGED_FILE="$XDG_CACHE_HOME/changed" scripts/gate-plan.sh --seeds)
 near=$(sed -n 's/^seeded packages whose units start first in their jobs: //p' "$XDG_CACHE_HOME/summary")
 got=$(jq -r '.[].units + "\n"' <<<"$seeds" | awk -v near=" $near " '
 	!NF { c = 0; next }
-	{ k = index(near, " " $1 " ") ? (NF == 5 ? 1 : 0) : 2; if (k < c) print "class", k, "after", c ":", $0; c = k; n[k]++ }
-	END { print n[0] + 0, n[1] + 0, n[2] + 0 }')
-[[ " $near " == *" internal/fsclient "* && " $near " == *" internal/node "* && $got != *after* && $got != "0 "* && $got != *" 0 "* ]] ||
+	{ k = index(near, " " $1 " ") ? 0 : 1; if (k < c) print "class", k, "after", c ":", $0; c = k; n[k]++ }
+	END { print n[0] + 0, n[1] + 0 }')
+[[ " $near " == *" internal/fsclient "* && " $near " == *" internal/node "* && $got != *after* && $got != "0 "* && $got != *" 0" ]] ||
 	{ echo "gate-branch-test: --seeds, a change to internal/fsclient: near \"$near\", order: $got" >&2; exit 1; }
 # --tests: the test jobs holding a package the change reaches, every one on a change reached() can't classify;
 # rest when scripts/raft-tests.sh, which its job runs, changes. --rest and the named jobs are go list's packages once.
@@ -309,23 +304,22 @@ testplan "an empty change list" "$alljobs" ""
 [ "$( (scripts/gate-plan.sh --rest; go list ./internal/chunkstore ./cmd/rock-solid ./internal/lsm ./internal/fsclient) | sort)" = "$(go list ./... | sort)" ] ||
 	{ echo "gate-branch-test: --rest and the named test jobs are not go list's packages once" >&2; exit 1; }
 # --seed-times: from the run's seeds jobs that have ended, a test's seconds over its own count from its hosted parts,
-# fresh seeds' too, rounded up: 607 s over 3,333 + 111,111 seeds is 53.04 s for 10,000; a Mac part ignored; other rows
-# kept, SEED_TIMES's.
+# rounded up: 107 s over two of three parts is 160.5 s for 10,000; a Mac part ignored; other rows kept, SEED_TIMES's.
 jq -n '{jobs: [{id: 11, name: "seeds (1)"}, {id: 12, name: "seeds (2 rs-mac)"}, {id: 13, name: "seeds (3)"},
 	{id: 14, name: "seeds (4)", status: "in_progress"}, {id: 15, name: "lint"}] | map({status: "completed"} + .)}' >"$XDG_CACHE_HOME/jobs-1.json"
 printf 'T ok internal/core TestPoolIsFirstFit: part 0/2 of 10000 seeds in 10 s\n' >"$XDG_CACHE_HOME/log-11"
 printf 'T ok internal/core TestPoolIsFirstFit: part 1/2 of 10000 seeds in 5 s\n' >"$XDG_CACHE_HOME/log-12"
 printf 'T ok internal/lease TestNoLeaseOutlastsItsGrant: part %s in %s s\n' "0/3 of 10000 seeds from 42949672970000" 7 \
-	"1/3 of 333333 fresh seeds from 21474836480000" 600 >"$XDG_CACHE_HOME/log-13"
+	"1/3 of 10000 seeds from 42949672970000" 100 >"$XDG_CACHE_HOME/log-13"
 printf 'T ok internal/core TestPoolIsFirstFit: part 1/2 of 10000 seeds in 500 s\n' >"$XDG_CACHE_HOME/log-14"
 printf 'T ok internal/core TestPoolIsFirstFit: part 1/2 of 10000 seeds in 500 s\n' >"$XDG_CACHE_HOME/log-15"
 got=$(env PATH="$XDG_CACHE_HOME/bin:$PATH" GH_REPO=o/r scripts/gate-plan.sh --seed-times 1)
 [ "$(grep -c . <<<"$got")" = "$(grep -c . scripts/seed-times.tsv)" ] && grep -qx $'internal/core\tTestPoolIsFirstFit\t20' <<<"$got" &&
-	grep -qx $'internal/lease\tTestNoLeaseOutlastsItsGrant\t54' <<<"$got" &&
+	grep -qx $'internal/lease\tTestNoLeaseOutlastsItsGrant\t161' <<<"$got" &&
 	[ "$(grep -v -e TestPoolIsFirstFit -e TestNoLeaseOutlasts <<<"$got")" = "$(grep -v -e TestPoolIsFirstFit -e TestNoLeaseOutlasts scripts/seed-times.tsv)" ] ||
-	{ echo "gate-branch-test: --seed-times: not 20 s for TestPoolIsFirstFit, 54 s for TestNoLeaseOutlastsItsGrant and every other row kept" >&2; exit 1; }
+	{ echo "gate-branch-test: --seed-times: not 20 s for TestPoolIsFirstFit, 161 s for TestNoLeaseOutlastsItsGrant and every other row kept" >&2; exit 1; }
 got=$(env PATH="$XDG_CACHE_HOME/bin:$PATH" GH_REPO=o/r SEED_TIMES=/dev/null scripts/gate-plan.sh --seed-times 1)
-[ "$got" = $'internal/core\tTestPoolIsFirstFit\t20\ninternal/lease\tTestNoLeaseOutlastsItsGrant\t54' ] ||
+[ "$got" = $'internal/core\tTestPoolIsFirstFit\t20\ninternal/lease\tTestNoLeaseOutlastsItsGrant\t161' ] ||
 	{ echo "gate-branch-test: --seed-times over an empty SEED_TIMES: not the run's two measures alone: $got" >&2; exit 1; }
 # --measured: the newest seed-times artifact of a run pushed to a gate/ branch of this repository, not a fork's, main's
 # or an expired one; nothing with none.
@@ -336,32 +330,23 @@ printf 'internal/core\tTestPoolIsFirstFit\t%s\n' 7 >"$XDG_CACHE_HOME/artifact-50
 [ "$(env PATH="$XDG_CACHE_HOME/bin:$PATH" GH_REPO=o/r scripts/gate-plan.sh --measured)" = $'internal/core\tTestPoolIsFirstFit\t7' ] &&
 	echo '{"artifacts": []}' >"$XDG_CACHE_HOME/artifacts.json" && [ -z "$(env PATH="$XDG_CACHE_HOME/bin:$PATH" GH_REPO=o/r scripts/gate-plan.sh --measured)" ] ||
 	{ echo "gate-branch-test: --measured: not gate/a's artifact, or not nothing with none" >&2; exit 1; }
-# --seed-report: the rows the plan read, SEED_TIMES's over the table's; each kind's seconds on every runner; times the row
-# its off-Mac parts took, scaled to all its parts and, for fresh seeds, to their count: 1800 s of 333333 seeds against
-# 10 s of 10000 is 5.4, a FLAG; "-" for a kind none of whose parts printed.
-printf 'internal/core\tTestPoolIsFirstFit\t20\ninternal/lease\tTestNoLeaseOutlastsItsGrant\t10\n' >"$XDG_CACHE_HOME/measured.tsv"
+# --seed-report: the rows the plan read, SEED_TIMES's over the table's; the seconds on every runner; times the row
+# the off-Mac parts took, scaled to all parts: 107 s of two of three parts against 100 s is 1.6, a FLAG.
+printf 'internal/core\tTestPoolIsFirstFit\t20\ninternal/lease\tTestNoLeaseOutlastsItsGrant\t100\n' >"$XDG_CACHE_HOME/measured.tsv"
 got=$(env PATH="$XDG_CACHE_HOME/bin:$PATH" GH_REPO=o/r SEED_TIMES="$XDG_CACHE_HOME/measured.tsv" scripts/gate-plan.sh --seed-report 1 | tail -n +3)
-[ "$got" = $'| internal/lease TestNoLeaseOutlastsItsGrant | 10 | 7 | 600 | 5.4 | FLAG |\n| internal/core TestPoolIsFirstFit | 20 | 15 | - | 1.0 |  |' ] ||
+[ "$got" = $'| internal/lease TestNoLeaseOutlastsItsGrant | 100 | 107 | 1.6 | FLAG |\n| internal/core TestPoolIsFirstFit | 20 | 15 | 1.0 |  |' ] ||
 	{ echo "gate-branch-test: --seed-report: $got" >&2; exit 1; }
 # A SEED_TIMES row that is not a whole number of seconds is left out, the table's read instead.
 printf 'internal/core\tTestPoolIsFirstFit\t1.5\ninternal/lease\tTestNoLeaseOutlastsItsGrant\tabc\n' >"$XDG_CACHE_HOME/measured.tsv"
 got=$(env PATH="$XDG_CACHE_HOME/bin:$PATH" GH_REPO=o/r SEED_TIMES="$XDG_CACHE_HOME/measured.tsv" scripts/gate-plan.sh --seed-report 1 | awk -F' *[|] *' 'NR > 2 { print $2, $3 }' | sort)
 [ "$got" = "$(awk -F'\t' '$2 == "TestPoolIsFirstFit" || $2 == "TestNoLeaseOutlastsItsGrant" { print $1 " " $2, $3 }' scripts/seed-times.tsv | sort)" ] ||
 	{ echo "gate-branch-test: --seed-report over rows not whole numbers: $got" >&2; exit 1; }
-# The plan's slowest runner past CAP_SECS, and later by more than a part than with the floor, each test's own count,
-# cuts the fresh budget, here to the floor, and says so: 6,000,000 s of fresh seeds end it hours later.
-echo internal/lease/lease.go >"$XDG_CACHE_HOME/changed"
-got=$(env PATH="$XDG_CACHE_HOME/bin:$PATH" EVENT=push MAC_RUNNERS=2@1000000 SYS2_UP=yes SYS2_LOAD=0 NOW=1200 GH_REPO=o/r CAP_SECS=1 FRESH_SECS=6000000 \
-	GITHUB_STEP_SUMMARY="$XDG_CACHE_HOME/summary" CHANGED_FILE="$XDG_CACHE_HOME/changed" scripts/gate-plan.sh --seeds | jq -r '.[].units' | awk 'NF == 5 { print $2, $5 }' | sort -u)
-want=$(sed -n '/^tests="$/,/^"$/p' scripts/seeds.sh | awk '$1 == "internal/lease" { print $2, $3 }' | sort)
-[ "$got" = "$want" ] && grep -q "run 0 s of fresh seeds per test .*; cut from 6000000 s, with which the plan ends at [0-9]* s on the runners online, past 1 s, to end at [0-9]* s" "$XDG_CACHE_HOME/summary" ||
-	{ echo "gate-branch-test: --seeds past CAP_SECS: fresh counts \"$got\", want \"$want\", or no cut in the summary" >&2; exit 1; }
 # Each reached test runs the regression range main last passed for it (LEDGER, tools/sweep regress): the lane's, but a
 # test that failed there its last passing one; range 0, no fourth word, with no ledger.
 printf '2026-12-13T00:00:00Z\taaa\t%s\t100\t6\t1.0\t%s\t%s\n' 4294967300 ok - 4294967301 fail TestNoLeaseOutlastsItsGrant@5 >"$XDG_CACHE_HOME/ledger.tsv"
 echo go.mod >"$XDG_CACHE_HOME/changed"
 got=$(env PATH="$XDG_CACHE_HOME/bin:$PATH" EVENT=push MAC_RUNNERS=2@1000000 SYS2_UP=yes SYS2_LOAD=0 NOW=1200 GH_REPO=o/r CHANGED_FILE="$XDG_CACHE_HOME/changed" \
-	LEDGER="$XDG_CACHE_HOME/ledger.tsv" scripts/gate-plan.sh --seeds | jq -r '.[].units' | awk 'NF < 5 { print $2, $4 }' | sort -u)
+	LEDGER="$XDG_CACHE_HOME/ledger.tsv" scripts/gate-plan.sh --seeds | jq -r '.[].units' | awk '{ print $2, $4 }' | sort -u)
 want=$(sed -n '/^tests="$/,/^"$/p' scripts/seeds.sh | awk 'NF == 3 { print $2, ($2 == "TestNoLeaseOutlastsItsGrant" ? 4294967300 : 4294967301) }' | sort -u)
 [ "$got" = "$want" ] || { echo "gate-branch-test: --seeds with a ledger: ranges $(diff <(echo "$got") <(echo "$want") | head -3)" >&2; exit 1; }
 # --conform, the gate's conform jobs: the scripted traces once, sweep parts holding seeds 0 to 39 once each, and
@@ -485,16 +470,6 @@ for m in 1 2; do
 	[ "$longest" -le 900 ] ||
 		{ echo "gate-branch-test: --seeds, 140 hosted jobs elsewhere, $m Mac runners: a Mac job planned for $longest s" >&2; exit 1; }
 done
-# 180 hosted jobs queued elsewhere put the hosted runners 2,700 s back, past CAP_SECS, whatever the fresh seeds: a
-# lease change's fresh seeds, which the Macs and sys2 end long before, keep their budget, as cutting them ends the
-# plan no sooner (gatespeed-review: the cut fell to the floor for an end of 3,501 s against 3,450).
-jq -n '[range(180) | {status: "queued", labels: ["ubuntu-latest"]}] | {jobs: .}' >"$XDG_CACHE_HOME/jobs-5.json"
-echo internal/lease/lease.go >"$XDG_CACHE_HOME/changed"
-: >"$XDG_CACHE_HOME/summary"
-env PATH="$XDG_CACHE_HOME/bin:$PATH" EVENT=push MAC_RUNNERS=2@1000000 SYS2_UP=yes SYS2_LOAD=0 NOW=1200 GH_REPO=o/r GITHUB_RUN_ID=6 \
-	GITHUB_STEP_SUMMARY="$XDG_CACHE_HOME/summary" CHANGED_FILE="$XDG_CACHE_HOME/changed" scripts/gate-plan.sh --seeds >/dev/null
-grep -q "which run 600 s of fresh seeds per test" "$XDG_CACHE_HOME/summary" ||
-	{ echo "gate-branch-test: --seeds, hosted 2,700 s back: fresh seeds cut though the cut ends the plan no sooner: $(grep -o 'which run.*' "$XDG_CACHE_HOME/summary")" >&2; exit 1; }
 # 12-08: in a burst of gates the first took both Macs and every later one planned none, though the Macs' backlog
 # was 15 minutes and hosted's 100: another run's job on a self-hosted runner delays it, it doesn't remove it.
 jq -n '[range(93) | {status: "queued", labels: ["ubuntu-latest"]}] + [range(4) | {status: "queued", labels: ["self-hosted", "rs-mac"]}]

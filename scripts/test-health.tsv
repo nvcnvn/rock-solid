@@ -13,7 +13,7 @@ A bug planted on purpose: found, recorded and reported (the hosted sweep's weekl
 Random-seed runs on the lent laptop (night sweep)	sweep-night.yml	ledger	night	seeds	50000	26	seeds
 Random-seed runs on our machines' idle cores (fleet)	-	ledger	fleet	seeds	100000	26	seeds
 Every random-seed test on main's newest code (seeds-main)	seeds-main.yml	ledger	main	seeds	150000	72	seeds
-New random seeds before each merge (gate)	gate.yml	push	^seeds 	^ok .* fresh seeds from \d+	100	72	batches of seeds passed
+The seeds main last passed, before each merge (gate)	gate.yml	push	^seeds 	^ok \S+ Test\S+: part \d+/\d+ of \d+ seeds	100	72	batches of seeds passed
 Protocol model checks, exhaustive (nightly models)	models.yml	schedule	^deep 	^ok +\S+/deep\S*:	45	26	model configurations passed
 Protocol model checks, random walks (nightly models)	models.yml	schedule	^sim 	^ok +\S+/ci\S*:	80	26	model configurations passed
 Code against protocol model, fixed runs (nightly conform)	conform.yml	schedule	^traces \(sweep	^ok +\S+:	1100	26	runs matched their model
