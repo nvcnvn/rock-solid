@@ -159,7 +159,7 @@ func TestManifestPieceRoundTrip(t *testing.T) {
 	if _, err := disklog.AppendManifestPiece(nil, nil, nil); !errors.Is(err, disklog.ErrTooLarge) {
 		t.Fatalf("a piece listing no manifest: %v", err)
 	}
-	if _, _, err := disklog.DecodeManifestPiece([]byte{1, 0, 0, 0}); !errors.Is(err, disklog.ErrMalformed) {
+	if _, _, err := disklog.DecodeManifestPiece([]byte{byte(disklog.FormatVersion), 0, 0, 0}); !errors.Is(err, disklog.ErrMalformed) {
 		t.Fatalf("a piece listing no manifest decoded: %v", err)
 	}
 	b[0]++

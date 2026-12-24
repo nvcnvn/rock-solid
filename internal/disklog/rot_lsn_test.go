@@ -7,6 +7,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/disklog/disklogtest"
 )
 
 // flip damages the bits of mask in byte at of a header.
@@ -54,7 +55,7 @@ func (h *harness) wantLost(durable uint64, lost ...uint64) {
 
 func (h *harness) flipAll(lba core.LBA, flips []flip) {
 	for _, f := range flips {
-		h.disk.FlipBit(lba, f.at, f.mask)
+		disklogtest.RotHeader(h.disk, lba, f.at, f.mask)
 	}
 }
 
@@ -95,7 +96,8 @@ func (h *harness) lastHeader() core.LBA {
 }
 
 // LSN 5's round is torn by a power cut: of its header, which spans two sectors, each lands without the other. It was
-// never acknowledged, and nothing is lost or in doubt that a header names.
+// never acknowledged, and nothing is lost or in doubt that a header names; with its data landed and one sector of its
+// header alone missing, the record is whole.
 func TestATornLastHeaderIsNotReportedLost(t *testing.T) {
 	for sectors := range 1 << 2 {
 		for _, data := range []bool{false, true} {
@@ -113,7 +115,11 @@ func TestATornLastHeaderIsNotReportedLost(t *testing.T) {
 				h.disk.CrashSectors(func(_ int, lba core.LBA, s int) bool {
 					return lba == at && sectors&(1<<min(s, 1)) != 0 || lba != at && data
 				})
-				h.wantLost(4)
+				if sectors == 2 && data {
+					h.wantLost(5)
+				} else {
+					h.wantLost(4)
+				}
 			})
 		}
 	}
