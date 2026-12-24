@@ -266,6 +266,71 @@ func (r *purgeRun) groupOf(i int, x uint32) (pg uint32, node uint32) {
 	return pg, c.Disks()[pgs[pg].Members[0].Disk-1].Node
 }
 
+// A placement group that answers one chunk's punch after 3 s and every other at once, as others of it are freed all the
+// while, is waited for long enough for that chunk in the end: what it answers at once does not cut the wait short before
+// the slow chunk is tried again, though they come first on the list.
+func TestASlowChunkOfAPlacementGroupThatServesIsFreed(t *testing.T) {
+	t.Parallel()
+	r := newPurgeRunOf(t, 0, purgePlants{}, runDisk{replicas: 1})
+	r.files = 120
+	if err := r.prepare(); err != nil {
+		t.Fatal(err)
+	}
+	r.afterGrace(r.files - 1)
+	lead, _ := r.leader()
+	slow := r.files - 2
+	at, pg := uint32(fileChunks), uint32(0)
+	for x := range uint32(fileChunks) {
+		if g, node := r.groupOf(slow, x); node != lead.sr.id {
+			at, pg = x, g
+		}
+	}
+	if at == fileChunks {
+		t.Fatal("every chunk of the file is on the leader's node, whose answers the run can't change")
+	}
+	var beside []int
+	for i := 0; i < slow; i += 2 {
+		for x := range uint32(fileChunks) {
+			if g, _ := r.groupOf(i, x); g == pg {
+				beside = append(beside, i)
+				break
+			}
+		}
+	}
+	ids := map[core.RequestID]bool{}
+	punch := r.sent
+	r.sent = func(dm *devMachine, a *core.Action) {
+		punch(dm, a)
+		var u chunkstore.Update
+		if k, err := chunkstore.Peek(a.Msg.Inline()); err == nil && k == chunkstore.KindPunch && chunkstore.DecodeUpdate(a.Msg.Inline(), 0, &u) == nil &&
+			u.Chunk == (core.ChunkID{Volume: 1, Inode: core.InodeID(fileIno(slow)), Index: at}) {
+			ids[u.ID] = true
+		}
+	}
+	l := r.answersLate(3 * PurgePatience)
+	late := r.hold
+	r.hold = func(dm *devMachine, a *core.Action) bool {
+		var rp chunkstore.Response
+		k, err := chunkstore.Peek(a.Msg.Inline())
+		return err == nil && k == chunkstore.KindReply && chunkstore.DecodeResponse(a.Msg.Inline(), 0, &rp) == nil && ids[rp.ID] && late(dm, a)
+	}
+	if err := r.change(slow); err != nil {
+		t.Fatal(err)
+	}
+	if !r.until(PurgePatience, func() bool { return r.purging(slow) }) {
+		t.Fatal("the slow file never came on the list")
+	}
+	for _, i := range beside {
+		if err := r.change(i); err != nil {
+			t.Fatal(err)
+		}
+		if r.until(2*PurgePatience, func() bool { l.deliver(); return !r.purging(slow) }) {
+			return
+		}
+	}
+	t.Fatalf("file %d is on the list after %d others of its chunk's placement group were freed", slow, len(beside))
+}
+
 // While a file waits for a chunk of a dead node, its chunks behind that one are not freed again at each try.
 func TestATryOfAFileOnADeadNodeSendsNoPunchBehindItsChunk(t *testing.T) {
 	t.Parallel()
