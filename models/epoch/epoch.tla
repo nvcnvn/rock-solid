@@ -995,9 +995,10 @@ AddIds(d, c, v, w) == IF w \in wm[d] THEN ids ELSE [ids EXCEPT ![d] = @ \cup {[c
 \* A copy from s carries the version of the session table s holds or copied
 \* under, as a floor: disk d's node orders no client write until the fencing
 \* table reaches it, while as a member it still takes the write's versions.
-CarryFence(s, d) ==
-    /\ cf' = IF dnode[s] \in sf \cup cf /\ ~Bug("FenceNotCarried") THEN cf \cup {dnode[d]} ELSE cf
+TakeFence(fenced, d) ==
+    /\ cf' = IF fenced /\ ~Bug("FenceNotCarried") THEN cf \cup {dnode[d]} ELSE cf
     /\ UNCHANGED sf
+CarryFence(s, d) == TakeFence(dnode[s] \in sf \cup cf, d)
 \* The versions of the write x names that n's resend table knows on its own disk.
 KnownOf(n, x) ==
     LET c == Writes[x.w].c
@@ -1731,13 +1732,15 @@ FullSources(n, p, c) ==
 \* good, as it persists no later decision of the PG. With FormerNoSource
 \* recovery reads from no such disk, and with FormerGatedNoSource from none
 \* that holds the version gated.
+FormerServes(e, c, K) ==
+    /\ dnode[e] # 0
+    /\ miss[e][c] = NoMiss
+    /\ ~Unproven(e, c)
+    /\ Newest(Held(e, c)) = K
 FormerSources(n, p, c) ==
     LET k == IvAt(n, p)
     IN IF Bug("FormerNoSource") \/ ~Decided(n, p, k) THEN {}
-       ELSE {e \in TheDec(n, p, k).fs[c] : /\ dnode[e] # 0
-                                           /\ miss[e][c] = NoMiss
-                                           /\ ~Unproven(e, c)
-                                           /\ Newest(Held(e, c)) = TheDec(n, p, k).kept[c]
+       ELSE {e \in TheDec(n, p, k).fs[c] : /\ FormerServes(e, c, TheDec(n, p, k).kept[c])
                                            /\ Bug("FormerGatedNoSource") => GatedOn(dnode[e], e, c) = {}}
 
 Sources(n, p, c) == UpIn(p, IvAt(n, p)) \cup FullSources(n, p, c) \cup FormerSources(n, p, c)
@@ -1897,21 +1900,43 @@ CopyKept(n, c, x, v) ==
     IN \/ Y # {} /\ v \notin Unkept({v}, y.kept[c])
        \/ k > x.k /\ \E z \in dec : z.p = x.p /\ z.k = k /\ v \notin Unkept({v}, z.kept[c])
 
-\* A copy to version v, read from s, mapped as RecoverFrom writes it, over the
-\* disk's versions of x.k and later. Like Recover's, s is an up member of x.k
-\* holding the kept version, never the primary's own disk. Of those, what a later decision dropped
+\* What a recovery read of c on disk s returns.
+Image(s, c) ==
+    [d |-> s, vs |-> dlog[s][c] \ Uncopied(s, c), wm |-> {i \in wm[s] : Writes[i].c \in ChunksOf(ChunkPG[c])},
+     ids |-> {g \in ids[s] : g.c = c /\ g.v \in Held(s, c)}, fence |-> dnode[s] \in sf \cup cf]
+
+\* Whether disk e, no up member of x.k, serves the read of c that x's primary
+\* sends it: one down for a full log (FullServes), or one the PG left, asked for
+\* the kept version (FormerServes). With SourceUnproven whatever a disk the PG
+\* left holds is taken for that version.
+LeftServes(x, c, e) ==
+    \/ e \in Mem(x.p, x.k) /\ FullServes(x.n, x.p, x.k, e, c)
+    \/ e \in x.fs[c] /\ (FormerServes(e, c, x.kept[c]) \/ (Bug("SourceUnproven") /\ dnode[e] # 0))
+
+\* The images a copy of x may hold: the source is an up member of x.k holding
+\* the kept version, never the primary's own disk, or a disk that served the
+\* read though it is none (LeftServes). The model takes the read with the map;
+\* a trace takes the image as it was when that disk read it, since a disk
+\* outside the interval may restart, be written to or go before the copy maps.
+CopyImages(x, c) ==
+    LET d == ddisk[x.n]
+    IN IF x.kept[c] = 0 THEN {Image(d, c)}
+       ELSE {Image(s, c) : s \in {e \in UpIn(x.p, x.k) \ {d} : x.kept[c] \in Held(e, c)}
+                                \cup {e \in Disk \ (UpIn(x.p, x.k) \cup {d}) : LeftServes(x, c, e)}}
+
+\* A copy to version v of image m, mapped as RecoverFrom writes it, over the
+\* disk's versions of x.k and later. Of those, what a later decision dropped
 \* stays dropped: Store.Settle never maps a write it dropped, and replay drops
 \* it again at the marker.
-CopyMaps(n, c, x, v, s) ==
+CopyMaps(n, c, x, v, m) ==
     LET d == ddisk[n]
         p == x.p
-        W == wm[d] \cup {i \in wm[s] : ChunkPG[Writes[i].c] = p}
-        E == {g \in ids[s] : g.c = c /\ g.v <= v /\ g.v \in Held(s, c)}
+        s == m.d
+        W == wm[d] \cup m.wm
+        E == {g \in m.ids : g.v <= v}
     IN /\ OwnCopy(n, c, x)
        /\ v = x.kept[c] \/ (IvOfV(v) = x.k /\ \E r \in vers : r.c = c /\ r.v = v)
-       /\ IF x.kept[c] = 0 THEN s = d
-          ELSE s \in UpIn(p, x.k) /\ s # d /\ x.kept[c] \in Held(s, c)
-       /\ dlog' = [dlog EXCEPT ![d][c] = {u \in dlog[s][c] \ Uncopied(s, c) : u <= v}
+       /\ dlog' = [dlog EXCEPT ![d][c] = {u \in m.vs : u <= v}
                                         \cup {u \in @ : IvOfV(u) >= x.k}]
        /\ wm' = [wm EXCEPT ![d] = W]
        /\ ids' = [ids EXCEPT ![d] = {g \in {u \in @ : u.c # c \/ u.v \in dlog'[d][c]} \cup E : g.w \notin W}]
@@ -1921,7 +1946,7 @@ CopyMaps(n, c, x, v, s) ==
        /\ rdrp' = [rdrp EXCEPT ![d] = {g \in @ : g.c # c \/ IvOfV(g.v) >= x.k}]
        /\ UNCHANGED ahd
        /\ ldrp' = [ldrp EXCEPT ![d] = {g \in @ : g.c # c \/ IvOfV(g.v) >= x.k}]
-       /\ CarryFence(s, d)
+       /\ TakeFence(m.fence, d)
        /\ Rewritten(d, c, x.k)
        /\ UNCHANGED <<fix, ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, persIv, dbt, lost, mrecv, gat,
                       failed, pr, pv, pin, known, dec, act, dataVars, leaseVars, clockVars, raftVars>>
@@ -1929,9 +1954,9 @@ CopyMaps(n, c, x, v, s) ==
 \* A copy that CopyKept maps at that decision: the disk stays listed, the
 \* decision's listing being of a later interval than the copy. A copy the
 \* decision drops stays gated and goes.
-RecoverOver(n, c, x, v, s) ==
+RecoverOver(n, c, x, v, m) ==
     /\ CopyKept(n, c, x, v)
-    /\ CopyMaps(n, c, x, v, s)
+    /\ CopyMaps(n, c, x, v, m)
     /\ UNCHANGED miss
 
 \* A copy of x's kept version still gated, the PG having left x.k, when its node
@@ -1941,13 +1966,13 @@ RecoverOver(n, c, x, v, s) ==
 \* code maps it only at replay; the step stands for it while the node may still
 \* restart or reboot. With ReplayClearsLaterList it also clears a later
 \* decision's listing.
-RecoverReplay(n, c, x, s) ==
+RecoverReplay(n, c, x, m) ==
     LET d == ddisk[n]
     IN /\ (FaultLeft("restart") \/ FaultLeft("reboot")) /\ run[n] < MaxRestart
        /\ Cur(x.p) > x.k
        /\ persIv[d][x.p] = x.k \/ Bug("ReplayClearsLaterList")
        /\ x.kept[c] # 0
-       /\ CopyMaps(n, c, x, x.kept[c], s)
+       /\ CopyMaps(n, c, x, x.kept[c], m)
        /\ miss' = [miss EXCEPT ![d][c] = NoMiss]
 
 \* A primary that activated reports, on its next heartbeat, that every member
@@ -3368,8 +3393,9 @@ Protocol ==
     \/ \E n \in Node, c \in Chunk, x \in dec :
          /\ OwnCopy(n, c, x)
          /\ \/ RecoverLate(n, c, x)
-            \/ \E v \in {x.kept[c]} \cup {r.v : r \in vers}, s \in Disk : RecoverOver(n, c, x, v, s)
-            \/ \E s \in Disk : RecoverReplay(n, c, x, s)
+            \/ \E m \in CopyImages(x, c) :
+                 \/ \E v \in {x.kept[c]} \cup {r.v : r \in vers} : RecoverOver(n, c, x, v, m)
+                 \/ RecoverReplay(n, c, x, m)
     \/ \E i \in 1..Len(Writes) : Send(i)
     \/ \E n \in Node : \E x \in pin[n] : Order(n, x) \/ Reanswer(n, x) \/ Stale(n, x) \/ Refuse(n, x)
     \/ \E m \in rm : Deliver(m) \/ PastRefuses(m) \/ FullRefuses(m) \/ UnheardRefuses(m)

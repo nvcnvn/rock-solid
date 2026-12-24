@@ -42,6 +42,7 @@ epoch/ci-faults-more.cfg	94
 epoch/ci-faults-own-maint.cfg	512
 epoch/ci-faults-own-restart.cfg	108
 epoch/ci-faults.cfg	205
+epoch/ci-former-copy.cfg	231
 epoch/ci-former-left.cfg	121
 epoch/ci-former-lost.cfg	452
 epoch/ci-former-source.cfg	114
@@ -211,6 +212,7 @@ epoch/neg-fail-only-one.cfg	64
 epoch/neg-fence-on-arrival.cfg	278
 epoch/neg-forget-doubt.cfg	7
 epoch/neg-forget-image.cfg	80
+epoch/neg-former-copy-unproven.cfg	84
 epoch/neg-former-forgotten.cfg	5
 epoch/neg-former-gated.cfg	38
 epoch/neg-former-late-report.cfg	123

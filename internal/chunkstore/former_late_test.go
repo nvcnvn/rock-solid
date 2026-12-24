@@ -8,7 +8,13 @@ import (
 )
 
 // lateReport is the activated reports the leader takes with the first loss's ask, between the two asks, and with the second's.
-type lateReport struct{ first, between, last uint32 }
+// With hold every copy interval 5 sends its other member is lost, and with stale disk 3 missed the last write, which sourceUnproven
+// has interval 5 read there all the same. marks are the disks' marks in the next table.
+type lateReport struct {
+	first, between, last uint32
+	hold, stale          bool
+	marks                map[uint32]Mark
+}
 
 var lateReports = map[string]lateReport{
 	"interval-3-between-asks": {between: 3}, "interval-4-between-asks": {between: 4},
@@ -36,7 +42,7 @@ func lateReportRun(t *testing.T, x lateReport, forget bool) (unfoundRig, func(In
 		t.Helper()
 		pool := PoolInputs{ID: testPool, Pool: Pool{Replicas: 2, MinLive: 2, PGCount: 1}}
 		for d := uint32(1); d <= 3; d++ {
-			pool.Disks = append(pool.Disks, Disk{ID: d, Node: d, Blocks: tb(1), Drain: d == 3})
+			pool.Disks = append(pool.Disks, Disk{ID: d, Node: d, Blocks: tb(1), Drain: d == 3, Mark: x.marks[d]})
 		}
 		in.Now, in.Pools, in.plant.forgetAtLateReport = c.s.Time(), []PoolInputs{pool}, forget
 		n, _, _ := Next(&c.table, &in)
@@ -67,6 +73,10 @@ func lateReportRun(t *testing.T, x lateReport, forget bool) (unfoundRig, func(In
 	if e := next(Inputs{Recovered: at(3)}); e.Interval != 3 || !e.Recovered || len(e.Members) != 2 || !e.Names(3) {
 		t.Fatalf("with interval 3 recovered and not known active: %+v", e)
 	}
+	if x.stale {
+		c.plant(func(p *replicaPlants) { p.sourceUnproven = true })
+		c.acked(c.ch, 9)
+	}
 	lose(2)
 	recovery(false)
 	next(Inputs{Asks: at(3), Activations: at(x.first)})
@@ -75,6 +85,9 @@ func lateReportRun(t *testing.T, x lateReport, forget bool) (unfoundRig, func(In
 		next(Inputs{Activations: at(x.between)})
 	}
 	recovery(true)
+	if x.hold {
+		c.loseCopies()
+	}
 	next(Inputs{Asks: at(4), Activations: at(x.last)})
 	return c, next
 }

@@ -71,7 +71,7 @@ kinds() {
 			"mayrecover Recover mayreplay RecoverReplay reported ReportRecovered ask AskNext restartask RestartAsk peer Peer activate Activate plan.mark MarkDisk" \
 			"plan.replace Replace plan.rotate Rotate plan.add Add plan.remove Remove plan.stay Stay plan.drop Drop plan.refill Refill" \
 			"plan.minlive SetMinLive plan.edit Edit lost LostPlanned committed.lost LoseAnswer reanswer Reanswer reanswer.lost LoseReanswer" \
-			"stale Stale trim Trim reanswered check staled check resends check rot RotBlock" \
+			"stale Stale trim Trim reanswered check staled check resends check read check rot RotBlock" \
 			"grant RoundTrip beat Beat sendhb SendHb recvhb RecvHb suspend Suspend wake Wake hide Wake pause Freeze thaw Thaw tick Tick held check"
 		;;
 	voters)
@@ -671,6 +671,7 @@ if [ "${1:-}" = plants ]; then
 	for p in listPastRestart writePastRestart sourceUnproven lostHoldsZero; do
 		scripted $p TestConformScriptedLostAnswer scripted-$p-base scripted-$p
 	done
+	scripted sourceUnproven TestConformScriptedLateRefill scripted-late-refill-base scripted-late-refill-unproven
 	for p in imageOverMarker leftOverMarker leftDropBesidePersist; do
 		scripted $p TestConformScriptedMarker scripted-$p-base scripted-$p
 	done
