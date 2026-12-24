@@ -12,20 +12,25 @@
 \* Taken as one step, though the code takes several, and why that is safe or what checks it:
 \* - CutReplayed: the call's Txn, its answer from the record, and a read of the attributes. The record
 \*   does not change, and the node may acknowledge writes until the read (fsclient's
-\*   TestAReplayedCutKeepsWhatAnotherProcessWroteSince and TestAReplayedResizeKeepsAWriteSince).
+\*   TestAReplayedCutKeepsWhatAnotherProcessWroteSince and TestAReplayedResizeKeepsAWriteSince). It reads
+\*   the purge entry beside the attributes, in any order: the call holds the file since before its Txn,
+\*   so no drain of its node, and no purge that waits for one, ends in between.
 \* - A session lost with the daemon: the call keeps the first session's replay key, so its successor
 \*   finds the same record under the next session (TestACallResentByDaemonsThatLostTheirSessionsIsDoneOnce).
 \* - A call that commits a larger size, a truncate or fallocate, takes the same answer by the same rule
 \*   in the code, and is in no step here: with the rule it ends no claim, as if no answer came.
 \*
 \* A node may take a smaller size, with the answer to its own cut or a read, while a write it sent under
-\* the larger one is on its way. The write then counts until the cut's drain, which drops it as made
-\* before the cut, and until then a reader on that node may see cut bytes below it. No byte is lost, so
-\* the configurations here leave OwnGapReadsZeros out.
+\* the larger one is on its way. The write, acknowledged after the cut returned, then counts until the
+\* cut's drain, which drops it as made before the cut, and until then a reader on that node may see cut
+\* bytes below it. No byte is lost, so the configurations here leave OwnGapReadsZeros out. Of the writes
+\* acknowledged before the cut returned none counts from then on (ReturnedCutIsSeen).
 EXTENDS purge
 
 CONSTANT ReplayedCutRereads \* an answer from the record of a call sent again ends no claim of its node,
                             \* which reads the file's attributes again
+CONSTANT ReplayedCutShown   \* but those the drain of the cut's purge would end, if it is still to come: of
+                            \* writes sent before the cut, which the call's process must not see once it returned
 
 VARIABLE cuts               \* the cuts applied whose answer their node has not taken: at, the attributes
                             \* the Txn stored; re, that the answer will come from the record
@@ -62,11 +67,15 @@ CutAnswer(c) ==
     /\ Ends(Past(c))
     /\ held' = [held EXCEPT ![c.n][c.i] = c.at]
 
+\* The claims the drain of a cut's purge still to come will end. With no purge left it has ended them.
+Doomed(c) == IF entry[c.i] = None \/ entry[c.i][3] THEN {}
+             ELSE {w \in Claims(c.n, c.i) : w.made < aver[c.i] /\ w.b >= size[c.i]}
+
 \* The call sent again is answered by the record.
 CutReplayed(c) ==
     /\ c \in cuts /\ c.re /\ Ready(c.n) /\ Free(c.n, c.i) /\ ~Own(c.n, c.i)
     /\ cuts' = cuts \ {c}
-    /\ Ends(IF ReplayedCutRereads THEN {} ELSE Past(c))
+    /\ Ends(IF ~ReplayedCutRereads THEN Past(c) ELSE IF ReplayedCutShown THEN Doomed(c) ELSE {})
     /\ Takes({c.n}, c.i)
 
 RCrash(n) == CrashDaemon(n) /\ cuts' = {IF c.n = n THEN [c EXCEPT !.re = TRUE] ELSE c : c \in cuts}
@@ -79,5 +88,11 @@ RNext ==
     \/ \E c \in cuts : CutAnswer(c) \/ CutReplayed(c)
 
 RSpec == RInit /\ [][RNext]_rvars
+
+\* A cut that returned to its caller leaves its node no claim of a write made before it, whose bytes a stat
+\* and a read there would show.
+ReturnedCutIsSeen ==
+    [][\A c \in cuts \ cuts' : Live(c.n) /\ inc'[c.n] = "ok" =>
+          ~\E w \in writes' : w.n = c.n /\ w.i = c.i /\ w.st = "size" /\ w.made < c.at[3] /\ w.b >= c.at[1]]_rvars
 
 =============================================================================

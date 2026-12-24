@@ -189,6 +189,7 @@ sessions/neg-bye-old-lease	meta.byeAnyLease	TestALateGoodbyeFencesNoSuccessor
 sessions/neg-unlock-over-txn	fsclient.interruptsCalls	TestAnInterruptedTruncateReturnsOnceItsTxnLanded
 purge/neg-close-late	meta.anyInc	TestALateRegistrationOfAnEarlierStartCountsForNothing
 purge/neg-replayed-cut	fsclient.replayCuts	TestAReplayedCutKeepsWhatAnotherProcessWroteSince
+purge/neg-replayed-cut-shown	fsclient.replayShowsCut	TestACutAnsweredByItsRecordIsSeenOnceItReturns
 purge/neg-extend-over-purge	fsclient.extendOverPurge	TestPlantedTruncateBugsFailTheTruncateRun
 purge/neg-extend-unsettled	fsclient.unsettled	TestARaiseOverADeadClientsUncommittedBytesReadsZeros
 purge/neg-forget-first-only	meta.forgetFirstOnly	TestATruncateEqualToAnOldProgressIsDrained

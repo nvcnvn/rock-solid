@@ -109,15 +109,7 @@ func TestACutOfTheSuccessorsOwnAnsweredByItsRecordEndsEarlierWrites(t *testing.T
 	h.ok(h.write(ino, fh, 3, []byte("abc")))
 	h.held = true
 	u := h.resend(open)
-	cut := h.until(truncates(h, ino))
-	if cut.Txn == nil {
-		t.Fatal("the resent open sent no truncate")
-	}
-	if r := h.apply(cut.Txn); r.FailedCheck != -1 {
-		t.Fatal(r)
-	}
-	h.m.TxnDone(&h.ctx, cut.Token, nil, raft.ErrProposalDropped, &h.out)
-	h.until(never)
+	h.recordAnswers(ino)
 	h.held = false
 	h.entry(u)
 	h.m.Drain(&h.ctx, h.ask(ino), &h.out)
@@ -234,5 +226,114 @@ func TestAWriteBesideTheNodesOwnCutWaitsForItsAnswer(t *testing.T) {
 	o.entry(o.lookup(meta.RootInode, "f"))
 	if got := o.read(ino, o.open(ino).Fh, 0, 64); string(got) != "abc" {
 		t.Errorf("another node reads %q", got)
+	}
+}
+
+// ownCutAnsweredByRecord has a node's daemon die before its cut of "f" to 0 bytes landed. The successor
+// acknowledges "abc" past the file's 3 bytes and serves the call sent again: its own cut lands with the answer
+// lost, the record answers, and the call returns. No drain of the cut's purge has run yet.
+func ownCutAnsweredByRecord(t *testing.T, open, plant bool) (h *mount, ino, fh uint64) {
+	var call fuseproto.Request
+	if open {
+		h, ino, call, _ = cutThenKilled(t)
+	} else {
+		h, ino = othersFile(t)
+		call = fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrSize}}
+		h.killedAt(&call, truncates(h, ino))
+	}
+	h.restart()
+	h.m.plant.replayShowsCut = plant
+	h.held = false
+	h.entry(h.lookup(meta.RootInode, "f"))
+	fh = h.open(ino).Fh
+	h.ok(h.write(ino, fh, 3, []byte("abc")))
+	h.held = true
+	u := h.resend(call)
+	h.recordAnswers(ino)
+	h.held = false
+	h.ok(u)
+	return h, ino, fh
+}
+
+// recordAnswers has the cut of ino on its way land with its answer lost, and its record answer the next send.
+func (h *mount) recordAnswers(ino uint64) {
+	h.t.Helper()
+	cut := h.until(truncates(h, ino))
+	if cut.Txn == nil {
+		h.t.Fatal("the call sent no truncate")
+	}
+	if r := h.apply(cut.Txn); r.FailedCheck != -1 {
+		h.t.Fatal(r)
+	}
+	h.m.TxnDone(&h.ctx, cut.Token, nil, raft.ErrProposalDropped, &h.out)
+	h.until(never)
+}
+
+func eachCut(t *testing.T, f func(t *testing.T, open, plant bool)) {
+	for i := range 4 {
+		open, plant := i&1 != 0, i&2 != 0
+		t.Run(fmt.Sprintf("open with O_TRUNC %t, planted %t", open, plant), func(t *testing.T) { f(t, open, plant) })
+	}
+}
+
+// Once the call returned, a stat on its node says the size it set, and a read past it gives nothing. Planted
+// (replayShowsCut), both show the bytes the call cut until the drain of its purge.
+func TestACutAnsweredByItsRecordIsSeenOnceItReturns(t *testing.T) {
+	eachCut(t, func(t *testing.T, open, plant bool) {
+		h, ino, fh := ownCutAnsweredByRecord(t, open, plant)
+		if got := h.getattrSize(ino); (got != 0) != plant {
+			t.Errorf("the call cut the file to 0 bytes and returned, and a stat says %d", got)
+		}
+		if got := h.read(ino, fh, 0, 64); (len(got) != 0) != plant {
+			t.Errorf("the call cut the file to 0 bytes and returned, and a read gives %q", got)
+		}
+	})
+}
+
+// Once the call returned, a record appended under the file's lock is the file's first. Planted, it lands past
+// the bytes the call cut.
+func TestAnAppendAfterACutAnsweredByItsRecordStartsTheFile(t *testing.T) {
+	eachCut(t, func(t *testing.T, open, plant bool) {
+		h, ino, fh := ownCutAnsweredByRecord(t, open, plant)
+		h.ok(h.send(lk(fuseproto.OpSetlkw, ino, fh, 1, 0, wholeFile, fuseproto.LockWrite, false)))
+		h.held = true
+		w := h.send(fuseproto.Request{Opcode: fuseproto.OpWrite, NodeID: ino, Fh: fh, Size: 3, Data: []byte("new"), Flags: openAppend})
+		steps := func() {
+			for range 50 { // A read that polls the purge entry comes again until the purge ends.
+				h.step()
+			}
+		}
+		steps()
+		h.m.Drain(&h.ctx, h.ask(ino), &h.out)
+		h.serve()
+		steps()
+		h.purgeNow(ino)
+		steps()
+		h.held = false
+		h.ok(w)
+		h.ok(h.sync(fuseproto.OpFsync, ino, fh))
+		o := otherNode(h)
+		o.entry(o.lookup(meta.RootInode, "f"))
+		if got := o.read(ino, o.open(ino).Fh, 0, 64); (string(got) == "new") == plant {
+			t.Errorf("another node reads %q of a file cut to 0 bytes and appended \"new\"", got)
+		}
+	})
+}
+
+// A daemon that lives on truncates below its own acknowledged writes, and the truncate's answer is lost, so
+// the record of its own Txn answers: the call returns with the claim of those writes ended, as with the
+// first answer. The kernel sent the call once.
+func TestATruncateSentOnceAndAnsweredByItsRecordEndsEarlierWrites(t *testing.T) {
+	h, ino := othersFile(t)
+	h.entry(h.lookup(meta.RootInode, "f"))
+	fh := h.open(ino).Fh
+	h.ok(h.write(ino, fh, 3, []byte("abc")))
+	h.held = true
+	u := h.send(fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrSize}})
+	h.recordAnswers(ino)
+	h.held = false
+	h.ok(u)
+	if got := h.getattrSize(ino); got != 0 {
+		t.Errorf("the call cut the file to 0 bytes and returned, and a stat says %d", got)
 	}
 }

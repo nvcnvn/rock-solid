@@ -20,7 +20,8 @@
 \*   answer, or with the drain if none comes, and holds the file's lock from the Txn to its answer or its daemon's
 \*   death, so no other Txn of its own carries them in between (fsclient's
 \*   TestNoCommitUndoesTheNodesOwnTruncateBelowItsWrites). A successor that gets the answer from the replay
-\*   record drops no claim by it (ReplayedCutRereads, in a module of its own).
+\*   record drops those the purge's drain would drop, and no other (ReplayedCutRereads and ReplayedCutShown, in
+\*   a module of their own).
 \* - StartWrite sees the pending entry itself. The daemon goes by the last read that found none, sent
 \*   after it took the newest attributes; a truncate since is met by its drain, which waits for the
 \*   chunk write and cuts its claim.
