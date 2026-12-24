@@ -50,6 +50,8 @@ type Config struct {
 	// Seed seeds the driver's backoff jitter and names its incarnation, so it must differ
 	// between the loop's starts.
 	Seed uint64
+	// Use is what the data of a message that starts with inline is, for core.BufPool.AllocFor, nil for UseAny.
+	Use func(inline []byte) core.BufUse
 }
 
 // Driver is a loop's network driver: one connection per peer loop, opened on demand by the first
@@ -157,7 +159,7 @@ func (d *Driver) add(c loop.ConnID, cs conn) {
 	for len(d.conns) <= c.Slot() {
 		d.conns = append(d.conns, conn{peer: -1})
 	}
-	cs.id, cs.open = c, true
+	cs.id, cs.open, cs.dec.use = c, true, d.cfg.Use
 	d.conns[c.Slot()] = cs
 }
 

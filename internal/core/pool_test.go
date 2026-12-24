@@ -162,3 +162,70 @@ func TestNewPoolRefusesRegionsItCannotAddress(t *testing.T) {
 		}()
 	}
 }
+
+// Writes hold no more than what is kept from each use leaves them, whatever reads hold beside: clients' writes leave copies room, and both leave
+// reads some. A client's write is taken in only with room for its work, and what is kept is of the pool outside its reserve.
+func TestAllocForLeavesWhatIsKeptFromEachUse(t *testing.T) {
+	const blocks = 32
+	p := NewPool([][]byte{make([]byte, (blocks+4)*BlockSize)}, 0)
+	p.Reserve(4 * BlockSize)
+	p.KeepFree(8*BlockSize, 4*BlockSize)
+	if _, err := p.Alloc(2 * BlockSize); err != nil {
+		t.Fatal(err)
+	}
+	fill := func(n int, u BufUse, want int) {
+		t.Helper()
+		for err := error(nil); err == nil; {
+			_, err = p.AllocFor(n*BlockSize, u)
+		}
+		if held := p.Used()/BlockSize - 2; held != want {
+			t.Fatalf("filled for use %d, writes hold %d blocks of %d, want %d", u, held, blocks, want)
+		}
+	}
+	fill(3, UseWrite, blocks-8-3)
+	fill(1, UseWork, blocks-8)
+	fill(2, UseCopy, blocks-4)
+	fill(1, UseWork, blocks-4)
+	if p.Use().Refused != 0 {
+		t.Fatal("a refusal for what is kept counts as a pool that ran dry")
+	}
+	if _, err := p.AllocFor(BlockSize, UseStored); err != nil {
+		t.Fatalf("a write already taken in finds no buffer for the log: %v", err)
+	}
+	if _, err := p.Alloc(BlockSize); err != nil {
+		t.Fatalf("a read finds no buffer beside the writes: %v", err)
+	}
+}
+
+func TestAWritesBufferCountsUntilItsLastHolderLetsGo(t *testing.T) {
+	p := NewPool([][]byte{make([]byte, 8*BlockSize)}, 0)
+	p.KeepFree(4*BlockSize, 4*BlockSize)
+	b, err := p.AllocFor(4*BlockSize, UseCopy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	refused := func(when string) {
+		t.Helper()
+		if _, err := p.AllocFor(2*BlockSize, UseCopy); !errors.Is(err, ErrPoolExhausted) {
+			t.Fatalf("%s: %v", when, err)
+		}
+	}
+	refused("held whole")
+	p.Shrink(b, 3*BlockSize)
+	refused("shrunk by a block")
+	p.Keep(b)
+	p.Free(b)
+	refused("freed while kept")
+	p.Release(b)
+	if _, err := p.AllocFor(4*BlockSize, UseCopy); err != nil {
+		t.Fatal(err)
+	}
+}
+
+func TestAskingForWhatIsKeptAllocatesNothing(t *testing.T) {
+	p := NewPool([][]byte{make([]byte, 4*BlockSize)}, 0)
+	p.KeepFree(4*BlockSize, 0)
+	if n := testing.AllocsPerRun(100, func() { _, _ = p.AllocFor(1, UseWrite) }); n != 0 {
+		t.Fatalf("%v allocations each time", n)
+	}
+}

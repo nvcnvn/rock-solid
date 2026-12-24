@@ -108,6 +108,10 @@ type Settings struct {
 	// With ClockDen above 0 every node's raw clock also runs within ±4% of real time.
 	ClockNum uint64
 	ClockDen uint64
+	// Use is the TCP driver's Config.Use: a message that finds only room kept from it waits on its link with those behind it, and breaks it after useWait.
+	Use func(inline []byte) core.BufUse
+	// KeepFree is what each node's pool keeps from clients' writes and from members' copies (core.Pool.KeepFree).
+	KeepFree [2]int
 	// MsgType names a message in the trace, read from the pool its buffer is in; nil names it by its first byte.
 	MsgType func(pool core.BufPool, m *core.Msg) uint64
 	// RebootInstantly plants a reboot that takes no time, for a run that must catch it.
@@ -209,6 +213,7 @@ type item struct {
 	// reserve is set on a recovery's image (core.Action.Reserve), which the receiver takes into its
 	// pool's reserve.
 	reserve bool
+	held    core.Tick // when the message first found only room kept from it, 0 for never
 }
 
 // Node is one simulated node: its clocks, disks and buffer pool, and the loops and actors of its current incarnation.
@@ -544,7 +549,7 @@ func (s *Scheduler) Take(c Choice) {
 	case ChooseDisk:
 		s.complete(s.remove(c.ref))
 	case ChooseDeliver:
-		s.deliver(s.remove(c.ref))
+		s.deliver(s.remove(c.ref), c.ref)
 	case ChoosePeerLost:
 		s.peerLost(s.remove(c.ref))
 	case ChooseTimer:
@@ -694,6 +699,7 @@ func (n *Node) start() {
 	size := s.set.poolOf(n.id)
 	n.pool, n.received = NewPool(size.Bytes+size.Reserve+size.Cleaning, s.set.PoolLive), n.received[:0]
 	n.pool.ReserveCleaning(size.Reserve, size.Cleaning)
+	n.pool.KeepFree(s.set.KeepFree[0], s.set.KeepFree[1])
 	n.boot(n)
 }
 
