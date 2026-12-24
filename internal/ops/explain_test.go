@@ -905,7 +905,7 @@ func peeringAfterUnfound() (*cluster, string) {
 // with none leaves whether the data is safe unknown. Neither says "Data is safe" (#226).
 func TestStatusNamesUnfoundAndUndecidedPGs(t *testing.T) {
 	c, pg := peeringAfterUnfound()
-	want := "PG " + pg + " has 1 unfound chunk no disk up holds: bring back a disk that holds them, or give them up, losing the writes after the newest copy left: rock-solid pg give-up " + strings.Replace(pg, ".", " ", 1) + "."
+	want := "PG " + pg + " has 1 unfound chunk no disk up can prove whole: bring back a disk that is off and may hold them, or if none is coming back, give them up, again if you did before, losing the writes after the newest copy left: rock-solid pg give-up " + strings.Replace(pg, ".", " ", 1) + "."
 	if st := c.status(); !strings.Contains(st.Summary, want) {
 		t.Errorf("status with an unfound chunk while peering says %q", st.Summary)
 	}
@@ -962,7 +962,7 @@ func TestStatusCountsNoCleanCopyOnADiskItsReadNodeLeftOut(t *testing.T) {
 func TestExplainPGNamesUnfoundWhilePeering(t *testing.T) {
 	c, pg := peeringAfterUnfound()
 	s, err := c.status().Explain("pg", pg)
-	want := "unfound  1 chunk no disk up holds at the version kept as its last decision left them, before this peering; bring back a disk that holds it, or give it up: rock-solid pg give-up " + strings.Replace(pg, ".", " ", 1) + "\n" +
+	want := "unfound  1 chunk no disk up can prove whole at the version kept as its last decision left them, before this peering; bring back a disk that is off and may hold it, or if none is coming back, give it up, again if you did before: rock-solid pg give-up " + strings.Replace(pg, ".", " ", 1) + "\n" +
 		"         volume 1 inode 2 index 2, kept version 1.227\n"
 	if err != nil || !strings.Contains(s, want) {
 		t.Errorf("explain pg %s: %v\n%s", pg, err, s)
