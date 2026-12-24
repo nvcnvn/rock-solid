@@ -185,6 +185,31 @@ for c in "sweep 0-12" "plants rest1"; do
 	! scripts/conform-part.sh gate $c >/dev/null 2>&1 || fail "conform-part.sh gate $c lost conform.sh's failure"
 done
 
+# rerun WANT LOG: what rerun.sh, for retry.yml, does with a run whose failed step printed LOG, "-" for a log that can't be read.
+mkdir ghbin && cat >ghbin/gh <<'EOF'
+#!/bin/bash
+case "$*" in
+"run view 7 --attempt 1 --log-failed") [ "$LOG" != - ] && printf 'job\tstep\t2026-12-24T01:00:00.0Z %s\n' "$LOG" ;;
+"run rerun 7 --failed") echo rerun ;;
+*) exit 2 ;;
+esac
+EOF
+printf '#!/bin/sh\n' >ghbin/sleep && chmod +x ghbin/*
+rerun() {
+	local got
+	got=$(LOG=$2 PATH=$PWD/ghbin:$PATH "$repo/scripts/rerun.sh" 7 2>/dev/null) || got="fails"
+	[[ $got != *"not rerun, as it lost data"* ]] || got="lost ${got##*: }"
+	is "rerun.sh after \"$2\"" "$1" "$got"
+}
+rerun rerun "E: Unable to fetch some archives"
+for c in pgbench-kills:lapse:{commits,recovery,amcheck} pgbench-kills:daemon-update:commits pgbench-kills:late-synced fsstress-kills:short:tree; do
+	rerun "lost $c" "failed: $c (why)"
+	rerun "lost $c" "FAILED: $c"
+done
+for c in pgbench-kills:lapse:kills pgbench-kills:late-read:void fsstress-kills:short:end eof; do rerun rerun "failed: $c (why)"; done
+rerun fails -
+is "rerun.sh --losses" pgbench-kills:both:commits "$(LOG="FAILED: pgbench-kills:both:commits" PATH=$PWD/ghbin:$PATH "$repo/scripts/rerun.sh" --losses 7 1)"
+
 # workflow-steps.sh, over a workflow of one step: STEP, its run: value, passes or prints SAYS.
 cp "$repo/scripts/workflow-steps.sh" scripts
 printf '#!/bin/bash\n# Does it:\n#   scripts/does.sh [x]\nscripts/mute.sh\n' >scripts/does.sh

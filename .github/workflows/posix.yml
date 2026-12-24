@@ -87,7 +87,8 @@ jobs:
           name: posix-kept
           path: ${{ runner.temp }}/posix/kept.*
 
-  # Daemons, and PostgreSQL, killed under load: one round where a push needs it, eight a night, on a new seed.
+  # Daemons, and PostgreSQL, killed under load: one round where a push needs it, eight a night, on a new seed. A run in
+  # which a suite lost data is never rerun, and its commit does not land (scripts/rerun.sh).
   kills:
     if: inputs.jobs != 'parity'
     concurrency:
