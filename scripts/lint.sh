@@ -1,5 +1,5 @@
 #!/bin/bash
-# Runs the model gate, the check that a commit making a fault or a path cost more states its trade-off (fault-cost.sh), the file size limits, a check that every seeded test has a seed-times.tsv row, the path-triggered checks' paths, a check that each workflow step calls a script (workflow-steps.sh), one that the tests that read the docs are known to what lands without a gate (tidy.sh), a refusal of private values in what the branch adds (private-check.sh), a refusal of TLA+ lists out of line (tla-lists.py), a refusal of committed binaries, a parse of every script, a refusal of jq's internal builtins and every Go check: formatting, vet, the sans-IO
+# Runs the model gate, the check that a commit making a fault or a path cost more states its trade-off (fault-cost.sh), the file size limits, a check that every seeded test has a seed-times.tsv row, the path-triggered checks' paths, a check that each workflow step calls a script (workflow-steps.sh), one that the tests that read the docs are known to what lands without a gate (tidy.sh), a refusal of private values in what the branch adds (private-check.sh), a refusal of TLA+ lists out of line (tla-lists.py) and of a TLC configuration that leaves a constant unset (cfg-constants.sh), a refusal of committed binaries, a parse of every script, a refusal of jq's internal builtins and every Go check: formatting, vet, the sans-IO
 # analyzer (which also refuses a plant set outside a test), staticcheck, actionlint, known vulnerabilities and dependency licenses,
 # the check that every action of a traced model's Next is one a trace line names or has a reason (conform.sh actions), with the pinned tools built once per version and Go installation under the user's cache. The tests of model-gate, sizes, dep-paths, land, the workflows' scripts, the
 # plants analyzer, gate-branch's plan, conform.sh's lease plant verdicts, the sweep's scripts, the daily tools (scripts/dev) and the SQLite helper, the ops test that reads the design, the operator pages' tests,
@@ -59,6 +59,7 @@ scripts/dep-paths.sh --check
 scripts/workflow-steps.sh
 scripts/tidy.sh --check
 scripts/conform.sh actions
+scripts/cfg-constants.sh
 scripts/private-check.sh
 binaries=$(git diff --cached --numstat "$(git hash-object -t tree /dev/null)" -- ':!:third_party/**' ':!:spikes/**' ':!:studies/**' | awk -F'\t' '$1 == "-" {print $3}')
 [ -z "$binaries" ] || { printf 'binary files in the index; build with scripts/build.sh, which writes to bin/:\n%s\n' "$binaries" >&2; exit 1; }
@@ -109,6 +110,7 @@ script_test() {
 	if [ -n "$full" ] || [ -z "$base" ] || touches "$@"; then script_tests+=("$t"); fi
 }
 script_test model-gate-test.sh 'scripts/model-gate*' scripts/model-rules.tsv
+script_test cfg-constants-test.sh 'scripts/cfg-constants*'
 script_test fault-cost-test.sh 'scripts/fault-cost*' docs/operator/reference/config.md
 script_test sizes-test.sh 'scripts/sizes*'
 script_test dep-paths-test.sh 'scripts/dep-paths*'
