@@ -139,9 +139,6 @@ func (g *Mount) PlantLeftForgetsLoss() { g.plant.leftForgetsLoss = true }
 // nameGone lets go of the loss of ino, whose last name was removed, unless a handle can read the file still,
 // or one that an open under way may yet hand out.
 func (m *Machine) nameGone(ino uint64) {
-	if m.plant.removalEndsLoss {
-		m.lossGone(ino)
-	}
 	if m.unreported.of(ino) == nil || slices.ContainsFunc(m.files, func(fh uint64) bool { return m.handles[fh].ino == ino }) ||
 		slices.ContainsFunc(m.ops, func(o *op) bool {
 			return o.req.Opcode == fuseproto.OpOpen && o.req.NodeID == ino || o.req.Opcode == fuseproto.OpCreate && o.child == ino

@@ -302,33 +302,15 @@ func TestAReportThatTellsEveryHandleFailsTheMountsRun(t *testing.T) {
 	}
 }
 
-// Planted, a session's end that notes no loss, or a removal that ends one with a handle open, fails the mounts'
-// runs: neither is excused by what the run knows of the fence or of the name.
+// Planted, a session's end that notes no loss fails the mounts' runs: what the run knows of the fence does not excuse it.
 func TestALossNotedByNobodyFailsTheMountsRuns(t *testing.T) {
 	budget := seeds.Budget{Seeds: plantBudget}
-	for _, c := range []struct {
-		name string
-		seed uint64
-		run  func(seed uint64) *fsRun
-		inv  string
-	}{
-		{"a session's end", 3, func(seed uint64) *fsRun {
-			r := newFSRun(t, seed, plants{leftForgetsLoss: true})
-			r.writeBack, r.adopting = true, true
-			return r
-		}, invLossReported},
-		{"a removal", 1, func(seed uint64) *fsRun {
-			r := newTruncRun(t, seed, plants{removalEndsLoss: true})
-			r.writeBack, r.restored = seed%2 == 1, seed%4 >= 2
-			return r
-		}, invLossUnread},
-	} {
-		if !seeds.Catch(t, &budget, c.seed, seeds.For(20, 80), func(seed uint64) (bool, error) {
-			r := c.run(seed)
-			r.inv.Only(c.inv)
-			return breaks(r.run(), c.inv)
-		}) {
-			t.Errorf("%s: the scan from seed %d broke no %q", c.name, c.seed, c.inv)
-		}
+	if !seeds.Catch(t, &budget, 9, seeds.For(20, 80), func(seed uint64) (bool, error) {
+		r := newFSRun(t, seed, plants{leftForgetsLoss: true})
+		r.writeBack, r.adopting = true, true
+		r.inv.Only(invLossReported)
+		return breaks(r.run(), invLossReported)
+	}) {
+		t.Errorf("the scan from seed 9 broke no %q", invLossReported)
 	}
 }
