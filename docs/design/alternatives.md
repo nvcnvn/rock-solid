@@ -22,7 +22,7 @@ The product, its license, the language and the two primitives everything else is
 
 ## File frontend
 
-The FUSE client, its write-back buffer and space grants, and SMB ([File frontend](file-frontend.md#file-frontend-rwx-filesystem), [Kubernetes, restarts and costs](kubernetes.md#kubernetes-integration-for-rwx)).
+The FUSE client, its write-back buffer and space grants, and SMB ([File frontend](file-frontend.md#file-frontend-rwx-filesystem), [The file frontend in Kubernetes](kubernetes.md#kubernetes-integration-for-rwx)).
 
 | Decision | Chosen | Alternatives weighed | Why the chosen one |
 | --- | --- | --- | --- |
