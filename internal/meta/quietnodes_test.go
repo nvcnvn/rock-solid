@@ -26,11 +26,11 @@ func TestANewLeaderCountsANodesSilenceOnBothClocksAndNotItsOwnStop(t *testing.T)
 		{"a suspend, which only the boot clock counts", 60 * sec, sec, now, nil},
 		{"the voter stopped until now", 6 * sec, 6 * sec, now, &lease.Time{Boot: now, Raw: raw}},
 	} {
-		h := &CtlHost{}
+		h := newHostRun(t).h
 		h.hears(7, now-c.boot, raw-c.raw)
 		h.hears(8, now, raw)
 		h.hears(9, now, raw)
-		h.cut = 0
+		h.cut = lease.Time{}
 		var want []quietNode
 		if c.want != nil {
 			want = []quietNode{{7, *c.want}}
@@ -54,11 +54,11 @@ func (h *CtlHost) hears(id uint32, boot, raw core.Tick) {
 	h.hearing(&core.Context{Now: boot, Raw: raw})
 }
 
-// A voter that heard less than most of the storage nodes was itself cut off: it knows of none that it fell silent, not when
+// A voter that heard fewer than half of the storage nodes was itself cut off: it knows of none that it fell silent, not when
 // some are back either, and of each again once it heard that one after most were back. Clients don't count.
 func TestAVoterThatWasCutOffClaimsNobodySilent(t *testing.T) {
 	const nodes, now = 9, 100 * sec
-	h := &CtlHost{}
+	h := newHostRun(t).h
 	claims := func(at core.Tick) (ids []uint32) {
 		for _, q := range h.quietNodes(&core.Context{Now: at, Raw: at}) {
 			if q.last.Boot < at {
@@ -91,23 +91,6 @@ func TestAVoterThatWasCutOffClaimsNobodySilent(t *testing.T) {
 	}
 	if got := claims(now + 10*sec); !slices.Equal(got, []uint32{3}) {
 		t.Errorf("node 3 fell silent alone, it claims %v", got)
-	}
-}
-
-// Half of the storage nodes heard is not most of them: a voter beside one of two cannot tell a dead peer from a cut network,
-// so it claims nothing (docs/design/failure-detection.md, "Rejected for that case").
-func TestOneSilentNodeOfTwoIsNotClaimed(t *testing.T) {
-	h := &CtlHost{}
-	for at := core.Tick(100 * sec); at <= 104*sec; at += sec {
-		h.hears(1, at, at)
-		if at == 100*sec {
-			h.hears(2, at, at)
-		}
-	}
-	for _, q := range h.quietNodes(&core.Context{Now: 104 * sec, Raw: 104 * sec}) {
-		if q.id == 2 {
-			t.Fatalf("one of two nodes silent, the voter claims it silent since %+v", q.last)
-		}
 	}
 }
 

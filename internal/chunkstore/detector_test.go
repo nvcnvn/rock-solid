@@ -776,6 +776,37 @@ func TestANewLeaderWaitsItsGraceOnTheSlowerClock(t *testing.T) {
 	}
 }
 
+// A leader cut off itself marks no disk down for its silence until both its clocks show the time it waits after the cut, here the
+// raw one running 10% slow, then the silent one's alone; a primary's report whose probe goes unanswered still marks its disk.
+func TestALeaderCutOffItselfWaitsBeforeItTakesSilenceForDeath(t *testing.T) {
+	const start, until = 30 * sec, 40 * sec
+	h := newDetector(t, 3, rep3Pool, start)
+	h.beats(start, start+sec)
+	h.d.Doubt(Grace{Boot: until, Raw: until})
+	doubted := false
+	for at := start + sec; at <= start+14*sec; at += sec / 10 {
+		h.ctx.Raw = start + (at-start)*9/10
+		if at >= start+9*sec {
+			h.beat(at, 3, 0, false)
+		}
+		h.at(at)
+		if at == start+7*sec {
+			doubted = h.d.Doubted(1, at) && h.d.Doubted(3, at)
+			h.timeout(at, 1)
+		}
+	}
+	if !doubted {
+		t.Error("the detector does not say it keeps the silent disks up in doubt")
+	}
+	if down, since := h.down(1); !down || since < start+8*sec || since > start+8*sec+sec/5 {
+		t.Errorf("the disk whose primary reported it is down %v since %d µs in, want member_timeout after the report", down, int64(since)-int64(start))
+	}
+	if down, since := h.down(2); !down || since < start+11*sec || since > start+(until-start)*10/9+sec/5 {
+		t.Errorf("the disk silent throughout is down %v since %d µs in, want both clocks past the wait", down, int64(since)-int64(start))
+	}
+	h.wantUp(3)
+}
+
 // Disks of nodes that spoke to the new leader before it led and fell silent are marked down once both its clocks show
 // node_down_after since, here the raw one running 10% slow, within the grace; one whose node speaks again gets the grace.
 func TestADiskWhoseNodeFellSilentBeforeTheFailoverGetsNoGrace(t *testing.T) {

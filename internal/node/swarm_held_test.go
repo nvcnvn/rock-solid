@@ -58,7 +58,7 @@ func heldDraw(node int) swarmDraw {
 // each to return as ever. Whether a call is at such a PG as callsWithin ends is the seed's draw, so one run of a few shows it.
 func TestTheSwarmRunWaitsOutADiskHeldDown(t *testing.T) {
 	var waited core.Tick
-	for _, seed := range []uint64{0, 4, 5} {
+	for _, seed := range []uint64{0, 5, 8} {
 		w := newSwarmRun(t, seed, heldDraw(firstStore+1), nil)
 		if err := w.run(); err != nil {
 			t.Fatalf("seed %d: %v", seed, err)

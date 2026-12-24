@@ -107,9 +107,13 @@ type CtlHost struct {
 	// term is the term ctl was read for, or the term whose read failed.
 	term  uint64
 	token uint64
-	// nodes are the nodes heard from within NodeDownAfter, by ID, each at the loop it last reported from; cut is when most of them were last silent.
+	// nodes are the nodes heard from within NodeDownAfter, by ID, each at the loop it last reported from; beats are the other voters' loops
+	// a lease frame came from, and when; cut is when this voter was last cut off itself (hearing).
 	nodes []heardNode
-	cut   core.Tick
+	beats []heardPeer
+	cut   lease.Time
+	// judged is when hearing last looked.
+	judged core.Tick
 	// starting are the session starts handed to the Control and not yet answered, each with the
 	// loop that asked.
 	starting []starter
@@ -321,6 +325,7 @@ func (h *CtlHost) OnEvent(ctx *core.Context, ev *core.Event, out *CtlHostOutput)
 	case ev.Kind == core.EvTimer && ev.Timer == StepTimer:
 		if ctx.Now >= h.stepAt {
 			h.arm(ctx, out)
+			h.hearing(ctx)
 			h.fail(h.disk.Retry(ctx, &h.lout), out)
 			if h.cp.pieceWait {
 				h.fail(h.nextPiece(ctx), out)
@@ -341,6 +346,7 @@ func (h *CtlHost) OnEvent(ctx *core.Context, ev *core.Event, out *CtlHostOutput)
 	default:
 		if ev.Kind == core.EvResumed {
 			h.leasesResumed(ctx, out)
+			h.cutOff(ctx)
 		}
 		h.shard.OnEvent(ctx, ev, &h.sout)
 		if h.ctl != nil {
@@ -800,6 +806,7 @@ func (h *CtlHost) lead(ctx *core.Context, out *CtlHostOutput) {
 	}
 	h.seeRecord(ctx.Now, out)
 	c.recordAt, c.recordLate, c.quiet = h.recordAt, h.recordLate, h.quietNodes(ctx)
+	c.cut = h.cut
 	h.ctl, h.unread, h.reportAt = c, false, 0
 	h.reportOwn(ctx, out)
 }
