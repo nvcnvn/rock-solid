@@ -36,7 +36,7 @@ One file per phase, or per part of a long one, in build order:
   - Restarts, Kubernetes and SMB
 - [Phase 6: deleting volumes](phase-6-volumes.md)
   - Volume deletion
-- [Phase 6: truncate](phase-6-truncate.md)
+- [Phase 6: truncate and freeing space](phase-6-truncate.md)
   - Truncate
 - [Phase 6: locks](phase-6-locks.md)
   - Locks
