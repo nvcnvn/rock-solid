@@ -80,6 +80,39 @@ func TestADowngradeOverAdjacentRangesWithoutTheKeyWeakens(t *testing.T) {
 	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, 19, fuseproto.LockRead, false)))
 }
 
+// An unlock that fails before the session changes lets go of nothing, as its process is told: the
+// mount refuses every write, another process's on another file too, until that process's close, and
+// serves them from then on. Planted, leftSticks refuses them for good.
+func TestALockWhoseUnlockFailedIsLeftUntilItsClose(t *testing.T) {
+	for _, sticks := range []bool{false, true} {
+		h := newMount(t, Config{})
+		h.m.plant.leftSticks = sticks
+		ino, fh := h.create(meta.RootInode, "f")
+		other, _ := h.create(meta.RootInode, "g")
+		h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockWrite, false)))
+		h.held = true
+		unlock := h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockUnlock, false))
+		for _, s := range h.sent {
+			h.m.TxnDone(&h.ctx, s.Token, nil, meta.ErrMalformed, &h.out)
+		}
+		h.sent = nil
+		h.serve()
+		h.errno(unlock, EIO)
+		h.held = false
+		h.m.SetSession(8, &h.out)
+		h.serve()
+		wfh := h.open(other).Fh
+		h.errno(h.write(other, wfh, 0, []byte("x")), EIO)
+		if h.m.Refusing() == "" {
+			t.Fatal("the mount refuses a write and does not say so")
+		}
+		h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh, LockOwner: 1})
+		if errno, _ := h.reply(h.write(other, wfh, 0, []byte("x"))); (errno != 0) != sticks {
+			t.Fatalf("planted %v, a write after the close answers %d", sticks, errno)
+		}
+	}
+}
+
 // A close whose unlock fails, its Txn answered with an error, lets go of the owner's lock all the
 // same, as Linux frees a process's locks at its close, and settles the session's key: kept, the
 // lock would be left at the next session, failing every change of the mount, with no close left
