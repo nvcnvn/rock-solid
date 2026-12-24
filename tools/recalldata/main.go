@@ -31,7 +31,7 @@ var kinds = map[trace.FileStep]kind{
 	trace.FileOpened:       {"opened", false, false, true},
 	trace.FileReleased:     {"released", false, false, true},
 	trace.FileSent:         {"sent", true, false, false},
-	trace.FileUnwritten:    {"unwritten", false, false, false},
+	trace.FileUnwritten:    {"unwritten", true, false, false},
 	trace.FileWrote:        {"wrote", true, false, true},
 	trace.FileBuffered:     {"buffered", true, false, true},
 	trace.FileRaise:        {"raise", true, true, false},
@@ -105,11 +105,35 @@ var errLock = errors.New("a shared lock, a flock or a change of a lock's mode, w
 // errUndone ends a trace at the undoing of a failed direct write: the spec has no write that is taken back.
 var errUndone = errors.New("a failed direct write's undoing, which the spec does not have")
 
-// lines are the spec lines of r. A fence is two, the end of the session's lease before it, which
+// written reports whether step is one of a write, whose w has its first byte over its dirty bit.
+func written(step trace.FileStep) bool {
+	return step == trace.FileSent || step == trace.FileUnwritten || step == trace.FileWrote || step == trace.FileBuffered
+}
+
+// covered are the spec's sizes at the ends of the regions a write from start to end covers.
+func (s sizes) covered(start, end uint64) []int {
+	var at []int
+	for b, i := range s {
+		if b > start && b <= end {
+			at = append(at, i)
+		}
+	}
+	slices.Sort(at)
+	return at
+}
+
+// lines are the spec lines of r. A write is one of each region it covers. A fence is two, the end of the session's lease before it, which
 // no mount records: its session serves nothing from then on. syncs numbers the FLUSHes and FSYNCs.
 func lines(r *trace.Record, s sizes, syncs map[uint64]int) ([]string, error) {
 	step, v, w := trace.FileStep(r.Fields[2]), r.Fields[3], r.Fields[4]
 	k, ok := kinds[step]
+	if written(step) {
+		var ls []string
+		for _, i := range s.covered(w>>1, v) {
+			ls = append(ls, writeLine(k.name, r.Fields[1], i, !k.dirty || w&1 != 0))
+		}
+		return ls, nil
+	}
 	switch step {
 	case trace.FileRekeyed:
 		return nil, errLock
@@ -161,6 +185,10 @@ func lines(r *trace.Record, s sizes, syncs map[uint64]int) ([]string, error) {
 	return []string{l + ", dirty |-> " + boolTLA(!k.dirty || w != 0) + "]"}, nil
 }
 
+func writeLine(name string, session uint64, size int, dirty bool) string {
+	return fmt.Sprintf(`[k |-> %q, n |-> %q, v |-> %d, dirty |-> %s]`, name, node(session), size, boolTLA(dirty))
+}
+
 // module is the data module of recs, a trace of one file.
 func module(name string, recs []trace.Record) (string, error) {
 	var nodes, out []string
@@ -192,7 +220,7 @@ func module(name string, recs []trace.Record) (string, error) {
 		return "", fmt.Errorf("the trace holds no step of a file")
 	}
 	s, syncs := newSizes(recs), map[uint64]int{}
-	cut := ""
+	cut, writes := "", 0
 	for i, r := range recs {
 		ls, err := lines(&r, s, syncs)
 		if (err == errLock || err == errUndone) && i > 0 {
@@ -203,6 +231,9 @@ func module(name string, recs []trace.Record) (string, error) {
 			return "", err
 		}
 		count[trace.FileStep(r.Fields[2])]++
+		if written(trace.FileStep(r.Fields[2])) {
+			writes += len(ls)
+		}
 		out = append(out, ls...)
 	}
 	of := func(steps ...trace.FileStep) (n int) {
@@ -216,7 +247,7 @@ func module(name string, recs []trace.Record) (string, error) {
 	fmt.Fprintf(&b, "TNodes == {%q}\n", nodes)
 	fmt.Fprintf(&b, "TRegions == 0 .. %d\n", len(s)-1)
 	fmt.Fprintf(&b, "TMaxHandles == %d\n", 1+of(trace.FileOpening))
-	fmt.Fprintf(&b, "TMaxWrites == %d\n", of(trace.FileWrote, trace.FileBuffered))
+	fmt.Fprintf(&b, "TMaxWrites == %d\n", writes)
 	fmt.Fprintf(&b, "TMaxLost == %d\n", of(trace.FileRefused, trace.FileUnanswered, trace.FileLost, trace.FileReleased, trace.FileAdopted))
 	fmt.Fprintf(&b, "TMaxLapses == %d\n", of(trace.FileFenced))
 	fmt.Fprintf(&b, "TMaxResends == %d\n", of(trace.FileDrain))

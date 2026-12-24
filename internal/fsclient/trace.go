@@ -23,6 +23,19 @@ func (m *Machine) note(o *op, step trace.FileStep, ino, v uint64) {
 	m.noted(o, step, ino, v, n != nil && n.wrote || o.under != m.cfg.Session)
 }
 
+// wroteAt records step, one of a WRITE of o's of the bytes from off to end.
+func (m *Machine) wroteAt(o *op, step trace.FileStep, off, end uint64) {
+	if m.cfg.Trace == nil {
+		return
+	}
+	n := m.nodes[o.req.NodeID]
+	w := off << 1
+	if n != nil && n.wrote || o.under != m.cfg.Session {
+		w |= 1
+	}
+	m.record(o, step, o.req.NodeID, end, w)
+}
+
 func (m *Machine) noted(o *op, step trace.FileStep, ino, v uint64, w bool) {
 	var b uint64
 	if w {
