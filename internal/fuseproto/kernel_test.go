@@ -5,7 +5,7 @@ import (
 	"testing"
 )
 
-var kernelRequests = []string{"init", "lookup", "unlink", "create", "getattr", "open", "setattr", "read", "write", "flush", "release", "fsync", "mkdir", "rename", "link", "setxattr"}
+var kernelRequests = []string{"init", "lookup", "unlink", "create", "getattr", "open", "setattr", "read", "write", "flush", "release", "fsync", "mkdir", "rename", "link", "symlink", "setxattr"}
 
 func TestGoldenRequestsEncode(t *testing.T) {
 	frames := golden(t)

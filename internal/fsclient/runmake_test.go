@@ -2,13 +2,14 @@ package fsclient
 
 import (
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
 
-// maker is a process that makes a file under a name nobody else uses, then unlinks it, over and
+// maker is a process that makes a file or a symlink under a name nobody else uses, then unlinks it, over and
 // over: only a fault's EIO may fail either call, as any other errno answers one done before.
 type maker struct {
 	d          *daemon
@@ -65,6 +66,11 @@ func (mk *maker) Next(ctx *core.Context, acts []core.Action) []core.Action {
 		}
 		r.makeN++
 		mk.name = fmt.Sprintf("made%d", r.makeN)
+		if r.makeN%2 == 0 {
+			target := strings.Repeat("x", 1+r.makeN*977%SymlinkMax)
+			mk.d.mount.Symlink(target, mk.name, mk.pid, func(errno int32) { mk.done("symlink", errno) })
+			return
+		}
 		mk.d.mount.Make(mk.name, mk.pid, func(errno int32) { mk.done("exclusive create", errno) })
 	})
 }
