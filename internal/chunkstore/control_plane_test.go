@@ -177,6 +177,7 @@ func (a *authority) committed() Table {
 // node is cut off from the control plane, which marks it down once it stays silent, and up once it
 // heartbeats again.
 func (a *authority) next(c *rcluster) Table {
+	a.heardAt = 0
 	if a.cp == nil {
 		t, _, _ := Next(&c.table, a.inputs(c))
 		return t
