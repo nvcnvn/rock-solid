@@ -75,6 +75,7 @@ type adoptState struct {
 	st                      []Handle
 	stLocks                 []Lock
 	stSession, raised       uint64
+	stGen                   uint64
 	stFloor                 uint64
 	stSleep                 Sleep
 	stSent                  []FirstSent
@@ -140,6 +141,9 @@ func (d *daemon) snapshot() {
 	d.st, d.stSession, d.stSleep, d.stSent = d.g.Handles(d.st[:0]), d.g.Session(), d.g.Sleep(), d.g.FirstSent(nil)
 	d.stLocks, d.stFloor, d.stAppends = d.g.Locks(d.stLocks[:0]), 0, d.g.Appends(d.stAppends[:0])
 	d.stUnreported = d.g.Unreported(d.stUnreported[:0])
+	if a, ok := d.g.cfg.Kept.(*area); ok {
+		d.stGen = a.gen
+	}
 	if len(d.stLocks) > 0 {
 		d.stFloor = d.g.LockFloor()
 	}
@@ -221,11 +225,34 @@ func (r *fsRun) resume(d, old *daemon) {
 	d.g.ResumeFirstSent(old.stSent)
 	d.g.ResumeAppends(old.stAppends)
 	d.g.ResumeUnreported(old.stUnreported)
+	listed, lostNow := old.st, old.stUnreported
+	if a, ok := old.g.cfg.Kept.(*area); ok {
+		a.m, a.gen = nil, old.stGen
+		es := a.kept(&keptState{gen: old.stGen})
+		for i := range a.entries {
+			if a.gens[i] != old.stGen {
+				delete(a.entries, i)
+			}
+		}
+		a.adopting = true
+		d.g.ResumeKept(1, es)
+		d.g.SetGrants(granted(1, meta.WritebackBuffer), 8<<20)
+		if d.raised != 0 {
+			listed = slices.Clone(old.st)
+			for i := range listed {
+				h := &listed[i]
+				h.Lost = h.Lost && (h.Untold || h.Unkept)
+				if h.Lost && !h.Unkept {
+					lostNow = append(slices.Clone(lostNow), Unreported{h.Ino, Told})
+				}
+			}
+		}
+	}
 	if c := d.n.Context(); old.stSleep.Known && (c.Slept-old.stSleep.Slept >= core.ResumeThreshold || c.Marker != old.stSleep.Marker) {
 		r.adopt.woke[d.k] = append(r.adopt.woke[d.k], r.s.Time())
 	}
 	r.adopt.adoptions++
-	r.listed(d, old.st, old.stUnreported)
+	r.listed(d, listed, lostNow)
 	if old.waiting && old.steps[old.step-1].Opcode == fuseproto.OpSetattr {
 		rq := old.steps[old.step-1]
 		rq.Unique = old.setupLast | fuseproto.UniqueResend
