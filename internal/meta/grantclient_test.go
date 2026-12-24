@@ -58,6 +58,35 @@ func TestANewSessionsFirstHeartbeatHoldsNoGrant(t *testing.T) {
 	}
 }
 
+// A successor's first heartbeat, in its predecessor's session, reports the blocks it found buffered and holds no grant. It
+// buffers nothing more until a grant covers them as well, and a flush of them is reported as any other's.
+func TestASuccessorsFirstHeartbeatCountsItsKeptBlocks(t *testing.T) {
+	var g GrantClient
+	g.Adopt(2, 60)
+	g.Adopt(2, 40)
+	b := SessionBeat{Session: 1, Request: 1}
+	g.Beat(&b)
+	if len(b.Pools) != 1 || b.Pools[0] != (PoolBeat{Pool: 2, Ask: 100, Buffered: 100}) {
+		t.Fatalf("the first heartbeat reports %+v, want pool 2 with 100 blocks buffered and no grant held", b.Pools)
+	}
+	if g.Buffer(2, 1, 0) {
+		t.Fatal("a write is buffered under no grant")
+	}
+	g.Answer(&SessionAnswer{Request: 1, Status: SessionRenewed, Grants: []PoolGrant{{Pool: 2, Grant: 100}}})
+	if g.Buffer(2, 1, 0) {
+		t.Fatal("a write is buffered though the kept blocks fill the grant")
+	}
+	g.Flushed(2, 40)
+	if !g.Buffer(2, 40, 0) || g.Buffer(2, 1, 0) {
+		t.Fatal("a flush of kept blocks gives back other than its own 40")
+	}
+	b = SessionBeat{Session: 1, Request: 2}
+	g.Beat(&b)
+	if p := b.Pools[0]; p.Buffered != 100 || p.Flushed != 40 || p.Held != 100 {
+		t.Fatalf("the next heartbeat reports %+v", p)
+	}
+}
+
 // A daemon buffers within its grant and (1 + k) grants of flushes since the send of the answered
 // heartbeat, sends its heartbeat early at half that, buffers nothing new under a grant below what
 // it holds until it drains below it, and asks for what it holds and its last second of writes.
