@@ -46,6 +46,9 @@ GoesOn == \E j \in line .. Len(Trace) : Trace[j].k = "punch" /\ \A h \in line ..
 \* Whether line l's Txn may be node n's.
 By(l, n) == l.n \in {"", n}
 
+\* The first sent of ws: the commits of covered writes leave the same in any order, which is not TLC's to search.
+First(ws) == {w \in ws : \A x \in ws : w.id >= x.id}
+
 \* The writes of node n whose commit moves the mtime alone, as another node's raised the size past them.
 CoveredClaims(n) == {w \in writes : w.n = n /\ w.st = "size" /\ w.b < size[w.i] /\ Free(n, w.i)}
 
@@ -224,6 +227,13 @@ FirstChunks(i) == TCreated[i]
 RaisedChunks(w, h) ==
     LET cs == IF Trace[line].k = "txn" THEN Trace[line].f[w.i].alloc \ h[2] ELSE {}
     IN IF ChunkOf(w.b) \in cs THEN {cs} ELSE {}
+\* A merged entry may fill any of the chunks between, 2^17 sets of them too: only the one the line shows can leave it.
+FilledChunks(old, s, cs) ==
+    LET between == {c \in ChunkIds \ (old[2] \cup cs) : Min(old[1], s) <= c * ChunkBytes}
+    IN  IF old = None THEN {{}}
+        ELSE IF line > Len(Trace) \/ Trace[line].k # "txn" THEN SUBSET between
+        ELSE {more \in {Trace[line].f[i].entry[2] \ (old[2] \cup cs) : i \in {x \in Inodes : Trace[line].f[x].entry # None}} :
+                 more \subseteq between}
 \* The purger keeps purge_window punches in flight, which the spec bounds at 2 for its state count alone.
 AnyWindow == Chunks
 
@@ -243,11 +253,12 @@ ClientAside(l, n) ==
           /\ ~\E w \in writes : w.n = n /\ w.i = i /\ w.b = l.b /\ w.st = "raise"
           /\ StartWrite(n, i, l.b) /\ took' = "StartWrite"
        \* It commits what it claims, of attributes it read again after a change, and a truncate may cut that size at once.
+       \* Those the new size covers stay claimed, and need no such read.
        \/ \E w \in writes : /\ w.n = n /\ w.i = i /\ l.f[i].size > size[i]
-                            /\ w.av # aver[i] \/ l.f[i].size <= w.b
+                            /\ (w.av # aver[i] /\ l.f[i].size = w.b + 1) \/ l.f[i].size <= w.b
                             /\ CommitSize(w) /\ took' = "CommitSize"
        \/ /\ \A x \in Inodes : l.f[x] = Now(x)
-          /\ \E w \in CoveredClaims(n) : w.i = i /\ CommitSize(w) /\ took' = "CommitSize"
+          /\ \E w \in First(CoveredClaims(n)) : w.i = i /\ CommitSize(w) /\ took' = "CommitSize"
 
 \* The purger goes on to its run's next file.
 NextFile ==
