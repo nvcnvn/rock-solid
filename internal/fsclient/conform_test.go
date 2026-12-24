@@ -506,6 +506,7 @@ const (
 	stepUnlockShared          = uint64(trace.FileUnlockShared)
 	stepRelease, stepFree     = uint64(trace.FileUnlock), uint64(trace.FileFree)
 	stepUnlocked, stepRefused = uint64(trace.FileUnlocked), uint64(trace.FileRefused)
+	stepTruncate              = uint64(trace.FileTruncate)
 	exclusive                 = uint64(meta.LockExclusive)
 )
 
@@ -545,6 +546,17 @@ func refusedLanded() *fileTrace {
 		{7, stepSent, 64, 0}, {7, stepWrote, 64, 1}, {7, stepCommit, 64, 0},
 		{8, stepSent, 128, 64 << 1}, {8, stepWrote, 128, 64<<1 | 1}, {8, stepCommit, 128, 64}, {8, stepCommitted, 128, 0},
 		{7, stepRefused, stepCommit, 1},
+	})
+}
+
+// refusedCut is a truncate another node's commit found landed, which its own mount then has refused.
+func refusedCut() *fileTrace {
+	return written([][4]uint64{
+		{7, stepOpening, 0, 0}, {7, stepOpened, 0, 0}, {8, stepOpening, 0, 0}, {8, stepOpened, 0, 0},
+		{7, stepSent, 128, 0}, {7, stepWrote, 128, 1}, {7, stepCommit, 128, 0}, {7, stepCommitted, 128, 0},
+		{7, stepTruncate, 64, 128},
+		{8, stepSent, 64, 0}, {8, stepWrote, 64, 1}, {8, stepCommit, 64, 64}, {8, stepCommitted, 64, 0},
+		{7, stepRefused, stepTruncate, 0},
 	})
 }
 
@@ -616,6 +628,7 @@ func TestRecallPlantsKeepTraces(t *testing.T) {
 	cutTwice(t, true).comparing(80).write(t, "recall-plant-settleCuts")
 	latePeer().write(t, "recall-plant-freesUnderPeer")
 	refusedLanded().write(t, "recall-plant-refusesLanded")
+	refusedCut().write(t, "recall-plant-refusesCut")
 	settleScript(t, plants{unsettled: true}).write(t, "recall-plant-unsettled")
 	settleScript(t, plants{extendOverPurge: true}).write(t, "recall-plant-extendOverPurge")
 }
