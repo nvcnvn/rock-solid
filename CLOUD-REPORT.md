@@ -1,9 +1,9 @@
-RUNNING
+READY: the review is done, and its verdict is FIX first (one BLOCKING finding)
 
 # Review of #461 (cloud/base-ctl11, d2c0fad5 and b2116181): FIX first
 
 One BLOCKING finding: **a cut that comes back within 8.5 s keeps a dead disk up for as long as it does.** Everything else is MINOR.
-Tests are on this branch (`cloud/review-ctl11`); three of them fail on purpose. A sketch of a fix is on `cloud/review-ctl11-b`.
+Tests are on this branch (`cloud/review-ctl11`); two of them fail on purpose, and a third (finding 5) from seed 92 on. A sketch of a fix is on `cloud/review-ctl11-b`.
 
 ## 1. BLOCKING (run): the doubt has no end when its reason recurs
 
@@ -72,7 +72,7 @@ Not settled: a plant that has a probe's mark wait for the doubt too made a detec
 
 ## 4. MINOR (run): `leader_cut_off` when the cut recurs
 
-- It is true and short, and it was not shown in any state where nothing was kept up.
+- It is true and short, and in the states above the leader named a disk only while it kept a dead one up.
 - While the leader stands still again and again it comes and goes (449 of 600 s), because `wake` sets each disk's last word to 4 s ago after each stop, and
   between two showings `status` has nothing to say of the dead disk. The chart's alerts wait `for: 5m`, so by reading they would never fire.
 - It promises "for another 5.5s" each time. Once finding 1 is fixed, both are small.
@@ -82,7 +82,7 @@ Not settled: a plant that has a probe's mark wait for the doubt too made a detec
 
 A leader whose clocks stood still with it (`clock.PauseFrozen`, a QEMU guest) cannot see its stop. In 140 runs of 2 to 8 s with lost connections, 3 marked a live
 disk, 7 before the change (`TestALeaderSuspendedOrFrozenMarksNoLiveDiskDown`; seed 92, 162 or 175). It is better than it was, and the
-message's "none" holds for the two kinds of stop it ran. I saw no failure among the suspends of the 140 seeds I ran up to the first failure (92). Name the limit in the design page.
+message's "none" holds for the two kinds of stop it ran. 140 runs with a suspend marked none. Name the limit in the design page.
 
 ## The other points
 
@@ -99,7 +99,13 @@ First fresh seed 41891460, run on b2116181.
 
 | Check | Result |
 | --- | --- |
-@CHECKS@
+| 24 seeded tests of `internal/node`, 100 fresh seeds each | passed; 85 min beside the other checks |
+| 20 seeded tests of `internal/meta`, 300 fresh seeds each | passed, 1,072 s |
+| `internal/meta`, `ops`, `node`, `chunkstore` whole | passed: 219, 2, 742 and 2,021 s. `chunkstore` first ran into Go's 10 min limit beside other work, with no test failed, and passed with a longer one |
+| `scripts/fault-cost.sh` | every row within its margin |
+| `scripts/lint.sh`, base `cloud/base-client10` | **fails** on `gofmt`: `internal/chunkstore/pool_room_test.go`, from 59d36407 in the base, not this change. With that file formatted, every check passes |
+| Ten minutes of each state of point 1, before and after the change | finding 1 |
+| Mine alone, not the whole suites: the sketch on `cloud/review-ctl11-b` | the review's tests, the cut-off tests of `internal/meta`, both seeded runs over 100 seeds |
 
 ## Not checked
 
