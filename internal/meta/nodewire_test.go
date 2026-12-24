@@ -59,7 +59,7 @@ func TestNodeMessagesCrossTheWireWhole(t *testing.T) {
 		}
 	}
 	deleting := []chunkstore.DeletingVolume{{Pool: 1, Volume: 2, Since: 1, Round: 3, Next: 9, Acked: true, Swept: true}, {Pool: 1 << 31, Volume: 1, Since: 2, Round: 2, Next: 4, Acked: true}, {Pool: 1 << 31, Volume: 3, Since: 3, Round: 3, Next: 9}}
-	for _, st := range []chunkstore.SessionTable{{}, {Version: 3, Acked: 2, Next: 9, Live: []uint64{1, 5, 8}, Nodes: []uint32{4, 1 << 31, 0}, Incs: []uint64{1, 1 << 40, 3}, Deleting: deleting}, {Version: 1, Next: many[99] + 1, Live: many}} {
+	for _, st := range []chunkstore.SessionTable{{}, {Version: 3, Acked: 2, Next: 9, Live: []uint64{1, 5, 8}, Nodes: []uint32{4, 1 << 31, 0}, Incs: []uint64{1, 1 << 40, 3}, Deleting: deleting, Purgers: 1 << 40}, {Version: 1, Next: many[99] + 1, Live: many}} {
 		var m core.Msg
 		if err := EncodeSessions(pool, 1, 7, &st, &m); err != nil {
 			t.Fatal(err)
@@ -70,7 +70,7 @@ func TestNodeMessagesCrossTheWireWhole(t *testing.T) {
 		}
 		if err := DecodeSessions(pool, &m, &got); err != nil || got.Version != st.Version || got.Acked != st.Acked || got.Next != st.Next || !slices.Equal(got.Live, st.Live) ||
 			st.Nodes != nil && !slices.Equal(got.Nodes, st.Nodes) || len(got.Nodes) != len(got.Live) || st.Incs != nil && !slices.Equal(got.Incs, st.Incs) ||
-			!slices.Equal(got.Deleting, st.Deleting) {
+			!slices.Equal(got.Deleting, st.Deleting) || got.Purgers != st.Purgers {
 			t.Fatalf("decoded %v: %+v, sent %+v", err, got, st)
 		}
 		if m.Buf != core.NoBuf {

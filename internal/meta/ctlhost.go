@@ -578,7 +578,7 @@ func (h *CtlHost) handOut(ctx *core.Context, out *CtlHostOutput) {
 	if !h.cout.SessionPush && len(h.cout.SessionTables) == 0 {
 		return
 	}
-	t := h.ctl.SessionTable().Storage()
+	t := h.ctl.storageTable()
 	for _, n := range h.nodes {
 		if h.cout.SessionPush || slices.Contains(h.cout.SessionTables, n.at.Node) {
 			h.push(ctx, n.at, 0, &t, out)
