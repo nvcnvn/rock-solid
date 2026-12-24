@@ -135,10 +135,6 @@ func (w *swarmRun) namesChecked() (int, error) {
 		case kind == sim.FileCreate:
 			add(name, i, nameOp{kind: nameSet, ino: ino, fresh: true, maybe: maybe})
 		case e == fsclient.ENOENT && (kind == sim.FileOpen || kind == sim.FileUnlink || kind == sim.FileRename):
-			if kind != sim.FileOpen && w.keepsOut() && replacedBeside(ops, i, name) {
-				w.skipped[issue476]++
-				continue
-			}
 			add(name, i, nameOp{kind: nameMissing})
 		case kind == sim.FileUnlink:
 			add(name, i, nameOp{kind: nameGone, maybe: maybe})
