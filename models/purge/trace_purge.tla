@@ -224,6 +224,15 @@ LateUps == UNION {{<<<<Trace[j].n, Trace[j].f[i].size - 1, FALSE>>, i>> :
                   j \in {h \in line .. Len(Trace) : /\ Trace[h].k = "txn" /\ Trace[h].up
                                                     /\ \E f \in line .. h : Trace[f].k = "fence" /\ Trace[f].n = Trace[h].n}}
 
+\* The writes of the session line l shows fenced whose size it commits in a Txn that applies after the fence, and whose
+\* attributes another commit changed since. The node had read them again before it sent that Txn: once fenced, the spec's
+\* commits nothing it built on older ones.
+LateCommits(l) ==
+    IF l.k # "fence" THEN {}
+    ELSE {w \in writes : /\ w.n = l.n /\ w.st = "size" /\ w.av # aver[w.i]
+                         /\ \E j \in line .. Len(Trace) : /\ Trace[j].k = "txn" /\ By(Trace[j], l.n)
+                                                          /\ Trace[j].f[w.i].size = w.b + 1 /\ w.b >= size[w.i]}
+
 \* A write or a truncate that settles its file looks at its gap first. One that raised the size over a gap has no line
 \* of its look, nor of what it found, but one that commits after its session's fence found nothing.
 Looking == /\ line <= Len(Trace)
@@ -291,6 +300,7 @@ Between(l) ==
     \/ /\ l.k = "ack" /\ \E w \in writes : w.n = l.n /\ w.st = "land" /\ SettledLater(w.i)
        /\ (\E s \in LateUps : SettleAside(s[1], s[2])) /\ UNCHANGED kept
     \/ (\E s \in LateTxns(l) : SettleAside(s[1], s[2])) /\ UNCHANGED kept
+    \/ (\E w \in LateCommits(l) : CommitSize(w)) /\ took' = "CommitSize" /\ UNCHANGED kept
     \/ l.k = "ack" /\ FenceApply(l.n) /\ took' = "FenceApply" /\ UNCHANGED kept
     \/ l.k = "open" /\ opening[l.n][l.i] = "changed" /\ Answer(l.n, l.i) /\ took' = "Answer" /\ UNCHANGED kept
     \/ l.k = "reclaimed" /\ \E i \in Inodes \ re[l.n] : l.n \notin reg[i] /\ Unheard(l.n, i)
