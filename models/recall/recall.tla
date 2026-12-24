@@ -273,7 +273,7 @@ VARIABLES
                         \* served the cut bytes of a write-shared file (win), per region
                         \* the number of the last write before the purge that zeroed it, or -1
                         \* (pz), the size a truncate returned at with none committed (sz), and per
-                        \* node the last write as its own last truncate committed, or -1 (own)
+                        \* node the last write as its own last truncate or commit stored the size, or -1 (own)
 VARIABLE late           \* (LateAttrs) per node, the attributes on their way, and those held
 
 kvars == <<ksize, kmt, kpo, fetch>>
@@ -1176,8 +1176,11 @@ AttrExpire(n) ==
 \* A negative configuration replaces the first with the second: a node's own truncate leaves it a claim on the size it set.
 TruncateKeepsClaim == FALSE
 TruncatedSizeKept == TRUE
-\* A configuration that checks TruncateEndsClaim replaces the first with the second; every other leaves the
-\* node's own truncate unnoted, a state fewer.
+\* The same for a commit whose node wrote on while it was on its way.
+CommitKeepsClaim == FALSE
+CommittedSizeKept == TRUE
+\* A configuration that checks TruncateEndsClaim or CommitEndsClaim replaces the first with the second; every other leaves
+\* the node's own truncate or commit unnoted, a state fewer.
 NotesOwn == FALSE
 NotesOwnTruncate == TRUE
 \* The first replaced with the second, a node also truncates to the size the file has, below its own uncommitted writes, as
@@ -1524,7 +1527,8 @@ CommitRefused(n) ==
 \* The daemon takes its answer: the node has nothing more to commit of the writes it was sent
 \* with. One acknowledged since waits for the next commit. A release that found the commit in flight
 \* owes no more once it leaves the node nothing to commit: a write under no lock that comes before
-\* the key is free is not one it let go of.
+\* the key is free is not one it let go of. The size it stored covers every write it was sent with, so the node claims only what
+\* one since reaches: a lower size is another node's, and shows at once (CommitEndsClaim).
 CommitAnswer(n) ==
     /\ cm[n].on /\ cm[n].landed /\ Serving(n)
     /\ cm' = [cm EXCEPT ![n] = NoCommit]
@@ -1532,11 +1536,13 @@ CommitAnswer(n) ==
                   IF ~AnswerClearsSent \/ @[r] = cm[n].sn[r] THEN 0 ELSE @[r]]]
     /\ mark' = [mark EXCEPT ![n] = ~cm[n].mt \/ \E r \in Regions : buf'[n][r] # 0]
     /\ rel' = IF lk = n /\ (rel.due = "sent" \/ (rel.due = "owed" /\ ~mark'[n])) THEN [rel EXCEPT !.due = "no"] ELSE rel
-    /\ dr' = [dr EXCEPT ![n].cl = IF mark'[n] THEN @ ELSE 0, ![n].lk = IF cm[n].to >= @ THEN 0 ELSE @]
+    /\ dr' = [dr EXCEPT ![n].cl = IF CommitKeepsClaim /\ mark'[n] THEN cm[n].to ELSE 0, ![n].lk = IF cm[n].to >= @ THEN 0 ELSE @]
+    /\ tf' = IF NotesOwn THEN [tf EXCEPT !.own[n] = Max(@, SetMax({w.id : w \in {x \in hist.acked :
+                                   x.n = n /\ \A r \in Regions : buf'[n][r] = 0 \/ x.id < buf'[n][r]}}))] ELSE tf
     /\ UNCHANGED <<store, size, sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg,
                    hc, hd, pc, attr, kvars, dflags, iw, oq, wq, lease, paused, evicted,
                    fenced, rereg, tier2, held, avars, mp, budget, hist, cut, drain,
-                   stale, hdrop, tf, lk>>
+                   stale, hdrop, lk>>
 
 \* No answer comes, or a refusal: it landed or not, as the daemon that sent it died and a
 \* successor adopted its mount, or the owner refused it. The node commits the writes again, or
@@ -1874,6 +1880,10 @@ TruncateHolds == size >= tf.sz \/ \E n \in Nodes : DSize(n) >= tf.sz
 \* one that another node set as soon as it reads the attributes.
 TruncateEndsClaim == \A n \in Nodes :
     tf.own[n] >= 0 /\ ~(\E w \in hist.acked : w.n = n /\ w.id > tf.own[n]) => DSize(n) = size
+
+\* A node that stored the size, by a truncate or a commit, claims only what its writes since reach.
+CommitEndsClaim == \A n \in Nodes :
+    tf.own[n] >= 0 => DSize(n) <= Max(size, SetMax({w.r + 1 : w \in {x \in hist.acked : x.n = n /\ x.id > tf.own[n]}}))
 
 \* No size grows over the zeros a purge left but by a write acknowledged since, at or past them.
 NoRegrowOverPurge == \A r \in Regions : tf.pz[r] >= 0 /\ r < size =>
