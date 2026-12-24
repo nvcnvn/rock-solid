@@ -12,6 +12,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/lease"
 	"github.com/nvcnvn/rock-solid/internal/lsm"
 	"github.com/nvcnvn/rock-solid/internal/meta"
+	"github.com/nvcnvn/rock-solid/internal/ops"
 	"github.com/nvcnvn/rock-solid/internal/raftshard"
 	"github.com/nvcnvn/rock-solid/internal/sim"
 )
@@ -64,7 +65,7 @@ func TestADevicesLoopDoesNotBeginBeforeItsDeviceIsClaimed(t *testing.T) {
 	for _, c := range []struct {
 		cfg    DeviceConfig
 		panics bool
-	}{{DeviceConfig{}, true}, {DeviceConfig{Blocks: devBlocks}, false}, {DeviceConfig{Err: errors.New("busy")}, false}} {
+	}{{DeviceConfig{}, true}, {DeviceConfig{Blocks: devBlocks}, false}, {DeviceConfig{Err: errors.New("gone")}, false}, {DeviceConfig{Held: errors.New("busy")}, false}} {
 		func() {
 			defer func() {
 				if r := recover(); (r != nil) != c.panics {
@@ -74,6 +75,56 @@ func TestADevicesLoopDoesNotBeginBeforeItsDeviceIsClaimed(t *testing.T) {
 			dl := DeviceLoop{Cfg: c.cfg}
 			dl.Begin(&core.Context{Now: 1, Raw: 1})
 		}()
+	}
+}
+
+// A device something else holds starts at no membership, and is neither opened nor failed for the node; its facts name what
+// it waits for and for how long. Once claimed it starts at the newest membership kept, on the newest shard map one brought,
+// with its restart wait counted from the claim, as the last holder may have granted leases until then.
+func TestAHeldDeviceStartsOnceClaimedWithWhatItWasHandedMeanwhile(t *testing.T) {
+	const start, claimed = 100 * Interval, 130 * Interval
+	pool := sim.NewPool(16<<20, 0)
+	at := func(now core.Tick) *core.Context { return &core.Context{Now: now, Raw: now, Pool: pool} }
+	busy := errors.New("/dev/a: device or resource busy")
+	for _, refused := range []error{nil, errors.New("/dev/a: no such device")} {
+		dl := DeviceLoop{Cfg: DeviceConfig{Device: 7, Loop: 1, Held: busy, Store: storetest.Config(), Seed: 1, Group: group, Ctl: ctl}}
+		plans := []meta.Group{{ID: group}, {ID: group + 1}}
+		for i, o := range []Output{{Member: true, Plans: plans[:1]}, {Table: &chunkstore.Table{Epoch: 4}}, {Member: true, Plans: plans}, {Member: true}} {
+			now := at(start + core.Tick(i)*Interval)
+			dl.Begin(now)
+			if dl.Take(now, &o) || dl.D != nil {
+				t.Fatalf("%+v started a device its loop has not claimed", o)
+			}
+			if _, news := dl.Out.Clone(); news {
+				t.Fatalf("the node hears %+v of a held device", dl.Out)
+			}
+			var f ops.Facts
+			if dl.Facts(now, &f); len(f.Disks) != 1 || f.Disks[0].State != "held" || f.Disks[0].Error != busy.Error() || f.Disks[0].HeldUs != core.Tick(i)*Interval {
+				t.Fatalf("the facts of a device held for %d s: %+v", i, f.Disks)
+			}
+		}
+		now := at(claimed)
+		dl.Begin(now)
+		if refused != nil {
+			dl.Claimed(now, 0, refused)
+			if !dl.Out.Failed || dl.D.startErr != refused {
+				t.Fatalf("a drive let go of that does not open: the node hears %+v, the reason is %v", dl.Out, dl.D.startErr)
+			}
+			continue
+		}
+		dl.Claimed(now, devBlocks, nil)
+		if d := dl.D; d == nil || d.phase == failed || d.table.Epoch != 4 || len(d.cfg.Metas) != 1 || d.cfg.Metas[0].Shard.Raft.Group != group+1 {
+			t.Fatalf("the claimed device started as %+v", d)
+		}
+		if end, want := dl.Cfg.Meta.Shard.Raft.Grantor.WaitEnd(lease.Now(now)), claimed+lease.DefaultConfig.Lease; end != want {
+			t.Errorf("the restart wait ends at %d, want %d", end, want)
+		}
+	}
+	// One claimed before the first membership starts at that, as any other.
+	dl := DeviceLoop{Cfg: DeviceConfig{Device: 7, Held: busy, Store: storetest.Config(), Seed: 1, Group: group, Ctl: ctl}}
+	dl.Begin(at(start))
+	if dl.Claimed(at(claimed), devBlocks, nil); dl.D != nil || !dl.Take(at(claimed+1), &Output{Member: true}) {
+		t.Fatal("a device claimed before a membership did not wait for one, or did not start at it")
 	}
 }
 

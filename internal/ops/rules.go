@@ -50,6 +50,8 @@ var Rules = []Rule{
 	{"maintenance", Degraded, "the table's maintenance marks", "#pools-and-redundancy", "none if the node is still to stop or away: the mark ends once it is back; end it by hand if the node is up and no longer to stop"},
 	{"halted_replica", Degraded, "each replica's halt index", "#daemon-restart-and-upgrade", "replace the halted replica"},
 	{"failed_device", Degraded, "each storage node's devices that failed to open, recover or format", "#node-facts", "if the reason is unsupported format version, start the newer release that wrote the disk and never zero it; if the drive is meant for the cluster and nothing on it is needed, zero its first 64 MiB (dd if=/dev/zero of=<drive> bs=1M count=64 oflag=direct), or clear a RAID superblock near its end (wipefs -a <drive>), and restart the node; if it held this cluster's data or may have, treat it as a dead disk, clearing it only once no PG needs it; otherwise take it off the node's -device list"},
+	{"drive_busy", Healthy, "each storage node's drives something else holds as the node starts, and for how long", "#node-facts", "wait: the kernel holds a killed daemon's drives until it ended their I/O"},
+	{"drive_held", Degraded, "the same, held for 30 s", "#node-facts", "find what holds the drive on that node, with sudo fuser -v <path> and lsblk <path>: a second daemon, a mount, a RAID or LVM volume; stop it if the drive is the node's, or take the drive off the node's devices; the node opens it once it is free, with no restart"},
 	{"failing_disk", Degraded, "SMART critical warning, media errors, the store's I/O errors and checksum failures, and the detector's stalled and slow marks", "#alerts-and-capacity", "drain the disk"},
 	{"floor_held", Degraded, "each disk's replay floor: the write holding it, the log written past it against max_replay_bytes, whether its record failed to read, and the log's last refusal for room", "#the-replay-floor", "see why the PG explain disk names has not decided the write (explain pg); if it is below min_live, bring a member back"},
 	{"disk_work_stuck", Degraded, "each disk's oldest merge step or cleaner job out with a worker, and how long its index has held more runs than it keeps with no merge step installed", "#runtime-in-go", "collect a support bundle, whose goroutines show the worker, then restart the node: a disk whose cleaner stops takes no writes once its free segments run out"},
@@ -118,6 +120,9 @@ func item(id, text, explain string) Item {
 // temperatureWarning is the critical warning's temperature bit: a drive too hot or too cold, which
 // says nothing of its media, so draining it would not help.
 const temperatureWarning = 0x02
+
+// heldTooLong is how long a drive is held before it is taken for more than a killed daemon's last I/O.
+const heldTooLong = core.Tick(30_000_000)
 
 // errorWindow is how recent a store's I/O error or checksum failure makes its disk failing.
 const errorWindow = core.Tick(3_600_000_000)
@@ -325,6 +330,13 @@ func (v *view) ruleItems(st *Status) {
 	}
 	for _, n := range st.Nodes {
 		for _, d := range n.Devices {
+			if d.State == "held" {
+				rule := "drive_busy"
+				if d.HeldUs >= heldTooLong {
+					rule = "drive_held"
+				}
+				st.Now = append(st.Now, item(rule, fmt.Sprintf("%s waits for drive %s, which something else has held for %s: %s", NodeName(n.Node), d.name(), us(d.HeldUs).Round(time.Second), d.Error), explainNode(n.Node)))
+			}
 			if d.State == "failed" {
 				st.Now = append(st.Now, item("failed_device", fmt.Sprintf("%s: device %s failed: %s%s", NodeName(n.Node), d.name(), cmp.Or(d.Error, "no reason reported"), heldData[cmp.Or(d.HeldData, "unknown")]), explainNode(n.Node)))
 			}

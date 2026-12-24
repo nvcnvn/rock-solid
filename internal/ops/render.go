@@ -752,15 +752,16 @@ func (st *Status) Explain(kind, name string) (string, error) {
 }
 
 // DeviceStatus is a device of a storage node: its path and stable identity, its disk once its store
-// opened, its state (waiting, recovering, formatting, open or failed), why it failed or its store stopped, and
+// opened, its state (held by something else, for HeldUs, waiting, recovering, formatting, open or failed), why it failed or its store stopped, and
 // once failed whether it ever held rock-solid data, as Disk's HeldData says.
 type DeviceStatus struct {
-	Path     string `json:"path" name:"yes"`
-	Device   uint64 `json:"device,string" name:"yes"`
-	Disk     uint32 `json:"disk"`
-	State    string `json:"state" name:"no"`
-	Error    string `json:"error" name:"no"`
-	HeldData string `json:"held_data,omitempty" name:"no"`
+	Path     string    `json:"path" name:"yes"`
+	Device   uint64    `json:"device,string" name:"yes"`
+	Disk     uint32    `json:"disk"`
+	State    string    `json:"state" name:"no"`
+	Error    string    `json:"error" name:"no"`
+	HeldData string    `json:"held_data,omitempty" name:"no"`
+	HeldUs   core.Tick `json:"held_us,omitempty"`
 }
 
 // name is the device's path, else its identity.
