@@ -50,7 +50,10 @@ func TestPGsPeerThoughTheirAnswersOrListsTogetherPassALinksQueue(t *testing.T) {
 				c.until(c.write(core.PGID{Pool: testPool, Index: core.PGIndexOf(ch.Hash(), pgs)}, ch, 0, []byte{1}))
 			}
 			c.settle()
-			if !tc.replace {
+			if tc.replace {
+				// The lists leave one a pass, each once its PG has decided: a congested way there keeps them together.
+				c.s.Queue(0, 3, 100_000)
+			} else {
 				c.s.CrashRandom(0)
 				c.s.Restart(0)
 			}

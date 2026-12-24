@@ -57,6 +57,16 @@ func compareChunk(a, b core.ChunkID) int {
 	return cmp.Or(cmp.Compare(a.Volume, b.Volume), cmp.Compare(a.Inode, b.Inode), cmp.Compare(a.Index, b.Index))
 }
 
+func compareVersion(a, b ChunkVersion) int {
+	return cmp.Or(compareChunk(a.Chunk, b.Chunk), cmp.Compare(a.Version, b.Version))
+}
+
+// names reports whether list, in chunk order as keep makes a reply's, names chunk c.
+func names(list []ChunkVersion, c core.ChunkID) bool {
+	_, ok := slices.BinarySearchFunc(list, c, func(v ChunkVersion, c core.ChunkID) int { return compareChunk(v.Chunk, c) })
+	return ok
+}
+
 // membersIn returns the members of interval i of the PG in e: its current interval or one of the past intervals the entry lists, else none.
 func membersIn(e *PGEntry, i uint32) []Member {
 	if i == e.Interval {
@@ -97,6 +107,7 @@ func keep(e *PGEntry, replies []peerReply, all []replyChunk, dst []keptChunk, pl
 	all = all[:0]
 	own, _ := e.primary()
 	for i := range replies {
+		slices.SortFunc(replies[i].images, compareVersion)
 		replies[i].list, replies[i].imaged = replies[i].list[:0], replies[i].imaged[:0]
 		for _, c := range replies[i].chunks {
 			if plant.forgetDoubt {
@@ -163,8 +174,11 @@ func isImage(r *peerReply, c *ChunkPeer, v uint64, primary bool, plant replicaPl
 	if primary && plant.imageOverDroppedRecovery {
 		return !c.Listed
 	}
-	return !c.Listed && slices.Contains(r.images, ChunkVersion{Chunk: c.Chunk, Version: v}) &&
-		!(primary && plant.forgetImage) && !(!primary && plant.listImageHolder)
+	if c.Listed || primary && plant.forgetImage || !primary && plant.listImageHolder {
+		return false
+	}
+	_, ok := slices.BinarySearchFunc(r.images, ChunkVersion{Chunk: c.Chunk, Version: v}, compareVersion)
+	return ok
 }
 
 // fullSource reports whether a member down for a full log can serve chunk c's kept version v: it holds v clean and says
@@ -212,7 +226,7 @@ func copies(e *PGEntry, replies []peerReply, c core.ChunkID) int {
 	n := 0
 	for _, m := range e.Members {
 		j := slices.IndexFunc(replies, func(p peerReply) bool { return p.disk == m.Disk })
-		if m.Mark == MarkMaint || m.Mark == MarkUp && j >= 0 && !slices.ContainsFunc(replies[j].list, func(v ChunkVersion) bool { return v.Chunk == c }) {
+		if m.Mark == MarkMaint || m.Mark == MarkUp && j >= 0 && !names(replies[j].list, c) {
 			n++
 		}
 	}
