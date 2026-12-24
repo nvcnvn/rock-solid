@@ -16,7 +16,7 @@ const slowOdds = 3
 
 // drawSlow slows the disk of one of a run's nodes, in one seed of slowOdds, 2 to 100 times for the
 // whole run, never failing, from a source of its own so a seed that draws none keeps its schedule.
-// The seeds pinned for a bug they found (0, 22192, 29984, 62002) draw none.
+// The seeds pinned for a bug they found (0, 22192, 29984) draw none.
 func drawSlow(seed uint64, s *sim.Scheduler, nodes int) {
 	rng := core.NewRand(seed ^ 0x5108)
 	if rng.Chance(1, slowOdds) {
