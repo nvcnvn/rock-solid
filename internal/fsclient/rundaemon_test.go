@@ -333,7 +333,10 @@ func (d *daemon) pass(ctx *core.Context, acts []core.Action, f func()) []core.Ac
 
 // opener is a process that holds only its request's credentials, in the call its kernel has it in.
 func (d *daemon) opener(p Opener) *Creds {
-	if p.Call && d.mount.Undoing(p.PID) {
+	switch undoing, ring := d.mount.Undoing(p.PID); {
+	case undoing && ring:
+		return &Creds{Call: CallUnknown}
+	case undoing:
 		return &Creds{Call: CallWrite}
 	}
 	return &Creds{Call: CallTruncate}

@@ -407,3 +407,44 @@ func TestTheAdversaryDropsNoPageAnUnansweredWriteHolds(t *testing.T) {
 		}
 	}
 }
+
+// An io_uring's synced write past the end through a direct handle, without O_DIRECT, whose first WRITE fails: from 6.13
+// the kernel sent both WRITEs at once and truncates the file to the size it holds, waiting in a call that is not
+// known for a write; before, it sends the second only after the first, and no truncate. Through a cached handle the call
+// has O_DIRECT, and every kernel truncates.
+func TestAFailedRingWriteIsUndoneAsItsKernelDoes(t *testing.T) {
+	const flagDirect, flagDsync = 0o40000, 0o10000
+	for _, k := range []sim.Kernel{sim.Linux7_3, sim.Linux6_18, sim.Linux6_12, sim.Linux5_15} {
+		for _, direct := range []bool{true, false} {
+			c := newMounts(t, 1, 1, cached(k))
+			c.file("f", words(1, 0, 8))
+			d, p := c.d[0], c.proc(0)
+			d.direct = direct
+			c.do(p, func() { p.Open("f", oRDWR) })
+			p.WriteSynced(8, words(2, 8, 16), 8)
+			var sent []fuseproto.Opcode
+			for f, ok := d.m.Read(); ok; f, ok = d.m.Read() {
+				var r fuseproto.Request
+				if err := fuseproto.Decode(f, &r); err != nil {
+					t.Fatal(err)
+				}
+				if sent = append(sent, r.Opcode); r.Opcode == fuseproto.OpWrite && (r.Flags&flagDsync == 0 || (r.Flags&flagDirect == 0) != direct) {
+					t.Errorf("%s, a direct handle %t: a WRITE with flags %#o", k.Name, direct, r.Flags)
+				}
+				if undoing, ring := d.m.Undoing(r.PID); undoing != (r.Opcode == fuseproto.OpSetattr) || ring != undoing {
+					t.Errorf("%s, a direct handle %t: %v sent in a failed call %t, by a ring %t", k.Name, direct, r.Opcode, undoing, ring)
+				}
+				if err := d.m.Write(fuseproto.AppendError(nil, r.Unique, 5)); err != nil {
+					t.Fatal(err)
+				}
+			}
+			want := []fuseproto.Opcode{fuseproto.OpWrite, fuseproto.OpWrite, fuseproto.OpSetattr}
+			if direct && (k == sim.Linux6_12 || k == sim.Linux5_15) {
+				want = want[:1]
+			}
+			if !slices.Equal(sent, want) || p.Busy() || p.Errno != 5 {
+				t.Errorf("%s, a direct handle %t: sent %v, want %v; errno %d", k.Name, direct, sent, want, p.Errno)
+			}
+		}
+	}
+}

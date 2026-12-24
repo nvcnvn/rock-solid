@@ -15,11 +15,16 @@ const (
 // EFAULT is what a call with a bad buffer fails with.
 const EFAULT = 14
 
-// Undoing reports whether the SETATTR process pid waits for is the kernel's own, within the write call
-// that failed, as /proc/<pid>/syscall shows.
-func (m *Mount) Undoing(pid uint32) bool { return m.undoing[pid] }
+// Undoing reports whether the SETATTR process pid waits for is the kernel's own, after a write call that
+// failed, and whether an io_uring made that call: /proc/<pid>/syscall then shows io_uring_enter, which is no
+// more a write than an ftruncate.
+func (m *Mount) Undoing(pid uint32) (undoing, ring bool) {
+	ring, undoing = m.undoing[pid]
+	return undoing, ring
+}
 
-// AppendDirect is Append with O_DIRECT, in WRITEs of at most n bytes (sendDirect).
+// AppendDirect is Append with O_DIRECT, in WRITEs of at most n bytes (sendDirect); through a direct handle it is
+// libaio's, as Linux sends a pwrite's one by one there and undoes none.
 func (p *Process) AppendDirect(data []byte, n int) {
 	var first [8]byte
 	copy(first[:], data)
@@ -30,16 +35,24 @@ func (p *Process) AppendDirect(data []byte, n int) {
 	})
 }
 
-// WriteSynced is Write with O_DIRECT|O_DSYNC by an io_uring or libaio, in WRITEs of at most n bytes
-// (sendDirect), which no FSYNC follows (fuse_aio_complete): its bytes are durable once it returns. Linux makes
-// one past the size wait, under the inode lock, and sends an FSYNC after it; here it does neither, which asks
-// more of the daemon.
+// WriteSynced is Write with O_DSYNC by an io_uring, in WRITEs of at most n bytes, which no FSYNC follows: its
+// bytes are durable once it returns. Through a cached handle it has O_DIRECT too (sendDirect,
+// fuse_aio_complete). Through a direct one it has not, and Linux before 6.13 sends its WRITEs one by one, as
+// a pwrite's, and undoes none. Linux makes a call with O_DIRECT past the size wait, under the inode lock, and
+// sends an FSYNC after it; here it does neither, which asks more of the daemon.
 func (p *Process) WriteSynced(off int64, data []byte, n int) {
 	var first [8]byte
 	copy(first[:], data)
 	p.start([OpWords]uint64{FileWrite | p.held(), uint64(off), uint64(len(data)), binary.LittleEndian.Uint64(first[:])})
 	p.wdata, p.wbase, p.written, p.syncing = data, off, 0, true
-	p.sendDirect(n, openDirect|openDsync)
+	switch {
+	case !p.file.direct:
+		p.sendDirect(n, openDirect|openDsync)
+	case p.m.k.undoesRing():
+		p.sendDirect(n, openDsync)
+	default:
+		p.writeDirect(int64(n), openDsync)
+	}
 }
 
 // sendDirect is fuse_direct_IO (file.c) through a daemon that took FUSE_ASYNC_DIO: it sends every
@@ -51,15 +64,21 @@ func (p *Process) WriteSynced(off int64, data []byte, n int) {
 func (p *Process) sendDirect(n int, flags uint32) {
 	in, h, data := p.file.in, p.file, p.wdata
 	grows := uint64(p.wbase)+uint64(len(data)) > in.size
-	drop := func() { in.invalidate(p.wbase/PageSize, (p.wbase+int64(len(data))-1)/PageSize) }
-	drop()
+	drop := func(after bool) {
+		first, last := p.wbase/PageSize, (p.wbase+int64(len(data))-1)/PageSize
+		if h.direct {
+			first, last = p.m.k.directDrops(p.wbase, int64(len(data)), p.written, after)
+		}
+		in.invalidate(first, last)
+	}
+	drop(false)
 	left, failed := 0, int32(0)
 	fail := func() {
 		if !grows {
 			p.finishWrite(failed)
 			return
 		}
-		p.m.undoing[p.client] = true
+		p.m.undoing[p.client] = p.syncing
 		p.setattr(fuseproto.Setattr{Valid: fuseproto.AttrSize | fuseproto.AttrFh, Fh: h.fh, Size: in.size}, func(int32) {
 			delete(p.m.undoing, p.client)
 			p.finishWrite(failed)
@@ -88,12 +107,14 @@ func (p *Process) sendDirect(n int, flags uint32) {
 			if left--; left > 0 {
 				return err
 			}
-			drop()
+			if failed == 0 {
+				p.written = int64(len(data))
+			}
+			drop(true)
 			if failed != 0 {
 				fail()
 				return err
 			}
-			p.written = int64(len(data))
 			p.finishWrite(0)
 			return err
 		})

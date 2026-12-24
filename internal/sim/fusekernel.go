@@ -117,6 +117,11 @@ func (k Kernel) directDrops(off, n, written int64, after bool) (first, last int6
 	return off / PageSize, (off + n - 1) / PageSize
 }
 
+// undoesRing reports whether an io_uring's write through a direct handle goes through fuse_direct_IO without
+// O_DIRECT too, which truncates the file after one past the size that failed (fuse_direct_write_iter, file.c):
+// 6.13 stopped asking for the flag.
+func (k Kernel) undoesRing() bool { return k.since(release(6, 13, 0)) }
+
 // keepsFailedWrite reports whether a WRITE that failed or came back short leaves the pages it
 // filled whole uptodate, holding bytes the daemon did not take: 1a061c554253 (7.3) stopped
 // clearing them, as a mapped page must never be not uptodate.
