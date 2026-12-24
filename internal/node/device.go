@@ -54,7 +54,7 @@ type DeviceConfig struct {
 }
 
 // DeviceOutput is what a call into a Device asks of its loop and of the node's machine: actions;
-// once its start ends, the disk Opened for Node.Opened, or Failed for Node.Failed; from its
+// Formatting for Node.Formatting; once its start ends, the disk Opened for Node.Opened, or Failed for Node.Failed; from its
 // replica and its server, a session ask for Node.Ask, a table fetch for Node.FetchTable, and the
 // session version and placement epoch it holds and, if Acks, the deleting volumes whose round its
 // store does not acknowledge, when they changed, for Node.Held, Node.HeldEpoch and Node.Unacked;
@@ -68,6 +68,7 @@ type DeviceOutput struct {
 	// Headerless is, with Opened, the store's (chunkstore.Store.Headerless).
 	Headerless uint64
 	Failed     bool
+	Formatting bool
 	Ask        uint64
 	Fetch      bool
 	Held       uint64
@@ -99,7 +100,7 @@ func (o *DeviceOutput) Clone() (DeviceOutput, bool) {
 		c.Opened = &d
 	}
 	c.Metas, c.Halts, c.Deleting, c.Unacked, c.Swept, c.Evicts = slices.Clone(o.Metas), slices.Clone(o.Halts), slices.Clone(o.Deleting), slices.Clone(o.Unacked), slices.Clone(o.Swept), slices.Clone(o.Evicts)
-	return c, c.Opened != nil || c.Failed || c.Ask != 0 || c.Fetch || c.Held != 0 || c.Acks || c.Sweeps || c.Epoch != 0 || c.Reported || len(c.Evicts) != 0
+	return c, c.Opened != nil || c.Failed || c.Formatting || c.Ask != 0 || c.Fetch || c.Held != 0 || c.Acks || c.Sweeps || c.Epoch != 0 || c.Reported || len(c.Evicts) != 0
 }
 
 type devicePhase uint8
@@ -511,7 +512,7 @@ func (d *Device) settle(ctx *core.Context, err error, out *DeviceOutput) {
 	}
 	switch act, log := chunkstore.StartDevice(d.rng, err); {
 	case d.phase == recovering && act == chunkstore.StartFormat:
-		d.phase = formatting
+		d.phase, out.Formatting = formatting, true
 		g, gerr := disklog.GeometryFor(d.cfg.Blocks * core.BlockSize)
 		if gerr == nil {
 			d.dropMetas()

@@ -56,7 +56,7 @@ var nodeWire = map[string]nodeWireCodec{
 			Failed: []uint64{0xbeef02}, Halts: []HaltReport{{Group: 5000, ID: 6000, Index: 7000, Cause: HaltCompare, Age: 8000}},
 			Replicas: []ReplicaReport{{Group: 9000, ID: 10000, ConfIndex: 11000, Joint: true, Removed: true, Voters: []uint64{12000, 13000}}},
 			Unacked:  []chunkstore.DeletingVolume{{Pool: 140, Volume: 15000}}, Deleting: []chunkstore.DeletingVolume{{Pool: 160, Volume: 17000}, {Pool: 180, Volume: 19000}},
-			Swept: []SweptVolume{{Disk: 200, Pool: 210, Volume: 22000, Round: 23000}}, Fenced: []uint32{2400}, Deleted: []uint32{2500}, Unread: true}
+			Swept: []SweptVolume{{Disk: 200, Pool: 210, Volume: 22000, Round: 23000}}, Fenced: []uint32{2400}, Deleted: []uint32{2500}, Unread: true, Formatting: 260}
 		_ = EncodeNodeReport(pool, 1, &nr, m)
 	}, func(pool core.BufPool, m *core.Msg) (core.Msg, bool) {
 		var nr NodeReport

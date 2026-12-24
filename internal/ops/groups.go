@@ -87,7 +87,7 @@ const groupVoters = 3
 func (s *GroupStatus) rate(n, live uint32, causes []string) {
 	switch {
 	case n == 0:
-		s.Health, s.Text = Degraded, "no voter placed yet: no node that holds metadata has joined"
+		s.Health, s.Text = Degraded, "no voter placed yet: no node that holds metadata has a drive in the cluster"
 	case 2*live <= n:
 		s.Health, s.Text, s.NoMajority = Unavailable, fmt.Sprintf("%d of %d voters up", live, n), true
 		if s.Halted > 0 {
@@ -104,6 +104,26 @@ func (s *GroupStatus) rate(n, live uint32, causes []string) {
 	default:
 		s.Health, s.Text = Healthy, "healthy"
 	}
+}
+
+// formatting names the drives the nodes read have under format, "" for none.
+func (v *view) formatting() string {
+	var nodes []string
+	for _, f := range v.read {
+		n := 0
+		for _, d := range f.Disks {
+			if d.State == "formatting" {
+				n++
+			}
+		}
+		if n > 0 {
+			nodes = append(nodes, fmt.Sprintf("%s of %s", count(n, "drive"), NodeName(f.Node.ID)))
+		}
+	}
+	if nodes == nil {
+		return ""
+	}
+	return ", with " + strings.Join(nodes, ", ") + " still under format"
 }
 
 // haltWhy is how a group's voters halted, at an entry their release cannot decode, by a replica
@@ -232,6 +252,9 @@ func (v *view) groups() []GroupStatus {
 			s.seats = [][]seat{v.half(g.Group, ids, seats, heard)}
 		}
 		s.rate(uint32(len(g.Voters)), live, causes)
+		if len(g.Voters) == 0 {
+			s.Text += v.formatting()
+		}
 		if lead == nil || !lead.Restoring {
 			s.Purge, s.purgeBad = v.purger(g.Group)
 		}

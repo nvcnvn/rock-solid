@@ -169,7 +169,7 @@ func fuzzExactWire(f *testing.F, seed func(pool core.BufPool, m *core.Msg), deco
 // appendedFields is, per node-wire kind, how many one-byte fields came after the first release: a
 // message an older sender cut before them encodes again with that many zeros appended, and no
 // more, as every first-release field stays required.
-var appendedFields = map[byte]int{KindDisks: 1, KindNodeReport: 1, KindSessions: 1}
+var appendedFields = map[byte]int{KindDisks: 1, KindNodeReport: 2, KindSessions: 1}
 
 func fuzzRecoded(f *testing.F, seed func(pool core.BufPool, m *core.Msg), decode func(pool core.BufPool, m *core.Msg) (core.Msg, bool), exact bool) {
 	addWire(f, seed)
