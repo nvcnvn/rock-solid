@@ -296,6 +296,7 @@ while read -r pkg test count; do
 		if ! wait "${pids[$i]}"; then
 			cat "$tmp/out.$i"
 			failed=1
+			grep -q 'replay: go test ' "$tmp/out.$i" || echo "$pkg $test: process $i of $jobs failed and named no seed" >&2
 		elif grep -q "no tests to run" "$tmp/out.$i"; then
 			failed=2
 		fi
