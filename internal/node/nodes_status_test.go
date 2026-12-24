@@ -80,13 +80,13 @@ var readyRules = []string{"pool_not_ready", "disk_unsized"}
 // fences it dead_wait after its last renewal, a count each new leader's lease starts over.
 var sessionRules = []string{"session_evicting"}
 
-// fillRules are the rules a pool's grants raise. The run writes no chunk, so a pool fills only
-// while the leader counts a grant on it: node 4's session, which it has not heard from, at a
-// full write-back buffer, more than the run's 256 MiB disks hold.
-var fillRules = []string{"pool_full", "near_full"}
+// fillRules are the rules that say a pool's writes wait for mounts. The run writes no chunk, so its
+// pool is never full or near it: writes only wait while the leader counts node 4's session, which it
+// has not heard from, at a full write-back buffer, more than the run's 256 MiB disks hold.
+var fillRules = []string{"writes_wait"}
 
-// granted is affected while the leader counts a grant on the run's pool.
-const granted = "(grants counted on the pool)"
+// granted is affected while the leader counts a mount it has not heard from on the run's pool.
+const granted = "(mounts not heard from counted on the pool)"
 
 // lopsided is affected while the leader's table puts more members on one of the run's disks, all
 // of one size, than on another: unbalanced names the pool then, however long ago the fault that
@@ -515,7 +515,7 @@ func (o *statusOracle) truth(now core.Tick) {
 	if l := r.leader(); l >= 0 {
 		c := r.vs[l].h.Control()
 		o.disks, det = c.Disks(), c.Detector()
-		if c.Granted(runPool) > 0 {
+		if n, _ := c.Unheard(runPool); n > 0 {
 			o.affected[granted] = now
 		}
 	}

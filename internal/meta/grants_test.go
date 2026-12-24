@@ -589,7 +589,7 @@ func TestTheMembershipCarriesFreshFillsAndTheGrants(t *testing.T) {
 		t.Fatalf("disk 1 answered as %+v", a)
 	}
 	fig, _, _ := r.ctl.Capacity(1)
-	if want := []PoolGrant{{Pool: 1, Grant: r.Granted(), WriteLimit: 90, Available: fig.Available}}; want[0].Grant == 0 || want[0].Available == 0 || !slices.Equal(m.Grants, want) || m.Epoch != r.ctl.Table().Epoch {
+	if want := []PoolGrant{{Pool: 1, Grant: r.Granted(), WriteLimit: 90, Available: fig.Available, Unheard: mib(128)}}; want[0].Grant == 0 || want[0].Available == 0 || !slices.Equal(m.Grants, want) || m.Epoch != r.ctl.Table().Epoch {
 		t.Fatalf("the answer carries grants %+v as of epoch %d, want %+v", m.Grants, m.Epoch, want)
 	}
 	if a := answer(2); a.Blocks != 0 || a.Reserve != 0 {

@@ -2,6 +2,7 @@ package chunkstore
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
@@ -9,8 +10,9 @@ import (
 
 // Why admission last refused a write, as FillView reports it.
 const (
-	RefusedLimit = "write_limit"
-	RefusedRoom  = "no room"
+	RefusedLimit   = "write_limit"
+	RefusedRoom    = "no room"
+	RefusedUnheard = "unheard mounts"
 )
 
 // FillView is what filled the store's log and what its cleaner and admission did about it: the
@@ -18,7 +20,7 @@ const (
 // for none since the store opened; while no pass runs, room is short and no segment is a
 // candidate, the reason that keeps the most segments from the cleaner, with their count; the index
 // with the lowest replay point in the newest checkpoint, and that point; why admission last
-// refused a write, past write_limit or failed for want of room, and when, "" for never; and the
+// refused a write, past write_limit, past it only by the grants of mounts not heard from, or failed for want of room, and when, "" for never; and the
 // checkpoints that failed since the store opened, and when the last did.
 type FillView struct {
 	UsedBlocks       uint64
@@ -106,10 +108,47 @@ func (s *Store) noVictim() (string, int) {
 	return whys[best], counts[best]
 }
 
-// refuseFull refuses a write past write_limit, freeing its buffer.
-func (r *Replica) refuseFull(ctx *core.Context, b core.IOBuf) {
-	freeBuf(ctx, b)
-	r.st.cl.refused, r.st.cl.refusedAt = RefusedLimit, ctx.Now
+// full reports whether a disk holding one of the PG's members has reached its pool's write_limit: its live blocks plus the pool's outstanding grants times the disk's share, rounded up, against ⌊its size in blocks × write_limit⌋. Unless unheard, it leaves out the grants' part for mounts the leader has not heard from.
+func (r *Replica) full(ctx *core.Context, pg core.PGID, p *PoolTable, e *PGEntry, unheard bool) bool {
+	pi := r.pool(pg.Pool)
+	grants := pi.grants
+	if !unheard {
+		grants -= pi.unheard
+	}
+	for _, m := range e.Members {
+		d := r.disk(m.Disk)
+		if d.blocks == 0 {
+			continue
+		}
+		live := d.live
+		if m.Disk == r.cfg.Disk {
+			live = r.fill(ctx)
+		}
+		var slots uint64
+		if j, ok := slices.BinarySearchFunc(r.slots, diskSlots{pool: pg.Pool, disk: m.Disk}, compareSlots); ok {
+			slots = r.slots[j].n
+		}
+		if !r.plant.grantsUncounted {
+			live += mulDivUp(grants, slots, uint64(len(p.PGs)))
+		}
+		if live >= d.blocks*uint64(pi.pool.limitPercent(d.blocks))/100 {
+			return true
+		}
+	}
+	return false
+}
+
+// refuseFull is the answer to a write past write_limit: NoSpace, which is final, only if a disk is at
+// its limit without what the leader counts for mounts it has not heard from. That part goes once
+// they are heard from or fenced, so with it alone the write is refused for its client to send again.
+func (r *Replica) refuseFull(ctx *core.Context, pg core.PGID, p *PoolTable, e *PGEntry) Response {
+	r.st.cl.refusedAt = ctx.Now
+	if !r.plant.unheardNoSpace && !r.full(ctx, pg, p, e, false) {
+		r.st.cl.refused = RefusedUnheard
+		return r.refusal(pg)
+	}
+	r.st.cl.refused = RefusedLimit
+	return Response{Status: StatusNoSpace}
 }
 
 // LimitBlocks is ⌊the disk's blocks × the strictest write_limit of a pool with a member on it⌋, 0

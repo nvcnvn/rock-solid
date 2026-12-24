@@ -47,7 +47,7 @@ const (
 )
 
 // wbDisk gives the run's 256 MiB disks a log reserve that leaves the grants room above write_limit,
-// and a write_limit its writers pass within the run.
+// and a write_limit its writers pass within the run on a seed in five (newWbRun).
 var wbDisk = runDisk{writeLimit: 15, replay: 4 << 20}
 
 var (
@@ -143,6 +143,9 @@ func newWbRun(t testing.TB, seed uint64) *wbRun {
 	disk := wbDisk
 	if seed%4 == 3 {
 		disk.writeRoom = 2 * core.ChunkSize
+	}
+	if seed%5 == 0 {
+		disk.writeLimit = 11
 	}
 	w := &wbRun{purgeRun: newPurgeRunOf(t, seed, purgePlants{}, disk), granted: map[core.RequestID]uint64{}, writing: map[core.RequestID]core.ChunkID{}, acked: map[chunkstore.ChunkVersion]bool{}, failedAt: map[uint64][]core.Tick{}, grantedUnder: map[uint64]bool{}, sentBeats: map[uint64]wbBeat{}}
 	w.sr = w.ns[0]

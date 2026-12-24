@@ -169,7 +169,7 @@ func fuzzExactWire(f *testing.F, seed func(pool core.BufPool, m *core.Msg), deco
 // appendedFields is, per node-wire kind, how many one-byte fields came after the first release: a
 // message an older sender cut before them encodes again with that many zeros appended, and no
 // more, as every first-release field stays required.
-var appendedFields = map[byte]int{KindDisks: 1, KindNodeReport: 1}
+var appendedFields = map[byte]int{KindDisks: 2, KindNodeReport: 1}
 
 func fuzzRecoded(f *testing.F, seed func(pool core.BufPool, m *core.Msg), decode func(pool core.BufPool, m *core.Msg) (core.Msg, bool), exact bool) {
 	addWire(f, seed)
@@ -301,7 +301,7 @@ func TestSessionStartAndDiskMessagesCrossTheWireWhole(t *testing.T) {
 		ds = append(ds, DiskAddr{Disk: uint32(i)*7 + 1, Log: uint64(i) << 40, At: core.NodeID{Node: uint32(i), Loop: 1 << 31},
 			Blocks: uint64(i) << 30, Reserve: uint64(i), Live: uint64(i%2) * uint64(i), Filled: i%2 == 1})
 	}
-	gs := []PoolGrant{{Pool: 0, Grant: 5}, {Pool: 1 << 31, Grant: 1 << 62, WriteLimit: 100, Available: 1 << 60}}
+	gs := []PoolGrant{{Pool: 0, Grant: 5, Unheard: 5}, {Pool: 7, Grant: 6}, {Pool: 1 << 31, Grant: 1 << 62, WriteLimit: 100, Available: 1 << 60, Unheard: 1 << 61}, {Pool: 1<<31 + 1}}
 	plans := []Group{{ID: 1, LastID: 3, Boot: 3, Voters: []Replica{{ID: 1, Node: 1}, {ID: 2, Node: 2}, {ID: 3, Node: 3}}},
 		{ID: 9, Start: []byte("k"), LastID: 5, Boot: 1, Voters: []Replica{{ID: 4, Node: 7, Disk: 1 << 31}, {ID: 5, Node: 8, Disk: 2}}}}
 	for _, sent := range []Membership{{}, {Disks: ds[:1]}, {Disks: ds, Epoch: 1 << 50, Grants: gs, MapV: 1 << 40, Plans: plans, Acked: 1 << 45, Format: 1 << 31, Maint: []uint32{2, 1 << 31}}} {
@@ -317,11 +317,11 @@ func TestSessionStartAndDiskMessagesCrossTheWireWhole(t *testing.T) {
 		free(&core.Context{Pool: pool}, &m)
 	}
 	golden := Membership{Disks: []DiskAddr{{Disk: 1, Log: 2, At: core.NodeID{Node: 3, Loop: 4}, Blocks: 300, Reserve: 6, Live: 7, Filled: true}, {Disk: 2, Log: 8}},
-		Epoch: 5, Grants: []PoolGrant{{Pool: 1, Grant: 9, WriteLimit: 80, Available: 11}}, Acked: 3, Format: 5, Maint: []uint32{2, 5}}
+		Epoch: 5, Grants: []PoolGrant{{Pool: 1, Grant: 9, WriteLimit: 80, Available: 11, Unheard: 4}}, Acked: 3, Format: 5, Maint: []uint32{2, 5}}
 	if err := EncodeDisks(pool, 1, &golden, &m); err != nil {
 		t.Fatal(err)
 	}
-	if b, _ := msgBody(pool, KindDisks, &m); hex.EncodeToString(b) != "0201020304ac0206080208000000000005010109500b00000305020205" {
+	if b, _ := msgBody(pool, KindDisks, &m); hex.EncodeToString(b) != "0201020304ac0206080208000000000005010109500b000003050202050104" {
 		t.Errorf("membership body %x", b)
 	}
 	free(&core.Context{Pool: pool}, &m)

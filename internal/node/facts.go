@@ -620,6 +620,8 @@ func (r *CtlReport) soft(t lease.Time, c *meta.Control) {
 		} else {
 			*ps = ops.PoolState{Pool: uint32(p.ID), Stuck: ps.Stuck[:0], Blocked: ps.Blocked[:0], Unsized: ps.Unsized[:0], Disks: ps.Disks[:0], Domains: ps.Domains[:0]}
 		}
+		mounts, blocks := c.Unheard(p.ID)
+		ps.UnheardMounts, ps.Unheard, ps.WritesWait = uint32(mounts), blocks, c.WritesWait(p.ID)
 		var since core.Tick
 		var ok bool
 		if since, ps.Unsized, ok = c.Unready(p.ID, ps.Unsized); ok && !ps.Ready {

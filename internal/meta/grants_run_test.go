@@ -31,6 +31,9 @@ func (c *Control) overCap(p core.PoolID, session, g uint64, now core.Tick) error
 		}
 	}
 	pg := c.poolGrant(p)
+	if mounts, blocks := c.Unheard(p); blocks > c.counted(p, 0) || blocks > uint64(mounts)*WritebackBuffer {
+		return fmt.Errorf("pool %d counts %d, %d of them for %d mounts not heard from at %v", p, c.counted(p, 0), blocks, mounts, now)
+	}
 	own := c.counted(p, session) + g
 	if f := pg.flushed(); 2*own+f > pg.room {
 		return fmt.Errorf("pool %d: others and grant %d, F %d: available %d at %v", p, own, f, pg.room, now)
@@ -240,7 +243,14 @@ func grantsRunCalls(t *testing.T, seed uint64, tight bool, pools int, pl grantPl
 	waiting := func() int {
 		return slices.IndexFunc(gs, func(g *grantDaemon) bool { return !g.dead && !g.fenced && g.served+10*sec < now })
 	}
-	for now = step; now < end || now < last && waiting() >= 0; now += step {
+	unheard := func() (n int) {
+		for p := range pools {
+			m, _ := r.ctl.Unheard(core.PoolID(p + 1))
+			n += m
+		}
+		return n
+	}
+	for now = step; now < end || now < last && (waiting() >= 0 || unheard() > 0); now += step {
 		faults := now < faultsEnd
 		r.now, r.raw = now, now
 		if old != nil && now >= oldTo {
@@ -391,6 +401,9 @@ func grantsRunCalls(t *testing.T, seed uint64, tight bool, pools int, pl grantPl
 	}
 	if i := waiting(); i >= 0 {
 		return fmt.Errorf("seed %d: daemon %d asks and holds no grant from %v to %v", seed, i, gs[i].served, now)
+	}
+	if n := unheard(); n > 0 {
+		return fmt.Errorf("seed %d: the leader counts %d mounts as not heard from at %v, %v after the last fault", seed, n, now, now-faultsEnd)
 	}
 	return nil
 }

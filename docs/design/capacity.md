@@ -18,7 +18,7 @@ A volume, block or file, can be larger than any single drive. Its chunks are spr
 | --- | --- | --- |
 | PVC size (file volumes) | Daemon, at `write()` | `ENOSPC` |
 | Space grant (buffered file writes) | Daemon, at `write()` | The write goes through to the primary instead of the buffer |
-| `write_limit`, for writes that add data | Primary | `ENOSPC` from `write()` on a file volume; on a block volume the write is held until the pool has room ([Block frontend](block-and-snapshots.md#block-frontend)) |
+| `write_limit`, for writes that add data | Primary | A wait, while only [mounts not heard from](#write-limit) fill the pool; else `ENOSPC` from `write()` on a file volume; on a block volume the write is held until the pool has room ([Block frontend](block-and-snapshots.md#block-frontend)) |
 | Cleaner behind | Disk log | Slower writes, then waiting ([Writers slow down](log-cleaning.md#log-space-and-cleaning)) |
 | Only the reserve free, nothing to clean | Disk log | `NoSpace`, which reaches a file's writer late, at its next `fsync` or `close` ([Client design](file-frontend.md#client-design)) |
 
@@ -30,7 +30,8 @@ A volume, block or file, can be larger than any single drive. Its chunks are spr
 
 ## Promises
 
-- **`Full`, an available figure of 0 and the first refused write coincide**: the condition, the figure and the primary's admission use one predicate.
+- **No write fails for space while the pool has room**: one that only the grants of mounts not heard from make too much waits for them.
+- **`Full`, an available figure of 0 and the first write refused for space coincide**: the condition, the figure and the primary's admission use one predicate.
 - **A full pool keeps writes that add no data working**, so a filesystem's journal and preallocated database files go on: a flush under a space grant, an overwrite of blocks a chunk holds live as copies since its latest freeze, and punches.
 - **A disk at its `write_limit` still cleans, checkpoints and merges**: the log's reserve and the cleaner's free segments sit below the limit.
 - **A node reboot changes no figure**: a down disk counts at its last reported fill. A disk of unknown size, after a control-plane failover, is the exception (below).
@@ -45,6 +46,7 @@ Capacity has no TLA+ model; the Go tests named here check each class (no spec ch
 | --- | --- | --- |
 | A disk reaches `write_limit` | The primary refuses writes that add data; `Full` | `TestWriteLimitAdmission`, `TestWritesPassTheWriteLimitOnlyWhereAdmitted`, `TestFillConditions` |
 | Grants outstanding as a disk fills | Counted in the admission predicate and `Full` | `TestGrantsMakeAPoolFull` |
+| A new control-plane leader counts mounts it has not heard from at a whole buffer | Writes past the limit only by those wait; `writes_wait` in `status`, not `Full` | `TestNoWriteFailsForSpaceWhileAPoolWithRoomCountsMountsNotHeardFrom`, `TestAWriteWaitsWhileOnlyMountsNotHeardFromFillThePool`, `TestTheLeaderSaysWhichGrantsAreForMountsItHasNotHeardFrom` |
 | Recovery onto a disk near its limit | Recovery checks the room; the default limit sits under it | `TestRecoveryWritesPassWriteLimit`, `TestARefillNearingWriteLimitTakesTheGrantsToZeroAndCompletes`, `TestTheDefaultWriteLimitSitsUnderTheRoom` |
 | A node reboots | Its disks count at their last reported fills | `TestRebootChangesNoFigure` |
 | A control-plane failover: a disk of unknown size | Left out of available and grants; layout conditions not evaluated | `TestAnUnsizedDiskRaisesNoFill`, `TestAnUnsizedDiskDecidesNothing` |
@@ -61,7 +63,7 @@ Capacity has no TLA+ model; the Go tests named here check each class (no spec ch
 
 | Figure | Definition | Used for |
 | --- | --- | --- |
-| Available | The smallest room ÷ share over the pool's disks, less the [space grants](file-frontend.md#client-design) outstanding on the pool | `statfs`, CSI capacity, the CLI |
+| Available | The smallest room ÷ share over the pool's disks, less the [space grants](file-frontend.md#client-design) outstanding on the pool, but for those of [mounts not heard from](#write-limit) | `statfs`, CSI capacity, the CLI |
 | Balanced | The most the pool could hold in all under its failure-domain rule: min over j of S₍>ⱼ₎ ÷ (b − j·a) | Admitting volumes with `overcommit` off, `Unbalanced` |
 | Stranded fraction | Σᵢ max(0, cᵢ − a × balanced) ÷ Σᵢ cᵢ, and 0 when Σᵢ cᵢ is 0 | `Stranded`, and the confirmation when a pool or its disks change |
 | Reprotectable | The least balanced over the survivors of any single loss listed below | `CannotReprotect` |
@@ -88,7 +90,7 @@ A pool raises conditions on its `Pool` resource, as events and as metrics (the r
 
 | Condition | Raised when | Cleared when |
 | --- | --- | --- |
-| `Full` | A member disk's live blocks plus ⌈grants × its share⌉ reach its limit: the primary's admission predicate ([Write limit](#write-limit)), so `Full`, an available figure of 0 and the first refused write coincide | Every member disk is 1 point below its limit, grants counted |
+| `Full` | A member disk's live blocks plus ⌈grants × its share⌉ reach its limit: the primary's admission predicate ([Write limit](#write-limit)), the grants of [mounts not heard from](#write-limit) left out, so `Full`, an available figure of 0 and the first write refused for space coincide | Every member disk is 1 point below its limit, grants counted |
 | `NearFull` | Not `Full`, and a member disk's live blocks plus ⌈grants × its share⌉ reach `write_limit` less 10 points | Every member disk is 1 point below that |
 | `Stranded` | The stranded fraction exceeds 10%, and the confirmed fraction (below) by more than 5 points. It names each domain with stranded room, and how much | The fraction falls 1 point below the threshold that raised it, or the operator confirms the current layout |
 | `Unbalanced` | Evaluated only when placement proposes no move for the pool and every PG of it records a recovered report for its current interval; it keeps its value otherwise. Raised when available + held < 0.9 × balanced, available taken before grants. It names the disk that sets available, with its share and target | The same evaluation finds available + held ≥ 0.91 × balanced |
@@ -114,6 +116,10 @@ No system read warns about stranded space or predicts whether losing a domain le
 ## Write limit
 
 A write that adds live data is refused once a disk holding one of its PG's members reaches the pool's `write_limit`: its live blocks plus the pool's outstanding grants times its share, rounded up, reach ⌊size in blocks × `write_limit`⌋, the predicate `Full` uses, judged by the primary from members' reported fills and a grant total at most one report (1 s) old. Three kinds of write pass, so a filesystem's journal and preallocated database files keep working on a full pool: a flush under a space grant, promised when the daemon acknowledged it; an overwrite of blocks the chunk holds live as copies since its latest freeze, which kills as many blocks as it writes, as dm-thin keeps writing provisioned, unshared blocks; and punches, as Ceph lets every operation that adds no bytes through.
+
+**Mounts not heard from.** A control-plane leader that is new, or has its lease back after its own disk held a write for a second, counts each mount at a whole write-back buffer, 256 MiB, until it echoes a grant of this lease ([Leader changes](file-frontend.md#space-grants)): 100 mounts hold back 25 GiB that nobody may want. The leader's answer to a node's report says how much of the total stands for them. A primary whose disks reach the limit only with that part refuses the write for its client to send again, not for space; every other check, recovery's room among them, keeps the whole total, so nothing more is admitted. `Full`, available and so `statfs` leave the part out, and `status` says that the writes wait, and for how many mounts.
+
+The wait ends with each mount's second heartbeat to the leader and the storage nodes' next reports, 1 to 4 s after the old leader stopped, the client's last pause between two sends (at most 3.2 s) included. A mount that died with the old leader counts until its session is fenced and every storage node up acknowledged that, `dead_wait` (20 s) after the new leader's lease began: 35 s at most from the old leader's stop (7.5 s to replace it, 20 s, two reports, the client's pause), 28.5 s the longest seen in 80 simulated failovers. A leader that keeps losing its lease starts the count over each time, and the writes wait as long as that lasts. The program sees a slow `write()`; its other calls and other PGs' writes go on, since a write that waits gives its room on the link back. Rejected: counting a mount not heard from at nothing, which can fail a flush already acknowledged; holding the write at the primary, which keeps a buffer of its pool for up to 35 s; and a retry in the mount alone, which cannot tell this from a full pool.
 
 - **Per disk, not a pool average**, because one full disk stalls every PG on it; CockroachDB likewise stops placing replicas on a store over 95% full. Pools sharing a disk each check their own limit against its total fill.
 - **Below it, the log keeps working.** The log's reserve and the cleaner's free segments sit below the limit, so a disk at its limit still cleans, checkpoints and merges ([Free space](log-cleaning.md#log-space-and-cleaning)).
