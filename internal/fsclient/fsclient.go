@@ -187,8 +187,8 @@ type plants struct {
 	// flushDropped fails a flush the chunk client refused for want of pool rather than sending it
 	// again. lateFsyncClean has a handle opened after a loss take none of it, and
 	// lateReadServed reads a file with a loss no FSYNC reported, and reportTellsAll reads through a handle opened before another's FSYNC reported the loss.
-	// leftForgetsLoss notes no loss as the mount's session ends, and removalEndsLoss ends one with the file's last name.
-	lossToOwnOnly, lossToAll, lossKept, flushDropped, lateFsyncClean, lateReadServed, reportTellsAll, leftForgetsLoss, removalEndsLoss bool
+	// leftForgetsLoss notes no loss as the mount's session ends.
+	lossToOwnOnly, lossToAll, lossKept, flushDropped, lateFsyncClean, lateReadServed, reportTellsAll, leftForgetsLoss bool
 	// answerClearsLater has a commit's answer clear the mark of the writes acknowledged since it
 	// was sent too, and timesLeaveWrites a utimes leave the writes before it to a later commit.
 	answerClearsLater, timesLeaveWrites bool
