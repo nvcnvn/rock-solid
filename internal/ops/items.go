@@ -6,6 +6,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 )
@@ -145,6 +146,7 @@ func (v *view) items(st *Status) {
 			st.Now = append(st.Now, item("loops_unanswered", fmt.Sprintf("%s: loops %v did not answer in time", NodeName(n.Node), n.Unanswered), explainNode(n.Node)))
 		}
 	}
+	v.leaderCutOff(st)
 	for _, d := range st.Disks {
 		if i := slices.IndexFunc(st.Nodes, func(n NodeStatus) bool { return n.Node == d.Node }); d.Mark == "down" && (i < 0 || st.Nodes[i].Mark != "down") {
 			st.Now = append(st.Now, item("member_down", fmt.Sprintf("disk %d (%s) is down in the cluster map", d.Disk, NodeName(d.Node)), explainDisk(d.Disk)))
@@ -211,6 +213,41 @@ func (v *view) items(st *Status) {
 		}
 	}
 }
+
+// leaderCutOff names the disks the leader keeps up though silent, as it was cut off itself. While its cuts come back it says so with
+// no disk silent too, so that the item stays as long as they do.
+func (v *view) leaderCutOff(st *Status) {
+	var disks, nodes []string
+	for _, d := range st.Disks {
+		if d.Doubted {
+			disks = append(disks, strconv.Itoa(int(d.Disk)))
+			if n := NodeName(d.Node); !slices.Contains(nodes, n) {
+				nodes = append(nodes, n)
+			}
+		}
+	}
+	if v.leader == nil || v.leader.CutOff == nil || len(disks) == 0 && v.leader.CutOff.AgainUs == 0 {
+		return
+	}
+	c, explain := v.leader.CutOff, explainNode(v.src.Node)
+	text := fmt.Sprintf("the control plane's leader, %s, was cut off from the other nodes itself, or stood still, ", NodeName(v.src.Node))
+	if c.AgainUs == 0 {
+		text += fmt.Sprintf("until %s ago, so it marks no disk down for its silence for another %s", tenths(c.AgeUs), tenths(c.LeftUs))
+	} else {
+		text += fmt.Sprintf("again and again for %s, last %s ago, so it marks a silent disk down only once it was in touch for 17s in all", tenths(c.AgainUs), tenths(c.AgeUs))
+	}
+	if len(disks) > 0 {
+		what := "disk"
+		if len(disks) > 1 {
+			what = "disks"
+		}
+		text += fmt.Sprintf("; silent now: %s %s (%s)", what, andList(disks), andList(nodes))
+		explain = "rock-solid explain disk " + disks[0]
+	}
+	st.Now = append(st.Now, item("leader_cut_off", text, explain))
+}
+
+func tenths(t core.Tick) string { return us(t).Round(100 * time.Millisecond).String() }
 
 func count(n int, what string) string {
 	if n == 1 {

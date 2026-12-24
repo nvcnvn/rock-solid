@@ -53,7 +53,7 @@ func (h *CtlHost) hearing(ctx *core.Context) {
 
 // cutOff notes that the voter is cut off itself now, and has its Control, if it leads, doubt who fell silent.
 func (h *CtlHost) cutOff(ctx *core.Context) {
-	h.cut.last = lease.Now(ctx)
+	h.cut.note(lease.Now(ctx))
 	if h.ctl != nil {
 		h.ctl.doubt.Until = h.cut.until()
 	}
@@ -101,6 +101,9 @@ const doubtFor = MoveAfter + chunkstore.RetryAfter
 // cuts is when a voter was cut off itself.
 type cuts struct {
 	last lease.Time
+	// first is when the first of the cuts came that came back within cutsApart each, and again is set once one did.
+	first core.Tick
+	again bool
 }
 
 // until is the end, on both clocks, of doubtFor since the last cut.
@@ -111,14 +114,34 @@ func (c *cuts) until() chunkstore.Grace {
 	return chunkstore.Grace{Boot: c.last.Boot + doubtFor, Raw: c.last.Raw + doubtFor}
 }
 
-// CutOff is how long ago this leader was last cut off itself, and for how long yet it doubts who fell silent, false once it no
-// longer does.
-func (c *Control) CutOff(t lease.Time) (ago, left core.Tick, ok bool) {
-	last := c.cut.last
-	ago = t.Boot - min(last.Boot, t.Boot)
-	least := min(ago, t.Raw-min(last.Raw, t.Raw))
-	if last.Boot == 0 || least >= doubtFor {
-		return 0, 0, false
+// cutsApart is how long after a cut another one is no longer the same trouble come back.
+const cutsApart = core.Tick(60_000_000)
+
+func (c *cuts) note(now lease.Time) {
+	switch gap := now.Boot - min(c.last.Boot, now.Boot); {
+	case c.last.Boot == 0 || gap >= cutsApart:
+		c.first, c.again = now.Boot, false
+	case gap >= heardWithin:
+		c.again = true
 	}
-	return ago, doubtFor - least, true
+	c.last = now
+}
+
+// CutOff is what a leader that was cut off itself says of it: how long ago it last was, for how long yet it doubts who fell silent,
+// 0 once it no longer does, and since when it has been cut off again and again, 0 for a single cut.
+type CutOff struct{ Ago, Left, Again core.Tick }
+
+// CutOff is false for a leader that was not cut off itself lately: within doubtFor, or within cutsApart when the cuts come back.
+func (c *Control) CutOff(t lease.Time) (CutOff, bool) {
+	last := c.cut.last
+	ago := t.Boot - min(last.Boot, t.Boot)
+	least := min(ago, t.Raw-min(last.Raw, t.Raw))
+	if last.Boot == 0 || least >= doubtFor && (!c.cut.again || ago >= cutsApart) {
+		return CutOff{}, false
+	}
+	co := CutOff{Ago: ago, Left: doubtFor - min(least, doubtFor)}
+	if c.cut.again {
+		co.Again = t.Boot - min(c.cut.first, t.Boot)
+	}
+	return co, true
 }

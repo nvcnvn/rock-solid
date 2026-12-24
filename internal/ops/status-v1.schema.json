@@ -668,6 +668,9 @@
             },
             "type": "object"
           },
+          "silence_doubted": {
+            "type": "boolean"
+          },
           "slow_kept": {
             "type": "boolean"
           },
