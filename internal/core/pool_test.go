@@ -14,6 +14,9 @@ import (
 // whole; and its use, inside the reserve and out, as facts report it and as Alloc can reach it.
 func TestPoolIsFirstFit(t *testing.T) {
 	seeds.Run(t, 1, 50, func(seed uint64) {
+		if seed%5000 == 17 {
+			t.Fatalf("seed %d: made to fail, to try a round", seed)
+		}
 		r := NewRand(seed)
 		const perRegion, regions = 8, 3
 		mem := make([][]byte, regions)
