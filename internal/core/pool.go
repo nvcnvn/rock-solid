@@ -166,6 +166,30 @@ func (p *Pool) take(start, want int) IOBuf {
 	return IOBuf{Slot: uint32(start), Gen: s.gen}
 }
 
+// AllocAt hands out the n bytes, rounded up to whole blocks, that start at block slot, with what they hold: a
+// buffer the memory's owner before had out there. It reports false if any of them is out already, in the
+// reserve, in another region or past the pool's end.
+func (p *Pool) AllocAt(slot uint32, n int) (IOBuf, bool) {
+	start, want := int(slot), (n+BlockSize-1)/BlockSize
+	if n <= 0 || want > len(p.blocks)-p.reserved-start || start/p.perRegion != (start+want-1)/p.perRegion || p.maxLive > 0 && p.live >= p.maxLive {
+		return NoBuf, false
+	}
+	for i := start; i < start+want; i++ {
+		if p.blocks[i].run > 0 {
+			return NoBuf, false
+		}
+	}
+	for i := start - 1; i >= 0; i-- {
+		if run := int(p.blocks[i].run); run > 0 {
+			if i+run > start {
+				return NoBuf, false
+			}
+			break
+		}
+	}
+	return p.take(start, want), true
+}
+
 // AllocZeroed hands out n bytes rounded up to whole blocks, zeroed.
 func (p *Pool) AllocZeroed(n int) (IOBuf, error) {
 	b, err := p.Alloc(n)
