@@ -81,21 +81,23 @@ func TestLayoutExamples(t *testing.T) {
 		entries []Entry
 		want    Layout
 	}{
-		{"write entry", []Entry{write(1)}, Layout{56 + 34 + 4, 1, 1, 0}},
-		{"punch entry", []Entry{PunchEntry(1, testChunk, 1, 0, 1)}, Layout{56 + 34, 1, 0, 0}},
-		{"freeze entry", []Entry{FreezeEntry(1, testChunk, 1, 2)}, Layout{56 + 37, 1, 0, 0}},
-		{"empty blob", []Entry{blob(0)}, Layout{56 + 14, 1, 0, 0}},
-		{"blobs 1 and 4095", []Entry{blob(1), blob(4095)}, Layout{56 + 28 + 4, 1, 1, 0}},
-		{"blob 4097", []Entry{blob(4097)}, Layout{56 + 14 + 8, 1, 2, 0}},
-		{"write 1001", []Entry{write(1001)}, Layout{4094, 1, 1001, 0}},
-		{"write 1002", []Entry{write(1002)}, Layout{4098, 2, 1002, 0}},
-		{"write 1003", []Entry{write(1003)}, Layout{4102, 2, 1003, 0}},
-		{"write 1004", []Entry{write(1004)}, Layout{4106, 2, 1004, 0}},
-		{"200 writes", manyWrites, Layout{56 + 200*34 + 200*4, 2, 200, 0}},
-		{"slot write", []Entry{SlotEntry(1, testChunk, 1, 3, 2)}, Layout{56 + 40 + 1024*4, 2, 0, 1024}},
-		{"slot write and a write", []Entry{SlotEntry(1, testChunk, 1, 3, 2), write(1)}, Layout{56 + 40 + 34 + 1025*4, 2, 1, 1024}},
-		{"copy entry", []Entry{CopyEntry(1, testChunk, 1, 0, 1, 9)}, Layout{56 + 42 + 4, 1, 1, 0}},
-		{"253 one-block copies fill a 256-block record", copies(253), Layout{56 + 253*46, 3, 253, 0}},
+		{"write entry", []Entry{write(1)}, Layout{60 + 34 + 4, 1, 1, 0}},
+		{"punch entry", []Entry{PunchEntry(1, testChunk, 1, 0, 1)}, Layout{60 + 34, 1, 0, 0}},
+		{"freeze entry", []Entry{FreezeEntry(1, testChunk, 1, 2)}, Layout{60 + 37, 1, 0, 0}},
+		{"empty blob", []Entry{blob(0)}, Layout{60 + 14, 1, 0, 0}},
+		{"blobs 1 and 4095", []Entry{blob(1), blob(4095)}, Layout{60 + 28 + 4, 1, 1, 0}},
+		{"blob 4097", []Entry{blob(4097)}, Layout{60 + 14 + 8, 1, 2, 0}},
+		{"write 872", []Entry{write(872)}, Layout{3582, 1, 872, 0}},
+		{"write 873", []Entry{write(873)}, Layout{3586, 2, 873, 0}},
+		{"write 1001", []Entry{write(1001)}, Layout{4098, 2, 1001, 0}},
+		{"write 1002", []Entry{write(1002)}, Layout{4102, 2, 1002, 0}},
+		{"write 1003", []Entry{write(1003)}, Layout{4106, 2, 1003, 0}},
+		{"write 1004", []Entry{write(1004)}, Layout{4110, 2, 1004, 0}},
+		{"200 writes", manyWrites, Layout{60 + 200*34 + 200*4, 2, 200, 0}},
+		{"slot write", []Entry{SlotEntry(1, testChunk, 1, 3, 2)}, Layout{60 + 40 + 1024*4, 2, 0, 1024}},
+		{"slot write and a write", []Entry{SlotEntry(1, testChunk, 1, 3, 2), write(1)}, Layout{60 + 40 + 34 + 1025*4, 2, 1, 1024}},
+		{"copy entry", []Entry{CopyEntry(1, testChunk, 1, 0, 1, 9)}, Layout{60 + 42 + 4, 1, 1, 0}},
+		{"253 one-block copies fill a 256-block record", copies(253), Layout{60 + 253*46, 3, 253, 0}},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -172,7 +174,7 @@ func TestRecordRoundTrip(t *testing.T) {
 	r := core.NewRand(11)
 	t.Run("golden", func(t *testing.T) {
 		d := decodeExact(t, goldenRecord(t))
-		if d.Layout != (Layout{56 + 34 + 34 + 14 + 8, 1, 2, 0}) {
+		if d.Layout != (Layout{60 + 34 + 34 + 14 + 8, 1, 2, 0}) {
 			t.Fatalf("layout %+v", d.Layout)
 		}
 		if d.DataCRC(0) != core.CRC32C(d.Data[:core.BlockSize]) || d.Payload(1) != nil {
@@ -181,7 +183,7 @@ func TestRecordRoundTrip(t *testing.T) {
 	})
 	t.Run("golden copies", func(t *testing.T) {
 		d := decodeExact(t, goldenCopyRecord(t))
-		if d.Layout != (Layout{56 + 2*42 + 3*4, 1, 3, 0}) || d.Entries[1].Source != 0x5678 {
+		if d.Layout != (Layout{60 + 2*42 + 3*4, 1, 3, 0}) || d.Entries[1].Source != 0x5678 {
 			t.Fatalf("layout %+v, entries %+v", d.Layout, d.Entries)
 		}
 	})
@@ -289,9 +291,9 @@ func TestRecordCorruptByte(t *testing.T) {
 	}
 	for i := range img {
 		img[i] ^= 0x10
-		_, err := DecodeRecord(bytes.Clone(img), testPlace, manyLeft, nil)
-		if padding := i >= sectorSize && i < core.BlockSize; (err == nil) != padding {
-			t.Fatalf("corrupting byte %d (in the header's padding past its first sector: %v): %v", i, padding, err)
+		d, err := DecodeRecord(bytes.Clone(img), testPlace, manyLeft, nil)
+		if header := i < core.BlockSize; (err == nil) != header || header && !sameRecord(d, tr) {
+			t.Fatalf("corrupting byte %d (in the header: %v): %v", i, header, err)
 		}
 		img[i] ^= 0x10
 	}
@@ -407,11 +409,11 @@ func TestRecordErrors(t *testing.T) {
 		mod  func(b []byte)
 		want error
 	}{
-		{"magic", func(b []byte) { b[0] = 'X' }, ErrBadMagic},
+		{"magic", func(b []byte) { b[0], b[core.BlockSize-1] = 'X', 1 }, ErrBadMagic},
 		{"zeros", func(b []byte) { clear(b) }, ErrBadMagic},
-		{"version", func(b []byte) { b[recVersion] = 2; fixCRC(hdr(b), recCRC) }, ErrBadVersion},
-		{"header checksum", func(b []byte) { b[recLSN] ^= 1 }, ErrBadChecksum},
-		{"a bit of the durable LSN", func(b []byte) { b[recDurable] ^= 1 }, ErrBadChecksum},
+		{"version", func(b []byte) { b[recVersion] = 1; fixCRC(hdr(b), recCRC) }, ErrBadVersion},
+		{"header checksum", func(b []byte) { b[recLSN], b[core.BlockSize-1] = 11, 1 }, ErrBadChecksum},
+		{"a bit of the durable LSN", func(b []byte) { b[recDurable], b[core.BlockSize-1] = 8, 1 }, ErrBadChecksum},
 		{"durable LSN at its own", func(b []byte) { b[recDurable] = 10; fixCRC(hdr(b), recCRC) }, ErrMalformed},
 		{"durable LSN past its own", func(b []byte) { b[recDurable+7] = 1; fixCRC(hdr(b), recCRC) }, ErrMalformed},
 		{"data checksum", func(b []byte) { b[core.BlockSize+100] ^= 1 }, ErrBadChecksum},
@@ -480,7 +482,7 @@ func TestRecordErrors(t *testing.T) {
 
 func TestSlotRecord(t *testing.T) {
 	tr := goldenSlotRecord(t)
-	if tr.layout != (Layout{56 + 40 + 34 + 1025*4, 2, 1, 1024}) || len(tr.image) != 3*core.BlockSize {
+	if tr.layout != (Layout{60 + 40 + 34 + 1025*4, 2, 1, 1024}) || len(tr.image) != 3*core.BlockSize {
 		t.Fatalf("layout %+v, image of %d bytes", tr.layout, len(tr.image))
 	}
 	h := tr.image
@@ -524,7 +526,9 @@ func TestSlotRecord(t *testing.T) {
 		"not the whole chunk": {func(b []byte) { b[preludeSize+31] = 1; fix(b) }, ErrBadExtent},
 		"from block 1":        {func(b []byte) { b[preludeSize+29] = 1; fix(b) }, ErrBadExtent},
 		"segment 0":           {func(b []byte) { clear(b[preludeSize+34 : preludeSize+38]); fix(b) }, ErrMalformed},
-		"a slot checksum":     {func(b []byte) { b[preludeSize+40+34+4+100] ^= 1 }, ErrBadChecksum},
+		"a slot checksum": {func(b []byte) {
+			b[preludeSize+40+34+4+100], b[2*core.BlockSize-1] = b[preludeSize+40+34+4+100]^1, b[2*core.BlockSize-1]^1
+		}, ErrBadChecksum},
 	} {
 		b := bytes.Clone(tr.image)
 		c.mod(b)

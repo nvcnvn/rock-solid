@@ -73,7 +73,7 @@ func TestSegmentHeaderBitFlips(t *testing.T) {
 			for bit := range 8 {
 				b[i] ^= 1 << bit
 				got, err := DecodeSegmentHeader(b)
-				if padding := i >= sectorSize; (err == nil) != padding || padding && got != h {
+				if err != nil || got != h {
 					t.Fatalf("%+v: with bit %d of byte %d flipped, decoded %+v, %v", h, bit, i, got, err)
 				}
 				b[i] ^= 1 << bit
@@ -96,9 +96,9 @@ func TestSegmentHeaderErrors(t *testing.T) {
 		want error
 	}{
 		{"zeros", func(b []byte) { clear(b) }, ErrBadMagic},
-		{"superblock magic", func(b []byte) { copy(b, superblockMagic) }, ErrBadMagic},
+		{"superblock magic", func(b []byte) { copy(b, superblockMagic); copy(b[core.BlockSize-sectorSize:], b[:sectorSize]) }, ErrBadMagic},
 		{"version", func(b []byte) { b[sgVersion] = 0; fixCRC(b, sgCRC) }, ErrBadVersion},
-		{"checksum", func(b []byte) { b[sgSeq] ^= 0x10 }, ErrBadChecksum},
+		{"checksum", func(b []byte) { b[sgSeq] ^= 0x10; copy(b[core.BlockSize-sectorSize:], b[:sectorSize]) }, ErrBadChecksum},
 		{"stream 3", func(b []byte) { b[sgStream] = 3; fixCRC(b, sgCRC) }, ErrMalformed},
 		{"cold lane past the cleaner's", func(b []byte) { b[sgLane] = 2; fixCRC(b, sgCRC) }, ErrMalformed},
 		{"hot lane past the slot lane", func(b []byte) { b[sgStream] = byte(Hot); b[sgLane] = 2; fixCRC(b, sgCRC) }, ErrMalformed},

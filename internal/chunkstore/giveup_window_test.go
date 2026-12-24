@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/disklog/disklogtest"
 )
 
 // giveUpWindowRun is a PG on disks 1, 2 and 3 at min_live 2 with a write of 7s acknowledged on all three. Disk 1 misses interval 2,
@@ -332,7 +333,7 @@ func TestAllMembersPastALostRecordAfterAGiveUpOfUnfoundChunks(t *testing.T) {
 			if !ok || e.Header == 0 {
 				t.Fatal("no record")
 			}
-			c.s.Node(uint32(d)).Disk(0).FlipBit(e.Header, 24, 0x10)
+			disklogtest.RotHeader(c.s.Node(uint32(d)).Disk(0), e.Header, 24, 0x10)
 			c.s.Crash(uint32(d), func(int, int, core.LBA) bool { return false })
 			c.s.Restart(uint32(d))
 		}

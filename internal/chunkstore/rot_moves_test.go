@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/disklog/disklogtest"
 )
 
 // rottedMove is a rep2 PG whose move to a third disk is reported recovered, no table having taken the report yet, with
@@ -66,7 +67,7 @@ func (m *rottedMove) restart(t *testing.T, nodes []int, rot, header bool) {
 		}
 		m.c.s.Crash(uint32(n), func(int, int, core.LBA) bool { return false })
 		if rot {
-			m.c.s.Node(uint32(n)).Disk(0).FlipBit(lba, 60, 1)
+			disklogtest.RotHeader(m.c.s.Node(uint32(n)).Disk(0), lba, 60, 1)
 		}
 		m.c.s.Restart(uint32(n))
 	}

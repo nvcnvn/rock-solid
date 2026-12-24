@@ -1,6 +1,7 @@
 package disklog
 
 import (
+	"encoding/binary"
 	"fmt"
 	"math/bits"
 	"slices"
@@ -113,11 +114,22 @@ func (l *Log) SlotAvailable(pool core.BufPool, buf core.IOBuf) bool {
 	return l.err == nil && ok && (buf == core.NoBuf || !headerLike(pool.Bytes(buf)))
 }
 
-// headerLike reports whether a block of a chunk's data begins as a segment's or a record's header does. A slot
-// segment has no header, so where recovery cannot tell one by its records it reads its blocks for headers.
+// headerLike reports whether a block of a chunk's data begins as a segment's or a record's header does, or would with its first
+// sector set right from the others (heal, DecodeSegmentHeader). A slot segment has no header, so where recovery cannot tell one by
+// its records it reads its blocks for headers.
 func headerLike(data []byte) bool {
 	for ; len(data) >= core.BlockSize; data = data[core.BlockSize:] {
-		if isRecordMagic(string(data[:len(recordMagic)])) || string(data[:len(segmentMagic)]) == segmentMagic {
+		if isRecordMagic(string(data[:len(recordMagic)])) || string(data[:len(segmentMagic)]) == segmentMagic ||
+			string(data[core.BlockSize-sectorSize:][:len(segmentMagic)]) == segmentMagic {
+			return true
+		}
+		var healed [len(recordMagic)]byte
+		first := uint32(0)
+		for at := sectorSize; at < core.BlockSize; at += sectorSize {
+			first ^= binary.LittleEndian.Uint32(data[at:])
+		}
+		binary.LittleEndian.PutUint32(healed[:], first)
+		if isRecordMagic(string(healed[:])) {
 			return true
 		}
 	}

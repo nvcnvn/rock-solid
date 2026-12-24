@@ -62,6 +62,10 @@ func (r *Recovery) classify(ctx *core.Context, s uint32, img []byte, out *Output
 	if binary.LittleEndian.Uint64(img[sgLogID:]) == r.sb.LogID && r.later(ctx, err, s, 0, out) {
 		return
 	}
+	if c, cerr := decodeSegmentSector(img[core.BlockSize-sectorSize : core.BlockSize]); cerr == nil && c.LogID == r.sb.LogID && c.Index == s {
+		// The copy of a header whose first sector never landed over an older one, which is the one that reads.
+		r.maxSeq = max(r.maxSeq, c.Seq)
+	}
 	info := &r.segs[s]
 	switch {
 	case err == nil && h.LogID == r.sb.LogID && h.Index == s:
@@ -86,6 +90,10 @@ func (r *Recovery) classify(ctx *core.Context, s uint32, img []byte, out *Output
 // sequence, which would wrap the next, is rot.
 func (r *Recovery) checkFirst(ctx *core.Context, s uint32, img []byte, out *Output) {
 	p, ok := r.candidate(img, 1, 0, true)
+	if !ok {
+		r.healsAt(img[:core.BlockSize], 1, 0, true)
+		p, ok = r.candidate(img, 1, 0, true)
+	}
 	if !ok {
 		return
 	}
@@ -140,7 +148,7 @@ func (r *Recovery) noteHeaderless(s uint32, rec Record) {
 func foundRecord(h *RecordHeader, mark bool) firstRecord {
 	f := firstRecord{ok: true, doubt: h.Doubt, seq: h.Record.Seq, lsn: h.Record.LSN, durable: h.Record.Durable}
 	if mark {
-		f.mark = h.markBlock(headerlessMagic)
+		f.mark = h.marked(headerlessMagic)
 	}
 	return f
 }
@@ -158,4 +166,70 @@ func (r *Recovery) strayFirst(img []byte) bool {
 	h, err := DecodeSegmentHeader(img)
 	_, stray := r.candidate(img[core.BlockSize:], 1, 0, true)
 	return stray && (err != nil || h.LogID != r.sb.LogID)
+}
+
+// healed reads the longest header block pos of seg can begin into window w and reports whether it set the one there right (heal), one
+// that names the place, of any sequence with anySeq; ok is false while the read is on its way.
+func (r *Recovery) healed(ctx *core.Context, w int, seg, pos uint32, seq uint64, anySeq bool, out *Output) (healed, ok bool) {
+	img, ok := r.need(ctx, w, seg, pos, r.maxHeader, out)
+	if !ok {
+		return false, false
+	}
+	at, healed := r.healsAt(img, pos, seq, anySeq)
+	if healed {
+		r.healBlock(seg, pos, uint32(at/core.BlockSize), img)
+	}
+	return healed, true
+}
+
+// healing is a header block set right in memory, to be written back: its mark is the block, header the block its header starts at.
+type healing struct {
+	foundHeader
+	header uint32
+}
+
+// healBlock has block b of the header at the start of img, sound now, written back to block pos of seg.
+func (r *Recovery) healBlock(seg, pos, b uint32, img []byte) {
+	if !slices.ContainsFunc(r.healing, func(w healing) bool { return w.segment == seg && w.block == pos+b }) {
+		r.healing = append(r.healing, healing{foundHeader: foundHeader{segment: seg, block: pos + b, mark: slices.Clone(img[b*core.BlockSize:][:core.BlockSize])}, header: pos})
+	}
+}
+
+// healPadding has the header h at block pos of seg written back whole, which checks though a sector of it is damaged: its parity, or
+// ones past the end of a header that fits the first. Left so, one more damaged sector would cost the header.
+func (r *Recovery) healPadding(seg, pos uint32, h []byte) {
+	if r.cfg.Plants.HeaderRotUnseen {
+		return
+	}
+	setParity(h)
+	for b := range uint32(len(h) / core.BlockSize) {
+		r.healBlock(seg, pos, b, h)
+	}
+}
+
+func (r *Recovery) healsAt(img []byte, pos uint32, seq uint64, anySeq bool) (at int, ok bool) {
+	if r.cfg.Plants.HeaderRotUnseen {
+		return 0, false
+	}
+	return heal(img, func(h []byte) bool {
+		_, named := r.candidate(h, pos, seq, anySeq)
+		return named
+	})
+}
+
+// healHeaders is the blocks of the headers set right, but for one recovery erases or marks. It writes them back: a read of a record's
+// data takes its header's length from the first sector, and one more damaged sector would cost the header. It is none while the
+// caller has yet to prove a slot segment, as a failed open writes nothing.
+func (r *Recovery) healHeaders() (heals []foundHeader) {
+	if len(r.unproven) > 0 {
+		return nil
+	}
+	for _, w := range r.healing {
+		if r.segs[w.segment].state == segUsed && !slices.ContainsFunc(r.erase, func(e foundHeader) bool {
+			return e.segment == w.segment && (e.block == w.block || e.block == w.header && e.mark == nil)
+		}) {
+			heals = append(heals, w.foundHeader)
+		}
+	}
+	return heals
 }

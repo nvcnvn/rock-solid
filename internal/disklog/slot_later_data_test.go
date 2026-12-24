@@ -19,8 +19,8 @@ func TestAChunkThatReadsAsALaterHeaderNeverRefusesItsDisk(t *testing.T) {
 		blocks  []uint32
 		segment byte
 	}{
-		{"segment version", nil, 2},
-		{"record kind", []uint32{1}, 1},
+		{"segment version", nil, byte(disklog.FormatVersion) + 1},
+		{"record kind", []uint32{1}, byte(disklog.FormatVersion)},
 		{"record kind alone", []uint32{1}, 0},
 		{"record kind deep in the chunk", []uint32{500}, 0},
 	} {
@@ -47,7 +47,7 @@ func TestAChunkThatReadsAsALaterHeaderNeverRefusesItsDisk(t *testing.T) {
 					rec := slices.Clone(h.read(h.geo.LBA(1, 1), 1))
 					binary.LittleEndian.PutUint32(rec[12:], b)
 					binary.LittleEndian.PutUint64(rec[24:], 99)
-					rec[56] = 200
+					rec[60] = 200
 					disklog.FixRecordCRC(rec)
 					copy(data[b*core.BlockSize:], rec)
 				}

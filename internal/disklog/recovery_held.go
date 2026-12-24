@@ -279,14 +279,14 @@ func (info *segInfo) hasFirst() bool {
 // record an earlier recovery marked in doubt within commit_depth LSNs before it, whose mark
 // landed before a crash stopped that recovery marking this one: rot and a torn write look alike
 // there, so the record may have been acknowledged, and its owner reports its versions in doubt
-// rather than as never logged. It returns the record's first header block marked in doubt,
+// rather than as never logged. It returns the record's header marked in doubt,
 // which endReplay writes in place of the header's erasure, nil for a record not in doubt.
 func (r *Recovery) doubt(d *DecodedRecord, torn bool) []byte {
 	if !torn && len(r.doubted) == 0 && !r.follows(d.Record.LSN) {
 		return nil
 	}
 	r.doubted = appendDoubt(r.doubted, d.Entries)
-	return d.markBlock(doubtMagic)
+	return d.marked(doubtMagic)
 }
 
 // follows reports whether lsn lies within commit_depth LSNs after a mark found so far.
@@ -433,11 +433,21 @@ func (r *Recovery) erased(ctx *core.Context, slot int, out *Output) {
 	}
 }
 
+// writeMark writes the next mark: the last block of a longer header first, whose parity sector the mark changes, so that the
+// first sector never reads marked beside the parity of the header unmarked, from which its rot would bring back the record dropped.
 func (r *Recovery) writeMark(ctx *core.Context, out *Output) {
-	f := r.markQueue[0]
-	r.markQueue = r.markQueue[1:]
-	copy(ctx.Pool.Bytes(r.one[0]), f.mark)
-	r.issue(ioErase, 1, core.Action{Kind: core.ActDiskWrite, LBA: r.sb.LBA(f.segment, f.block), Buf: r.one[0], Len: core.BlockSize}, out)
+	f := &r.markQueue[0]
+	at := uint32(0)
+	if last := uint32(len(f.mark)/core.BlockSize) - 1; last > 0 && !f.parity {
+		at, f.parity = last, true
+		r.eraseLeft++
+	}
+	seg, block := f.segment, f.block+at
+	copy(ctx.Pool.Bytes(r.one[0]), f.mark[at*core.BlockSize:][:core.BlockSize])
+	if at == 0 {
+		r.markQueue = r.markQueue[1:]
+	}
+	r.issue(ioErase, 1, core.Action{Kind: core.ActDiskWrite, LBA: r.sb.LBA(seg, block), Buf: r.one[0], Len: core.BlockSize}, out)
 }
 
 // Doubted is the chunk writes and punches of the records replay dropped as a torn tail whose
