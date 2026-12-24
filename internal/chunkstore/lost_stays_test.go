@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/disklog/disklogtest"
 	"github.com/nvcnvn/rock-solid/internal/sim"
 )
 
@@ -50,7 +51,7 @@ func TestARecordPassedAsLostStaysLost(t *testing.T) {
 			if unreadable {
 				disk.Inject(sim.Fault{Effect: sim.FailIO, When: func(op sim.DiskOp, _ *core.Rand) bool { return bad && covers(op, e.Header) }})
 			} else {
-				disk.FlipBit(e.Header, 24, 0x10)
+				disklogtest.RotHeader(disk, e.Header, 24, 0x10)
 			}
 			damaged := disk.Read(e.Header, 1)
 			restart := func(ns ...uint32) {
@@ -69,7 +70,7 @@ func TestARecordPassedAsLostStaysLost(t *testing.T) {
 
 			bad = false
 			if !unreadable && bytes.Equal(disk.Read(e.Header, 1), damaged) {
-				disk.FlipBit(e.Header, 24, 0x10)
+				disklogtest.RotHeader(disk, e.Header, 24, 0x10)
 			}
 			restart(1)
 			for k, lead := range [][]Member{{{Disk: 2}, {Disk: 1}, {Disk: 3}}, {{Disk: 1}, {Disk: 2}, {Disk: 3}}, {{Disk: 3}, {Disk: 1}, {Disk: 2}}} {
@@ -101,7 +102,7 @@ func TestAFullDiskKeepsALostRecordLost(t *testing.T) {
 		h.inv.Off(invAcked)
 		h.cfg.Log.Plants.NoRoom = full
 		sound := h.disk.Read(x.Header, 1)
-		h.disk.FlipBit(x.Header, 60, 1)
+		disklogtest.RotHeader(h.disk, x.Header, 60, 1)
 		for start := range 3 {
 			restart(h)
 			if h.s.Err() != nil || h.s.LostLSN() == 0 || len(h.s.GivenUp()) != 1 || h.s.GivenUp()[0].LBA != x.Header {
@@ -115,7 +116,7 @@ func TestAFullDiskKeepsALostRecordLost(t *testing.T) {
 				if string(h.disk.Read(x.Header, 1)) == string(sound) {
 					t.Fatal("the header is sound at once")
 				}
-				h.disk.FlipBit(x.Header, 60, 1)
+				disklogtest.RotHeader(h.disk, x.Header, 60, 1)
 			}
 		}
 	}

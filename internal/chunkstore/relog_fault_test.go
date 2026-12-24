@@ -6,6 +6,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/disklog/disklogtest"
 	"github.com/nvcnvn/rock-solid/internal/sim"
 )
 
@@ -104,7 +105,7 @@ func TestAnUnreadableHeldWriteDecidedReleasesTheFloor(t *testing.T) {
 					return covers(op, at)
 				}})
 			} else {
-				x.h.disk.FlipBit(at, 100, 1)
+				disklogtest.RotHeader(x.h.disk, at, 100, 1)
 			}
 			x.writes(t, 3*int(x.cfg.Log.MaxReplayBytes)/(4*core.BlockSize))
 			if f := x.h.s.ReplayFloor(); !f.Unreadable {

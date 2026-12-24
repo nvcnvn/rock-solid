@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/disklog/disklogtest"
 )
 
 // The store logs an undecided write again, an entry at a time, once a window of other writes followed it. The record with the
@@ -35,7 +36,7 @@ func TestADiskThatLostTheFirstBlocksOfAWriteLoggedAgainDoubtsIt(t *testing.T) {
 			if its[0].entry.Kind != disklog.EntryWriter || its[1].lsn != its[0].lsn+1 || its[2].lsn == its[1].lsn {
 				t.Fatalf("the write's entries lie otherwise: %+v", its)
 			}
-			r.disk.FlipBit(its[1].lba, 60, 1)
+			disklogtest.RotHeader(r.disk, its[1].lba, 60, 1)
 			c.age(r, v)
 			r.settle()
 			restart(r.harness)

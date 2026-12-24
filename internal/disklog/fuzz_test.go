@@ -38,7 +38,7 @@ func FuzzDecodeSegmentHeader(f *testing.F) {
 			return
 		}
 		again, err := AppendSegmentHeader(nil, h)
-		if err != nil || !bytes.Equal(again[:sectorSize], b[:sectorSize]) {
+		if err != nil || !bytes.Equal(again[:sectorSize], b[:sectorSize]) && !bytes.Equal(again[:sectorSize], b[core.BlockSize-sectorSize:core.BlockSize]) {
 			t.Fatalf("re-encoding %+v differs: %v", h, err)
 		}
 	})
@@ -64,6 +64,9 @@ func FuzzDecodeRecord(f *testing.F) {
 		}
 		again, err := AppendHeader(nil, d.Record, d.Entries, d.CRCs(nil))
 		again = append(again, d.Data...)
+		// The header's checksum does not cover its parity, whose damage a sound header reads past.
+		end := int(d.Layout.HeaderBlocks) * core.BlockSize
+		copy(img[end-sectorSize:end], again[end-sectorSize:end])
 		if err != nil || !bytes.Equal(again, img[:len(again)]) {
 			t.Fatalf("re-encoding %+v differs: %v", d.Record, err)
 		}

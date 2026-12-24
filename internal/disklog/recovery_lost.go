@@ -46,7 +46,8 @@ func deadHeader(was []byte, at Place, lsn uint64) []byte {
 	binary.LittleEndian.PutUint64(b[recSeq:], at.Seq)
 	binary.LittleEndian.PutUint64(b[recLSN:], lsn)
 	binary.LittleEndian.PutUint64(b[recDurable:], lsn-1)
-	core.PutCRC32C(b[recCRC:], ^headerCRC(b, recCRC))
+	core.PutCRC32C(b[recCRC:], ^recordCRC(b))
+	setParity(b, core.BlockSize-sectorSize)
 	return b
 }
 
@@ -75,6 +76,7 @@ func (r *Recovery) again(ctx *core.Context, s int, seg, pos uint32, img []byte, 
 		r.armReread(out)
 	}
 	r.unreadIn(seg, pos, win.start+win.n)
+	r.unjudge(seg, pos)
 	win.valid = false
 	return true
 }
@@ -173,7 +175,8 @@ func (r *Recovery) PassLost(ctx *core.Context, after uint64, out *Output) error 
 // it in doubt at every start while its header lies there, so a power cut may not land its erasure and not their marks.
 func (r *Recovery) settle(ctx *core.Context, out *Output) {
 	r.phase = recErase
-	r.markQueue = append(r.markQueue[:0], r.dead...)
+	r.healing = r.healHeaders()
+	r.markQueue = append(append(r.markQueue[:0], r.healing...), r.dead...)
 	r.eraseLeft = 0
 	for _, f := range r.erase {
 		if f.mark != nil {

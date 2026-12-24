@@ -9,6 +9,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/disklog/disklogtest"
 	"github.com/nvcnvn/rock-solid/internal/sim"
 )
 
@@ -41,6 +42,7 @@ func doubtRun(t *testing.T, dc doubtCase) error {
 	v := c.newest(c.node(p), a)
 	if dc.header {
 		e, _ := c.reps[ns].Store().Index().Lookup(testPool, a, 0)
+		disklogtest.SpoilParity(c.s.Node(uint32(ns)).Disk(0), e.Header)
 		c.s.Node(uint32(ns)).Disk(0).StickyBad(e.Header, e.Header, sim.DamageRead)
 	} else {
 		c.rotAt(ns, a, 0, sim.DamageRead)

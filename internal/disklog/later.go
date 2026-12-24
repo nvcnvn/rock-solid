@@ -15,7 +15,7 @@ func (r *Recovery) later(ctx *core.Context, err error, seg, block uint32, out *O
 	if err == nil || errors.Is(err, ErrBadMagic) || errors.Is(err, ErrBadChecksum) || errors.Is(err, ErrTruncated) || errors.Is(err, ErrMismatch) {
 		return false
 	}
-	r.fail(ctx, fmt.Errorf("%w: a later release wrote the header at LBA %d (%v); start that release on this disk, whose log this one did not change", ErrBadVersion, r.sb.LBA(seg, block), err), out)
+	r.fail(ctx, fmt.Errorf("%w: another release wrote the header at LBA %d (%v); start that release on this disk, whose log this one did not change", ErrBadVersion, r.sb.LBA(seg, block), err), out)
 	return true
 }
 

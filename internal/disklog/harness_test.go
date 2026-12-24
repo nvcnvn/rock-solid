@@ -77,6 +77,8 @@ type harness struct {
 	plant func(*disklog.Recovery)
 	// poolBytes, when set, sizes the pool of every recovery the harness starts.
 	poolBytes int
+	// poolMem, when set, is the memory of the pool of every recovery the harness starts, in place of new memory for each.
+	poolMem []byte
 	// resized, when set, is the size in blocks recovery is told the disk has, as of a device resized since its format.
 	resized uint64
 	// oracle, when set, is handed every round the log writes and every LSN it reports durable.
@@ -501,7 +503,10 @@ func (h *harness) record(ev disklog.Event) disklog.DecodedRecord {
 	seq := h.segmentSeq(ev.Segment)
 	left := h.geo.SegmentBlocks - ev.Block
 	place := disklog.Place{LogID: h.logID, Seq: seq, Offset: ev.Block}
-	headerBlocks := uint64(binary.LittleEndian.Uint16(h.read(ev.LBA, 1)[6:]))
+	headerBlocks := uint64(ev.HeaderBlocks)
+	if headerBlocks == 0 {
+		headerBlocks = uint64(binary.LittleEndian.Uint16(h.read(ev.LBA, 1)[6:]))
+	}
 	hdr, err := disklog.DecodeHeader(h.read(ev.LBA, headerBlocks), place, left, nil)
 	if err != nil {
 		h.t.Fatalf("LSN %d header at LBA %d: %v", ev.LSN, ev.LBA, err)
