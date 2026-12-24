@@ -256,8 +256,8 @@ func TestAWriteTheMembersLostInTurnAfterTheMoveIsUnfound(t *testing.T) {
 	}
 }
 
-// Disk 3's node stands still with Y on its way to it. Interval 2 keeps Y without disk 3 and recovers, both members restart past
-// Y's lost record, and the table forgets disk 3. Its node, still at the first table, then logs Y: nothing reads it there.
+// Disk 3's node stands still with Y on its way to it. Interval 2 keeps Y without disk 3 and recovers, the table forgets
+// disk 3, and both members restart past Y's lost record. Its node, still at the first table, then logs Y: nothing reads it there.
 func TestAWriteThatLandsLateOnAForgottenDiskIsNotRead(t *testing.T) {
 	t.Parallel()
 	c := formerLostRig(t)
@@ -282,6 +282,7 @@ func TestAWriteThatLandsLateOnAForgottenDiskIsNotRead(t *testing.T) {
 		t.Fatalf("Y answered %+v", rp)
 	}
 	c.runFor(3 * RetryAfter)
+	c.noteAndSet(c.next(func(*Table) {}), 0, 1)
 	for d := uint32(1); d <= 2; d++ {
 		c.loseTop(d, c.top(d, c.ch))
 	}

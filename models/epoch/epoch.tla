@@ -3701,15 +3701,19 @@ OnlyDoubted(e, p, c, A) ==
     /\ \E d \in Left(e, p) : FormerDoubt(d, p, tbl[e][p].iv, c) /\ HoldsAckedOf(d, c, A)
     /\ ~\E d \in Left(e, p) : ~FormerDoubt(d, p, tbl[e][p].iv, c) /\ miss[d][c] = NoMiss /\ HoldsAckedOf(d, c, A)
 
-\* Table e names d in p no more, and rightly: the last table of an interval without d had taken both of
-\* its reports, so every member had held what d did. Faults then took the newest acknowledged write from
-\* each member (lsrc), and nothing reads d, as when each of those disks dies (Removed). A table that
-\* forgets d in any other order is not excused (ForgetAtLateReport).
+\* Table e names d in p no more, and rightly: the table that forgot it, x, took the recovered report of
+\* the interval then current, or came after that report in the same interval. Every member had held what d
+\* did; faults then took the newest acknowledged write from each member (lsrc), and nothing reads d, as when
+\* each of those disks dies (Removed). A loss the control plane has not heard of when x takes the last report
+\* counts too: no table can know of it. A table that forgets d in any other order is not excused
+\* (ForgetAtLateReport).
 Forgotten(e, p, d, c) ==
     /\ Formers
-    /\ ~Named(e, p, d)
-    /\ \E x \in 1..e : ~Named(x, p, d) /\ tbl[x][p].rc = tbl[x][p].iv
     /\ [c |-> c, v |-> Newest(AckedV(c)), last |-> TRUE, d |-> d] \in lsrc
+    /\ \E x \in 2..e :
+          /\ Named(x - 1, p, d)
+          /\ \A y \in x..e : ~Named(y, p, d)
+          /\ tbl[x][p].rc > tbl[x - 1][p].rc \/ tbl[x][p].rc = tbl[x][p].iv
 
 NoStranded ==
     \A c \in Chunk :
