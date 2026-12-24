@@ -74,7 +74,7 @@ func TestAPlantedFreePastTheReplayFloorFailsTheFaultsRun(t *testing.T) {
 	for _, run := range []struct {
 		disks faultDisks
 		first uint64
-	}{{slotDisks, 0}, {smallMember, 31}} {
+	}{{slotDisks, 11}, {smallMember, 32}} {
 		if n := seeds.For(3, 40); !seeds.Catch(t, &budget, run.first, n, func(seed uint64) (bool, error) {
 			_, err := runFaultsWith(t, seed, 2, 24, &faultPlant{invReuse, func(c *rcluster) {
 				c.storePlants.freePastFloor = true
