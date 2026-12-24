@@ -148,7 +148,8 @@ type Update struct {
 	// Granted marks a client's flush of buffered data under a space grant, which write_limit admits.
 	Granted bool
 	Source  uint32
-	// Oldest is the oldest request ID the client's session still has outstanding. A client's request
+	// Oldest is at or below each request ID the client's session still has outstanding in the chunk's
+	// PG as its pool was made, so in every PG the chunk's split from and their other halves. A client's request
 	// ID is the update's ID, kept across resends; a member's update, whose ID is the send's, carries
 	// it as Request.
 	Oldest  uint64
@@ -225,7 +226,7 @@ type DiskState struct {
 	Pools []PoolLive
 }
 
-// RequestWindow is how far past its session's oldest outstanding request ID a client write or punch may name its own: a session's resend entries for a chunk then fill under a sixtieth of a recovery frame.
+// RequestWindow is how far past the oldest outstanding request ID it names a client write or punch may name its own: a session's resend entries for a chunk then fill under a sixtieth of a recovery frame.
 const RequestWindow = 4096
 
 // MaxDiskPools is the most pools a disk heartbeat reports live blocks of.
