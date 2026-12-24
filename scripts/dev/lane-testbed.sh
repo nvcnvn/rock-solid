@@ -36,7 +36,7 @@ cp -R "$here" "$T/repo/scripts/dev"
 # opscheck-selftest.sh has the cases of opscheck.py; here they find nothing.
 printf '#!/bin/bash\n' >"$T/repo/scripts/dev/ci-supply.py"
 printf 'time\tsetup\n%s\t\n' "$(date +%Y-%m-%dT%H:%M)" >"$T/state/workflow-check.tsv"
-cp "$here/../private-check.sh" "$here/../model-gate.sh" "$here/../models.sh" "$T/repo/scripts/"
+cp "$here/../private-check.sh" "$here/../model-gate.sh" "$here/../models.sh" "$here/../tidy.sh" "$T/repo/scripts/"
 # The gate's seeds plan: a test for scripts/seeds.sh and for a path with "read" in it. Its model plan: the ci and negative configurations with no pass in $T/passed for what their model holds in this tree; none without the file.
 cat >"$T/repo/scripts/gate-plan.sh" <<'S'
 #!/bin/bash

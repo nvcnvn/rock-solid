@@ -2,7 +2,7 @@
 # Runs scripts/land.sh --check against a throwaway origin, with gh and sleep faked through PATH: a required
 # run missing on the commit is dispatched once, and never while the gate's own run is missing; the
 # workflows required are those of the gate commit; only the gate branch's own runs count; a run passes only
-# on what its jobs did; a landing deletes the gate branches main holds.
+# on what its jobs did; a landing deletes the gate branches main holds; tidy commits (tidy.sh) land without a gate, and gated ones over them.
 set -euo pipefail
 repo=$(cd "$(dirname "$0")/.." && pwd)
 tmp=$(mktemp -d)
@@ -42,7 +42,8 @@ esac
 EOF
 printf '#!/bin/sh\n' >"$tmp/bin/sleep"
 chmod +x "$tmp/bin/gh" "$tmp/bin/sleep"
-export PATH=$tmp/bin:$PATH FAKE=$tmp RS_DEV_CLOUD=
+mkdir "$tmp/home"
+export PATH=$tmp/bin:$PATH FAKE=$tmp HOME=$tmp/home RS_DEV_CLOUD=
 
 git init -q --bare -b main "$tmp/origin.git"
 git init -q -b main "$tmp/w"
@@ -50,6 +51,11 @@ cd "$tmp/w"
 git config user.name test && git config user.email test@example.com
 mkdir -p .github/workflows internal/node
 cp "$repo"/.github/workflows/{gate,posix,maelstrom,getting-started}.yml .github/workflows/
+# The commit's lint: it notes what it ran on, and does what $FAKE/onlint says.
+mkdir scripts && printf '#!/bin/bash\necho "$* $(git rev-parse HEAD)" >>"$FAKE/linted"\n[[ ! -f $FAKE/onlint ]] || . "$FAKE/onlint"\n' >scripts/lint.sh
+# Its docs site: installed when $FAKE/site is there, and built, but for a commit with docs/bad.md.
+printf '#!/bin/bash\n[[ "$*" != --installed ]] || { [[ -e $FAKE/site ]]; exit; }\ngit rev-parse HEAD >>"$FAKE/built"\n[[ ! -e docs/bad.md ]] || { echo "bad.md links nowhere"; exit 1; }\n' >scripts/docs-site.sh
+chmod +x scripts/lint.sh scripts/docs-site.sh
 git add . && git commit -q -m main && git remote add origin "$tmp/origin.git" && git push -q origin main
 # branch NAME: commits the files written since main on a branch of main, pushed as gate/NAME.
 branch() { git checkout -q -b "$1" main && git add . && git commit -q -m "$1" && git push -q origin "$1:gate/$1" && git checkout -q main; }
@@ -192,15 +198,19 @@ printf 'name: b\non:\n  push:\n    branches: gate/**\n    paths: [cmd/**]\n' >.g
 branch b
 gate=b expect 1 "$ok" 0 "b.yml: its push's branches is not a list land.sh reads"
 
-# A gated change lands over main commits that touch only blogs/, rebased; main moved by anything else, or a
+# A gated change lands over main commits that touch only blogs/, rebased, once linted as any other; main moved by code, or a
 # rebase that conflicts, refuses.
 # mainmoves FILE...: commits FILE... (each holding its own name) on main and pushes main.
 mainmoves() { for f; do mkdir -p "$(dirname "$f")" && echo "$f" >"$f"; done; git add . && git commit -q -m "main: $*" && git push -q origin main; }
 mkdir -p internal/node blogs && echo x >internal/node/bl.go && branch bl
 mainmoves blogs/post.md
+rm -f "$tmp/linted"
 land=" " gate=bl expect 0 "$all" 0 "landed its commits"
 [[ $(git -C "$tmp/origin.git" log --format=%s main~2..main) == $'bl\nmain: blogs/post.md' ]] && git show main:internal/node/bl.go >/dev/null ||
 	{ echo "land-test: main is not bl rebased over the blog commit: $(git -C "$tmp/origin.git" log --oneline main~3..main)" >&2; exit 1; }
+# linted WHAT: lint.sh --full ran once, on main as it is now.
+linted() { [[ $(cat "$tmp/linted") == "--full $(git -C "$tmp/origin.git" rev-parse main)" && $(git rev-parse main) == $(git -C "$tmp/origin.git" rev-parse main) ]] || { echo "land-test: $1: linted $(cat "$tmp/linted"), main is $(git -C "$tmp/origin.git" log --oneline -1 main)" >&2; exit 1; }; }
+linted "a gate over a blog commit"
 # Gate sd stacked on gate sc: sc lands rebased over a blog commit, and then sd, which its gate tested on sc,
 # lands rebased on sc's landed commit.
 echo x >internal/node/sc.go && branch sc
@@ -233,23 +243,196 @@ land=" " gate=ff expect 0 "$all" 0 "main is"
 rm "$tmp/bin/git"
 echo y >blogs/post.md && branch bc
 echo z >blogs/post.md && git commit -q -am "main: blogs/post.md" && git push -q origin main
-gate=bc expect 1 "$all" 0 "its rebase over main's blogs/ commits conflicts"
+gate=bc expect 1 "$all" 0 "its rebase over main's tidy commits conflicts"
 echo x >internal/node/bm.go && branch bm
-mainmoves blogs/y.md docs/operator/x.md
-gate=bm expect 1 "$all" 0 "no recent commit of it differs from main only under blogs/"
+mainmoves blogs/y.md docs/operator/getting-started.md
+gate=bm expect 1 "$all" 0 "no recent commit of it differs from main only in tidy files"
 echo x >internal/node/bg.go && branch bg
 mainmoves blogs/z.md internal/node/z.go
-gate=bg expect 1 "$all" 0 "no recent commit of it differs from main only under blogs/"
+gate=bg expect 1 "$all" 0 "no recent commit of it differs from main only in tidy files"
 # A file that main moved into blogs/ is gone from where it was, which is no change of blogs/ alone.
 seq 50 >internal/node/moved.go && git add . && git commit -q -m "main: moved.go" && git push -q origin main
 echo x >internal/node/br.go && branch br
 git mv internal/node/moved.go blogs/moved-code.md && git commit -q -m "main: moved.go to blogs/" && git push -q origin main
-gate=br expect 1 "$all" 0 "main holds a commit it has not, of more than blogs/: internal/node/moved.go"
+gate=br expect 1 "$all" 0 "main holds a commit it has not, of more than tidy files: internal/node/moved.go"
 # Nor does a gate on a commit that main reverted since bring that commit back.
 echo x >internal/node/bad.go && git add . && git commit -q -m "main: bad.go" && git push -q origin main
 echo x >internal/node/rv.go && branch rv
 git revert --no-edit HEAD >/dev/null && git push -q origin main
-gate=rv expect 1 "$all" 0 "main holds a commit it has not, of more than blogs/: internal/node/bad.go"
+gate=rv expect 1 "$all" 0 "main holds a commit it has not, of more than tidy files: internal/node/bad.go"
+
+# What is tidy: pages of text, and nothing that a build, a workflow or a landing reads, no script, no instructions to an agent in any spelling.
+tidy=(README.md blogs/x.md docs/glossary.md docs/design/epochs.md docs/operator/reference/cli.md "docs/a b.md" scripts/dev/README.md)
+not=(CLAUDE.md docs/{CLAUDE,claude,Claude.local,AGENTS,agents,GEMINI,Gemini,skill}.md docs/.claude/{skills/x/SKILL,commands/x,agents/x}.md blogs/.claude/rules/x.md docs/.x.md
+	blogs/x.go docs/x.tla docs/x.svg models/x/x.tla models/x/ci.cfg go.mod mkdocs.yml .github/workflows/gate.yml
+	scripts/{land.sh,README.md} scripts/dev/{workflow-check.md,health.py,report.py,rs-test.sh,rs-test.yaml,testsum.sh,deeprun.sh,cloud-setup.sh}
+	docs/operator/{getting-started,Getting-Started,how-to/install,how-to/troubleshoot}.md internal/node/README.md '"docs/\303\251.md"')
+got=$("$repo/scripts/tidy.sh" "${tidy[@]}" "${not[@]}") || true
+[[ $got == "$(printf '%s\n' "${not[@]}")" ]] || { echo "land-test: not tidy: $(diff <(printf '%s\n' "${not[@]}") - <<<"$got")" >&2; exit 1; }
+# When git fails it can't tell, which is no "all tidy".
+for c in "--trees nosuch main" "--trees main nosuch" "--commits nosuch main" "--commits main nosuch"; do
+	got=0; "$repo/scripts/tidy.sh" $c >/dev/null 2>&1 || got=$?
+	[[ $got == 2 ]] || { echo "land-test: tidy.sh $c: exit $got, want 2" >&2; exit 1; }
+done
+# Lint's check fails on a test that reads the docs unknown to it, and on a known one that reads them no more.
+git init -q "$tmp/c" && mkdir -p "$tmp/c/internal/x"
+sed -n 's/^\(readers=.\)\{0,1\}\([a-z/_-]*_test[.]go\).*/\2/p' "$repo/scripts/tidy.sh" | while read -r f; do mkdir -p "$tmp/c/$(dirname "$f")"; echo '"../../docs/x"' >"$tmp/c/$f"; done
+checked() {
+	local out got=0
+	git -C "$tmp/c" add . && out=$(cd "$tmp/c" && "$repo/scripts/tidy.sh" --check 2>&1) || got=$?
+	[[ $got == "$1" && $out == "$2"* ]] || { echo "land-test: tidy.sh --check with $3: exit $got: $out" >&2; exit 1; }
+}
+checked 0 "" "nothing planted"
+echo 'os.ReadFile("../../docs/design/x.md")' >"$tmp/c/internal/x/x_test.go"
+checked 1 "internal/x/x_test.go reads docs/ or blogs/" "a new test that reads the docs"
+echo x | tee "$tmp/c/internal/x/x_test.go" >"$tmp/c/internal/ops/rules_test.go"
+checked 1 "internal/ops/rules_test.go reads neither docs/ nor blogs/" "a test that reads the docs no more"
+# lint.sh itself, every script and go stubbed, runs that check, and the test of the web UI's links to the posts when a post changes. go fails once
+# asked for its environment, which comes after both.
+mkdir -p "$tmp/l/scripts/dev" "$tmp/l/blogs" "$tmp/lbin"
+printf '#!/bin/bash\necho "${0##*/} $*" >>"$FAKE/ran"\n' >"$tmp/l/stub"; chmod +x "$tmp/l/stub"
+for f in "$repo"/scripts/*.sh "$repo"/scripts/*.py; do cp "$tmp/l/stub" "$tmp/l/scripts/${f##*/}"; done
+cp "$tmp/l/stub" "$tmp/l/scripts/dev/x.sh"
+cp "$repo/scripts/lint.sh" "$tmp/l/scripts/"; : >"$tmp/l/scripts/seed-times.tsv"; : >"$tmp/l/scripts/path-cost.tsv"
+printf '#!/bin/bash\n[[ $1 != env ]] || exit 1\necho "go $*" >>"$FAKE/ran"\nIFS="^|()\\$" read -ra t <<<"$5"; for n in "${t[@]}"; do echo "--- PASS: $n (0.00s)"; done\n' >"$tmp/lbin/go"; chmod +x "$tmp/lbin/go"
+(cd "$tmp/l" && git init -q -b main . && git add . && git -c user.name=t -c user.email=t@t commit -q -m x && echo x >blogs/x.md
+	MODEL_GATE_BASE=$(git rev-parse HEAD) PATH=$tmp/lbin:$PATH scripts/lint.sh) >"$tmp/l.log" 2>&1 || true
+grep -qx 'tidy.sh --check' "$tmp/ran" && grep -q 'go test.*TestLearnAnchorsResolve' "$tmp/ran" ||
+	{ echo "land-test: lint over a post ran neither or one of tidy.sh --check and TestLearnAnchorsResolve: $(cat "$tmp/ran" "$tmp/l.log")" >&2; exit 1; }
+
+# land.sh --tidy lands a branch of tidy files with no gate, once lint.sh --full passed on the commit it pushes.
+# topic NAME FILE...: a branch of main with one commit of the files, each holding its own name.
+topic() { local b=$1; shift; git checkout -q -b "$b" main; local f; for f; do mkdir -p "$(dirname "$f")" && echo "$f" >"$f"; done; git add . && git commit -q -m "$b" && git checkout -q main; }
+# lands BRANCH WANT MESSAGE: land.sh --tidy exits WANT and prints MESSAGE; when it refuses, origin's main and local main stay.
+lands() {
+	local was
+	was=$(git rev-parse main)
+	rm -f "$tmp/linted"
+	land=--tidy gate=$1 expect "$2" "" 0 "$3"
+	[[ $2 == 0 || $(git rev-parse main) == "$was" ]] || { echo "land-test: $1 was refused and moved main" >&2; exit 1; }
+}
+seq 40 >docs/long.md && git add . && git commit -q -m "main: long.md" && git push -q origin main
+topic t1 docs/t1.md scripts/dev/README.md README.md && topic t2 docs/t2.md
+git push -q origin t1:gate/t1
+lands t1 0 "  $(git rev-parse --short t1) t1" && linted "a fast-forward"
+! git ls-remote --exit-code -q origin refs/heads/gate/t1 >/dev/null || { echo "land-test: --tidy left gate/t1, which main holds, on origin" >&2; exit 1; }
+lands t2 0 "main is" && linted "a rebase"
+[[ $(git log --format=%s main~2..main) == $'t2\nt1' ]] || { echo "land-test: main is not t2 over t1: $(git log --oneline main~3..main)" >&2; exit 1; }
+lands t2 1 "main holds all of it"
+lands nosuch 1 "no branch nosuch"
+# origin/<branch> is the branch as origin has it now, pushed since from another clone.
+topic t3 docs/t3.md && git push -q origin t3 && git clone -q -b t3 "$tmp/origin.git" "$tmp/other"
+(cd "$tmp/other" && echo new >docs/t3.md && git -c user.name=t -c user.email=t@t commit -qam "t3 again" && git push -q origin t3)
+lands origin/t3 0 "t3 again" && linted "a branch of origin"
+[[ $(git show main:docs/t3.md) == new ]] || { echo "land-test: origin/t3 landed as it was before its last push" >&2; exit 1; }
+lands origin/nosuch 1 "origin has no branch nosuch"
+# Every file of every commit must be tidy: one of two, a script a workflow runs, one added and then removed, one moved to a tidy path and back,
+# and what a merge changed itself, though a rebase over main would drop it. Only plain files are: no link, submodule or executable.
+topic f1 docs/f1.md internal/node/f1.go && lands f1 1 "f1 ($(git rev-parse --short=8 f1)) does not land as tidy: not tidy, by scripts/tidy.sh: internal/node/f1.go; it needs a gate"
+topic f2 docs/f2.md scripts/dev/testsum.sh && lands f2 1 "not tidy, by scripts/tidy.sh: scripts/dev/testsum.sh;"
+topic f3 docs/f3.md internal/node/f3.go && git checkout -q f3 && git rm -q internal/node/f3.go && git commit -q -m gone && git checkout -q main && lands f3 1 "not tidy, by scripts/tidy.sh: internal/node/f3.go;"
+git checkout -q -b f4 main && git mv internal/node/bl.go docs/f4.md && git commit -q -m away && git mv docs/f4.md internal/node/bl.go && git commit -q -m back && git checkout -q main
+[[ -z $(git diff --name-only main f4) ]] && lands f4 1 "not tidy, by scripts/tidy.sh: internal/node/bl.go;"
+git checkout -q -b f5 main && git mv internal/node/bl.go docs/f5.md && git commit -q -m away && git checkout -q main && lands f5 1 "not tidy, by scripts/tidy.sh: internal/node/bl.go;"
+topic f6 docs/f6.md && topic f7 docs/f7.md && git checkout -q f6 && git merge -q --no-ff --no-commit f7 && echo x >internal/node/f6.go && git add . && git commit -q -m merge && git checkout -q main
+mainmoves docs/past.md
+lands f6 1 "not tidy, by scripts/tidy.sh: the merge $(git rev-parse f6);"
+entry() { local b=$1; git checkout -q -b "$b" main && git update-index --add --cacheinfo "$2" && git commit -q -m "$b" && git reset -q --hard && git checkout -q main && lands "$b" 1 "not tidy, by scripts/tidy.sh: ${2##*,};"; }
+blob=$(printf ../internal/node/x.go | git hash-object -w --stdin)
+entry m1 "120000,$blob,docs/link.md" && entry m2 "120000,$blob,docs/t1.md" && entry m3 "160000,$(git rev-parse main),docs/sub.md" && entry m4 "100755,$(git rev-parse main:docs/t1.md),docs/t1.md"
+# A commit of no file, whose message alone would act on GitHub, and one that keeps main's workflows from starting.
+git checkout -q -b n1 main && git commit -q --allow-empty -m "Fixes #1" && git checkout -q main && lands n1 1 "$(git rev-parse --short=8 n1) changes no file"
+for m in "[skip ci]" "[CI skip]" "[no ci]" "[skip actions]" "[actions skip]" "skip-checks: true"; do
+	git checkout -q -B n2 main && echo n >docs/n2.md && git add . && git commit -q -m n2 -m "$m" && git checkout -q main && lands n2 1 "tells GitHub to skip main's workflows"
+done
+[[ ! -e $tmp/linted ]] || { echo "land-test: a branch that is not tidy was linted" >&2; exit 1; }
+# An edit of a doc that main has moved into the code since is carried there by the rebase.
+seq 40 >docs/moves.md && git add . && git commit -q -m "main: moves.md" && git push -q origin main
+git checkout -q -b f8 main && sed -i.bak 's/^20$/x/' docs/moves.md && rm docs/moves.md.bak && git commit -qam f8 && git checkout -q main
+git mv docs/moves.md internal/node/moves.md && git commit -q -m "main: moves.md moved" && git push -q origin main
+lands f8 1 "not tidy, by scripts/tidy.sh: internal/node/moves.md;"
+# A conflict, a lint that fails, and main moving while lint runs, before the push is tried.
+git checkout -q -b c1 main && echo other >docs/t1.md && git commit -qam c1 && git checkout -q main && echo z >docs/t1.md && git commit -qam "main: t1" && git push -q origin main
+lands c1 1 "its rebase over main conflicts"
+topic l1 docs/l1.md && echo 'echo "sizes: docs/l1.md is odd"; exit 1' >"$tmp/onlint"
+lands l1 1 "scripts/lint.sh --full fails on"
+rm "$tmp/onlint"
+# The docs site is built when a page changes and its tools are there; else land.sh says that it was not.
+rm -f "$tmp/built"
+topic s1 docs/s1.md && lands s1 0 "the docs site was NOT built" && [[ ! -e $tmp/built ]]
+touch "$tmp/site"
+topic s2 docs/bad.md && lands s2 1 "scripts/docs-site.sh fails on"
+topic s3 docs/s3.md && lands s3 0 "main is" && [[ $(tail -1 "$tmp/built") == $(git rev-parse main) ]] || { echo "land-test: a page landed and the docs site was not built" >&2; exit 1; }
+rm "$tmp/site"
+# moving FILE: a script that moves origin's main by a commit of FILE, from a clone.
+moving() {
+	printf 'unset GIT_DIR GIT_WORK_TREE; rm -rf "%s"; git clone -q "%s" "%s" && cd "%s" && mkdir -p "%s" && echo m >"%s" && git add . && git -c user.name=t -c user.email=t@t commit -q -m "main: %s" && git push -q origin main\n' \
+		"$tmp/mover" "$tmp/origin.git" "$tmp/mover" "$tmp/mover" "$(dirname "$1")" "$1" "$1"
+}
+moving docs/l2.md >"$tmp/onlint"
+lands l1 1 "main moved while lint ran on"
+rm "$tmp/onlint"; git pull -q --ff-only origin main
+lands l1 0 "main is" && linted "again after main moved"
+
+# A gated change lands over main's tidy commits, linted whole as rebased, each patch as it was gated: also when both edit one doc, far apart. Edits
+# two lines apart rebase without a conflict and leave another patch than the gate's.
+# edits BRANCH LINE...: docs/long.md with the lines changed, and a file of code.
+edits() { local b=$1 l; shift; git checkout -q -b "$b" main; for l; do sed -i.bak "${l}s/\$/ $b/" docs/long.md; done; rm docs/long.md.bak; echo x >"internal/node/$b.go"; git add . && git commit -q -m "$b" && git push -q origin "$b:gate/$b" && git checkout -q main; }
+edits g1 5 && edits g3 30
+sed -i.bak '33s/$/ main/' docs/long.md && rm docs/long.md.bak && git commit -qam "main: long.md" && git push -q origin main
+rm -f "$tmp/linted"
+gate=g1 expect 0 "$all" 0 "once scripts/lint.sh --full passes on that"
+[[ ! -e $tmp/linted ]] || { echo "land-test: --check ran lint" >&2; exit 1; }
+land=" " gate=g1 expect 0 "$all" 0 "  $(git rev-parse --short main) main: long.md" && linted "a gate over a tidy commit"
+[[ $(sed -n '5p;33p' docs/long.md) == $'5 g1\n33 main' ]] || { echo "land-test: g1 and main's edit are not both in: $(sed -n '5p;33p' docs/long.md)" >&2; exit 1; }
+gate=g3 expect 1 "$all" 0 "no recent commit of it differs from main only in tidy files"
+git checkout -q -b g4 main && sed -i.bak '10s/$/ g4/' docs/long.md && rm docs/long.md.bak && echo x >internal/node/g4.go && git add . && git commit -q -m g4 && git push -q origin g4:gate/g4 && git checkout -q main
+sed -i.bak '12s/$/ main/' docs/long.md && rm docs/long.md.bak && git commit -qam "main: near" && git push -q origin main
+gate=g4 expect 1 "$all" 0 "changed a patch: both edit one place of a file"
+# A tidy commit that only moves the gate's lines down is no change of its patch. For a file git takes as binary the whole contents are compared.
+edits g5 39
+{ echo top; cat docs/long.md; } >"$tmp/long" && cp "$tmp/long" docs/long.md && git commit -qam "main: a line on top" && git push -q origin main
+gate=g5 expect 0 "$all" 0 "would land"
+echo 'docs/long.md -diff' >"$(git rev-parse --git-common-dir)/info/attributes"
+gate=g5 expect 1 "$all" 0 "changed a patch: both edit one place of a file"
+rm "$(git rev-parse --git-common-dir)/info/attributes"
+# A gate's own commit that main has too is left out only while main holds what it did: not when main took it back, whole or with a nearby edit, or
+# has it with other white space, which git cherry does not see.
+# held_page NAME: gate/NAME with a commit of docs/NAME.md, then one of code; the first is main's too.
+held_page() {
+	git checkout -q -b "$1" main && sed -i.bak '20s/$/ '"$1"'/' docs/long.md && rm docs/long.md.bak && git commit -qam "$1: page" && echo x >"internal/node/$1.go" && git add . && git commit -q -m "$1: code"
+	git push -q origin "$1:gate/$1" && git checkout -q main && mainmoves "docs/$1-between.md" && git cherry-pick "$1~1" >/dev/null && git push -q origin main
+}
+held_page h1 && mainmoves docs/h1-after.md
+land=" " gate=h1 expect 0 "$all" 0 "main is"
+[[ $(git show main:docs/long.md | grep -c ' h1$') == 1 ]] && git show main:internal/node/h1.go >/dev/null || { echo "land-test: h1 did not land whole" >&2; exit 1; }
+held_page h2 && git revert --no-edit HEAD >/dev/null && git push -q origin main
+gate=h2 expect 1 "$all" 0 "but not all that they changed"
+held_page h3 && sed -i.bak -e '20s/ h3$//' -e '21s/$/ more/' docs/long.md && rm docs/long.md.bak && git commit -qam "main: undone" && git push -q origin main
+gate=h3 expect 1 "$all" 0 "but not all that they changed"
+git checkout -q -b h4 main && printf 'if x:\nd()\n' >docs/h4.md && git add . && git commit -q -m page && echo x >internal/node/h4.go && git add . && git commit -q -m code && git push -q origin h4:gate/h4 && git checkout -q main
+printf 'if x:\n    d()\n' >docs/h4.md && git add . && git commit -q -m "main: page" && git push -q origin main
+[[ -z $(git cherry main h4 | sed -n '1s/^+//p') ]] && gate=h4 expect 1 "$all" 0 "but not all that they changed" || { echo "land-test: git cherry tells h4's page from main's" >&2; exit 1; }
+# Lint fails on the two together only, on neither alone.
+echo x >internal/node/lf.go && branch lf
+topic lm docs/lf.md
+echo '! [[ -e docs/lf.md && -e internal/node/lf.go ]] || { echo "lf.go reads lf.md"; exit 1; }' >"$tmp/onlint"
+lands lm 0 "main is"
+before=$(git rev-parse main)
+land=" " gate=lf expect 1 "$all" 0 "does not fast-forward origin/main, and scripts/lint.sh --full fails on"
+[[ $(git rev-parse main) == "$before" && $(git -C "$tmp/origin.git" rev-parse main) == "$before" ]] || { echo "land-test: a gate whose lint failed on main landed" >&2; exit 1; }
+# Main moving while lint runs on the rebased gate.
+echo x >internal/node/lm.go && branch lm2
+moving docs/lm3.md >"$tmp/onlint"
+mainmoves docs/lm2.md
+land=" " gate=lm2 expect 1 "$all" 0 "main moved while lint ran on"
+rm "$tmp/onlint"; git pull -q --ff-only origin main
+rm -f "$tmp/linted"; land=" " gate=lm2 expect 0 "$all" 0 "landed its commits" && linted "a gate again after main moved"
+# A merge in the gate, whose own edits a rebase drops.
+git checkout -q -b mg main && echo x >internal/node/mg.go && git add . && git commit -q -m mg && git checkout -q -b mh main && echo x >internal/node/mh.go && git add . && git commit -q -m mh
+git merge -q --no-ff --no-commit mg && echo own >internal/node/mi.go && git add . && git commit -q -m merge && git push -q origin mh:gate/mh && git checkout -q main
+mainmoves docs/mh.md
+gate=mh expect 1 "$all" 0 "a rebase would drop what its merge"
 
 # After a gate lands, land.sh deletes on origin the gate branches main now holds, keeping their remote-tracking refs: not one
 # under a gate that may still land (dm, stacked on dl, whose lander waits), until that one lands too; not one whose own run is

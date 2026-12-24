@@ -13,6 +13,7 @@ your own worktree, whose committed HEAD they check.
 | `tryrun.sh`, `deeprun.sh` (`ghrun.sh`) | a wide seed or test run, or a deep TLC configuration, on GitHub's runners |
 | `testsum.sh` | what a log's run really ran, so a green run that ran nothing shows |
 | `land-after.sh` | lands a gated branch once the branch under it has landed; cancels its runs once that one failed or was cancelled for good |
+| `../land.sh --tidy` (`../tidy.sh`) | lands a branch of pages of text alone without a gate, once `../lint.sh --full` passed on it; `tidy.sh` says which files those are |
 | `cancel.sh` | cancels a GitHub run by hand, logged |
 | `ci-supply.py`, `health.py`, `report.py` | runners free and jobs waiting now; the test pipeline over the last hours; open items, issues and tests |
 | `gatecause.py` | why a gate's run failed, in a line: the first job with a failed step (fail-fast makes it read `cancelled`), its FAIL line and the replay, or who cancelled the run; in the watchdog's finding and the lander's log, and by hand with a run's id |

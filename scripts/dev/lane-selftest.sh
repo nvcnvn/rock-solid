@@ -201,7 +201,7 @@ rm "$T/state/lanes.json"; r merge -q --ff-only first; r push -q origin main; bra
 runs 61 "$(tip first)" completed failure gate/first 63 "$(tip fourth)" in_progress '' gate/fourth
 branch fifth; change fifth fifth.go one; lane set fifth stage=review
 lane ship fifth --reviewed "$(tip fifth)"; has "a failed gate whose commit landed by another" 'on gate/fourth:$'
-# A gate that main moved past by more than blogs/ can't land, though its run goes on: nothing goes on it, and its own lane ships again, rebased.
+# A gate that main moved past by more than tidy files can't land, though its run goes on: nothing goes on it, and its own lane ships again, rebased.
 rm "$T/state/lanes.json"; runs 1 0 completed success main
 branch past; change past past.go one; lane set past stage=review; lane ship past --reviewed "$(tip past)" --on main || bad "past did not ship"
 branch other; change other other.go one; r merge -q other; r push -q origin main; runs 64 "$(tip past)" in_progress '' gate/past
@@ -210,11 +210,16 @@ branch beside; change beside beside.go one; lane set beside stage=building
 lane ship newer --reviewed "$(tip newer)"; has "a gate main moved past as the base, or main's commits as another lane's" 'gate/newer at .* on main:$'
 r push -q origin :gate/newer; r update-ref -d refs/remotes/origin/gate/newer; lane set newer stage=stopped gate=
 lane ship past --reviewed "$(tip past)"; has "its lane ships again" '^lane: main moved past gate/past, which cannot land any more$'; has "rebased" 'gate/past-2 at .* on main:$'
-# main ahead of a gate by a blog commit alone: that commit is no other lane's.
+# main ahead of a gate by a tidy commit alone (../tidy.sh): that commit is no other lane's.
 rm "$T/state/lanes.json"; branch blogged; change blogged blogged.go one; r push -q origin blogged:gate/blogged; runs 65 "$(tip blogged)" in_progress '' gate/blogged
-echo post >"$T/repo/blogs/4.md"; r add -A; r commit -qm post4; r push -q origin main
+echo post | tee "$T/repo/blogs/4.md" >"$T/repo/docs/4.md"; r add -A; r commit -qm post4; r push -q origin main
 branch newest; change newest newest.go one; lane set newest stage=review; branch beside2; change beside2 beside2.go one; lane set beside2 stage=building
-lane ship newest --reviewed "$(tip newest)"; has "a blog commit on main" 'on gate/blogged:$'
+lane ship newest --reviewed "$(tip newest)"; has "a tidy commit on main" 'on gate/blogged:$'
+# When tidy.sh can't tell what main has, lane.py stops: it takes the gate neither for passed nor for one to build on.
+cp "$T/repo/scripts/tidy.sh" "$T/tidy.sh"; printf '#!/bin/bash\necho broken; exit 2\n' >"$T/repo/scripts/tidy.sh"
+branch untold; change untold untold.go one; lane set untold stage=review
+lane ship untold --reviewed "$(tip untold)" && bad "tidy.sh could not tell, and untold shipped"; has "tidy.sh can't tell" 'tidy.sh cannot tell what main has that .* lacks: broken'
+cat "$T/tidy.sh" >"$T/repo/scripts/tidy.sh"; lane set untold stage=stopped
 # Two ships at once, a branch that moves while lint runs, a cancelled gate.
 rm "$T/state/lanes.json"; runs 1 0 completed success main
 branch busy1; change busy1 busy1.go one; lane set busy1 stage=review
