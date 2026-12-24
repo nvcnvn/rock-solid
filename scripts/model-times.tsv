@@ -318,6 +318,15 @@ format/neg-keep-running.cfg	1
 format/neg-no-halt.cfg	18
 format/neg-old-ctl-leads.cfg	1
 format/neg-write-ungated.cfg	1
+peerpages/ci.cfg	24
+peerpages/neg-first-part-logs.cfg	3
+peerpages/neg-half-member.cfg	2
+peerpages/neg-old-interval.cfg	1
+peerpages/neg-old-run-list.cfg	5
+peerpages/neg-silent-change.cfg	2
+peerpages/neg-silent-list.cfg	4
+peerpages/neg-two-answers.cfg	1
+peerpages/neg-two-decisions.cfg	10
 purge/ci-again.cfg	123
 purge/ci-close-late.cfg	2
 purge/ci-create.cfg	9
