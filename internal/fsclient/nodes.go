@@ -422,22 +422,46 @@ func (o *op) foreign() bool { return o.replayed && o.req.Unique&fuseproto.Unique
 func (m *Machine) readLeft(o *op, ino uint64, out *Output) {
 	o.left, o.step, o.got = ino, stepReread, [len(o.got)]got{}
 	m.fetch(o, ino, false, out)
+	if cuts(o) {
+		m.purge(o, ino, false, out)
+	}
+}
+
+// cuts reports whether o is a call that may cut a file.
+func cuts(o *op) bool {
+	return o.req.Opcode == fuseproto.OpSetattr && o.req.Setattr.Valid&fuseproto.AttrSize != 0 ||
+		o.req.Opcode == fuseproto.OpCreate && o.req.Flags&oTrunc != 0
 }
 
 // tookLeft takes what readLeft read, and reports whether o goes on to its last step. The kernel walks the path
-// of an open with O_TRUNC again on ESTALE, and makes the file anew.
+// of an open with O_TRUNC again on ESTALE, and makes the file anew. Where the purge of a cut is still to come, it
+// ends the claims that purge's drain would end (drain), as o returns before that drain and its process may
+// look at once; with no purge left, the drain has ended them. o holds the file since before its Txn, so no
+// drain of it runs in between. A deletion's purge ends none: the file is gone, and o fails.
 func (m *Machine) tookLeft(o *op, out *Output) bool {
 	if m.older(o, o.left) {
 		m.readLeft(o, o.left, out)
 		return false
 	}
-	if _, ok := m.took(o, o.left); !ok {
+	n, ok := m.took(o, o.left)
+	if !ok {
 		errno := ENOENT
 		if o.req.Opcode == fuseproto.OpCreate && o.req.Flags&(oTrunc|oExcl) == oTrunc {
 			errno = ESTALE
 		}
 		m.fail(o, errno, out)
 		return false
+	}
+	// A write of the node's since the cut counts from a later ctime: one sent once a poll found the entry gone, which
+	// was still there at this read, holds bytes past the size that nothing cut.
+	if n.written != 0 && n.wctime < n.attr.Ctime && !m.plant.replayShowsCut {
+		cut, wait := m.leftByCut(o, o.left, out)
+		if wait {
+			return false
+		}
+		if cut {
+			lower(n, o.left, 0, out)
+		}
 	}
 	o.step = -1
 	return true
@@ -453,9 +477,8 @@ func (m *Machine) byAnother(o *op, out *Output) bool {
 		if m.plant.replayCuts {
 			return false
 		}
-		// An O_TRUNC's cut (TxnDone took a create's own record before). It is the predecessor's, older than
-		// every write this daemon acknowledged; the purge of one of this daemon's own, whose answer was lost,
-		// ends their claim by its drain.
+		// An O_TRUNC's cut (TxnDone took a create's own record before), the predecessor's or one of this
+		// daemon's own whose answer was lost: tookLeft ends the claim of the writes made before it alone.
 		m.unanswered(o, trace.FileUnanswered)
 		o.trunc = false
 		m.readLeft(o, o.child, out)
