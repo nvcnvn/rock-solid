@@ -77,9 +77,10 @@ func (p *swarmProc) syncNext() {
 
 func (p *swarmProc) syncTook(op sim.Op) {
 	c, f := &p.sync, &p.w.syncs[p.sync.slot]
-	switch kind := op.Input[0] & 0xff; {
-	case op.Output[0] != 0:
-		p.failed = true
+	kind, failed := op.Input[0]&0xff, op.Output[0] != 0
+	p.failed = p.failed || failed
+	switch {
+	case failed && (kind != sim.FileRead || len(p.p.Data) == 0):
 	case kind == sim.FileFsync:
 		for i, id := range c.wrote {
 			f.synced[i] = max(f.synced[i], id)
@@ -97,8 +98,15 @@ func (p *swarmProc) syncTook(op sim.Op) {
 		if p.m.left(p.openAt) {
 			return
 		}
-		if err := syncedRead(p.p.Data, want, f.ids); err != nil {
+		check := syncedRead
+		if failed {
+			check = syncedPages
+		}
+		if err := check(p.p.Data, want, f.ids); err != nil {
 			p.w.fail(fmt.Errorf("client %d on mount %d: %s: %w", p.client, p.m.k, swarmCall(op), err))
+			return
+		}
+		if failed {
 			return
 		}
 		if p.w.syncReads++; !c.own {
@@ -107,12 +115,17 @@ func (p *swarmProc) syncTook(op sim.Op) {
 	}
 }
 
-// syncedRead checks a read of a whole file of the commit job: each word is a write's of its page, no
-// older than want says and none past last.
+// syncedRead checks a read of a whole file of the commit job.
 func syncedRead(data []byte, want *[swarmPages]uint64, last uint64) error {
 	if len(data) != swarmPages*sim.PageSize {
 		return fmt.Errorf("%d bytes, want %d", len(data), swarmPages*sim.PageSize)
 	}
+	return syncedPages(data, want, last)
+}
+
+// syncedPages checks the first bytes of a file of the commit job: each word is a write's of its page, no
+// older than want says and none past last.
+func syncedPages(data []byte, want *[swarmPages]uint64, last uint64) error {
 	for i := 0; i < len(data); i += 8 {
 		v := binary.LittleEndian.Uint64(data[i:])
 		if id := v >> 32; id < want[i/sim.PageSize] || id > last || v&(1<<32-1) != uint64(i/8) {

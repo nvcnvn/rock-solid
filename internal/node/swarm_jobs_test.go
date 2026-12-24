@@ -82,9 +82,9 @@ func (p *swarmProc) Ready() bool {
 func (p *swarmProc) Next(_ *core.Context, acts []core.Action) []core.Action {
 	h := p.w.hist
 	if p.op >= 0 {
-		op := h.Ops()[p.op]
+		i := p.op
 		p.op = -1
-		if !p.took(op) {
+		if !p.took(i) {
 			return acts
 		}
 	}
@@ -107,9 +107,14 @@ func (p *swarmProc) Next(_ *core.Context, acts []core.Action) []core.Action {
 	return acts
 }
 
-// took takes the result of the process's last call, and reports whether the run goes on: a call that
-// failed with no excuse ends it.
-func (p *swarmProc) took(op sim.Op) bool {
+// took takes the result of the process's last call, operation i, and reports whether the run goes on: a call that
+// failed with no excuse ends it. A read that the kernel stopped at a failed READ returns the bytes before it and no
+// error; it counts as the failure it met, which the next read would return.
+func (p *swarmProc) took(i int) bool {
+	op := p.w.hist.Ops()[i]
+	if e := p.w.hist.StoppedBy(i); e != 0 {
+		op.Output[0] = uint64(e)
+	}
 	e, kind := int32(op.Output[0]), op.Input[0]&0xff
 	p.w.calls++
 	opens := kind == sim.FileOpen || kind == sim.FileCreate
