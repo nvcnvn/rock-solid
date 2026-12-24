@@ -223,14 +223,27 @@ func TestARestoredVolumeKeepsEveryChunkItsDeletionHadNotFreed(t *testing.T) {
 
 // A file deleted after the export comes back with a restore, and a purge of it may be under way: the
 // punches its purger sent and got no answer to, whose node stands still through the restore, free
-// nothing of it afterwards, whatever its clocks counted. Planted, a purger's client kept past its
-// lease, which gives up no punch, frees chunks of it.
+// nothing of it afterwards, whatever its clocks counted. With late, that node hears the new placement table
+// some time before the shard map that closes its purger's replica, so a purger whose clocks showed no pause
+// sends them again to the primaries of now. Planted, no storage node is told which groups' purgers the
+// restore ended: that purger frees chunks of the file, and so does one whose client is kept past its lease
+// and gives up no punch.
 func TestAPurgeFromBeforeARestoreFreesNothingOfTheRestoredFile(t *testing.T) {
 	for _, c := range []struct {
-		name  string
-		stop  clock.Stop
-		plant purgePlants
-	}{{"counted", clock.PauseCounted, purgePlants{}}, {"frozen", clock.PauseFrozen, purgePlants{}}, {"suspended", clock.Suspend, purgePlants{}}, {"planted", clock.PauseCounted, purgePlants{keepClient: true, waitsAlways: true}}} {
+		name         string
+		stop         clock.Stop
+		plant        purgePlants
+		late, unsaid bool
+	}{
+		{"counted", clock.PauseCounted, purgePlants{}, false, false},
+		{"frozen", clock.PauseFrozen, purgePlants{}, false, false},
+		{"suspended", clock.Suspend, purgePlants{}, false, false},
+		{"counted, late", clock.PauseCounted, purgePlants{}, true, false},
+		{"frozen, late", clock.PauseFrozen, purgePlants{}, true, false},
+		{"suspended, late", clock.Suspend, purgePlants{}, true, false},
+		{"planted unsaid", clock.PauseFrozen, purgePlants{}, true, true},
+		{"planted client", clock.PauseCounted, purgePlants{keepClient: true, waitsAlways: true}, false, true},
+	} {
 		t.Run(c.name, func(t *testing.T) {
 			r := newPurgeRun(t, 0, c.plant)
 			if err := r.prepare(); err != nil {
@@ -265,6 +278,16 @@ func TestAPurgeFromBeforeARestoreFreesNothingOfTheRestoredFile(t *testing.T) {
 			}
 			r.hold = nil
 			back := r.s.Time() + away
+			r.take = func(dm *devMachine, o *Output) {
+				if c.late && dm.sr == still && r.s.Time() < back+10*Interval {
+					o.Member = false
+				}
+				if c.unsaid {
+					for i := range o.Hands {
+						o.Hands[i].Table.Purgers = 0
+					}
+				}
+			}
 			if err := r.restore(); err != nil {
 				t.Fatal(err)
 			}
@@ -276,7 +299,7 @@ func TestAPurgeFromBeforeARestoreFreesNothingOfTheRestoredFile(t *testing.T) {
 			now := r.kept()
 			t.Logf("%d punches lost, %d chunks held data when the nodes stopped, %d do now", lost, len(had), len(now))
 			freed := slices.DeleteFunc(slices.Clone(had), func(id core.ChunkID) bool { return slices.Contains(now, id) })
-			if (len(freed) > 0) != c.plant.keepClient {
+			if (len(freed) > 0) != c.unsaid {
 				t.Errorf("freed since the restore began: %v", freed)
 			}
 		})

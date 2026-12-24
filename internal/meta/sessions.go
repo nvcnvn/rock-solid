@@ -120,6 +120,18 @@ func (t *SessionTable) Storage() chunkstore.SessionTable {
 	return s
 }
 
+// storageTable is the committed session table as a storage node holds it, with the lowest data group
+// of the committed map: a restore's groups are above every one it dropped.
+func (c *Control) storageTable() chunkstore.SessionTable {
+	s := c.sess.Storage()
+	for i := 1; i < len(c.smap.Groups); i++ {
+		if id := c.smap.Groups[i].ID; s.Purgers == 0 || id < s.Purgers {
+			s.Purgers = id
+		}
+	}
+	return s
+}
+
 // SessionStart is a daemon's request to start a session on Node, and the ID it got once committed.
 type SessionStart struct {
 	Node        uint32
@@ -174,7 +186,7 @@ func (c *Control) FetchAnswer(t lease.Time, leased bool) (chunkstore.SessionTabl
 	if !c.Serves(t, leased) {
 		return chunkstore.SessionTable{}, false
 	}
-	return c.sess.Storage(), true
+	return c.storageTable(), true
 }
 
 // Serves reports whether this leader answers a node's session fetch or a client's session start at

@@ -299,6 +299,7 @@ func EncodeSessions(pool core.BufPool, group, token uint64, t *chunkstore.Sessio
 	for _, d := range t.Deleting {
 		body = appendDeleting(binary.AppendUvarint(binary.AppendUvarint(body, uint64(d.Pool)), uint64(d.Volume)), &d)
 	}
+	body = binary.AppendUvarint(body, t.Purgers)
 	return encodeBody(pool, group, KindSessions, token, body, msg)
 }
 
@@ -336,6 +337,9 @@ func DecodeSessions(pool core.BufPool, msg *core.Msg, t *chunkstore.SessionTable
 			return ErrMalformed
 		}
 		t.Deleting = append(t.Deleting, e)
+	}
+	if len(d.b) > 0 {
+		t.Purgers = d.uvarint()
 	}
 	if d.bad || t.Acked > t.Version || len(t.Live) > 0 && last >= t.Next {
 		return ErrMalformed

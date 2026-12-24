@@ -66,18 +66,16 @@ func (c *Control) restores() bool {
 
 // endDeletions appends to ops, for the Txn that commits a restore's map, the end of every volume
 // deletion the session table lists, in a new version of it: the restored metadata says which
-// volumes are being deleted, and its groups' leaders name those again.
+// volumes are being deleted, and its groups' leaders name those again. The version is new with none
+// listed too, since storage nodes take from it which groups' purgers the restore ended.
 func (c *Control) endDeletions(ops []Op, n *ctlState, p *commit) []Op {
-	if !c.restores() || len(c.sess.Deleting) == 0 || c.plant.restoreKeepsListing {
+	if !c.restores() || c.plant.restoreKeepsListing {
 		return ops
 	}
-	n.sess.Version, n.sess.Deleting, p.push = c.sess.Version+1, nil, true
+	n.sess.Version, n.sess.Next, n.sess.Deleting, p.push = c.sess.Version+1, max(c.sess.Next, 1), nil, true
 	k := ctlKey(CtlDeleting, nil)
-	ops = append(ops, guard(sessionKey(0), c.sess.Next != 0, appendSessionHead(nil, &c.sess)), DeleteRange(k, PrefixEnd(k)))
-	if n.sess.Next != 0 {
-		ops = append(ops, Put(sessionKey(0), appendSessionHead(nil, &n.sess)))
-	}
-	return ops
+	return append(ops, guard(sessionKey(0), c.sess.Next != 0, appendSessionHead(nil, &c.sess)), DeleteRange(k, PrefixEnd(k)),
+		Put(sessionKey(0), appendSessionHead(nil, &n.sess)))
 }
 
 // restored reports whether the committed map holds only data groups past top, which a restore

@@ -233,9 +233,52 @@ func TestAListingBeforeARebuildIsAcknowledgedOnceItsGatedWritesSettle(t *testing
 	}
 }
 
+// The purger of a shard group that a metadata restore dropped may punch on, its machine having stood still: a
+// store refuses its punches once its table names the restore's groups, and before it holds any table, as it
+// may have missed the restore, and orders those of the groups the table names. The copy a member gets of a
+// punch ordered before it takes. A table that names no group, an older control plane's, ends no purger.
+func TestAPurgersPunchIsOrderedOnlyFromAGroupNoRestoreDropped(t *testing.T) {
+	for _, planted := range []bool{false, true} {
+		h := newHarness(t, testConfig())
+		h.s.plant.purgesDropped = planted
+		h.sync(h.write(chunkC, 0, []byte{1}, 0))
+		punch := func(group, version uint64) error {
+			id := h.change(chunkC)
+			h.send(id, change{c: chunkC, n: core.BlockSize})
+			h.s.Punch(&h.ctx, Request{Pool: testPool, ID: id, Chunk: chunkC, Len: core.BlockSize, Session: PurgerSession(group), Incarnation: 1, Version: version}, &h.out)
+			h.take()
+			h.settle()
+			return h.reply(id).Err
+		}
+		for _, c := range []struct {
+			when     string
+			table    SessionTable
+			old, new bool
+		}{
+			{"before any table", SessionTable{}, true, true},
+			{"under a table that names no group", SessionTable{Version: 1, Next: 1}, false, false},
+			{"before the restore", SessionTable{Version: 2, Next: 1, Purgers: 2}, false, false},
+			{"after the restore", SessionTable{Version: 3, Next: 1, Purgers: 4}, true, false},
+		} {
+			h.s.SetSessions(c.table)
+			for _, p := range []struct {
+				group  uint64
+				refuse bool
+			}{{3, c.old}, {4, c.new}, {5, c.new}} {
+				if err := punch(p.group, 0); errors.Is(err, ErrFenced) != (p.refuse && !planted) || err != nil && !errors.Is(err, ErrFenced) {
+					t.Errorf("planted %v: %s the punch of group %d's purger answered %v", planted, c.when, p.group, err)
+				}
+			}
+		}
+		if err := punch(3, MakeVersion(9, 1)); err != nil {
+			t.Errorf("planted %v: a member's copy of a dropped group's punch answered %v", planted, err)
+		}
+	}
+}
+
 // A disk's sweeper that has yet to hear that a metadata restore brought volume 1 back punches it on:
 // a store orders the punch while its table lists the volume, and refuses it once a newer table does
-// not, or before it holds any table; a purger's punch it orders whatever the table lists, and the copy
+// not, or before it holds any table; a purger's punch it orders whatever a table lists, and the copy
 // a member gets of a punch ordered before it takes too.
 func TestASweepersPunchIsOrderedOnlyWhileTheVolumeIsListed(t *testing.T) {
 	for _, planted := range []bool{false, true} {
@@ -255,7 +298,7 @@ func TestASweepersPunchIsOrderedOnlyWhileTheVolumeIsListed(t *testing.T) {
 			if err := punch(SweeperSession(3), 0); errors.Is(err, ErrFenced) != (want && !planted) {
 				t.Errorf("planted %v: %s a sweeper's punch answered %v", planted, when, err)
 			}
-			if err := punch(PurgerSession(20), 0); err != nil {
+			if err := punch(PurgerSession(20), 0); (err != nil) != (h.s.Sessions().Next == 0) {
 				t.Errorf("planted %v: %s a purger's punch answered %v", planted, when, err)
 			}
 		}
