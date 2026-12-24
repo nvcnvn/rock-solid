@@ -167,7 +167,7 @@ func (r *devRun) settle() {
 func TestTwoStartsOverAFormatCutShortDrawDifferentLogIDs(t *testing.T) {
 	_, first := chunkstore.StartDevice(core.NewRand(1), disklog.ErrNotFormatted)
 	formattedAgain := 0
-	for k := 0; ; k++ {
+	for _, k := range formatSteps(t, false) {
 		disk := sim.NewDisk(devBlocks)
 		r := newDevRun(t, disk)
 		r.start(1)
@@ -177,7 +177,8 @@ func TestTwoStartsOverAFormatCutShortDrawDifferentLogIDs(t *testing.T) {
 			if r.opened.Log != first || r.opened.Device != 7 || r.opened.Blocks != devBlocks || r.opened.Reserve != devBlocks-r.d.st.Room() || r.opened.Class != "ssd" || r.opened.Loop != 3 || r.opened.Reserve == 0 {
 				t.Fatalf("opened %+v, log %#x drawn", r.opened, first)
 			}
-			break
+			r.pagesBack()
+			continue
 		}
 		disk.Crash(func(int, core.LBA) bool { return false })
 		again := newDevRun(t, disk)
