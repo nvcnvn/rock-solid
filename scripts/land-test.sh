@@ -12,14 +12,22 @@ cat >"$tmp/bin/gh" <<'EOF'
 #!/bin/bash
 case "$1 $2" in
 "run list")
-	echo >>"$FAKE/lists"
-	if [[ -f $FAKE/onlist ]]; then bash "$FAKE/onlist"; rm "$FAKE/onlist"; fi
+	# The list of posix runs alone is no look at how the commit stands.
+	[[ "$*" != *"--workflow posix"* ]] || posix=1
+	[[ -n ${posix:-} ]] || echo >>"$FAKE/lists"
+	if [[ -z ${posix:-} && -f $FAKE/onlist ]]; then bash "$FAKE/onlist"; rm "$FAKE/onlist"; fi
 	while [[ $1 != --jq ]]; do shift; done
 	jq -R -n -r --arg b "$FAKE_BRANCH" "[inputs | split(\"\\t\") | select(length > 1)
 		| {workflowName: .[0], status: .[1], conclusion: .[2], attempt: (.[3] // \"1\" | if . == \"\" then 1 else tonumber end),
 		   event: (.[4] // \"push\"), headBranch: (.[5] // \$b), databaseId: (.[6] // .[0] | tonumber? // .), startedAt: (now - 60 * (.[7] // \"0\" | tonumber) | todate)}] | $2" "$FAKE/runs"
-	if [[ -f $FAKE/runs2 ]]; then mv "$FAKE/runs2" "$FAKE/runs"; fi ;;
+	if [[ -z ${posix:-} && -f $FAKE/runs2 ]]; then mv "$FAKE/runs2" "$FAKE/runs"; fi ;;
 "run view")
+	if [[ $4 == --attempt ]]; then
+		echo "$3/$5" >>"$FAKE/read"
+		[[ $6 == --log-failed && ! -f $FAKE/nolog ]] || exit 1
+		! [[ -f $FAKE/log-$3-$5 ]] || cat "$FAKE/log-$3-$5"
+		exit 0
+	fi
 	if [[ -f $FAKE/refuse-$3 ]]; then exit 1
 	elif [[ -f $FAKE/fail-$3 ]]; then rm "$FAKE/fail-$3"; echo "HTTP 502: Bad Gateway" >&2; exit 1
 	elif [[ -f $FAKE/jobs-$3 ]]; then cat "$FAKE/jobs-$3"
@@ -124,6 +132,25 @@ expect 1 "${ok}posix\tcompleted\tfailure\t2\ngetting-started\tcompleted\tsuccess
 gatejobs="${goodjobs/6\\tgate\\tsuccess/6\\tgate\\tfailure}" expect 1 "gate\tcompleted\tfailure\nposix\tcompleted\tsuccess\ngetting-started\tcompleted\tsuccess\n" 0 "gate is failure"
 [ "$(wc -l <"$tmp/lists")" -eq 1 ] || { echo "land-test: a failed gate waited for a rerun: $(wc -l <"$tmp/lists") polls" >&2; exit 1; }
 FAKE_IGNORE=1 gate=u expect 1 "$ok" 1 "getting-started is missing"
+# A posix run whose kill suite lost data in any attempt is refused, at once and whatever a rerun or another run of the commit says, on another
+# branch too; so is one whose log can't be read. A kill suite that failed otherwise is a failure like any other, its log read once.
+lost='kills (pgbench-kills)\tRun scripts/posix.sh\t2026-12-24T01:00:00.0Z failed: pgbench-kills:lapse:commits\n'
+says="lost data on $(git rev-parse t | cut -c1-8), which no other run takes back: pgbench-kills:lapse:commits"
+printf '%b' "$lost" >"$tmp/log-posix-1"
+expect 1 "${ok}${gs}posix\tcompleted\tfailure\n" 0 "posix run posix $says"
+[ "$(wc -l <"$tmp/lists")" -eq 1 ] || { echo "land-test: a run that lost data was waited for: $(wc -l <"$tmp/lists") polls" >&2; exit 1; }
+expect 1 "${ok}${gs}posix\tcompleted\tsuccess\t2\n" 0 "posix run posix $says"
+mv "$tmp/log-posix-1" "$tmp/log-posix1-1"
+expect 1 "${ok}${gs}posix\tcompleted\tcancelled\t1\tpush\ttry/t\tposix1\nposix\tcompleted\tsuccess\t1\tworkflow_dispatch\tgate/t\tposix2\n" 0 "posix run posix1 $says"
+rm "$tmp/log-posix1-1"
+printf '%b' "${lost/lapse:commits/lapse:kills (no kill met a call in flight)}" >"$tmp/log-posix-1"
+: >"$tmp/read"
+expect 1 "${ok}${gs}posix\tcompleted\tfailure\n" 0 "posix is failure"
+[ "$(cat "$tmp/read")" = posix/1 ] || { echo "land-test: a failed run's log was read more than once: $(paste -s -d' ' "$tmp/read")" >&2; exit 1; }
+rm "$tmp/log-posix-1"
+touch "$tmp/nolog"
+expect 1 "${ok}${gs}posix\tcompleted\tsuccess\t2\n" 0 "whether posix run posix lost data can't be read"
+rm "$tmp/nolog"
 
 # A gate run whose conclusion is success passes only on its jobs: lint, plan and the gate job passed.
 all="${ok}posix\tcompleted\tsuccess\ngetting-started\tcompleted\tsuccess\n"
