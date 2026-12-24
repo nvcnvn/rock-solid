@@ -161,8 +161,8 @@ func (m *Machine) lossGone(ino uint64) {
 		return
 	}
 	for _, fh := range m.files {
-		if h := m.handles[fh]; h.ino == ino && h.owes != 0 {
-			h.owes, m.changed = 0, true
+		if h := m.handles[fh]; h.ino == ino && (h.owes != 0 || h.lost != 0) {
+			h.owes, h.gone, m.changed = 0, h.lost != 0, true
 		}
 	}
 }
