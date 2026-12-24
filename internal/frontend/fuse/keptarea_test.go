@@ -54,6 +54,35 @@ func TestAnEntryReadsBackAsLastSet(t *testing.T) {
 	}
 }
 
+// An entry set before a session was left carries the generation of then, and one set or cleared since the new one, which
+// is above it: a state that names the new one counts only those.
+func TestANewGenerationVoidsTheEntriesBeforeIt(t *testing.T) {
+	mem := make([]byte, KeptSize(8*core.BlockSize))
+	k := NewKept(mem, 40, func() {})
+	old, since := fsclient.Entry{Ino: 5, End: 100}, fsclient.Entry{Ino: 6, End: 200}
+	k.Set(&old)
+	k.NewGeneration()
+	k.Set(&since)
+	at := func(i uint32) (fsclient.Entry, uint64) {
+		e, gen, _, ok := decodeEntry(mem[keptIndex+uint64(i-1)*2*keptCopy:][:2*keptCopy], 8)
+		if !ok {
+			t.Fatalf("entry %d is not whole", i)
+		}
+		return e, gen
+	}
+	if _, gen := at(old.Index); gen != 40 || k.Generation() != 41 {
+		t.Errorf("the entry of before counts under %d, and the next state names %d", gen, k.Generation())
+	}
+	if e, gen := at(since.Index); gen != 41 || e.Ino != 6 {
+		t.Errorf("the entry set since is %+v under %d", e, gen)
+	}
+	place := old.Index
+	k.Clear(&old)
+	if e, gen := at(place); gen != 41 || e.Ino != 0 {
+		t.Errorf("the entry cleared since is %+v under %d", e, gen)
+	}
+}
+
 // The index refuses the file past its bound, and takes it once another's entry is cleared.
 func TestAFullIndexRefusesTheNextFile(t *testing.T) {
 	_, k := testArea(1)

@@ -352,6 +352,7 @@ func (k *oneEntry) Set(e *Entry) bool {
 }
 func (k *oneEntry) Clear(e *Entry) { e.Index = 0 }
 func (k *oneEntry) WriteState()    {}
+func (k *oneEntry) NewGeneration() {}
 
 // A buffered write allocates nothing, with its entry set too, which each write here changes.
 func BenchmarkABufferedWrite(b *testing.B) {
