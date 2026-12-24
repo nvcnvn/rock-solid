@@ -411,14 +411,15 @@ func (g *Mount) take(ctx *core.Context, session uint64) {
 	if session != g.resumed {
 		g.unsettled = false
 	}
-	if g.adopted != nil {
+	var dropped []Entry
+	if g.adopted != nil || g.resumedKept {
 		if session != g.resumed {
 			for i := range g.adopted {
 				g.adopted[i].Fenced = true
 			}
 		}
-		if g.resumedKept && session == g.resumed {
-			g.feed(ctx, func(o *Output) { g.m.adoptKept(g.adopted, g.kept, o) })
+		if g.resumedKept {
+			g.feed(ctx, func(o *Output) { dropped = g.m.adoptKept(g.adopted, g.kept, session != g.resumed, o) })
 		} else {
 			g.feed(ctx, func(o *Output) { g.m.adopt(g.adopted, o) })
 		}
@@ -434,6 +435,10 @@ func (g *Mount) take(ctx *core.Context, session uint64) {
 		g.m.leave(g.adoptedLocks)
 	}
 	g.adoptedLocks = nil
+	if g.resumedKept {
+		g.m.dropKept(dropped, session != g.resumed)
+		g.resumedKept = false
+	}
 	if first && (ctx.Slept-g.slept.Slept >= core.ResumeThreshold || ctx.Marker != g.slept.Marker || g.plant.dropEveryTake) {
 		g.dropFiles(g.out)
 	}

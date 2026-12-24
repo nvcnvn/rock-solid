@@ -9,7 +9,7 @@ import (
 
 // Kept is the memory a mount's write-back buffers lie in, which its holder keeps too, so that they
 // outlive the daemon, and an index of what each file's writes still owe (docs/design/kept-buffers.md):
-// a pool for the buffers and three calls. Each store of a call is made before the call returns,
+// a pool for the buffers and four calls. Each store of a call is made before the call returns,
 // after every store of the calls before it.
 type Kept interface {
 	core.BufPool
@@ -20,6 +20,9 @@ type Kept interface {
 	Clear(e *Entry)
 	// WriteState writes the mount's state as it is now, before any reply.
 	WriteState()
+	// NewGeneration has every entry set so far count no more once the next state is written, which names a
+	// generation above every earlier one, as the entries set from here on do.
+	NewGeneration()
 }
 
 // Entry is what a successor needs of the writes of file Ino no commit carried: the bytes [Base, Hi)
@@ -93,6 +96,14 @@ func (m *Machine) tellNow() {
 	m.cfg.Kept.WriteState()
 	for i := range m.appends {
 		m.appends[i].saved = true
+	}
+}
+
+// newGeneration voids the entries of the session the mount left, or of one that ended before the daemon took it over,
+// with the state written next.
+func (m *Machine) newGeneration() {
+	if m.cfg.Kept != nil && !m.plant.leftKeepsGeneration {
+		m.cfg.Kept.NewGeneration()
 	}
 }
 
