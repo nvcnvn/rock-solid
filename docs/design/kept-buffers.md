@@ -77,7 +77,7 @@ Each line is a step the next one relies on, with the configuration that breaks w
 2. **A buffer that grows:** the new buffer filled, the entry, the old buffer freed (`neg-reuse-first`).
 3. **A flush:** sent, answered, the entry without its bytes, the buffer freed (`neg-clear-at-send`).
 4. **A commit:** answered, the entry gone. One the metadata leader refuses, as another node changed the file meanwhile, is made again from the file as it now is, and the entry stays (`neg-commit-changed-clears`). A successor may find the size committed already, by a commit whose answer its predecessor never saw; that entry goes too, though nothing is left to send (`neg-covered-kept`).
-5. **Letting go:** only after that, whatever counts on the flush: the next write of those bytes sent through, a punch, a truncate of the node's own, a copy into the file, an unlock, a drain's answer, a release at the owner (`neg-clear-late-own`, `-lock`, `-cut`, `-close`, `neg-close-unsettled`).
+5. **Letting go:** only after that, whatever counts on the flush: the next write of those bytes sent through, a punch, a truncate of the node's own, a copy into the file, an unlock, a drain's answer, a release at the owner. A truncate's drain takes the size it cuts out of the entry before it answers, while the daemon itself drops that claim only with the reply; the purge may run between the two (`neg-clear-late-own`, `-lock`, `-cut`, `-close`, `neg-close-unsettled`).
 6. **A loss:** the state that tells of it, the entry gone, the buffer freed (`neg-clear-before-loss`).
 
 **The state is written in the middle of a step for a loss.** The daemon writes its state once per pass, after the machine has handled an event and before any answer leaves. That is too late here: in the one step that learns of a refused flush, the machine also frees the buffer and takes in the write that waited behind it, whose entry would replace the lost bytes' own while no state tells of them. A crash there would lose an acknowledged write in silence. So the machine reaches the area through three calls, and the third writes the state now: set an entry, clear an entry, write the state. It makes the third before it touches the entry or the buffer, for a refused flush, a release's commit that failed and a session left. These are rare, so a state write in the step costs nothing that matters. An append under a lock makes the third call too.
@@ -179,6 +179,6 @@ It is built together with the first holder that restarts so fast, systemd's desc
 | What | Where |
 | --- | --- |
 | Spec | `models/keepbuf/keepbuf.tla`; what a loss still does, `models/loss/loss.tla` |
-| Buffers, adoption | `internal/fsclient`: `writeback.go`, `adopt.go` |
-| State, memfd, holder | `internal/frontend/fuse`: `state.go`, `statelosses.go`, `holder_linux.go` |
+| Buffers, entries, adoption | `internal/fsclient`: `writeback.go`, `kept.go`, `adopt.go` |
+| The area, state, memfd, holder | `internal/frontend/fuse`: `kept.go`, `state.go`, `statelosses.go`, `statekept.go`, `holder_linux.go` |
 | Settings | the mount's write-back share ([tech debt](../tech-debts.md#workaround-a-mount-buffers-at-most-32-mib)), `session_lease` |

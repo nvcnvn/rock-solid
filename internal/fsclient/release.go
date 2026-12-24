@@ -102,6 +102,7 @@ func (m *Machine) release(o *op, out *Output) {
 	}
 	lower(n, h.ino, 0, out)
 	n.wrote, m.changed = false, true
+	m.keep(n)
 	m.get(o, 0, h.ino, meta.InodeAttr, nil, out)
 	m.reg(meta.RegRelease, h.session, out)
 	o.step = releaseLeft
