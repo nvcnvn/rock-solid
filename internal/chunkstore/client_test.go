@@ -549,11 +549,19 @@ func clientRun(t *testing.T, seed uint64, plant clientPlants) error {
 	}
 	h := newPlantedTClient(t, tbl, plant)
 	h.ids = newIDRules(h.ctx.Pool, made)
+	if seed%2 == 1 {
+		h.c.room = tightRoom
+	}
 	var inflight []core.Action
 	written := map[uint64]uint64{}
 	var token uint64
 	want := uint64(0)
 	settle := func() {
+		for ps := h.probes(); len(ps) > 0; ps = h.probes() {
+			for _, p := range ps {
+				h.answer(p, readRefused())
+			}
+		}
 		for _, a := range h.sent {
 			if k := Kind(a.Msg.Body[1]); k == KindWrite {
 				inflight = append(inflight, a)
