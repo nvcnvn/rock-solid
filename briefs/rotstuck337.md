@@ -1,0 +1,9 @@
+# Placement groups never settle among rot and faults (#337)
+Read briefs/common.md on origin/cloud/briefs first (`git show origin/cloud/briefs:briefs/common.md`): it holds the rules for every session. Your NAME is rotstuck337. Start your branch cloud/rotstuck337 at origin/cloud/base-batch1225l, which holds the fix of #531 (a rotted sector of a log header). Read issue #337 with its comments.
+A seed that fails there now, on main and on every stack since: `go test -count=1 -run '^TestRotAmongFaultsIsRepairedOrTrulyLost$' ./internal/chunkstore -seed=429554276063 -seeds.first=429554275800` (10 s): "the cluster did not settle: PGs [{1 0} {1 1}]". Use both flags.
+1. Replay that seed and the other seeds named in #337 (429614606233 -seeds.first=429614606200, 858993465801 -seeds.first=858993465800) on your base. Say for each: passes since #531's fix, fails so still, or fails otherwise.
+2. For each that fails: why does the group not settle? What does it wait for, from whom, and does it end ever: give the run ten times its settle time. A cluster that never serves a group again after rot is a real fault; one whose test gives up too early is the test's.
+3. Fix the cause: a scripted regression test first (the `seed-bug` skill: a valid state and events in, the outcome out, no seed), then the fix. A step of a protocol changes its spec first (docs/design/protocol-models.md; `scripts/model-gate.sh for <file>`).
+4. Then 2,000 fresh seeds of TestRotAmongFaultsIsRepairedOrTrulyLost and 500 of ...OnSlotDisks...: list every failure by its symptom.
+CHECKS: scripts/lint.sh with MODEL_GATE_BASE at your base; internal/chunkstore and internal/disklog whole; scripts/fault-cost.sh; the epoch and lost-record configurations of ci if a protocol step changed.
+REPORT: READY first; the cause in plain words; what you did not check. Push what you have at each milestone.
