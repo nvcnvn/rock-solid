@@ -668,9 +668,11 @@ func (c *openClient) txn(ctx *core.Context, step int) {
 }
 
 // act starts the client's next step: a lookup of f when it has nothing open, and otherwise a
-// release or, one time in two, an unlink of the file it has open.
+// release or, one time in two, an unlink of the file it has open. As a mount does, it releases no file
+// whose re-registration is in flight, which could reach the owner after the release.
 func (c *openClient) act(ctx *core.Context) {
 	switch {
+	case c.open && c.rtoken != 0 && c.rrd.Reg == RegReopen:
 	case !c.open:
 		c.read(ctx, c.key(RootInode, InodeEntry, []byte("f")), RegNone, stepLookup)
 	case c.r.rng.Chance(1, 2):
