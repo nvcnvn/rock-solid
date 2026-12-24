@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"math/rand/v2"
 	"os"
+	"slices"
 	"strconv"
 	"testing"
 
@@ -170,7 +171,7 @@ func reviewWhole(t *testing.T, seed uint64, rechosen bool) (proven int, bad stri
 		}
 		named := false
 		for _, rec := range h.records {
-			if rec.lsn > h.s.LostLSN() {
+			if rec.lsn > h.s.LostLSN() && !slices.ContainsFunc(h.s.GivenUp(), func(l disklog.LostAt) bool { return l.LSN == rec.lsn }) {
 				for _, e := range rec.entries {
 					named = named || e.Chunk == p.Chunk && e.Pool == testPool
 				}
