@@ -180,8 +180,8 @@ epoch/ci-split-after.cfg	322
 epoch/ci-split-after-others.cfg	536
 epoch/ci-split-none.cfg	87
 epoch/ci-stays-as-primary.cfg	208
-epoch/ci-trim-halves-refill.cfg	700
-epoch/ci-trim-halves.cfg	130
+epoch/ci-trim-halves-refill.cfg	920
+epoch/ci-trim-halves.cfg	140
 epoch/ci-trim-split.cfg	400
 epoch/ci-stays-as-primary-after2.cfg	216
 epoch/ci-stays-as-primary-in2.cfg	306
