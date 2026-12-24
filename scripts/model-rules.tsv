@@ -101,6 +101,7 @@ epoch/neg-no-full-fail	chunkstore.noFullFail	TestPlantedFullDiskBugsBreakTheRun
 epoch/neg-no-full-fail-bound	chunkstore.noFullFail	TestPlantedFullDiskBugsBreakTheRun
 epoch/neg-full-no-source	chunkstore.fullNoSource	TestPlantedFullDiskBugsBreakTheRun
 epoch/neg-full-only-at-decision	chunkstore.fullOnlyAtDecision	TestPlantedFullDiskBugsBreakTheRun
+epoch/neg-former-copy-unproven	chunkstore.sourceUnproven	TestARefillFromADiskThePGLeftThatMapsAnIntervalLateServesNothingOlder
 epoch/neg-former-forgotten	chunkstore.forgetLeftAtActivation	TestAFormerAfterOneMoreIntervalIsStillRead
 epoch/neg-former-gated	chunkstore.formerGatedNoSource	TestAFormerThatRestartedIsReadAtItsGatedVersion
 epoch/neg-former-late-report	chunkstore.forgetAtLateReport	TestALateActivatedReportForgetsNoDiskTheGroupLeft

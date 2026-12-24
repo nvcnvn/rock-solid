@@ -125,4 +125,42 @@ UnderGatedOrder ==
     /\ run'[1] = run[1] \/ run[2] > 1
     /\ run'[3] = run[3]
 SpecUnderGated == Init /\ [][Next /\ UnderGatedOrder]_vars
+
+\* ci-former-copy: a write whole on the three disks of a move rots on the two that stay, which restart, and interval 3
+\* finds it on disk 3. The primary's own copy of that read stays gated until the primary leaves the interval, as disk 1's
+\* ask after one more restart has it, and maps at the next decision; or the primary restarts, and it maps then; or disk 3
+\* restarts.
+FormerCopyPlans == {[x EXCEPT !.f = @ \cup {"late"}, !.k = 5] : x \in FormerSourcePlans}
+Found3 == \E x \in dec : x.k = 3 /\ 2 \notin x.unf
+AllAt(e) == \A n \in Node : ep[n] = e
+GatedUntilLeft ==
+    /\ vers' = vers \/ AllAt(2)
+    /\ tbl' = tbl \/ AllAt(Len(tbl))
+    /\ rot' = rot \/ ~Found3
+    /\ (rot' = rot /\ run'[1] = run[1] /\ run'[2] = run[2]) \/ Found3 \/ \A n \in 1..2 : ep[n] < 3
+    /\ tbl' = tbl \/ Len(tbl) < 3 \/ (Len(tbl) = 3 /\ tbl'[4][2].la = 3) \/ Found3
+    /\ run' = run \/ Found3 \/ (run'[3] = run[3] /\ \A n \in 1..2 : run'[n] <= 2)
+    /\ dec' = dec \/ (\A x \in dec' : x.k < 3) \/ (run[1] > 1 /\ run[2] > 1)
+    /\ rcv'[2] = rcv[2] \/ ep[2] = 2 \/ IvAt(2, 2) > 3 \/ run'[2] > 2
+CopyOrder ==
+    /\ GatedUntilLeft
+    /\ step # 2 \/ step' = 2 \/ \A d \in 1..3 : Held2(d) = 1
+    /\ \A d \in 1..2 : rot'[d] \subseteq rot[d] \/ d = 2 \/ rot[2] # {}
+    /\ run'[2] = run[2] \/ rot[1] # {}
+    /\ run'[1] = run[1] \/ run[2] > 1
+SpecFormerCopy == Init /\ [][Next /\ CopyOrder]_vars
+
+\* neg-former-copy-unproven: ci-former-stale's writes and losses, so that disk 3 holds the older one. The primary takes what it
+\* reads there for the kept version (SourceUnproven), and its restart maps the copy.
+FormerCopyStalePlans == {[x EXCEPT !.f = @ \cup {"late"}, !.k = 4] : x \in FormerStalePlans}
+CopyStaleOrder ==
+    /\ vers' = vers \/ \A n \in 1..2 : IvAt(n, 2) = IF vers = {} THEN 2 ELSE 3
+    /\ step # 2 \/ step' = 2 \/ \A d \in 1..3 : Held2(d) = 1
+    /\ tbl' = tbl \/ (AllAt(Len(tbl)) /\ (Len(tbl) # 2 \/ step' = 3))
+    /\ \A d \in Disk : rot'[d] \subseteq rot[d] \/ (d = 2 /\ Held2(1) = 2 /\ Held2(2) = 2)
+    /\ \A d \in Disk \ {1} : lost'[d] \subseteq lost[d]
+    /\ run'[3] = run[3]
+    /\ run'[2] = run[2] \/ rot[2] # {}
+    /\ run'[1] = run[1] \/ (run[2] > 1 /\ run[1] = 1)
+SpecFormerCopyStale == Init /\ [][Next /\ CopyStaleOrder]_vars
 =============================================================================

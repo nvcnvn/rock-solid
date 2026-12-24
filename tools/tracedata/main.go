@@ -721,6 +721,7 @@ func (g *gen) run(recs []trace.Record) {
 			g.line(`k |-> "%s", n |-> %d, p |-> %d, iv |-> %d`, kind, n, g.pg(r.Fields[0]), r.Fields[1])
 		case trace.OutRecoverRead:
 			g.served[[3]uint64{g.specDisk(n), r.Fields[0], r.Fields[1]}] = true
+			g.line(`k |-> "read", d |-> %d, c |-> %d, iv |-> %d`, g.specDisk(n), g.chunk(r.Fields[0]), r.Fields[1])
 		case trace.OutFormat:
 			old, ok := g.nodeDisk[n]
 			if !ok {
