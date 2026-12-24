@@ -46,7 +46,29 @@ func heldMounts(t *testing.T) (mnts [2]string, restart func(down time.Duration))
 	args := fmt.Sprintf("-ctl 1=127.0.0.1:%d -group %d", base, ctlGroup)
 	startNode(t, fmt.Sprintf("-node 2 %s -listen 127.0.0.1:%d -device %s -mount 1:%s", args, base+1, dev, mnts[0]), &outs[0])
 	client := fmt.Sprintf("-node 3 %s -listen 127.0.0.1:%d -peers 2=127.0.0.1:%d -role client -mount 1:%s -holder %s", args, base+3, base+1, mnts[1], sock)
-	c := startNode(t, client, &outs[1])
+	// A process that holds files of the mount can't start its daemon: the child's exec closes them, and each close's
+	// FLUSH waits for the daemon. So a shell started before any is open does.
+	sh := exec.Command("bash", "-c", `p=; while read -r d; do [ -z "$p" ] || { kill -9 $p; wait $p; }; sleep $d; "$0" -test.run='^TestNodeProcess$' -test.v </dev/null & p=$!; echo up >&3; done; kill -9 $p; wait $p`, os.Args[0])
+	sh.Env = append(os.Environ(), "RS_NODE_ARGS=-recorder= "+client)
+	sh.Stdout, sh.Stderr = &outs[1], &outs[1]
+	up, upW, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	sh.ExtraFiles = []*os.File{upW}
+	in, err := sh.StdinPipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := sh.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = in.Close(); _ = sh.Wait() })
+	restart = func(down time.Duration) {
+		_, _ = fmt.Fprintf(in, "%.3f\n", down.Seconds())
+		_, _ = up.Read(make([]byte, 3))
+	}
+	restart(0)
 	t.Cleanup(func() {
 		for _, mnt := range mnts {
 			if mounted(mnt) {
@@ -72,12 +94,7 @@ func heldMounts(t *testing.T) (mnts [2]string, restart func(down time.Duration))
 	if !within(60*time.Second, func() bool { return mounted(mnts[0]) && mounted(mnts[1]) }) {
 		t.Fatalf("no mounts: %s", outs[1].String())
 	}
-	return mnts, func(down time.Duration) {
-		_ = c.Process.Kill()
-		_ = c.Wait()
-		time.Sleep(down)
-		c = startNode(t, client, &outs[1])
-	}
+	return mnts, restart
 }
 
 func warm(t *testing.T, mnt string) {
@@ -95,7 +112,7 @@ func TestReviewALossReportedToARingCutsNoOtherNodesBytes(t *testing.T) {
 			mnts, restart := heldMounts(t)
 			r := newDeepRing(t)
 			path := func(m int) string { return filepath.Join(mnts[m], "log") }
-			old, err := unix.Open(path(1), unix.O_RDWR|unix.O_CREAT, 0o644)
+			old, err := unix.Open(path(1), unix.O_CLOEXEC|unix.O_RDWR|unix.O_CREAT, 0o644)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -111,12 +128,12 @@ func TestReviewALossReportedToARingCutsNoOtherNodesBytes(t *testing.T) {
 				t.Fatal(err)
 			}
 			restart(0)
-			fd, err := unix.Open(path(1), unix.O_RDWR|unix.O_DSYNC|flags, 0)
+			fd, err := unix.Open(path(1), unix.O_CLOEXEC|unix.O_RDWR|unix.O_DSYNC|flags, 0)
 			if err != nil {
 				t.Fatal(err)
 			}
 			defer unix.Close(fd)
-			other, err := unix.Open(path(0), unix.O_RDWR, 0)
+			other, err := unix.Open(path(0), unix.O_CLOEXEC|unix.O_RDWR, 0)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -158,7 +175,7 @@ func TestReviewSyncedWritesOutliveRandomKills(t *testing.T) {
 			flags |= unix.O_DIRECT
 		}
 		var err error
-		if fd[f], err = unix.Open(name(1, f), flags, 0); err != nil {
+		if fd[f], err = unix.Open(name(1, f), flags|unix.O_CLOEXEC, 0); err != nil {
 			t.Fatal(err)
 		}
 	}
@@ -169,7 +186,7 @@ func TestReviewSyncedWritesOutliveRandomKills(t *testing.T) {
 		}
 		open(f)
 		var err error
-		if plain[f], err = unix.Open(name(1, f), unix.O_RDWR, 0); err != nil {
+		if plain[f], err = unix.Open(name(1, f), unix.O_CLOEXEC|unix.O_RDWR, 0); err != nil {
 			t.Fatal(err)
 		}
 	}
