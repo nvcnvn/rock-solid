@@ -232,7 +232,7 @@ func (m *Machine) create(o *op, out *Output) {
 				n.parent = dir
 			}
 			n.lookups++
-			e := m.entry(o.child, &o.attr)
+			e := m.madeEntry(o, o.child, &o.attr)
 			out.Replies = fuseproto.AppendEntry(out.Replies, o.req.Unique, &e)
 			m.end(o, out)
 		} else {
