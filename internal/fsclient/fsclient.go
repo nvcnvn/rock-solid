@@ -547,7 +547,8 @@ func (m *Machine) done(o *op) {
 func (m *Machine) fail(o *op, errno fuseproto.Errno, out *Output) {
 	m.unanswered(o, trace.FileUnanswered)
 	if o.req.Opcode == fuseproto.OpWrite && !o.copy && o.req.Flags&openDirect != 0 {
-		m.node(o.req.NodeID).failed = true
+		n := m.node(o.req.NodeID)
+		n.failed, m.changed = true, m.changed || !n.failed
 	}
 	if m.fenced(&o.req) {
 		errno = EIO
@@ -656,7 +657,8 @@ func (m *Machine) Request(ctx *core.Context, now int64, r *fuseproto.Request, ou
 		h := m.handles[r.Fh]
 		m.node(r.NodeID).transfer(r, now, h != nil && h.direct)
 		if h != nil && r.Opcode == fuseproto.OpWrite {
-			h.odirect = r.Flags&openDirect != 0
+			direct := r.Flags&openDirect != 0
+			h.odirect, m.changed = direct, m.changed || h.odirect != direct
 		}
 	}
 	o.lost = m.lost(r)

@@ -53,7 +53,7 @@ func (m *Machine) undone(o *op, n *node) bool {
 }
 
 // mayBeUndoing reports that o, whose caller the driver can't tell, came through a handle that may be O_DIRECT,
-// which a predecessor's state does not say. Then what it cut to nothing may be what a failed write made of a
+// which an older release's state does not say. Then what it cut to nothing may be what a failed write made of a
 // file whose lost bytes nobody took away, so it ends no loss.
 func (m *Machine) mayBeUndoing(o *op) bool {
 	h := m.handles[o.req.Setattr.Fh]
@@ -75,6 +75,6 @@ func (m *Machine) mayUndo(o *op, n *node) bool {
 	if s.Size >= size || (s.Size >= keep || n.told >= keep) && !n.failed && o.req.Unique&fuseproto.UniqueResend == 0 {
 		return false
 	}
-	n.failed = false
+	n.failed, m.changed = false, m.changed || n.failed
 	return true
 }
