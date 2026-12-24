@@ -52,6 +52,10 @@ serves, and with three nodes under `rep3` there is often nowhere to move it.
     $ rock-solid disk remove 4 -ctl $CTL
     ```
 
+    If it is refused with `PGs still name it`, those PGs left the disk but have not finished recovering, and it
+    may hold the last copy of something. Leave the drive in, do not wipe it, and run the command again once
+    `status` shows no recovery.
+
 4. **Check:** `status` reads HEALTHY.
 
 ## A disk that keeps flickering

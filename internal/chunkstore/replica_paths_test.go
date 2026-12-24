@@ -41,7 +41,7 @@ func (c *rcluster) next(edit func(t *Table)) Table {
 		for j := range t.Pools[i].PGs {
 			e := &t.Pools[i].PGs[j]
 			if _, was := c.table.entry(core.PGID{Pool: t.Pools[i].ID, Index: uint32(j)}); was != nil && was.Interval != e.Interval {
-				e.Left = leftSince(e.Left, was.Members, e.Members)
+				e.Left = leftBehind(e.Left, was, e.Members, placementPlants{})
 			}
 		}
 	}

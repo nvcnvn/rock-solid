@@ -213,6 +213,7 @@ epoch/neg-forget-doubt.cfg	7
 epoch/neg-forget-image.cfg	80
 epoch/neg-former-forgotten.cfg	5
 epoch/neg-former-gated.cfg	38
+epoch/neg-former-late-report.cfg	123
 epoch/neg-former-lost-no-ask.cfg	5
 epoch/neg-former-lost-no-source.cfg	5
 epoch/neg-former-no-source.cfg	17
