@@ -165,6 +165,40 @@ func TestALateLookAtAPurgeHidesNoWriteMadeSince(t *testing.T) {
 	}
 }
 
+// An fallocate past the size a truncate on another node left waits for its purge, whose drain cuts the node's own
+// write. It makes the file as long as it asked, not as long as that write was.
+func TestAnAllocationAfterACutGrowsTheFileToWhatItAsked(t *testing.T) {
+	for _, mode := range []uint32{0, fuseproto.FallocZeroRange} {
+		a, b, ino, _ := cutUnderAWrite(t, Config{}, func(a, _ *mount, ino uint64) { a.resize(ino, cutTo) })
+		fh := b.open(ino).Fh
+		b.held = true
+		u := b.fallocate(ino, fh, 0, 6000, mode)
+		for range 50 {
+			b.step()
+		}
+		b.m.Drain(&b.ctx, b.ask(ino), &b.out)
+		b.serve()
+		for range 50 {
+			b.step()
+		}
+		if b.replied(u) {
+			t.Fatalf("mode %#x: the allocation ended with the purge pending", mode)
+		}
+		b.purgeNow(ino)
+		for range 50 {
+			b.step()
+		}
+		b.held = false
+		b.ok(u)
+		if s := b.attr(ino).Size; s != 6000 {
+			t.Errorf("mode %#x: the file is %d bytes long after an allocation up to 6000 of one cut to %d", mode, s, cutTo)
+		}
+		if got := a.read(ino, a.open(ino).Fh, cutTo, 12288); lastSet(got) != 0 {
+			t.Errorf("mode %#x: the allocation shows bytes the truncate cut", mode)
+		}
+	}
+}
+
 // A daemon restarts with a WRITE past the end in hand, its bytes on the disks or not, and another node cuts the
 // file before the kernel sends the WRITE again. No process reads what was cut, and the WRITE, answered once
 // the purge ran, is kept.
