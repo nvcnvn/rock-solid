@@ -75,7 +75,8 @@ func (d *daemon) noteTaken() {
 
 // ghostWrite is a write of the truncate run: its history operation, its bytes, the call and
 // completion of the last truncate its process made before it, and when an fsync or close of its
-// handle that returned after it did, 0 until one did. A write an fsync or close failed after is lost for
+// handle that returned after it did, 0 until one did, or it itself did if it syncs. A write an fsync, a close
+// or a write that syncs failed after is lost for
 // good, as with errseq_t a later one returning 0 covers only the writes since, unless it failed
 // ENOSPC and no flush a device refused since the write overlaps it: that fsync or close flushed it.
 type ghostWrite struct {
@@ -279,8 +280,15 @@ func (pr *runProc) truncNext() {
 			if ok {
 				r.checkRead(pr, op.Input[1])
 			}
-		case sim.FileFsync, sim.FileClose:
+		case sim.FileFsync, sim.FileClose, sim.FileWrite:
+			write := op.Input[0]&0xff == sim.FileWrite
+			if write && !sim.Syncs(op) {
+				break
+			}
 			for _, w := range r.tg.byIno[op.Input[0]>>8] {
+				if write && ok && w.op != pr.op {
+					continue
+				}
 				if wo := r.hist.Ops()[w.op]; w.synced == 0 && !w.lost && wo.Client == pr.client && wo.Done && wo.Output[0] == 0 && wo.Output[1] == wo.Input[2] && wo.Invoke >= pr.openAt {
 					if ok || op.Output[0] == uint64(ENOSPC) && !r.refusedUnder(pr.d.k, w.ino, w.off, w.end, wo.Invoke, op.Complete) {
 						w.synced = op.Complete

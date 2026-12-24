@@ -547,14 +547,12 @@ func (m *Machine) done(o *op) {
 
 func (m *Machine) fail(o *op, errno fuseproto.Errno, out *Output) {
 	m.unanswered(o, trace.FileUnanswered)
-	if (o.req.Opcode == fuseproto.OpWrite && !o.copy || o.write) && o.req.Flags&openDirect != 0 {
+	if (o.req.Opcode == fuseproto.OpWrite && !o.copy || o.write) && m.undoesWrite(o) {
 		m.node(o.req.NodeID).failed = true
 	}
 	if m.fenced(&o.req) {
 		errno = EIO
-		if !o.write {
-			m.refusedSync(&o.req)
-		}
+		m.refusedSync(o)
 	} else if m.unsure(o) {
 		m.probe(o, errno, out)
 		return
@@ -589,6 +587,9 @@ func (m *Machine) empty(o *op, out *Output) {
 	switch {
 	case o.req.Unique == 0:
 	case o.lost != 0:
+		if o.write && m.undoesWrite(o) {
+			m.node(o.req.NodeID).failed = true
+		}
 		m.synced(o, trace.FileUnsynced)
 		out.Replies = fuseproto.AppendError(out.Replies, o.req.Unique, o.lost)
 	default:

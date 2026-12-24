@@ -206,8 +206,14 @@ func TestTheKernelsUndoingCutsNothingCommittedAcrossARestart(t *testing.T) {
 // Each of three direct writes of one node alone that fail leaves the size it found, though each raised
 // alloc_end, the first two after a part of them landed. The bytes are zeros, so no gap over them is settled.
 func TestAFailedDirectWriteOfOneNodeLeavesTheSize(t *testing.T) {
+	t.Run("O_DIRECT", func(t *testing.T) { failedDirectWriteLeavesTheSize(t, false) })
+	t.Run("a direct handle", func(t *testing.T) { failedDirectWriteLeavesTheSize(t, true) })
+}
+
+func failedDirectWriteLeavesTheSize(t *testing.T, handle bool) {
 	h := newMount(t, Config{})
 	ino, fh := h.create(meta.RootInode, "f")
+	h.m.handles[fh].direct = handle
 	start := uint64(core.ChunkSize - pieceLen)
 	h.ok(h.write(ino, fh, 0, words(1, 0, pieceLen)))
 	h.ok(h.write(ino, fh, start-pieceLen, words(1, 0, pieceLen)))
@@ -215,6 +221,9 @@ func TestAFailedDirectWriteOfOneNodeLeavesTheSize(t *testing.T) {
 	zeros := func(off uint64) fuseproto.Request {
 		r := directAt(ino, fh, off)
 		r.Data = make([]byte, pieceLen)
+		if handle {
+			r.Flags &^= openDirect
+		}
 		return r
 	}
 	for call, tc := range []struct {
@@ -519,4 +528,45 @@ func TestAnOwnTruncateAnsweredLateKeepsWhatAnotherNodeCommittedSince(t *testing.
 func (h *mount) cutAlone(ino, fh, size uint64) (int32, []byte) {
 	h.call = CallUnknown
 	return h.reply(h.send(fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: handleSize, Fh: fh, Size: size}}))
+}
+
+// The kernel undoes a failed call of an io_uring through a handle the daemon opened for direct I/O too, with O_DIRECT
+// or without (fuse_direct_write_iter, Linux 6.13), and its caller can't be told. A synced WRITE past the end that
+// reports a loss is such a call: the truncate after it takes neither what another node fsynced past the size this
+// kernel holds nor the WRITE's own bytes, which are stored, and neither does one that failed for want of space.
+func TestAFailedRingWriteThroughADirectHandleCutsNothingAcknowledged(t *testing.T) {
+	for name, flags := range map[string]uint32{"O_DSYNC": 0, "O_DSYNC and O_DIRECT": direct} {
+		for _, shared := range []bool{false, true} {
+			h, ino, _ := losing(t)
+			h.ctx.Now = 1
+			h.crash()
+			o := h.openAs(ino, rdwr|openDsync|flags)
+			if o.Flags&fuseproto.OpenDirectIO == 0 {
+				t.Fatal("setup: the handle is not direct")
+			}
+			off, want := uint64(3), uint64(9)
+			if shared {
+				b := otherNode(h)
+				bfh := b.open(ino).Fh
+				b.ok(b.write(ino, bfh, 2*pieceLen, words(9, 0, pieceLen)))
+				b.ok(b.datasync(ino, bfh))
+				off, want = pieceLen, 3*pieceLen
+			}
+			h.errno(h.syncedAt(ino, o.Fh, off, []byte("record"), flags), EIO)
+			errno, size := h.cut(ino, o.Fh, 3, CallUnknown)
+			if size != want || !bytes.Equal(h.data[ino][off:off+6], []byte("record")) || shared && !bytes.Equal(h.data[ino][2*pieceLen:want], words(9, 0, pieceLen)) {
+				t.Errorf("%s, another node's bytes past the end %t: the kernel's truncate answered %d and left %d bytes, want %d", name, shared, errno, size, want)
+			}
+		}
+	}
+
+	h, ino, fh := sharedLog(t, Config{}, false)
+	h.m.handles[fh].direct = true
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpGetattr, NodeID: ino}))
+	w := directAt(ino, fh, 2*pieceLen)
+	w.Flags &^= openDirect
+	h.failDirect([]fuseproto.Request{w}, 0, 1)
+	if errno, size := h.cut(ino, fh, pieceLen, CallUnknown); size != 2*pieceLen {
+		t.Errorf("a plain WRITE failed: the kernel's truncate answered %d and left %d bytes, want %d", errno, size, 2*pieceLen)
+	}
 }
