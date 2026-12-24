@@ -1,0 +1,17 @@
+a page written at 4096; lseek(END)                             8192                   LOOKUP, WRITE 4096+4096, GETATTR handle=true
+lost, attributes still valid: lseek(END)                       8192                   
+lost, valid: pread(4096), its page cached                      4096                   
+lost, timed out: lseek(END)                                    input/output error     GETATTR handle=true
+lost, timed out: pread(4096), its page cached                  input/output error     GETATTR handle=true
+lost, timed out: O_APPEND write                                4096                   WRITE 8192+4096
+lost, timed out: fstat                                         4096                   GETATTR handle=false
+after that: lseek(END)                                         input/output error     GETATTR handle=true
+after that: O_APPEND write, over the lost page                 4096                   WRITE 4096+4096
+lost, timed out: stat                                          4096                   LOOKUP, GETATTR handle=false
+lost, timed out: the file opened again                        4                      LOOKUP, GETATTR handle=false
+after that: O_APPEND write                                     4096                   WRITE 4096+4096
+mmap, before the loss: touch page 1                            1                      
+lost, timed out: touch page 1 through the map                  1; pages held [0 1] true 
+stat                                                           4096                   LOOKUP, GETATTR handle=false
+after that: touch page 1 through the map                       bad address; pages held [0 0] true 
+lseek(SEEK_DATA)                                               input/output error     GETATTR handle=true
