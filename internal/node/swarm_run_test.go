@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	invSwarmCalls   = "each call of a process succeeds, or fails EIO once its mount left its session or a daemon died with a write of its file, a read or an fsync also through a handle opened since while no fsync reported that loss to it, and what it reads and finds is what the calls before it made"
+	invSwarmCalls   = "each call of a process succeeds, or fails EIO once its mount left its session or a daemon died with a write of its file, a change also while a process of the mount relies on a lock of a session it left, a read or an fsync also through a handle opened since while no fsync reported that loss to it, and what it reads and finds is what the calls before it made"
 	invSwarmNames   = "the calls on each name fit one order"
 	invSwarmDecided = "each PG a primary has active was decided by that interval's peering on every up member's disk"
 	invSwarmKernel  = "each mount's kernel takes every reply"

@@ -26,6 +26,7 @@ var swarmPlants = []struct {
 	{"recovers-nothing", eachReplica((*chunkstore.Replica).PlantNoRecovery), 4, 5, 25, invSwarmCalls},
 	{"activates-early", eachReplica((*chunkstore.Replica).PlantActivateEarly), 0, 24, 25, invSwarmDecided},
 	{"forgets-locks", eachMount((*fsclient.Mount).PlantLocksDropped), 103, 1, 25, invSwarmCalls},
+	{"keeps-left-locks", eachMount((*fsclient.Mount).PlantLeftLocksKept), 10, 2, 25, invSwarmCalls},
 }
 
 func eachMount(plant func(*fsclient.Mount)) func(*swarmRun) {

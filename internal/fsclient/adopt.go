@@ -254,6 +254,10 @@ func (m *Machine) Locks(dst []Lock) []Lock {
 // runs of other packages.
 func (g *Mount) PlantLocksDropped() { g.plant.locksDropped = true }
 
+// PlantLeftLocksKept plants a mount that goes on refusing changes for a lock of a session it left once its process let go,
+// before the mount's first session. For the runs of other packages.
+func (g *Mount) PlantLeftLocksKept() { g.plant.leftSticks = true }
+
 // adoptLocks takes the locks a predecessor listed (Locks), then settles each file's key: the
 // predecessor's last change of it may have applied or not, so the key is read back, and set to
 // the strongest mode the owners hold.

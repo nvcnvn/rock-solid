@@ -43,6 +43,8 @@ type swarmMount struct {
 	session  uint64
 	leaseEnd core.Tick
 	leaves   []core.Tick
+	// took is each time the mount took a session after one it left, whose locks its processes may still rely on.
+	took []core.Tick
 	// adoptions counts the starts that adopted the mount, and lapsed those of them that took a new
 	// session; resumed is set from one until its session's first renewal.
 	adoptions, lapsed int
@@ -180,6 +182,9 @@ func (m *swarmMount) writeState() {
 func (m *swarmMount) noteSession(ctx *core.Context, id uint64, left core.Tick) {
 	if other := id != 0 && m.session != 0 && id != m.session; other || left == 0 && m.leaseEnd != 0 {
 		m.leaves = append(m.leaves, m.w.s.Time())
+		if other {
+			m.took = append(m.took, m.w.s.Time())
+		}
 		if other && m.resumed {
 			m.lapsed++
 		}
@@ -201,6 +206,34 @@ func (m *swarmMount) relies(from core.Tick) bool {
 // left reports whether the mount left a session or its lease ran out since from.
 func (m *swarmMount) left(from core.Tick) bool {
 	return len(m.leaves) > 0 && m.leaves[len(m.leaves)-1] >= from
+}
+
+// refuses reports whether op, a change, ran while a process of the mount relied on a lock it asked for under a session the
+// mount had left: until that process's unlock or close, the mount answers every process's changes EIO.
+func (m *swarmMount) refuses(op sim.Op) bool {
+	switch op.Input[0] & 0xff {
+	case sim.FileCreate, sim.FileUnlink, sim.FileRename, sim.FileWrite, sim.FileAppend:
+	default:
+		return false
+	}
+	for _, p := range m.procs {
+		var asked core.Tick
+		for _, o := range m.w.hist.Ops() {
+			if o.Client != p.client || o.Invoke > op.Complete {
+				continue
+			}
+			switch kind := o.Input[0] & 0xff; {
+			case kind == sim.FileLock && o.Input[1] == 1:
+				asked = o.Invoke
+			case (kind == sim.FileLock || kind == sim.FileClose) && o.Done && o.Complete < op.Invoke:
+				asked = 0
+			}
+		}
+		if asked != 0 && slices.ContainsFunc(m.took, func(t core.Tick) bool { return t >= asked && t <= op.Complete }) {
+			return true
+		}
+	}
+	return false
 }
 
 // calling reports whether a process of the mount waits for a call.
