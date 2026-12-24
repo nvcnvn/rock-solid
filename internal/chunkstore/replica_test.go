@@ -574,7 +574,7 @@ func (c *rcluster) peersAgain() bool {
 			continue
 		}
 		asks := func(out, late bool, since core.Tick) bool { return out && late && since+RetryAfter == r.peerAt }
-		if len(r.pager.asks) > 0 || !slices.ContainsFunc(r.leads, func(l lead) bool {
+		if len(r.pager.asks) > 0 || len(r.pager.lists) > 0 || !slices.ContainsFunc(r.leads, func(l lead) bool {
 			return l.peer != nil && (slices.ContainsFunc(l.peer.gathers, func(g gather) bool { return asks(g.out, g.late, g.since) }) ||
 				slices.ContainsFunc(l.peer.replies, func(rp peerReply) bool { return asks(rp.out, rp.late, rp.since) }))
 		}) {
