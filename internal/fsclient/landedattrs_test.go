@@ -1,6 +1,7 @@
 package fsclient
 
 import (
+	"bytes"
 	"encoding/binary"
 	"fmt"
 	"slices"
@@ -232,4 +233,87 @@ func TestTheUndoingOfADirectWriteShowsAnotherNodesClose(t *testing.T) {
 		t.Errorf("the undoing was answered size %d, %v, after a close of %d", a.Size, err, closedSize)
 	}
 	h.ok(stat)
+}
+
+// making sends r, which makes f, and lands it in the store; heard has the daemon hear of that.
+func (h *mount) making(r fuseproto.Request) (u, ino uint64, heard func()) {
+	h.t.Helper()
+	h.held = true
+	u = h.send(r)
+	o := h.m.ops[slices.IndexFunc(h.m.ops, func(o *op) bool { return o.req.Unique == u })]
+	for h.settleToTxn(); !made(o); h.settleToTxn() {
+		h.answerNext()
+	}
+	txn := h.takeSent()[0]
+	landed := h.apply(txn.Txn)
+	return u, o.child, func() {
+		h.m.TxnDone(&h.ctx, txn.Token, &landed, nil, &h.out)
+		h.serve()
+	}
+}
+
+// open(2) with O_CREAT, or mknod(2), makes f. Before this daemon hears that its Txn landed another node renames f to g,
+// writes it and closes it, and a process here opens g: its LOOKUP is answered whole, with the closed size, and only then
+// the call that made the file is. The kernel takes that answer unchecked, over the LOOKUP's, and places an O_APPEND
+// write under no lock at the size it holds, so the answer shows the closed size too, and the append keeps the bytes.
+func TestACallThatMadeItsFileShowsTheCloseALookupBrought(t *testing.T) {
+	for name, req := range map[string]fuseproto.Request{
+		"create": {Opcode: fuseproto.OpCreate, NodeID: meta.RootInode, Name: []byte("f"), Mode: 0o100644, Flags: 1},
+		"mknod":  {Opcode: fuseproto.OpMknod, NodeID: meta.RootInode, Name: []byte("f"), Mode: 0o100644},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h := newMount(t, Config{})
+			d := h.mkdir(meta.RootInode, "d")
+			u, ino, heard := h.making(req)
+			other, theirs := h.another(), words(7, 0, 4096)
+			other.ok(other.rename(meta.RootInode, "f", d, "g"))
+			other.entry(other.lookup(d, "g"))
+			fh := other.open(ino).Fh
+			other.ok(other.write(ino, fh, 0, theirs))
+			other.ok(other.sync(fuseproto.OpFlush, ino, fh))
+			look := h.lookup(d, "g")
+			h.settle()
+			if e := h.entry(look); e.NodeID != ino || e.Attr.Size != 4096 {
+				t.Fatalf("the open of g got %+v", e)
+			}
+			heard()
+			h.settle()
+			kernel := h.entry(u).Attr.Size
+			if kernel != 4096 {
+				t.Errorf("answered after the open of g with size %d, over the 4096 it was shown", kernel)
+			}
+			h.held = false
+			g := h.open(ino).Fh
+			h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpWrite, NodeID: ino, Fh: g, Offset: kernel, Size: 4, Data: []byte("more"), Flags: openAppend | 1}))
+			h.ok(h.sync(fuseproto.OpFsync, ino, g))
+			if got := other.read(ino, fh, 0, 4096); !bytes.Equal(got, theirs) {
+				t.Error("an append here wrote over the bytes the other node closed")
+			}
+			if a := h.attr(ino); a.Size != 4100 {
+				t.Errorf("the file has %d bytes after the append, not 4100", a.Size)
+			}
+		})
+	}
+}
+
+// mkdir(2) makes f, and before this daemon hears so another node moves it into d and makes a directory in it, which a stat here
+// was shown. The answer to the mkdir shows it too, and the directory is still taken for one in d.
+func TestAMkdirShowsWhatALookupBroughtOfItsDirectory(t *testing.T) {
+	h := newMount(t, Config{})
+	d := h.mkdir(meta.RootInode, "d")
+	u, ino, heard := h.making(fuseproto.Request{Opcode: fuseproto.OpMkdir, NodeID: meta.RootInode, Name: []byte("f"), Mode: 0o755})
+	other := h.another()
+	other.ok(other.rename(meta.RootInode, "f", d, "g"))
+	other.mkdir(ino, "x")
+	look := h.lookup(d, "g")
+	h.settle()
+	want := h.entry(look).Attr
+	heard()
+	h.settle()
+	if got := h.entry(u).Attr; got != want || got.Nlink != 3 {
+		t.Errorf("the mkdir is answered %+v after a stat showed %+v", got, want)
+	}
+	if p := h.m.node(ino).parent; p != d {
+		t.Errorf("the directory's parent is taken for %#x, not %#x", p, d)
+	}
 }
