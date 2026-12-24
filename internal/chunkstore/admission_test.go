@@ -399,3 +399,29 @@ func BenchmarkAdmitWrite(b *testing.B) {
 		}
 	})
 }
+
+// Every kind of message says here what its data takes from a storage loop's pool. One left at UseAny is limited by nothing, so a new kind that
+// carries a write must say so, or enough of them take the room reads need.
+func TestEveryMessageKindHasItsUseOfThePool(t *testing.T) {
+	uses := map[Kind]core.BufUse{
+		KindWrite:        core.UseWrite,
+		KindReplicaWrite: core.UseCopy,
+		// The merged edges, two blocks at most.
+		KindReplicaPunch: core.UseAny,
+		// Its image comes from the reserve.
+		KindRecover: core.UseAny,
+		// Answers of what a disk holds, and reads' own.
+		KindReadReply: core.UseAny, KindReport: core.UseAny, KindPeerReply: core.UseAny, KindPersist: core.UseAny,
+		// No data, or none but a frame too long to go inline.
+		KindHello: core.UseAny, KindPunch: core.UseAny, KindAck: core.UseAny, KindReply: core.UseAny, KindRead: core.UseAny,
+		KindLeaseRequest: core.UseAny, KindGrant: core.UseAny, KindHeartbeat: core.UseAny, KindMemberTimeout: core.UseAny,
+		KindProbe: core.UseAny, KindProbeReply: core.UseAny, KindPeer: core.UseAny, KindPersistAck: core.UseAny, KindRecoverRead: core.UseAny,
+	}
+	for k := KindHello; k < kindEnd; k++ {
+		if want, ok := uses[k]; !ok {
+			t.Errorf("message kind %d has no use of the pool here: does it carry a write?", k)
+		} else if got := MsgUse(appendHead(nil, k, 1)); got != want {
+			t.Errorf("the data of message kind %d is taken for use %d, want %d", k, got, want)
+		}
+	}
+}

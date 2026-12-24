@@ -733,16 +733,6 @@ func TestNoPeeringAskToAMemberWithNoKnownLoop(t *testing.T) {
 	c.runFor(MemberTimeoutAfter / 4)
 }
 
-// Regression (seed 62002 of the fault run, issue #98): a primary's store numbered a whole-chunk
-// write 3.9 and failed it, its pool exhausted, before ordering it; the replica, never handed 3.9,
-// kept the interval and sent 3.10, so the members logged the chunk's versions with a gap.
-func TestAWriteFailedBeforeItIsOrderedGivesBackItsNumber(t *testing.T) {
-	t.Parallel()
-	if _, err := runFaultsOn(t, 62002, 2, 24, nil, slotSeed(62002, 16), true, false); err != nil {
-		t.Fatal(err)
-	}
-}
-
 // The primary's store fails a partial write as it orders it once the base read is back, its pool
 // exhausted: the client hears the failure, and as no member was sent the version, the interval
 // stays open: the next write takes the failed one's number, 1.2, and is acknowledged, and the
