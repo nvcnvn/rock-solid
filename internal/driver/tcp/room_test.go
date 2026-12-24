@@ -144,39 +144,6 @@ func TestTwoLoopsFullOfWritesToEachOtherGoOn(t *testing.T) {
 	}
 }
 
-// Small writes read ahead in one go are taken in one at a time as room for them frees: the link moves all along, so it
-// must not close.
-func TestALinkWhoseReadAheadIsTakenInSlowlyStaysUp(t *testing.T) {
-	const size = 1 << 20
-	r := newRigOn(t, 2, size, true)
-	a, b := r.nodes[0], r.nodes[1]
-	keepRoom(b, size)
-	b.pool.KeepFree(size-2*core.BlockSize, 0)
-	b.m.keep = true
-	r.reach(a, b)
-	for i := range 14 {
-		a.send(b.id, "W", bytes.Repeat([]byte{byte(i)}, core.BlockSize), true)
-	}
-	a.fire()
-	r.step(20)
-	taken := 0
-	for range 14 {
-		for _, ev := range b.m.recvs {
-			if ev.Msg.Buf != core.NoBuf {
-				b.pool.Free(ev.Msg.Buf)
-				taken++
-			}
-		}
-		b.m.recvs = b.m.recvs[:0]
-		for range 100 {
-			r.retry()
-		}
-		if len(a.m.lost)+len(b.m.lost) > 0 {
-			t.Fatalf("the link closed at %d s with a write taken in every second, %d of 14 so far", r.s.Time()/1_000_000, taken)
-		}
-	}
-}
-
 // A primary's copies on their way to a member that reads nothing take no room beside the writes they carry: their batches stop
 // where the pool keeps room from writes, and go on in place, so reads find buffers. Each arrives whole and in order once the member reads.
 func TestCopiesToAMemberThatReadsNothingLeaveRoomForReads(t *testing.T) {

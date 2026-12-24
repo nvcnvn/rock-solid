@@ -21,7 +21,7 @@ const (
 	batchBytes = 512 << 10
 	firstBatch = 64 << 10
 	// holdRetry is how often a held connection asks the pool again, and holdLimit how long it is
-	// held with no message taken in before it closes: under the kernel's limit for unacknowledged data, which since Linux
+	// held before it closes: under the kernel's limit for unacknowledged data, which since Linux
 	// 5.11 also ends the peer's side once our window has stayed shut that long, so the hold ends
 	// here as no_buffer rather than there as a timeout counted as a break, even with ctx.Now
 	// slewed 22.6% slow (8 s × 1.226 < 10 s).
@@ -118,7 +118,7 @@ type conn struct {
 	peer   int
 	dialed bool
 	dec    decoder
-	// held is set while c waits for a buffer, since heldAt or the last message taken in since: stash is what was read but not yet
+	// held is set while c waits for a buffer, since heldAt: stash is what was read but not yet
 	// decoded; the frames sent since and not yet queued are over, their heads and inline bytes,
 	// and bufs, their data; need is the run it waits for.
 	held   bool
@@ -273,7 +273,6 @@ func (d *Driver) Read(c loop.ConnID, scratch []byte) {
 			}
 			return
 		case ok:
-			cs.heldAt = d.L.Context().Now
 			d.onFrame(c)
 			continue
 		case !more:
