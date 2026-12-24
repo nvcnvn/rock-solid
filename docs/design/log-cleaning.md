@@ -15,7 +15,7 @@ Continues [On-disk format](on-disk-format.md#on-disk-format). Every write append
 
 **A write on a slowed disk.** Once free segments outside the reserve fall to 8, a chunk write goes out only while a token bucket, refilled at the rate the cleaner frees space, holds a token; it is charged all its blocks. A held write waits in order. Held writes keep their buffers, so once writes hold [what they may of the loop's pool](modularity.md#runtime-in-go) the loop stops reading the connections that send more, and clients see TCP backpressure.
 
-**The first write after a snapshot.** A write carrying a [snapshot](block-and-snapshots.md#snapshots-and-clones) epoch newer than that of the chunk's newest write the primary has accepted, pending writes included, makes the primary log a `freeze` of the chunk's current version just before the write's entries; every member copies the chunk's live map under that version, then applies the write. The frozen version shares every block the write did not touch.
+**The first write after a snapshot.** A write carrying a [snapshot](block-and-snapshots.md#snapshots-and-clones) epoch newer than that of the chunk's newest write the primary has accepted, pending writes included, makes the primary log a `freeze` of the chunk's current version just before the write's entries; every member copies the chunk's live map under that version, then applies the write. The frozen version shares every block the write did not touch. A freeze whose record alone is lost [goes unnoticed](give-up.md#what-a-disk-past-a-lost-record-can-prove), which must be closed before clients send snapshot epochs.
 
 ## Promises
 
