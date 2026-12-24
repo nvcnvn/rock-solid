@@ -1795,6 +1795,13 @@ Tier1Unread ==
 \* a configuration of the two alone stays in its budget.
 CutsTwice == Tier1Alone /\ (budget.t = MaxTruncates - 1 => cut # 0 /\ size > 0) /\ (budget.t = 0 => cut # NoCut)
 
+\* A configuration about commits that outlive their node's session goes no further where none can come: its
+\* only fences are of a node with a commit on its way (FencesLate, an action constraint), and it leaves a
+\* state with no fence yet once every write was committed (LateAhead).
+FencesLate == \A n \in Nodes : fenced'[n] /\ ~fenced[n] => cm[n].on /\ ~cm[n].landed
+LateAhead == \/ budget.w > 0 \/ hist.acked = {}
+             \/ \E n \in Nodes : fenced[n] \/ mark[n] \/ (cm[n].on /\ ~cm[n].landed)
+
 \* Nodes are interchangeable; configurations check up to their permutations.
 NodeSymmetry == Permutations(Nodes)
 
