@@ -1,0 +1,11 @@
+# #501, the review's five small findings
+Read briefs/common.md on origin/cloud/briefs first (`git show origin/cloud/briefs:briefs/common.md`): it holds the rules for every session. Your NAME is emptyfix. Start your branch cloud/emptyfix at origin/cloud/emptysettle-e without its report (c53d743f3). The review said LAND with five MINOR findings: `git show origin/cloud/review-empty17:CLOUD-REPORT.md`; its tests are on that branch (`internal/meta/review_empty17_test.go`, `internal/fsclient/review_empty17_test.go`).
+Take all five, each folded into the commit of #501 it belongs to (4af95cfff the model, 4976decdc the status, c53d743f3 the fix), so that the three commits stay three:
+1. The tighter `OwnGapReadsZeros` the review tried, a right commit message, and a ci configuration that reaches the relaxed case within its budget (the two-write one took 1,449 s with one worker whole: find a smaller one, or a trap that shows the case is reached).
+2. and 3. Unread entries have a bound of their own and never crowd out a file whose chunk cannot be freed; an entry replaced is named by what it is now. Prefer the simplest form: if one small list for unread ones does both, take that.
+4. The fsclient test guards the settle's rule by itself.
+5. A node test for the step from the purger to the facts.
+Also the advice of `purge_stalled` (internal/ops/rules.go) names an entry that cannot be read.
+WHERE IT GOES: it lands on top of cloud/clientfix10 (#482 #509, a session under way; its purge.tla holds the same commits 10eb4a3ae, f0898beb2, d25b7ca96 in a later form). When you are done and origin/cloud/clientfix10's CLOUD-REPORT.md starts with READY, rebase your three commits onto it (onto its last commit below the report) as cloud/emptyfix-b and check again what the join touches; if it is not READY by then, report on your own base and say so.
+CHECKS: scripts/lint.sh with MODEL_GATE_BASE at your base; internal/meta, ops, node and fsclient whole; the four truncate runs, 100 fresh seeds each; the purge configurations your spec change touches, ci and neg; purge traces, scripted, seeds 0 to 19 and the plants.
+REPORT: READY first; per finding what was done and its test, seen to fail; the new configuration's states and time; what you did not check.
