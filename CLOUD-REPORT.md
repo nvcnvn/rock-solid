@@ -1,7 +1,9 @@
 READY: #509 is found, modelled, fixed and tested; every check asked for passes. #501 has another cause, which stays open and is worse than its issue says.
 
 Final branch: `cloud/cutback-c`, three commits on `origin/cloud/base-stack-j`, then this report. `cloud/cutback` and `cloud/cutback-b` are
-earlier states of the same work; drop them. No note was in the mailbox (`notes/cutback.md`), looked for at each milestone and at the end.
+earlier states of the same work; drop them. One note was in the mailbox (`notes/cutback.md`), found
+before this report was written: the reviewed corrections of the purge model are on `cloud/base-delete7-c`. No purge trace here stalled or
+missed a step, so nothing was changed for it; how the two models go together is under "Where this meets the other branches".
 
 - af23b785 models/purge: the rule and `neg-read-past-purge`
 - e9145c73 fsclient: the fix of #509
@@ -81,7 +83,9 @@ Read only:
   `Next`, this one adds `Served` and changes `OwnGapReadsZeros`. A node it no longer waits for closed the file, which ended its claims, so the
   rule here still holds (read, not run). Both together need the ci runs of purge again.
 - `cloud/untoldloss4-g`: `read` (one line each, apart), `setattr` and the `plants` struct. It changes `lseek`, not `fallocate`.
-- `git merge-tree` finds no conflict in code or models with either; `cloud/untoldloss4-g` conflicts with the base in files not touched here.
+- `cloud/base-delete7-c` (the note): purge.tla merges with no conflict, `freeing-space.md` has one. On the merged spec `neg-read-past-purge` fails as
+  it must, and `ci-held-cut`, `ci-settle-primary` and `ci-drain-owner` pass; the other configurations were not run on it.
+- `git merge-tree` finds no conflict in code or models with the first two; `cloud/untoldloss4-g` conflicts with the base in files not touched here.
 
 ## Checks, on 78737d86
 
