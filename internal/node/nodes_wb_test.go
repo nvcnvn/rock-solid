@@ -138,8 +138,13 @@ func (c *wbCounts) add(o wbCounts) {
 	c.lagged, c.reading = c.lagged+o.lagged, c.reading+o.reading
 }
 
+// newWbRun is seed's run. In one seed of four writes may hold little of a storage node's pool, room for one chunk and its work, so that many wait on their links.
 func newWbRun(t testing.TB, seed uint64) *wbRun {
-	w := &wbRun{purgeRun: newPurgeRunOf(t, seed, purgePlants{}, wbDisk), granted: map[core.RequestID]uint64{}, writing: map[core.RequestID]core.ChunkID{}, acked: map[chunkstore.ChunkVersion]bool{}, failedAt: map[uint64][]core.Tick{}, grantedUnder: map[uint64]bool{}, sentBeats: map[uint64]wbBeat{}}
+	disk := wbDisk
+	if seed%4 == 3 {
+		disk.writeRoom = 2 * core.ChunkSize
+	}
+	w := &wbRun{purgeRun: newPurgeRunOf(t, seed, purgePlants{}, disk), granted: map[core.RequestID]uint64{}, writing: map[core.RequestID]core.ChunkID{}, acked: map[chunkstore.ChunkVersion]bool{}, failedAt: map[uint64][]core.Tick{}, grantedUnder: map[uint64]bool{}, sentBeats: map[uint64]wbBeat{}}
 	w.sr = w.ns[0]
 	w.hist = sim.NewHistory(w.s, 1<<14)
 	n := w.s.Node(w.sr.id)
