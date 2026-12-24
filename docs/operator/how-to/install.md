@@ -32,7 +32,7 @@ and storage nodes, runs either:
 - **Ports open** between the nodes: a voter's port (7000 below) and admin port (9401), a storage node's
   first port and one more per drive (7100 and 7101 for one drive) and its admin port (9400).
 - **Privileged pods** with `hostNetwork`, `hostPID` (the CSI mounter,
-  [why](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/file-frontend-ops.md#kubernetes-integration-for-rwx)) and Bidirectional mount
+  [why](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/kubernetes.md#kubernetes-integration-for-rwx)) and Bidirectional mount
   propagation (label the namespace `pod-security.kubernetes.io/enforce=privileged` if Pod Security
   is enforced), kubelet's directory at `/var/lib/kubelet` (else set `csi.kubeletDir`), and Helm
   3.8 or later.
