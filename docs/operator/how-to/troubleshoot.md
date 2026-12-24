@@ -135,7 +135,7 @@ uses it.
   nothing, and its disk and the rest of the node keep working. While most of its group is up, the
   cluster replaces it by itself after `refill_after` (10 minutes); without a majority, bring the group's
   other nodes back first, and never format their disks.
-- **Unfound chunks:** a PG lists chunks that no copy it can reach holds clean, after disks were lost.
+- **Unfound chunks:** a PG lists chunks that no disk up can prove whole, after disks were lost or passed a lost record (below).
   `explain pg` names them and which disks could still hold them. Bring a disk back if you can. If none
   will return, [give them up](disks.md#give-up-chunks-no-disk-holds).
 - **A disk past a lost record** (`disk_lost_record`): a restart found a log record it could not read
