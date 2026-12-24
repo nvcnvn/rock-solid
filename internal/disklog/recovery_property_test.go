@@ -395,6 +395,7 @@ func FuzzRecover(f *testing.F) {
 	f.Add([]byte{0, 0, 16, 0, 1})
 	f.Add([]byte{5, 0, 0, 0, 0xff, 9, 0, 40, 0, 1})
 	f.Add([]byte{4, 0, 0, 0, 1})
+	f.Add([]byte{0, 0, 0, 0, 1, 3, 0, 0, 0, 1})
 	f.Fuzz(func(t *testing.T, damage []byte) {
 		cfg := testConfig(4)
 		cfg.MaxReplayBytes = 12 * core.BlockSize
@@ -423,7 +424,7 @@ func FuzzRecover(f *testing.F) {
 			}
 			var ce *disklog.CorruptError
 			var co *disklog.CopyOnlyError
-			if !errors.As(res.err, &ce) && !errors.As(res.err, &co) && !errors.Is(res.err, disklog.ErrNotFormatted) {
+			if !errors.As(res.err, &ce) && !errors.As(res.err, &co) && !errors.Is(res.err, disklog.ErrUnrecognized) && !errors.Is(res.err, disklog.ErrNotFormatted) {
 				t.Fatalf("recovery failed with %v", res.err)
 			}
 			return
