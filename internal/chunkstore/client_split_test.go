@@ -217,6 +217,10 @@ func splitRun(t *testing.T, seed uint64, plant clientPlants) error {
 		splits, fill = 1, old.fill
 	}
 	m := newMountClient(c, 2, plant)
+	if seed%4 >= 2 {
+		c.tighten()
+		m.cl.room, m.cl.links = tightRoom, nil
+	}
 	m.fill = fill
 	lostUntil := map[core.ChunkID]core.Tick{}
 	var late []lateSend
