@@ -65,6 +65,8 @@ type Config struct {
 	// the loop's pool; with none every WRITE goes through.
 	Grants    *meta.GrantClient
 	WriteBack int
+	// Kept is where the write-back buffers outlive the daemon; with none they are of the loop's pool.
+	Kept Kept
 	// Size is the volume's size in bytes, which WRITEs may not extend its files past; 0 for none.
 	Size uint64
 	// Exported is that the kernel's connection has FUSE_EXPORT_SUPPORT, so that entries carry a
@@ -244,6 +246,8 @@ type plants struct {
 	// piecesApart places each WRITE of an append at the end alone, and undoCuts takes the kernel's undoing
 	// of a failed direct write for a program's truncate.
 	piecesApart, undoCuts bool
+	// listedLate buffers an append before a state lists it (neg-append-again).
+	listedLate bool
 	// startUnsized leaves the size out of what a mount's start takes from the volume's record, and
 	// overQuota lets a write grow the volume past the room its last sum left.
 	startUnsized, overQuota bool
@@ -468,18 +472,22 @@ func New(cfg Config) *Machine {
 // drops the old session's writes no commit carried.
 func (m *Machine) SetSession(session uint64, out *Output) {
 	left := session != m.cfg.Session
-	for _, ino := range m.held {
+	held := m.held
+	for _, ino := range held {
 		n := m.nodes[ino]
 		if left {
 			m.dropped(n, ino)
 		}
 		lower(n, ino, 0, out)
 		n.wrote = false
-		m.unbuffer(n)
 	}
-	m.cfg.Session, m.held, m.changed = session, m.held[:0], true
+	m.cfg.Session, m.held, m.changed = session, nil, true
 	if left {
 		m.dropLocks(out)
+		m.tellNow()
+	}
+	for _, ino := range held {
+		m.unbuffer(m.nodes[ino])
 	}
 }
 
