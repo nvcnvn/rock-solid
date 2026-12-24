@@ -96,7 +96,8 @@ type purger struct {
 	again       bool
 	alone       bool
 	why         leftPurge
-	left        []leftPurge
+	// left are the entries left for a chunk, unread the ones that do not decode; both are sorted.
+	left, unread []leftPurge
 }
 
 // purgeFlight is a punch of an entry in flight: its token, and its place among the entry's.
@@ -415,9 +416,7 @@ func (sv *Server) purgeAnswered(a *Answer) bool {
 			p.wrote.key = p.wrote.key[:0]
 		}
 		for _, e := range p.run {
-			if i, ok := p.leftAt(entryAt(e.key)); ok {
-				p.left = slices.Delete(p.left, i, i+1)
-			}
+			p.left = dropLeft(p.left, entryAt(e.key))
 		}
 		p.run, p.pending = p.run[:0], 0
 		p.progressed = true
@@ -622,9 +621,13 @@ func (sv *Server) takeRun(now core.Tick, s *Shard, p *purger, volume uint32, hea
 			if !hinted {
 				sv.BadPurges++
 			}
+			if len(kv.Key) == head+8 {
+				p.cannotRead(now, entryAt(kv.Key))
+			}
 			stays, read = true, kv.Key
 			continue
 		}
+		p.unread = dropLeft(p.unread, entryAt(kv.Key))
 		p.pending++
 		wrote := e == p.wrote.read && bytes.Equal(kv.Key, p.wrote.key)
 		long := e.Count() > sv.every

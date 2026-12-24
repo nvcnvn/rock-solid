@@ -1,6 +1,7 @@
 package meta
 
 import (
+	"bytes"
 	"slices"
 	"testing"
 
@@ -187,5 +188,94 @@ func TestALeftEntryDeletedWithItsVolumeIsForgotten(t *testing.T) {
 	r.until(r.now + 3*PurgeRetry)
 	if p, ok := r.oldest(); ok {
 		t.Errorf("with the entry gone the purger says it left %+v", p)
+	}
+}
+
+// An entry that does not decode, a truncate's that names no space among them, stays on the list, whatever it may mean
+// to a later version, and the purger names its file.
+func TestAnEntryThatCannotBeReadStaysAndIsNamed(t *testing.T) {
+	const file = leftSlot | 3
+	for _, v := range [][]byte{{1, 2, 3}, make([]byte, PurgeBytes), append(make([]byte, PurgeBytes), 9), make([]byte, PurgeBytes+PurgeHoleBytes)} {
+		r := newLeftRig(t, func(PurgePunch) bool { return false }, map[uint64]Purge{leftSlot | 4: {End: 1}})
+		r.txn(r.l, Txn{Ops: []Op{Put(leftEntry(file), v)}}, 2)
+		r.settle()
+		r.until(r.now + 3*PurgeRetry)
+		var sc ScanResult
+		if err := r.n[r.l].s.Scan(leftEntry(file), after(leftEntry(leftSlot|9)), 9, &sc); err != nil || len(sc.KVs) != 1 || !bytes.Equal(sc.KVs[0].Value, v) {
+			t.Fatalf("entry %x: the list holds %+v, %v", v, sc.KVs, err)
+		}
+		if p, ok := r.oldest(); ok {
+			t.Fatalf("entry %x: the purger says it waits for a chunk: %+v", v, p)
+		}
+		if p, ok := r.oldestUnread(); !ok || p.Inode != file || p.Volume != 1 || p.Files != 1 || p.For < PurgeRetry {
+			t.Fatalf("entry %x: the purger names %+v, %v as unread", v, p, ok)
+		}
+		r.txn(r.l, Txn{Ops: []Op{Delete(leftEntry(file))}}, 3)
+		r.settle()
+		r.until(r.now + 3*PurgeRetry)
+		if p, ok := r.oldestUnread(); ok {
+			t.Fatalf("entry %x is gone and the purger names %+v", v, p)
+		}
+	}
+}
+
+func (r *leftRig) oldestUnread() (p PurgeLeft, ok bool) {
+	r.call(r.l, func(ctx *core.Context, _ *Output) { p, ok = r.sv.OldestUnread(ctx, r.n[r.l].s.group) })
+	return p, ok
+}
+
+// A file is named by what its purge entry is now: one left for a chunk that another version replaced by one that does
+// not decode, and the other way round, each for as long as it has been so.
+func TestAnEntryReplacedIsNamedByWhatItIsNow(t *testing.T) {
+	const file = leftSlot | 3
+	whole, bad := AppendPurge(nil, Purge{End: 1}), []byte{1, 2, 3}
+	for _, c := range []struct {
+		name        string
+		first, then []byte
+		wantUnread  bool
+	}{{"left, then unreadable", whole, bad, true}, {"unreadable, then left", bad, whole, false}} {
+		t.Run(c.name, func(t *testing.T) {
+			r := newLeftRig(t, func(PurgePunch) bool { return true }, nil)
+			r.txn(r.l, Txn{Ops: []Op{Put(leftEntry(file), c.first)}}, 2)
+			r.settle()
+			r.until(r.now + 3*PurgeRetry)
+			r.txn(r.l, Txn{Ops: []Op{Put(leftEntry(file), c.then)}}, 3)
+			r.settle()
+			r.until(r.now + PurgeRetry/2)
+			l, left := r.oldest()
+			u, unread := r.oldestUnread()
+			if left == c.wantUnread || unread != c.wantUnread {
+				t.Fatalf("the purger names %+v, %v as left for a chunk and %+v, %v as unread", l, left, u, unread)
+			}
+			if got := max(l.For, u.For); got > PurgeRetry {
+				t.Errorf("an entry replaced %d us ago is named as waiting for %d", PurgeRetry/2, got)
+			}
+		})
+	}
+}
+
+// However many entries can't be read, a file whose chunk can't be freed is named, and that chunk is tried again after
+// PurgeRetry alone, not on every pass.
+func TestEntriesThatCannotBeReadCrowdOutNoFileLeftForAChunk(t *testing.T) {
+	const file, n = leftSlot | 5000, purgeUnread + 10
+	r := newLeftRig(t, func(PurgePunch) bool { return true }, nil)
+	r.sv.remember = 2
+	ops := []Op{Put(leftEntry(file), AppendPurge(nil, Purge{End: 1}))}
+	for i := range uint64(n) {
+		ops = append(ops, Put(leftEntry(leftSlot|i+1), []byte{1}))
+	}
+	r.txn(r.l, Txn{Ops: ops}, 2)
+	r.settle()
+	r.turns(n, 1000)
+	r.sent = nil
+	r.turns(20, PurgeIdle)
+	if p, ok := r.oldest(); !ok || p.Inode != file || p.Files != 1 {
+		t.Errorf("the purger names %+v, %v as left for a chunk", p, ok)
+	}
+	if len(r.sent) > 0 {
+		t.Errorf("the stuck chunk was tried %d times within PurgeRetry", len(r.sent))
+	}
+	if p, ok := r.oldestUnread(); !ok || p.Files != purgeUnread {
+		t.Errorf("the purger names %+v, %v as unread, want %d files", p, ok, purgeUnread)
 	}
 }

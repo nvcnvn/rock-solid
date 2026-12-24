@@ -19,6 +19,8 @@ The file's own extensions wait, as every write to that placement group does, unt
 
 `status` shows an entry left for a minute as `purge_stalled`, whatever else the purger finishes meanwhile, with the oldest such file, its chunk and placement group, how many files wait so, and why: the chunk is unfound; the group refuses the punch, as with a full disk; it is short of disks; or it is active and does not answer in time, when the fault is a slow disk or the way there.
 
+An entry that does not decode is shown the same way, with the file it is of and what it holds up: the purger keeps it, as a later version may have put it and what it frees is not known, and a new leader counts its age anew. It remembers 256 such entries, apart from the files left for a chunk, so that neither takes the other's room; a file is named by what its entry is now. What ends it is a leader whose version reads it, or the end of the volume.
+
 A give-up is not for one chunk: `pg give-up` reverts every unfound chunk of the placement group, those of live files too, so for a deleted file nobody needs it can cost other files their last writes. The status line and the operator's page say so. Rejected for now: a give-up of one file's chunks, which only this case would use.
 
 ## Alternatives rejected
