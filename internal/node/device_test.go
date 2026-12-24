@@ -36,6 +36,8 @@ type devRun struct {
 	headerless uint64
 	failed     bool
 	pages      looptest.Pages
+	// peerAt is when the device's PeerTimer is armed for, 0 for none.
+	peerAt core.Tick
 	// counting has onEvent add the mallocs and bytes the device's calls allocate to allocs and
 	// bytes, leaving out the simulated disk's and the harness's.
 	counting      bool
@@ -106,6 +108,9 @@ func (r *devRun) take() {
 	for _, a := range r.out.Actions {
 		switch a.Kind {
 		case core.ActSetTimer:
+			if a.Timer == chunkstore.PeerTimer {
+				r.peerAt = a.At
+			}
 		case core.ActNetSend:
 			r.sent = append(r.sent, a)
 		default:
@@ -146,12 +151,23 @@ func (r *devRun) step() bool {
 		return true
 	}
 	if len(r.work) == 0 {
-		return false
+		return r.nextPass()
 	}
 	a := r.work[0]
 	r.work = r.work[1:]
 	ev := r.disk.Execute(r.ctx.Pool, &a)
 	r.onEvent(&ev)
+	r.take()
+	return true
+}
+
+// nextPass is the pass peering asked for at once, as it does one step a pass; false if it asked for none.
+func (r *devRun) nextPass() bool {
+	if r.peerAt == 0 || r.peerAt > r.ctx.Now+1 {
+		return false
+	}
+	r.ctx.Now, r.ctx.Raw, r.peerAt = r.ctx.Now+1, r.ctx.Raw+1, 0
+	r.onEvent(&core.Event{Kind: core.EvTimer, Timer: chunkstore.PeerTimer})
 	r.take()
 	return true
 }

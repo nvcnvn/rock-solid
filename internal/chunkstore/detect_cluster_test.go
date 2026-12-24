@@ -32,6 +32,8 @@ type dcluster struct {
 	cut map[int]bool
 	// unstalled is the disks whose node the run stopped, with no fault of their disk, or that it slowed.
 	unstalled map[uint32]bool
+	// late is the nodes whose disk loop was busy when the newest table came: they take it once their pass ends.
+	late map[int]bool
 }
 
 func newDCluster(t *testing.T, seed uint64, set sim.Settings) *dcluster {
@@ -46,8 +48,13 @@ func newDClusterOn(t *testing.T, seed uint64, set sim.Settings, real bool) *dclu
 // newDClusterOnDisks is newDClusterOn with each store's settings edited by edit, if set, and the
 // nodes' disks cut as geos, if given.
 func newDClusterOnDisks(t *testing.T, seed uint64, set sim.Settings, real bool, edit func(*Config), geos ...disklog.Geometry) *dcluster {
+	return newDClusterOf(t, 4, seed, set, real, edit, geos...)
+}
+
+// newDClusterOf is newDClusterOnDisks with a pool of pgs PGs.
+func newDClusterOf(t *testing.T, pgs, seed uint64, set sim.Settings, real bool, edit func(*Config), geos ...disklog.Geometry) *dcluster {
 	s := sim.New(seed, set)
-	a := &authority{pool: Pool{Replicas: 3, MinLive: 2, FailureDomain: DomainNode, MaxPerDomain: 1, Locality: LocalitySpread, Overcommit: true, WriteLimit: 90, PGCount: 4},
+	a := &authority{pool: Pool{Replicas: 3, MinLive: 2, FailureDomain: DomainNode, MaxPerDomain: 1, Locality: LocalitySpread, Overcommit: true, WriteLimit: 90, PGCount: uint32(pgs)},
 		down: map[uint32]core.Tick{}, opened: map[uint32][]OpenedLog{}}
 	var tbl Table
 	if real {
@@ -69,7 +76,7 @@ func newDClusterOnDisks(t *testing.T, seed uint64, set sim.Settings, real bool, 
 		geos = []disklog.Geometry{geo}
 	}
 	c := newRClusterOnDisks(t, tbl, s, edit, geos...)
-	d := &dcluster{rcluster: c, a: a, faulty: map[uint32]bool{}, downAt: map[uint32]core.Tick{}, up: map[uint32]bool{}, unstalled: map[uint32]bool{}}
+	d := &dcluster{rcluster: c, a: a, faulty: map[uint32]bool{}, downAt: map[uint32]core.Tick{}, up: map[uint32]bool{}, unstalled: map[uint32]bool{}, late: map[int]bool{}}
 	if real {
 		a.attach(c)
 	} else {
@@ -123,6 +130,15 @@ func (d *dcluster) tend() {
 		d.tendReal()
 		return
 	}
+	for n := range c.reps {
+		if node := c.s.Node(uint32(n)); d.late[n] && (!node.Up() || !node.Busy(c.loops[n].Loop)) {
+			delete(d.late, n)
+			if !node.Up() {
+				continue
+			}
+			c.call(n, func(ctx *core.Context, r *Replica, out *ReplicaOutput) { r.SetTable(ctx, c.table, out) })
+		}
+	}
 	if d.det.Changes() == d.changes && len(c.asks) == d.a.seen && len(c.activations) == d.a.acts && len(d.a.edits) == 0 {
 		return
 	}
@@ -137,7 +153,10 @@ func (d *dcluster) tend() {
 		c.noteTable(&next)
 		c.table = next
 		for n := range c.reps {
-			if c.s.Node(uint32(n)).Up() && !d.cut[n] {
+			if !c.s.Node(uint32(n)).Up() || d.cut[n] {
+				continue
+			}
+			if d.late[n] = c.s.Node(uint32(n)).Busy(c.loops[n].Loop); !d.late[n] {
 				c.call(n, func(ctx *core.Context, r *Replica, out *ReplicaOutput) { r.SetTable(ctx, next, out) })
 			}
 		}
