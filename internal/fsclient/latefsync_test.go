@@ -307,3 +307,33 @@ func TestARestartBringsBackNoReportedLoss(t *testing.T) {
 		h.errno(h.sync(fuseproto.OpFsync, ino, fh), EIO)
 	}
 }
+
+// An fsync that fails since its commit found no room in the daemon's buffers loses nothing yet: a handle opened after it
+// reads, and the next fsync commits. If the daemon crashes instead, however soon, the writes past the committed size are
+// lost after that fsync's report of them: a handle opened then reads none of the file until an fsync fails with the loss.
+func TestACrashAfterAnFsyncThatCouldNotCommitIsALossOfItsOwn(t *testing.T) {
+	for _, crashes := range []bool{false, true} {
+		h := newMount(t, Config{Grants: granted(0, 16), WriteBack: 1 << 20})
+		ino, fh := h.create(meta.RootInode, "f")
+		h.ok(h.write(ino, fh, 0, []byte("acked")))
+		h.held = true
+		u := h.sync(fuseproto.OpFsync, ino, fh)
+		h.chunksLand()
+		h.held = false
+		h.refuse(core.ErrPoolExhausted, false)
+		h.errno(u, EIO)
+		want := fuseproto.Errno(0)
+		if crashes {
+			h.crash()
+			want = EIO
+		}
+		late := h.openAs(ino, rdwr).Fh
+		if got := h.readErrno(ino, late); got != want {
+			t.Errorf("crashed %t: a read through a handle opened after the fsync failed with errno %d, want %d", crashes, got, want)
+		}
+		h.errno(h.sync(fuseproto.OpFsync, ino, late), want)
+		if got := h.readErrno(ino, h.openAs(ino, rdwr).Fh); got != 0 {
+			t.Errorf("crashed %t: a read after an fsync reported the loss failed with errno %d", crashes, got)
+		}
+	}
+}
