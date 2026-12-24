@@ -56,6 +56,8 @@ touches() {
 # A TLA+ list out of line changes what its rule says: no .tla the change touches holds one, and under --full none does.
 scripts/tla-lists.py --selftest
 scripts/rwx-bench.py --selftest
+scripts/posix-kills.py --selftest >/dev/null
+scripts/posix-kills-trace.py --selftest
 if [ -n "$full" ] || [ -z "$base" ]; then
 	scripts/tla-lists.py
 else
