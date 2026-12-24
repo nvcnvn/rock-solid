@@ -1,9 +1,9 @@
-RUNNING: the last checks, the fresh random round above all
+READY. Four faults found and fixed, two of which lost an acknowledged write. One thing is yours to decide (finding 6: a fault the base has comes up about twice as often), and one test of the fresh round was cut off by the five hours.
 
 # Peering in pages and one step a pass (#466, #490), on today's main
 
 `cloud/pages4-g`: the seven commits, on `cloud/base-stack-g` (cc95dc5f8), and this report. `cloud/pages4` and `-b` to `-f` are earlier states of it; drop them.
-The mailbox had two notes: to rebase onto base-stack-g, which is done, and to send no notification; none was sent. origin/main is still at b271999d9, so it does not hold the base.
+The mailbox had two notes: to rebase onto base-stack-g, which is done, and to send no notification; none was sent. origin/main was still at b271999d9 when I finished, so it does not hold the base's tip.
 
 | Commit | What |
 | --- | --- |
@@ -68,7 +68,27 @@ All three merge without a conflict and build. What git does not see:
 
 ## Checks
 
-Under way.
+Machine: amd64, 4 CPUs, 15 GB, other runs beside most of these. "Final" is the final product code (2018312a1; 9b3a9114 differs from it in where test helpers live and in `sizes.sh`). "Before finding 4" is bbae47aa5, which lacks only that fix.
+
+| Check | On | Result | Time |
+| --- | --- | --- | --- |
+| `scripts/lint.sh`, `MODEL_GATE_BASE` at the base | 9b3a9114 | pass | about 7 min |
+| Each commit builds and vets, tests included | 9b3a9114's | yes | |
+| `internal/chunkstore`, whole, four processes | final | 1,159 pass, 8 skip | 1,234 s |
+| `internal/node`, whole, three processes | before finding 4 | 179 pass, 1 skip, 1 fail: finding 6. With its seed moved, that test passes | 792 s |
+| `internal/fsclient`, whole | before finding 4 | pass | 1,921 s |
+| `cmd/rock-solid`, whole | before finding 4 | pass | 435 s |
+| `internal/meta`, whole | before finding 4 | pass | 207 s |
+| `internal/sim`, `internal/loop` and below | a8b5d9f4, same code of theirs | pass | about 5 min |
+| `scripts/models.sh ci peerpages` | same spec | 1,423,688 states; eight negatives break their property | 186 s |
+| `scripts/models.sh ci` of epoch's ci-peering, ci-split, neg-list-past-restart, neg-list-past-restart-image, neg-activate-before-durable, neg-activate-without-full, neg-write-past-restart. No rule of epoch.tla changed; these are the ones on lists and splits | same spec | pass | up to 1,084 s each |
+| `scripts/fault-cost.sh` | before finding 4 | pass, no row out of margin | 91 s |
+| `scripts/pathcost.sh --check epoch` | same spec | pass | 10 s |
+| Conformance: `chunkstore`'s scripted traces and 20 seeds of its epoch runs from 95543 | before finding 4 | 49 of 50; resend-95556 is finding 5, which the base has too | 2,026 s |
+| Fresh round from first seed 1056221: the peering tests at 3 times their count | RestartsKeep, P7Splits, SlowNode and MemberRestartingPastALostRecord before finding 4; the other seven final | pass, 9,180 seeds. An earlier round over the other seven found finding 4 | 1,835 s for the seven, 1,782 s for the four |
+| The same: `chunkstore`'s other seeded tests that run a cluster, at their count | final | pass, 9,736 seeds | 3,300 s |
+| The same: `internal/node`'s at 100 | final | seven of 23 pass. The eighth, `TestMountsWriteBackUnderTheLeadersGrants`, was stopped after 11 minutes: none of its four processes had failed, and the one I looked at was at its 15th seed of 25. The other 15 were not run | 14 min |
+| The same: `chunkstore`'s tests of the store and index alone | | not run: no time was left. The change does not touch what they test, and they passed at their usual seeds | |
 
 ## Other changes
 
@@ -78,4 +98,8 @@ Under way.
 
 ## Left
 
-To be written.
+- Finding 6: file it, and give the keep rule its model. Finding 5: `KnownIds` should leave out writes a left disk still holds undecided.
+- Not run on the final code: `internal/node`, `internal/fsclient`, `cmd/rock-solid` and `internal/meta` whole, `fault-cost.sh` and conformance ran before finding 4's fix, which only raises a number in the disk's answers. The gate runs them.
+- 16 of `internal/node`'s seeded tests at 100 fresh seeds, and the store tests' fresh seeds: `SEEDS_FIRST=1056221 SEEDS=100 scripts/seeds.sh <test>`.
+- arm64, real disks and TCP; govulncheck cannot reach its host here.
+- A list from a primary's earlier run may land behind the newer list of the same interval, and behind its writes. Only the same primary, restarted onto an older table, could send it, and the base has it too. I did not look further.
