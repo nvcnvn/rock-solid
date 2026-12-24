@@ -69,6 +69,7 @@ func (m *Machine) keepTo(n *node, written uint64) {
 	}
 	if e.Buf == core.NoBuf && e.End == 0 {
 		k.Clear(&n.entry)
+		n.entry = Entry{Ino: n.entry.Ino}
 		m.unkept(n, false)
 		return
 	}
