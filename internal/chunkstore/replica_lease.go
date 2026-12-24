@@ -206,6 +206,7 @@ func (r *Replica) leaseTick(ctx *core.Context, out *ReplicaOutput) {
 		r.holder.Ask(g, id, t)
 		r.frame = AppendLeaseRequest(r.frame[:0], &LeaseRequest{ID: id, Epoch: r.table.Epoch})
 		r.sendFrame(g, out)
+		r.linkTo(g).add(id, 0)
 	}
 	if r.beatAt != 0 && ctx.Now >= r.beatAt {
 		r.holders = r.grantor.Granting(r.holders[:0], t)
