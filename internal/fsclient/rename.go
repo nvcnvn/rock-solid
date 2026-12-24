@@ -2,6 +2,7 @@ package fsclient
 
 import (
 	"errors"
+	"slices"
 
 	"github.com/nvcnvn/rock-solid/internal/meta"
 )
@@ -121,7 +122,8 @@ func (m *Machine) rename(o *op, out *Output) {
 
 // ancestors climbs from o.climb towards the root, taking each parent from the cache unless o is
 // a retry, else reading it into slot 3; false while a read is out or o was answered or sent again.
-// A file needs only its new parent's.
+// A directory met twice means that a cached parent is from before a move: only a climb that reads them all
+// gets out of that circle. A file needs only its new parent's.
 func (m *Machine) ancestors(o *op, out *Output) bool {
 	if o.waitP {
 		o.waitP = false
@@ -136,7 +138,8 @@ func (m *Machine) ancestors(o *op, out *Output) bool {
 		o.anc, o.climb = append(o.anc, meta.Ancestor{Dir: o.climb, Parent: p}), p
 	}
 	for o.climb != meta.RootInode && (o.mode == meta.ModeDir || len(o.anc) == 0) {
-		if o.climb == o.child || len(o.anc) == maxDepth {
+		circle := !o.again && slices.ContainsFunc(o.anc, func(a meta.Ancestor) bool { return a.Dir == o.climb })
+		if circle || o.climb == o.child || len(o.anc) == maxDepth {
 			switch {
 			case !o.again:
 				o.step, o.again = 0, true

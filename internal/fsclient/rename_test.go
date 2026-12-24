@@ -145,6 +145,45 @@ func TestARenameIntoADirectoryWhoseCachedParentsPassThroughTheMovedOneReadsThemA
 	}
 }
 
+// A rename into a directory whose ancestors, half of them cached from before other nodes moved them, form a
+// circle asks the store no more often than there are directories, a few times over:
+//   - this node makes a and a/b; another moves b to the root, makes b/c, and moves a into c;
+//   - a mkdir here in a reads a's new parent, c, which this node never saw, and it still holds a for b's;
+//   - it moves x into b: b's cached parent is a, a's is c, and the store says c's is b.
+func TestARenameWhoseCachedAncestorsFormACircleIsAnsweredWithinAFewReads(t *testing.T) {
+	h := newMount(t, Config{})
+	x, a := h.mkdir(meta.RootInode, "x"), h.mkdir(meta.RootInode, "a")
+	b := h.mkdir(a, "b")
+	o := h.beside(1)
+	o.ok(o.rename(a, "b", meta.RootInode, "b"))
+	c := o.mkdir(b, "c")
+	o.ok(o.rename(meta.RootInode, "a", c, "a"))
+	h.mkdir(a, "d")
+
+	h.held = true
+	u := h.rename(meta.RootInode, "x", b, "x")
+	reads := 0
+	for ; len(h.reads)+len(h.sent) > 0; h.serve() {
+		if len(h.reads) == 0 {
+			s := h.sent[0]
+			h.sent = h.sent[1:]
+			h.answerTxn(s)
+			continue
+		}
+		rd := h.reads[0]
+		h.reads = h.reads[1:]
+		h.answerRead(rd)
+		reads++
+	}
+	h.ok(u)
+	if p := h.parent(x); p != b {
+		t.Errorf("x's parent %#x, want %#x", p, b)
+	}
+	if reads > 20 {
+		t.Errorf("the rename read the store %d times, among 5 directories", reads)
+	}
+}
+
 // An open directory that a rename replaced answers fstat with its attributes and no links, as
 // Linux and NFS do (generic/035, #205); so does one an rmdir removed.
 func TestAnOpenDirectoryRemovedByARenameOrAnRmdirAnswersItsAttributesWithNoLinks(t *testing.T) {
