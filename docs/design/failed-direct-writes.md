@@ -25,7 +25,7 @@ It takes back the node's own idea of the file's size, and sends nothing. The tru
 **What the failed call stored stays in its chunks.** Past the end nobody reads it, and a later write that leaves a gap over it finds it and has the file settled, as after a client that died ([Freeing space](freeing-space.md#freeing-space)). It can be read, at its place in the file, in these cases:
 
 - The end lies past it: another node had written further before the call. One machine gives the same, as the call then extends nothing.
-- It was committed before the truncate, by an `fsync` or close of another process of the node, or by an `O_DSYNC` call part by part.
+- It was committed before the truncate, by an `fsync` or close of another process of the node, or by an `O_DSYNC` call part by part, where a part that failed before one that landed leaves zeros.
 - The call was long enough to raise `alloc_end` twice. A raise in the middle of a direct call commits only what the node had written by the raise before it, so one raise commits no part of the call. It can't commit nothing: other nodes would not count a growing file in the [volume's size](capacity.md#a-filesystem-volumes-size-is-a-quota) until its `fsync`.
 - The kernel had heard a larger size, by a stat during the call or since the node's last moved append.
 - The daemon restarted before the truncate.
