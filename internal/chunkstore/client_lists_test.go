@@ -50,6 +50,8 @@ type plainOp struct {
 	chunk core.ChunkID
 	id    core.RequestID
 	sent  bool
+	// passed says a link broke while the write was not sent: it stays behind the writes that go again, and new ones may pass it.
+	passed bool
 }
 
 type plainCounts struct {
@@ -257,7 +259,7 @@ func plainLists(seed uint64, plant clientPlants, n *plainCounts) (err error) {
 				}
 				if !list[i].sent {
 					for _, o := range list[:i] {
-						if o.kind != KindRead && o.chunk == u.Chunk && o.pool == list[i].pool && !o.sent {
+						if o.kind != KindRead && o.chunk == u.Chunk && o.pool == list[i].pool && !o.sent && !o.passed {
 							return fmt.Errorf("ID %d went ahead of an older write of its chunk", u.ID)
 						}
 					}
@@ -497,6 +499,9 @@ func plainLists(seed uint64, plant clientPlants, n *plainCounts) (err error) {
 			n.replaced++
 		case k < 88:
 			what = "a lost peer"
+			for _, o := range list {
+				o.passed = o.passed || !o.sent
+			}
 			c.OnEvent(ctx, &core.Event{Kind: core.EvPeerLost, Peer: core.NodeID{Node: uint32(below(3))}}, &out)
 			n.lost++
 		case k < 93:

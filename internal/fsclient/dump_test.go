@@ -5,11 +5,31 @@ import (
 	"strings"
 	"testing"
 
+	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
 	"github.com/nvcnvn/rock-solid/internal/meta"
 	"github.com/nvcnvn/rock-solid/internal/ops"
+	"github.com/nvcnvn/rock-solid/internal/sim"
 )
+
+// A mount's state, which explain mount prints, names the link its writes wait for room on, how many bytes wait and since when.
+func TestAMountsStateNamesTheLinkItsWritesWaitFor(t *testing.T) {
+	g := &Mount{cl: chunkstore.NewClient(chunkstore.ClientConfig{Session: 1, Incarnation: 1})}
+	ctx := &core.Context{Now: 7, Raw: 7, Pool: sim.NewPool(64<<20, 0)}
+	var out chunkstore.ClientOutput
+	g.cl.SetAddr(1, core.NodeID{Node: 3, Loop: 2})
+	g.cl.SetTable(ctx, chunkstore.Table{Epoch: 1, Pools: []chunkstore.PoolTable{{ID: 1, Replicas: 1, MinLive: 1,
+		PGs: []chunkstore.PGEntry{{Interval: 1, Members: []chunkstore.Member{{Disk: 1}}}}}}}, &out)
+	for i := range uint64(chunkstore.LinkRoom>>20 + 2) {
+		if err := g.cl.Write(ctx, i+1, chunkstore.File{Pool: 1, Volume: 1, Inode: 1}, i<<20, make([]byte, 1<<20), false, &out); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if got, want := string(g.Dump(nil)), "  link to node 3 loop 2 has no room: 2097152 bytes wait, since 7\n"; !strings.Contains(got, want) {
+		t.Errorf("the mount's state is\n%swant a line %q", got, want)
+	}
+}
 
 // A read's line names the slot of the request it answers, or the group a reclaim re-registers in:
 // it said "group 0" for every request's read, which read as metadata group 0 (#106).
