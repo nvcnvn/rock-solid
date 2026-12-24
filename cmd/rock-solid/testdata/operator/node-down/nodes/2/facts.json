@@ -60,7 +60,7 @@
     "class": "ssd",
     "device": "1536",
     "disk": 4,
-    "down_age_us": 99185,
+    "down_age_us": 6578,
     "drain": false,
     "gone": false,
     "hold": false,
@@ -346,29 +346,29 @@
  "links": null,
  "loop_pairs": [
   {
-   "given_left_us": 3020924,
+   "given_left_us": 3015426,
    "given_support": 1,
-   "held_left_us": 2319481,
+   "held_left_us": 2312368,
    "held_support": 1,
    "loop": 0,
-   "margin_ppm": 18059,
+   "margin_ppm": 19811,
    "peer_loop": 0,
    "peer_node": 1,
-   "rate_bound_ppm": 1013059,
+   "rate_bound_ppm": 1014811,
    "shortest_round_trip_us": 99,
    "step_check_trips": 0,
    "widened": true
   },
   {
-   "given_left_us": 3196307,
+   "given_left_us": 3196350,
    "given_support": 1,
-   "held_left_us": 2230889,
+   "held_left_us": 2230872,
    "held_support": 1,
    "loop": 0,
-   "margin_ppm": 40207,
+   "margin_ppm": 40185,
    "peer_loop": 0,
    "peer_node": 3,
-   "rate_bound_ppm": 1035207,
+   "rate_bound_ppm": 1035185,
    "shortest_round_trip_us": 99,
    "step_check_trips": 0,
    "widened": true
@@ -395,7 +395,7 @@
  "mounts": null,
  "node": {
   "answer_built_us": 0,
-  "boottime_us": 37708383,
+  "boottime_us": 37708488,
   "flags": null,
   "hosts": [
    {
@@ -410,7 +410,7 @@
    }
   ],
   "id": 2,
-  "monotonic_raw_us": 37708609,
+  "monotonic_raw_us": 37708714,
   "release": 1,
   "roles": [
    "control-plane"
@@ -436,7 +436,7 @@
    "leader": 3,
    "leader_changes": [
     {
-     "age_us": 27742534,
+     "age_us": 27742639,
      "leader": 3,
      "term": 1
     }

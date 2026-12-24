@@ -109,7 +109,7 @@ var nodeWire = map[string]nodeWireCodec{
 	}},
 	"Disks": recodeCodec(Membership{Disks: []DiskAddr{{Disk: 130, Log: 1<<40 + 1, At: core.NodeID{Node: 2000, Loop: 140}, Blocks: 1 << 30, Reserve: 150, Live: 160, Filled: true},
 		{Disk: 170, Log: 1 << 41, At: core.NodeID{Node: 3000, Loop: 180}, Blocks: 1 << 31, Reserve: 190}},
-		Epoch: 4000, Grants: []PoolGrant{{Pool: 210, Grant: 1 << 35, WriteLimit: 90, Available: 1 << 36}, {Pool: 220, Grant: 5000, WriteLimit: 80, Available: 6000}}, MapV: 7000,
+		Epoch: 4000, Grants: []PoolGrant{{Pool: 210, Grant: 1 << 35, WriteLimit: 90, Available: 1 << 36, Unheard: 1 << 34}, {Pool: 220, Grant: 5000, WriteLimit: 80, Available: 6000}}, MapV: 7000,
 		Plans: []Group{{ID: 8000, Start: []byte{0x42}, LastID: 9200, Boot: 9150, Voters: []Replica{{ID: 9100, Node: 2100, Disk: 135}}}}, Acked: 9900, Format: 3},
 		func(pool core.BufPool, g uint64, m *Membership, msg *core.Msg) error {
 			return EncodeDisks(pool, g, m, msg)
@@ -303,6 +303,38 @@ func TestAHeartbeatOfABuildBeforeTheGoodbyeIsNotLeaving(t *testing.T) {
 	var b SessionBeat
 	if err := DecodeSessionBeat(pool, &msg, &b); err != nil || b.Leaving || b.Session != 300 || len(b.Pools) != 1 || b.Pools[0].Flushed != 180 {
 		t.Fatalf("decodes to %+v, %v", b, err)
+	}
+}
+
+// A membership answer as releases before the unheard part of the grants send it decodes whole, its
+// grants all known, so a primary refuses for space as those do; and one that gives the part of a pool
+// it does not list, or ends the list with a pool that has none, is no message of ours.
+func TestAMembershipOfAReleaseBeforeTheUnheardGrantsHasNone(t *testing.T) {
+	pool := sim.NewPool(1<<20, 0)
+	sent := Membership{Grants: []PoolGrant{{Pool: 1, Grant: 9, WriteLimit: 80, Available: 11, Unheard: 4}}, Maint: []uint32{2}}
+	var m core.Msg
+	if err := EncodeDisks(pool, 1, &sent, &m); err != nil {
+		t.Fatal(err)
+	}
+	b, err := msgBody(pool, KindDisks, &m)
+	if err != nil {
+		t.Fatal(err)
+	}
+	old := bytes.Clone(b[:len(b)-2])
+	for _, c := range []struct {
+		name string
+		tail []byte
+		ok   bool
+	}{{"an older release's", nil, true}, {"two pools' parts for one", []byte{2, 4, 4}, false}, {"a last part of 0", []byte{1, 0}, false}, {"a part cut short", []byte{1}, false}} {
+		var msg core.Msg
+		if err := encodeBody(pool, 1, KindDisks, 0, append(bytes.Clone(old), c.tail...), &msg); err != nil {
+			t.Fatal(err)
+		}
+		var got Membership
+		err := DecodeDisks(pool, &msg, &got)
+		if (err == nil) != c.ok || c.ok && (len(got.Grants) != 1 || got.Grants[0] != PoolGrant{Pool: 1, Grant: 9, WriteLimit: 80, Available: 11}) {
+			t.Errorf("%s: decodes to %+v, %v", c.name, got.Grants, err)
+		}
 	}
 }
 

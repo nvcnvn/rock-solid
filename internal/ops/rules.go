@@ -54,6 +54,7 @@ var Rules = []Rule{
 	{"floor_held", Degraded, "each disk's replay floor: the write holding it, the log written past it against max_replay_bytes, whether its record failed to read, and the log's last refusal for room", "#the-replay-floor", "see why the PG explain disk names has not decided the write (explain pg); if it is below min_live, bring a member back"},
 	{"disk_work_stuck", Degraded, "each disk's oldest merge step or cleaner job out with a worker, and how long its index has held more runs than it keeps with no merge step installed", "#runtime-in-go", "collect a support bundle, whose goroutines show the worker, then restart the node: a disk whose cleaner stops takes no writes once its free segments run out"},
 	{"over_temperature", Degraded, "the temperature bit of each disk's NVMe critical warning", "#alerts-and-capacity", "check the drive's cooling and airflow"},
+	{"writes_wait", Degraded, "the mounts the control-plane leader has not heard from since it took the lead, and whether the pool reaches its write limit only with what they may still write", "#write-limit", "none: it ends once each mount is heard from, or, for one that is gone, once its session is fenced, within 35 s of the leader's change"},
 	{"near_full", Degraded, "the pool's NearFull condition", "#volume-size-and-capacity", "delete data or add disks"},
 	{"stuck", Degraded, "the pool's Stuck condition", "#volume-size-and-capacity", "find why the PG copies nothing"},
 	{"cannot_reprotect", Degraded, "the pool's held and reprotectable figures", "#volume-size-and-capacity", "add capacity to the largest failure domain's peers"},
@@ -433,6 +434,7 @@ func (v *view) ruleItems(st *Status) {
 				st.Now = append(st.Now, item(id, fmt.Sprintf("pool %d %s", p.Pool, what), fmt.Sprintf("rock-solid explain pool %d", p.Pool)))
 			}
 		}
+		cond(p.WritesWait, "writes_wait", p.writesWaitText())
 		cond(p.NearFull, "near_full", nearFullWhat)
 		if pgs, _, _ := st.stuckOf(p.Pool, "stuck"); len(pgs) > 0 {
 			cond(true, "stuck", stuckWhat(pgs))
@@ -460,6 +462,11 @@ const (
 	poolFullWhat = "is full: its writes stop"
 	nearFullWhat = "is near full: writes that add data stop 10 points above"
 )
+
+// writesWaitText says of a pool, after its number, what its writes wait for.
+func (p *PoolState) writesWaitText() string {
+	return "has room; its writes wait for " + count(int(p.UnheardMounts), "mount") + " the control plane has not heard from yet"
+}
 
 func stuckWhat(pgs []uint32) string {
 	return fmt.Sprintf("is stuck: PGs %v copied nothing for %s", pgs, time.Duration(chunkstore.StuckAfter)*time.Microsecond)

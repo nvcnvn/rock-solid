@@ -70,18 +70,18 @@ func TestWriteLimitAdmission(t *testing.T) {
 	}
 
 	c.xFills(880)
-	c.call(0, func(ctx *core.Context, r *Replica, out *ReplicaOutput) { r.SetGrants(testPool, 0) })
+	c.call(0, func(ctx *core.Context, r *Replica, out *ReplicaOutput) { r.SetGrants(testPool, 0, 0) })
 	if st := c.status(c.write(pg0, ch, 6*core.BlockSize, []byte{1})); st != StatusOK {
 		t.Fatalf("every member under 90%%: %v", st)
 	}
 	// rep3 on three disks puts a member of every PG on X, a share of 1: each block granted counts on it.
 	c.xFills(880)
-	c.call(0, func(ctx *core.Context, r *Replica, out *ReplicaOutput) { r.SetGrants(testPool, 20) })
+	c.call(0, func(ctx *core.Context, r *Replica, out *ReplicaOutput) { r.SetGrants(testPool, 20, 0) })
 	if st := c.status(c.write(pg0, ch, 7*core.BlockSize, []byte{1})); st != StatusNoSpace {
 		t.Fatalf("X at 88%% with its share of grants reaching 90%%: %v", st)
 	}
 	c.xFills(880)
-	c.call(0, func(ctx *core.Context, r *Replica, out *ReplicaOutput) { r.SetGrants(testPool, 19) })
+	c.call(0, func(ctx *core.Context, r *Replica, out *ReplicaOutput) { r.SetGrants(testPool, 19, 0) })
 	if st := c.status(c.write(pg0, ch, 7*core.BlockSize, []byte{1})); st != StatusOK {
 		t.Fatalf("X at 88%% with grants short of 90%%: %v", st)
 	}

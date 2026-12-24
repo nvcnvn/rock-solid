@@ -319,6 +319,8 @@ type poolInfo struct {
 	id     core.PoolID
 	pool   Pool
 	grants uint64
+	// unheard is the part of grants that stands for mounts the leader has not heard from.
+	unheard uint64
 }
 
 type diskSlots struct {
@@ -356,32 +358,6 @@ func (r *Replica) freshFill(ctx *core.Context) uint64 {
 		return r.fill(ctx)
 	}
 	return r.st.Fill()
-}
-
-// full reports whether a disk holding one of the PG's members has reached its pool's write_limit: its live blocks plus the pool's outstanding grants times the disk's share, rounded up, against ⌊its size in blocks × write_limit⌋.
-func (r *Replica) full(ctx *core.Context, pg core.PGID, p *PoolTable, e *PGEntry) bool {
-	pi := r.pool(pg.Pool)
-	for _, m := range e.Members {
-		d := r.disk(m.Disk)
-		if d.blocks == 0 {
-			continue
-		}
-		live := d.live
-		if m.Disk == r.cfg.Disk {
-			live = r.fill(ctx)
-		}
-		var slots uint64
-		if j, ok := slices.BinarySearchFunc(r.slots, diskSlots{pool: pg.Pool, disk: m.Disk}, compareSlots); ok {
-			slots = r.slots[j].n
-		}
-		if !r.plant.grantsUncounted {
-			live += mulDivUp(pi.grants, slots, uint64(len(p.PGs)))
-		}
-		if live >= d.blocks*uint64(pi.pool.limitPercent(d.blocks))/100 {
-			return true
-		}
-	}
-	return false
 }
 
 // countSlots counts each pool's member slots on each disk in the table, in (pool, disk) order.
@@ -909,9 +885,9 @@ func (r *Replica) clientUpdate(ctx *core.Context, ev *core.Event, u *Update, out
 		if u.PG.Epoch > r.table.Epoch && r.park(ctx, ev, u.PG.Epoch, out) {
 			return
 		}
-	case u.Kind == KindWrite && !u.Granted && !r.plant.admitPastLimit && r.st.Serving() && r.full(ctx, u.PG.PG, p, e) && !r.st.Overwrites(u.PG.PG.Pool, u.Chunk, u.Off, u.Len, u.Snapshot):
-		r.refuseFull(ctx, ev.Msg.Buf)
-		r.reply(ctx, ev.Peer, u.ID, Response{Status: StatusNoSpace}, out)
+	case u.Kind == KindWrite && !u.Granted && !r.plant.admitPastLimit && r.st.Serving() && r.full(ctx, u.PG.PG, p, e, true) && !r.st.Overwrites(u.PG.PG.Pool, u.Chunk, u.Off, u.Len, u.Snapshot):
+		freeBuf(ctx, ev.Msg.Buf)
+		r.reply(ctx, ev.Peer, u.ID, r.refuseFull(ctx, u.PG.PG, p, e), out)
 		return
 	case !r.leads[i].active || r.leads[i].asking && !r.plant.orderPastFailed || r.leads[i].isUnfound(u.Chunk) && !r.plant.writeOnUnfound || r.listedHolds(&r.leads[i], e, int(p.MinLive), u):
 		l := &r.leads[i]

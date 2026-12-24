@@ -499,13 +499,13 @@ func (r *Replica) MemberFill(ctx *core.Context, disk uint32, live uint64) {
 // SetPool records a pool's settings; a pool never set takes each disk's default write_limit.
 func (r *Replica) SetPool(id core.PoolID, p Pool) { r.pool(id).pool = p }
 
-// SetGrants records the space grants outstanding on a pool, in blocks, as the leader's answer to a node's report carries them.
-func (r *Replica) SetGrants(id core.PoolID, blocks uint64) {
+// SetGrants records the space grants outstanding on a pool, in blocks, and the part of them for mounts the leader has not heard from, as its answer to a node's report carries them.
+func (r *Replica) SetGrants(id core.PoolID, blocks, unheard uint64) {
 	p := r.pool(id)
 	if blocks < p.grants {
 		r.roomFreed()
 	}
-	p.grants = blocks
+	p.grants, p.unheard = blocks, min(unheard, blocks)
 }
 
 // GrantsAsOf records that the grants and pool settings a leader's answer to a node's report

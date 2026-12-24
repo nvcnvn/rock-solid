@@ -114,6 +114,8 @@ func (f LogFill) text(d DiskStatus, ago func(int64) string) string {
 	switch f.Refused {
 	case chunkstore.RefusedLimit:
 		s += fmt.Sprintf("admit    last refused a write past write_limit at %s\n", ago(int64(f.RefusedAgeUs)))
+	case chunkstore.RefusedUnheard:
+		s += fmt.Sprintf("admit    last had a write wait at %s, for mounts the control plane had not heard from\n", ago(int64(f.RefusedAgeUs)))
 	case chunkstore.RefusedRoom:
 		s += fmt.Sprintf("admit    last failed writes for want of a free segment at %s\n", ago(int64(f.RefusedAgeUs)))
 	}
