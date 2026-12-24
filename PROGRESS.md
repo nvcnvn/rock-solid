@@ -7,3 +7,4 @@
 - Fine, run: the driver's share after mixed failures; a place against a client that resends as the real one; small writers beside large.
 - New rules changed one at a time: 34 tried, 4 with no test that noticed so far, those run again on more tests.
 - Checks: lint PASSED (189 s), internal/driver/tcp PASSED (4 s), internal/chunkstore PASSED alone (1,107 s; a first run was killed for memory by the review's own test beside it); every other check but the seeds PASSED, conform (1,456 s) and node (498 s) too.
+- Done: B5, seed 207 of the chunk clients' run passes the check's 30 s; the result is in CLOUD-REPORT.md.
