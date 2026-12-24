@@ -82,7 +82,7 @@ func (m *Machine) Handles(dst []Handle) []Handle {
 }
 
 // ResumeKept hands a mount that resumed a predecessor's session whose state names a generation the entries that
-// count under it, their buffers taken at their places in Config.Kept, and the volume's pool: before SetGrants, as
+// count under it, their buffers taken at their places in Config.Kept, one with neither bytes nor an end where that failed, and the volume's pool: before SetGrants, as
 // the node's first heartbeat then counts their blocks, and before the session's first SetSession. The pool is in the state because the machine may
 // flush before the mount can read the volume's record, for a drain or a handle the predecessor was releasing.
 func (g *Mount) ResumeKept(pool core.PoolID, es []Entry) {
@@ -181,8 +181,19 @@ func (m *Machine) adopt(handles []Handle, out *Output) {
 // only if the index had no place for them (Unkept). With no entry otherwise, the predecessor flushed or
 // committed them and died before its state said so. A handle's loss of before is not the file's again: one no FSYNC reported is in the
 // state's own list (adoptUnreported).
-func (m *Machine) adoptKept(handles []Handle, es []Entry, out *Output) {
+// It returns the entries whose writes are lost, for dropKept: all if ended says that the predecessor's session is; one
+// whose bytes the area no longer had, which holds neither bytes nor an end; and one of a file no handle of the session is open on, as that open is
+// what keeps the owner from freeing the chunks a flush would bring back.
+func (m *Machine) adoptKept(handles []Handle, es []Entry, ended bool, out *Output) (drop []Entry) {
+	open, broken := map[uint64]bool{}, map[uint64]bool{}
+	for _, a := range handles {
+		open[a.Ino] = open[a.Ino] || !a.Fenced
+	}
 	for _, e := range es {
+		if none := e.Buf == core.NoBuf && e.End == 0; ended || none || !open[e.Ino] {
+			drop, broken[e.Ino] = append(drop, e), none
+			continue
+		}
 		n := m.node(e.Ino)
 		n.entry, n.wrote, n.written, n.wctime, n.shift = e, true, e.End, e.Ctime, e.Shift
 		if e.Buf != core.NoBuf {
@@ -195,9 +206,37 @@ func (m *Machine) adoptKept(handles []Handle, es []Entry, out *Output) {
 		a := &handles[i]
 		n := m.nodes[a.Ino]
 		kept := n != nil && n.wrote
-		a.Wrote, a.Lost = a.Wrote || a.Lost || kept, a.Lost && a.Unkept && !kept
+		a.Wrote, a.Lost = a.Wrote || a.Lost || kept, a.Lost && a.Unkept && !kept || broken[a.Ino]
 	}
 	m.adopt(handles, out)
+	return drop
+}
+
+// dropKept drops the entries es a successor may not flush, once it has taken the rest of the state: the losses are
+// told, and their entries void where the session ended, in one state write before an entry or a buffer goes. A file no process has open to hear
+// of its loss is counted (unheard).
+func (m *Machine) dropKept(es []Entry, ended bool) {
+	if !ended && len(es) == 0 {
+		return
+	}
+	for _, e := range es {
+		m.lose(e.Ino, EIO)
+		if !slices.ContainsFunc(m.files, func(fh uint64) bool { return m.handles[fh].ino == e.Ino && !m.handles[fh].unheld }) {
+			m.unheard(e.Ino, EIO)
+		}
+	}
+	if ended {
+		m.newGeneration()
+	}
+	m.tellNow()
+	for i := range es {
+		e := &es[i]
+		m.cfg.Kept.Clear(e)
+		if e.Buf != core.NoBuf {
+			m.cfg.Grants.Flushed(m.cfg.Pool, blocks(e.Base, e.Hi))
+			m.cfg.Kept.Free(e.Buf)
+		}
+	}
 }
 
 // lost is the errno of a FLUSH or FSYNC on a handle whose acknowledged writes were lost, 0 if

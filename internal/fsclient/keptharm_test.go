@@ -65,13 +65,13 @@ func TestAKeptBufferWaitsForNoOtherNodesHarm(t *testing.T) {
 	t.Run("a truncate", func(t *testing.T) {
 		h, other, a, ino, fh := setup(t)
 		ofh := other.open(ino).Fh
-		st := stateOf(h.m)
+		st := a.stateNow()
 		other.ok(other.send(fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrSize | fuseproto.AttrFh, Fh: ofh, Size: 5000}}))
 		ask := h.ask(ino)
 		if !ask.Cuts {
 			t.Fatal("the truncate left no purge")
 		}
-		h.takeOver(st)
+		h.takeOver(st, st.session)
 		a.log = nil
 		h.m.Drain(&h.ctx, ask, &h.out)
 		h.serve()
@@ -84,9 +84,9 @@ func TestAKeptBufferWaitsForNoOtherNodesHarm(t *testing.T) {
 	})
 	t.Run("a removal", func(t *testing.T) {
 		h, other, a, ino, fh := setup(t)
-		st := stateOf(h.m)
+		st := a.stateNow()
 		other.ok(other.send(fuseproto.Request{Opcode: fuseproto.OpUnlink, NodeID: meta.RootInode, Name: []byte("f")}))
-		h.takeOver(st)
+		h.takeOver(st, st.session)
 		if got := h.read(ino, fh, 8192, 4096); !bytes.Equal(got, bytes.Repeat([]byte{0xff}, 4096)) {
 			t.Errorf("a read of the removed file gives %d bytes, not the kept write", len(got))
 		}
@@ -100,12 +100,12 @@ func TestAKeptBufferWaitsForNoOtherNodesHarm(t *testing.T) {
 	t.Run("a lock", func(t *testing.T) {
 		h, other, a, ino, fh := setup(t)
 		ofh := other.open(ino).Fh
-		st := stateOf(h.m)
+		st := a.stateNow()
 		try := lk(fuseproto.OpSetlk, ino, ofh, 9, 0, wholeFile, fuseproto.LockWrite, false)
 		if errno, _ := other.reply(other.send(try)); errno == 0 {
 			t.Fatal("another node took the lock while no daemon ran")
 		}
-		h.takeOver(st)
+		h.takeOver(st, st.session)
 		a.log = nil
 		h.ok(h.send(lk(fuseproto.OpSetlkw, ino, fh, 1, 0, wholeFile, fuseproto.LockUnlock, false)))
 		before(t, a.log, "flush [8192,12288)", "clear")

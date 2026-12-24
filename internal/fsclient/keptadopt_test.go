@@ -13,30 +13,49 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/meta"
 )
 
-// kept is the entries a holds, by place, as the reader of an area gives them to a successor.
-func (a *area) kept() []Entry {
-	return slices.SortedFunc(maps.Values(a.entries), func(x, y Entry) int { return cmp.Compare(x.Index, y.Index) })
+// kept is the entries of a that count for state st, by place, as the reader of an area gives them to a successor.
+func (a *area) kept(st *keptState) []Entry {
+	es := slices.DeleteFunc(slices.Collect(maps.Values(a.entries)), func(e Entry) bool { return a.gens[e.Index] != st.gen })
+	slices.SortFunc(es, func(x, y Entry) int { return cmp.Compare(x.Index, y.Index) })
+	return es
 }
 
-// takeOver replaces h's daemon by one that takes state st and the entries of its area, as Mount.take does.
-func (h *mount) takeOver(st *keptState) {
+// takeOver replaces h's daemon by one that takes state st and the entries of its area, as Mount.take does, under session, st's
+// or, once that ended, another.
+func (h *mount) takeOver(st *keptState, session uint64) {
 	h.t.Helper()
 	a := h.m.cfg.Kept.(*area)
 	h.reads, h.sent, h.chunks, h.openers, h.out = nil, nil, nil, nil, Output{}
 	inc := h.m.inc + 2
-	es := a.kept()
+	es := a.kept(st)
+	for i, e := range a.entries {
+		if a.gens[i] != st.gen {
+			delete(a.entries, e.Index)
+		}
+	}
 	h.m.cfg.Grants = granted(0, 64)
 	for _, e := range es {
 		h.m.cfg.Grants.Adopt(0, blocks(e.Base, e.Hi))
 	}
+	h.m.cfg.Session = session
+	p := h.m.plant
 	h.m = New(h.m.cfg)
-	a.m = h.m
+	h.m.plant, a.m, a.gen = p, h.m, st.gen
 	h.m.left = meta.SessionLease
 	h.m.nextFh, h.m.lockVal, h.m.inc, h.m.incAt = inc<<40, []byte{byte(inc)}, inc, inc
 	h.m.adoptAppends(st.appends)
-	h.m.adoptKept(st.handles, es, &h.out)
+	hs, ended := slices.Clone(st.handles), session != st.session
+	for i := range hs {
+		hs[i].Fenced = hs[i].Fenced || ended
+	}
+	drop := h.m.adoptKept(hs, es, ended, &h.out)
 	h.m.adoptUnreported(st.unreported)
-	h.m.adoptLocks(st.locks, &h.out)
+	if ended {
+		h.m.leave(st.locks)
+	} else {
+		h.m.adoptLocks(st.locks, &h.out)
+	}
+	h.m.dropKept(drop, ended)
 	h.serve()
 }
 
@@ -58,7 +77,7 @@ func crashAt(h *mount, at ...int) *crashes {
 	a := h.m.cfg.Kept.(*area)
 	a.current()
 	h.m.changed = false
-	a.state = stateOf(h.m)
+	a.state = a.stateNow()
 	c := &crashes{h: h, a: a, at: at}
 	h.point, a.point = c.point, c.point
 	return c
@@ -104,13 +123,13 @@ func (c *crashes) call(r fuseproto.Request) []byte {
 			break
 		}
 		for down := true; down; {
-			for _, e := range c.a.kept() {
+			for _, e := range c.a.kept(c.a.state) {
 				c.took = append(c.took, e)
 				if e.Buf == core.NoBuf && e.End <= h.attr(e.Ino).Size {
 					c.covered++
 				}
 			}
-			down = !c.lives(func() { h.takeOver(c.a.state) })
+			down = !c.lives(func() { h.takeOver(c.a.state, c.a.state.session) })
 		}
 		if h.answered(r.Unique) {
 			break
