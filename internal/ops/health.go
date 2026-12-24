@@ -281,11 +281,12 @@ type PGStatus struct {
 	Lacking uint32     `json:"lacking"`
 	Health  State      `json:"health"`
 	Members []PGMember `json:"members"`
-	// PeerWaits, PeerAsked, PeerPersist and PeerGivenUp are the wait of its primary not yet active, as Member has them.
+	// PeerWaits, PeerAsked, PeerPersist, PeerGivenUp and PeerLost are the wait of its primary not yet active, as Member has them.
 	PeerWaits   []uint32 `json:"peering_waits"`
 	PeerAsked   uint32   `json:"peering_asked"`
 	PeerPersist bool     `json:"peering_persist"`
 	PeerGivenUp bool     `json:"peering_given_up"`
+	PeerLost    []uint32 `json:"peering_lost,omitempty"`
 	Writes      PGWrites `json:"writes,omitzero"`
 	// UnfoundKept is its primary's UnfoundKept: the last decision's unfound chunks, still while the PG peers again.
 	UnfoundKept []Listed `json:"unfound_kept,omitempty"`
@@ -782,7 +783,7 @@ func (v *view) pgs() []PGStatus {
 			prim := v.primary(p.Pool, uint32(i), e.Interval)
 			if prim != nil {
 				if !prim.Active {
-					s.PeerWaits, s.PeerAsked, s.PeerPersist, s.PeerGivenUp = prim.PeerWaits, prim.PeerAsked, prim.PeerPersist, prim.PeerGivenUp
+					s.PeerWaits, s.PeerAsked, s.PeerPersist, s.PeerGivenUp, s.PeerLost = prim.PeerWaits, prim.PeerAsked, prim.PeerPersist, prim.PeerGivenUp, prim.PeerLost
 				}
 				s.UnfoundKept = prim.UnfoundKept
 			}

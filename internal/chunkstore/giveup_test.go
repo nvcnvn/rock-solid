@@ -2,6 +2,7 @@ package chunkstore
 
 import (
 	"bytes"
+	"errors"
 	"fmt"
 	"slices"
 	"strings"
@@ -64,7 +65,7 @@ func TestPlantedGiveUpBugsLoseWrites(t *testing.T) {
 		{"candidate", func(p *placementPlants) { p.giveUpWithCandidate = true }, ErrGiveUpCandidate, giveUpWithCandidate},
 		{"not stopped", func(p *placementPlants) { p.giveUpNotStopped = true }, ErrNothingLost, giveUpNotStopped},
 	} {
-		if _, err := tc.run(t, nil); err != tc.refused {
+		if _, err := tc.run(t, nil); !errors.Is(err, tc.refused) {
 			t.Fatalf("%s: give-up returned %v, want %v", tc.name, err, tc.refused)
 		}
 		r, err := tc.run(t, func(a *authority) { tc.plant(&a.plant) })
