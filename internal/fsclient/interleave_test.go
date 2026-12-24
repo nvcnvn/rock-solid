@@ -31,7 +31,8 @@ type interleaving struct {
 }
 
 // Which Txns of the call may reach the shard a second time later: none; one whose send was not answered, as one
-// a dead daemon left in a socket; or any.
+// a dead daemon left in a socket; or also one whose answer came, once the mount sent the call's Txns more than once.
+// A Txn sent once and answered was read once: the router sends again unasked only what a node refused unproposed.
 const (
 	copiesNone = iota
 	copiesUnanswered
@@ -168,7 +169,9 @@ func (x *interleaving) step() {
 	h.sent = h.sent[1:]
 	copied := cloneTxn(s.Txn)
 	k := x.rng.IntN(8)
-	if k >= 4 && x.copies >= copiesUnanswered || x.copies == copiesAll {
+	o := h.m.waits[s.Token].o
+	twice := o.copied || o.req.Unique&fuseproto.UniqueResend != 0
+	if k >= 4 && x.copies >= copiesUnanswered || twice && x.copies == copiesAll {
 		x.late = append(x.late, copied)
 	}
 	switch {
@@ -205,7 +208,7 @@ func TestACallOnANameIsDoneOnceWithACopyOfAnUnansweredTxn(t *testing.T) {
 	interleave(t, copiesUnanswered)
 }
 
-// The same with a copy of any Txn, one whose answer came included.
+// The same with a copy of an answered Txn too, where the mount sent more than one.
 func TestACallOnANameIsDoneOnceWithACopyOfAnyTxn(t *testing.T) { interleave(t, copiesAll) }
 
 func interleave(t *testing.T, copies int) {
