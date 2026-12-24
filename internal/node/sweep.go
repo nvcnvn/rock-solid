@@ -6,6 +6,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/meta"
+	"github.com/nvcnvn/rock-solid/internal/ops"
 )
 
 // SweepTimer is the resend timer of a device's sweeper client, and SweepTimer+1 the timer that
@@ -211,6 +212,26 @@ func (h *sweepHost) note(now core.Tick, token uint64, c core.ChunkID, why meta.L
 		v.left.since = max(now, 1)
 	}
 	v.left.id, v.left.why, v.left.pass = c, why, v.sw.Passes()
+}
+
+// sweepLeft is the chunk of a deleted volume the device's sweeps could not free for the longest, nil for none.
+func (d *Device) sweepLeft(now core.Tick) *ops.SweepLeft {
+	var v *volSweep
+	for i := range d.sw.vols {
+		if x := &d.sw.vols[i]; x.left.since != 0 && (v == nil || x.left.since < v.left.since) {
+			v = x
+		}
+	}
+	if v == nil {
+		return nil
+	}
+	c := v.left.id
+	l := &ops.SweepLeft{Volume: uint32(c.Volume), Inode: uint64(c.Inode), Chunk: c.Index, ForUs: now - min(v.left.since, now),
+		Unfound: v.left.why == meta.LeftUnfound, Refused: v.left.why == meta.LeftRefused, Chunks: uint32(v.sw.Waiting())}
+	if n := d.pgs(v.pool); n > 0 {
+		l.PG = &ops.PGName{Pool: uint32(v.pool), PG: core.PGIndexOf(c.Hash(), n)}
+	}
+	return l
 }
 
 // again has every Sweeper start its next pass without a rest.

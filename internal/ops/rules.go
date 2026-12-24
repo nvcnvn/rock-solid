@@ -93,6 +93,7 @@ var Rules = []Rule{
 	{"disk_out", Degraded, "the disk record's mark that a disk is out of use for its flickers", "#failure-detection", "replace the drive, or take it back with rock-solid disk undrain if it is good again"},
 	{"rebuild_pending", Degraded, "the disk record's down ages against refill_after", "#epoch-changes-and-failure-detection", "bring the disk back before its rebuild starts"},
 	{"purge_stalled", Degraded, "each led metadata group's purger: whether it runs and how long it has held entries without finishing one", "#freeing-space", "find why the purger's leader finishes none: a node whose writes of the file wait for a PG short of disks, a mount that does not answer its drain, or no purger; or, for a chunk that can't be freed, do what the item says of its PG: bring its disks back, make room on them, or check the network to its primary"},
+	{"sweep_stalled", Degraded, "each disk's sweeps of deleted volumes: the chunk it could not free for the longest, for a minute or more", "#volume-deletion", "do what the item says of the chunk's PG: bring its disks back, make room on them, or check the network to its primary"},
 	{"worn_out", Degraded, "each disk's wear against its rating, as the drive reports it", "#volume-size-and-capacity", "replace the disk: drain it, then remove it"},
 	{"flickering_disk", Healthy, "the times within flicker_window the detector marked a disk down for its own stall, failed log or slowness, against its pool's flicker_limit", "#failure-detection", "plan the drive's replacement, or fix what makes it stall, before it is taken out of use"},
 	{"wear", Healthy, "each disk's wear and what was written to it in the last day", "#volume-size-and-capacity", "plan the disk's replacement"},
@@ -377,6 +378,7 @@ func (v *view) ruleItems(st *Status) {
 			st.Now = append(st.Now, item("purge_stalled", groupName(g)+": "+g.Purge, "rock-solid explain group "+groupArg(g)))
 		}
 	}
+	st.Now = append(st.Now, v.sweepsLeft()...)
 	for _, n := range st.Nodes {
 		if n.Mark == "maintenance" {
 			st.Now = append(st.Now, item("maintenance", NodeName(n.Node)+" is in maintenance: its PGs write to fewer copies", explainNode(n.Node)))

@@ -172,6 +172,10 @@ uses it.
     line names to the PG's primary, and that node's disks for a slow one.
 
   It clears within seconds once the PG takes the request again, or within a few minutes when several PGs were slow.
+- **A deleted volume's space can't be freed yet** (`sweep_stalled`, "deleted volume 3: disk 1 (node-1) can't free
+  chunk 4"): one of the volume's PGs does not take the request. The rest of the volume and other deleted volumes are freed
+  meanwhile. The line says why, as for a deleted file above, and what to do is the same. It clears within a few
+  minutes once the PG takes the request.
 - **SAFETY CHECK FAILED:** the [auditor](../reference/health.md#safety-check-failed) saw something the
   protocol forbids. Take a [support bundle](#collect-a-support-bundle) before anything else, and open an
   issue with it.
