@@ -417,6 +417,11 @@ func (h *CtlHost) recvGroup(ctx *core.Context, ev *core.Event, out *CtlHostOutpu
 	case h.ctl == nil:
 		h.redirect(ctx, ev.Peer, out)
 	case kind == KindTableFetch:
+		if h.leased(ctx) && h.ctl.sessionsBehind(ev.Peer.Node) {
+			if t := h.ctl.storageTable(); !h.push(ctx, ev.Peer, 0, &t, out) {
+				break
+			}
+		}
 		h.send(ctx, ev.Peer, KindTable, out)
 	case kind == KindAdmin:
 		h.admin(ctx, ev, token, out)
@@ -542,7 +547,10 @@ func (h *CtlHost) answer(ctx *core.Context, a *Answer, out *CtlHostOutput) {
 // handOut turns the Control's output into the host's: its group's plan to its replica, a voter of
 // the group on its node's loop 0; the sessions started; a committed table's
 // delta sent to every node heard from within NodeDownAfter, and the whole table to each node named
-// that is; and the session table pushed to every such node, or to each node named that is.
+// that is; and the session table pushed to every such node, or to each node named that is, and to one
+// behind it that is sent a placement table or delta, ahead of that: a node that stood still through a
+// metadata restore may lead a placement group under the new table, and must know by then whose punches
+// the restore ended. One whose session table has no buffer is sent neither.
 func (h *CtlHost) handOut(ctx *core.Context, out *CtlHostOutput) {
 	for _, g := range h.cout.Plans {
 		if g.ID != h.group {
@@ -567,21 +575,20 @@ func (h *CtlHost) handOut(ctx *core.Context, out *CtlHostOutput) {
 		h.starting = slices.Delete(h.starting, i, i+1)
 	}
 	h.nodes = slices.DeleteFunc(h.nodes, func(n heardNode) bool { return ctx.Now-min(n.heard, ctx.Now) >= chunkstore.NodeDownAfter })
-	for _, n := range h.nodes {
-		if h.cout.Push {
-			h.send(ctx, n.at, KindDelta, out)
-		}
-		if slices.Contains(h.cout.Tables, n.at.Node) {
-			h.send(ctx, n.at, KindTable, out)
-		}
-	}
-	if !h.cout.SessionPush && len(h.cout.SessionTables) == 0 {
+	if !h.cout.Push && !h.cout.SessionPush && len(h.cout.Tables)+len(h.cout.SessionTables) == 0 {
 		return
 	}
 	t := h.ctl.storageTable()
 	for _, n := range h.nodes {
-		if h.cout.SessionPush || slices.Contains(h.cout.SessionTables, n.at.Node) {
-			h.push(ctx, n.at, 0, &t, out)
+		whole := slices.Contains(h.cout.Tables, n.at.Node)
+		if (h.cout.SessionPush || slices.Contains(h.cout.SessionTables, n.at.Node) || (h.cout.Push || whole) && h.ctl.sessionsBehind(n.at.Node)) && !h.push(ctx, n.at, 0, &t, out) {
+			continue
+		}
+		if h.cout.Push {
+			h.send(ctx, n.at, KindDelta, out)
+		}
+		if whole {
+			h.send(ctx, n.at, KindTable, out)
 		}
 	}
 }
@@ -607,13 +614,15 @@ func (h *CtlHost) send(ctx *core.Context, to core.NodeID, kind byte, out *CtlHos
 	}
 }
 
-// push sends t to a node under token. One the pool has no buffer for is not sent: the node's next
+// push sends t to a node under token, or reports that the pool has no buffer for it: the node's next
 // heartbeat shows it behind, or it fetches again.
-func (h *CtlHost) push(ctx *core.Context, to core.NodeID, token uint64, t *chunkstore.SessionTable, out *CtlHostOutput) {
+func (h *CtlHost) push(ctx *core.Context, to core.NodeID, token uint64, t *chunkstore.SessionTable, out *CtlHostOutput) bool {
 	a := core.Action{Kind: core.ActNetSend, Peer: to, Reply: true}
-	if EncodeSessions(ctx.Pool, h.group, token, t, &a.Msg) == nil {
-		out.Actions = append(out.Actions, a)
+	if EncodeSessions(ctx.Pool, h.group, token, t, &a.Msg) != nil {
+		return false
 	}
+	out.Actions = append(out.Actions, a)
+	return true
 }
 
 // after takes the log's events, writes the replica's round to the log, follows the replica's
