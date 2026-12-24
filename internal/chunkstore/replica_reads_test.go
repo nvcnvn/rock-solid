@@ -657,6 +657,9 @@ func runFuzzedReadRun(t *testing.T, seed uint64, fence, clients bool, fuzz func(
 	d := newDClusterOnDisks(t, seed, set, !fence, edit, geos...)
 	r.d, d.cut = d, map[int]bool{}
 	c := d.rcluster
+	if set.Use != nil { // drawRoom's seeds
+		c.tighten()
+	}
 	c.cl.dups = dups
 	c.tapeOn()
 	for _, x := range d.a.rec.Disks() {

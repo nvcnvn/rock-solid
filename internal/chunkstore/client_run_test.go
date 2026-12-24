@@ -86,7 +86,9 @@ func newClientNode(r *readRun, first, second *incWriter) *clientNode {
 	for i, iw := range []*incWriter{first, second} {
 		w := &clientWriter{n: n, i: i, node: c.client, rng: iw.rng, start: iw.start, stop: iw.stop, ops: map[uint64]faultOp{}, left: map[uint64]uint32{}, parts: map[core.RequestID]clientPart{}, reissued: i == 0}
 		w.cl = NewClient(ClientConfig{Session: iw.session, Incarnation: iw.inc, IDBase: core.RequestID(i+1) * clientIDSpan})
-		w.cl.plant = r.clientPlant
+		if w.cl.plant = r.clientPlant; c.tight {
+			w.cl.room = tightRoom
+		}
 		if x := c.hist; x != nil {
 			w.hist = x.clients
 			x.clients++
