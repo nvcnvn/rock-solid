@@ -426,8 +426,10 @@ type op struct {
 	settled, replayed, copied bool
 	// traced is the file of its Txn in flight that a trace has a record of, 0 for none, and
 	// tracedAs that record's step; under is the session a trace has o's steps under, the mount's
-	// when o came or, later, when it last sent a Txn or an open.
+	// when o came or, later, when it last sent a Txn or an open. twice is set once that Txn, having no
+	// replay key, went again: the first copy may be what fails the second's check.
 	traced, under uint64
+	twice         bool
 	tracedAs      trace.FileStep
 	// opening is the file whose open of o's in flight a trace has a record of, 0 for none.
 	opening uint64
@@ -749,7 +751,7 @@ func (m *Machine) TxnDone(ctx *core.Context, token uint64, r *meta.Result, err e
 		// must not reach the restored group: a mkdir would give lost files' inode numbers again. Only a
 		// reservation is of no session: it carries no replay record and no lock's session, and is no settle.
 		if o.fs.Txn.Replay == nil && o.lsess == 0 && !o.look.settling || cmp.Or(o.lsess, o.session) == m.cfg.Session {
-			o.copied = true
+			o.copied, o.twice = true, o.fs.Txn.Replay == nil
 			m.sendTxn(o, out)
 			return
 		}
