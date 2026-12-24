@@ -1,0 +1,52 @@
+package chunkstore
+
+import (
+	"slices"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
+)
+
+// LinkRoom is the bytes of writes a chunk client has on their way to one storage loop at most, those of reads it has asked one for,
+// and those of copies a primary has on their way to one member: 12 MiB each. The TCP driver closes a link with 32 MiB
+// queued and what was on it is lost, so whoever sent more than that again at once would lose it for ever; the rest is for what else
+// uses the link: a new session's client beside the last one's, the images a member asks for, peering, Raft and leases.
+const LinkRoom = 12 << 20
+
+// linkSend is a message on its way by its request ID, of n bytes in its buffer, 0 for a probe: one its receiver answers at once.
+type linkSend struct {
+	id core.RequestID
+	n  int
+}
+
+// linkSends is what one side sent on a connection and does not know to have arrived, in order, from sends[head] on, and its bytes.
+type linkSends struct {
+	sends []linkSend
+	head  int
+	bytes int
+}
+
+// fits reports whether n bytes more have room, as any do on a link with nothing else on its way.
+func (l *linkSends) fits(n int) bool { return l.bytes == 0 || l.bytes+n <= LinkRoom }
+
+func (l *linkSends) add(id core.RequestID, n int) {
+	if l.head > 0 && len(l.sends) == cap(l.sends) {
+		l.sends, l.head = l.sends[:copy(l.sends, l.sends[l.head:])], 0
+	}
+	l.sends = append(l.sends, linkSend{id, n})
+	l.bytes += n
+}
+
+// arrived takes the answer to send id, a probe or not: a connection keeps order, so what went before id has arrived too.
+func (l *linkSends) arrived(id core.RequestID, probe bool) {
+	i := slices.IndexFunc(l.sends[l.head:], func(s linkSend) bool { return s.id == id && (s.n == 0) == probe })
+	for _, s := range l.sends[l.head : l.head+i+1] {
+		l.bytes -= s.n
+	}
+	if l.head += i + 1; l.head == len(l.sends) {
+		l.sends, l.head = l.sends[:0], 0
+	}
+}
+
+func (l *linkSends) probing() bool {
+	return slices.ContainsFunc(l.sends[l.head:], func(s linkSend) bool { return s.n == 0 })
+}
