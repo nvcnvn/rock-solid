@@ -146,9 +146,7 @@ func (m *Machine) create(o *op, out *Output) {
 			m.fail(o, ESTALE, out)
 			return
 		}
-		if there {
-			m.took(o, o.child)
-		}
+		m.took(o, o.child)
 		m.handOut(o, m.node(o.child), o.child, true, out)
 	case 0:
 		switch {
@@ -222,17 +220,22 @@ func (m *Machine) create(o *op, out *Output) {
 			m.alloc.Adopt(o.child)
 		}
 		n := m.node(o.child)
-		m.change(n)
-		m.bring(n, &o.attr, &o.attr)
-		if !o.replayed {
-			n.cleared = m.seq + 1
+		// A read since the Txn landed, as a LOOKUP's of a name another node gave the inode, shows what that node
+		// changed too.
+		read := n.attr.Mode != 0 && !o.replayed
+		if !m.passed(n, &o.attr) && !read {
+			m.bring(n, &o.attr, &o.attr)
+			if !o.replayed {
+				n.cleared = m.seq + 1
+			}
 		}
 		if !opens {
-			if mkdir {
+			if mkdir && !read {
 				n.parent = dir
 			}
 			n.lookups++
-			e := m.madeEntry(o, o.child, &o.attr)
+			a := shown(n)
+			e := m.madeEntry(o, o.child, &a)
 			out.Replies = fuseproto.AppendEntry(out.Replies, o.req.Unique, &e)
 			m.end(o, out)
 		} else {
