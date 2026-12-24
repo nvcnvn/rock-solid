@@ -823,11 +823,6 @@ func (h *CtlHost) after(ctx *core.Context, out *CtlHostOutput) {
 	h.seen = 0
 }
 
-// mayCheckpoint reports whether the host may begin a checkpoint: it runs, on its log, with none running.
-func (h *CtlHost) mayCheckpoint() bool {
-	return h.disk != nil && h.disk.Log != nil && h.shard != nil && h.err == nil && !h.cp.running
-}
-
 // logEvents takes the log's events: a durable round goes to the replica, a restart's replay to
 // its storage, and the replica starts once the replay ends.
 func (h *CtlHost) logEvents(ctx *core.Context, out *CtlHostOutput) {

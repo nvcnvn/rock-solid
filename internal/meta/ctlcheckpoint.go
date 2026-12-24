@@ -241,3 +241,8 @@ func (h *CtlHost) restoreIfLoaded(ctx *core.Context) error {
 	cp.manifest, cp.loads, cp.pieceOf = disklog.Manifest{}, nil, nil
 	return h.rec.Replay(ctx, &h.lout)
 }
+
+// mayCheckpoint reports whether the host may begin a checkpoint: it runs, on its log, with none running.
+func (h *CtlHost) mayCheckpoint() bool {
+	return h.disk != nil && h.disk.Log != nil && h.shard != nil && h.err == nil && !h.cp.running
+}
