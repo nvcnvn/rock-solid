@@ -107,6 +107,7 @@ func (m *Machine) adopt(handles []Handle, out *Output) {
 			continue
 		}
 		n := m.node(a.Ino)
+		n.heard = !a.Wrote && (n.heard || !n.wrote)
 		n.sess, n.wrote, n.attrLost = m.cfg.Session, n.wrote || a.Lost || a.Wrote, max(n.attrLost, a.AttrLost)
 		n.dropped, n.lossy = true, n.lossy || a.Lost
 		n.reads.add(0, 1<<64-1, 0)
