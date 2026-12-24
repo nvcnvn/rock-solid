@@ -220,6 +220,9 @@ def late(path, other, s, pidfile, storage, explain, log, *cases):
                 send(pidfile, signal.SIGKILL)
             finally:
                 send(storage, signal.SIGCONT)
+                # The sudo that runs the node stopped itself with it, and would outlive the run so.
+                with open(f"/proc/{open(storage).read().strip()}/stat") as f:
+                    os.kill(int(f.read().rsplit(")", 1)[1].split()[1]), signal.SIGCONT)
             time.sleep(0.3)
             was = done(i)
             resent = adopted()
