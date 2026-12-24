@@ -69,6 +69,7 @@ var noCalls = map[string]string{
 	"TestReplayPastPendingWrites":                                      "one index fed records",
 	"TestAClientKeepsItsRequestIDRules":                                "one client fed answers, every byte written counted completed at the run's end, which fails it otherwise",
 	"TestAMountsWritesLandOnceAcrossSplits":                            "one mount's writes, each awaited whenever the run looks and at its end, which fails it without an answer",
+	"TestAClientsListsMatchAPlainList":                                 "one client fed answers, every part left sent and answered at the run's end, which fails it otherwise",
 	"TestP7SplitsAPoolWithWritesInFlight":                              "each write awaited in its round, which fails the run without an answer",
 	"TestTheFirstOpenAfterACleanStopWaitsForNoSession":                 "each call awaited in turn, which fails the run without an answer",
 	"TestACleanStopAroundAFaultLosesNothing":                           "each call awaited in turn, which fails the run without an answer",

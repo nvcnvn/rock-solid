@@ -1,5 +1,6 @@
 cmd/rock-solid	TestUpgradeTakesTheNextNodeOnlyWhenHealthy	1
 internal/chunkstore	TestAClientKeepsItsRequestIDRules	49
+internal/chunkstore	TestAClientsListsMatchAPlainList	5
 internal/chunkstore	TestAClonedDiskIsRefused	46
 internal/chunkstore	TestADiskCutOffBrieflyRejoinsAfterTheHeal	4
 internal/chunkstore	TestALeftMemberDownAtItsMovesEndKeepsAcknowledgedWrites	265
