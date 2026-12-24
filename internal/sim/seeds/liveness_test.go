@@ -80,7 +80,8 @@ var noCalls = map[string]string{
 	"TestNoGrantIsRaisedWhileARefillCopies":                            "each granted flush awaited in turn, the run failing on one that does not land",
 	"TestAMachineThatDiesStopsWritesNoLongerWhenItLedTheControlPlane":  "one writer per PG, its longest wait bounded, one still waiting included, which fails the run otherwise",
 	"TestANodeCutFromTheNewLeaderAloneComesBackOnceTheCutHeals":        "every disk up and every PG whole within a bound of the heal, which fails the run otherwise",
-	"TestAStopOfTheWholeNetworkHasANewLeaderMarkNoLiveDiskDown":        "node heartbeats only, every disk up 25 s after the network is back, which fails the run otherwise",
+	"TestAStopOfTheWholeNetworkMarksNoLiveDiskDown":                    "node heartbeats only, every disk up 25 s after the network is back, which fails the run otherwise",
+	"TestALeaderThatStoodStillMarksNoLiveDiskDown":                     "node heartbeats only, every disk up 25 s after the leader runs again, which fails the run otherwise",
 	"TestAWriteWaitsOutOneRestartWaitWhenVoterAndStoreRestartTogether": "one writer per PG, its longest wait bounded, one still waiting included, which fails the run otherwise",
 }
 
