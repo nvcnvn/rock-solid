@@ -365,6 +365,8 @@ epoch/neg-resend-recovery-whole-range	none	The rule is appendResendRecords' filt
 epoch/neg-resend-fence	chunkstore.fenceNotCarried	TestAResendParkedAcrossACopyFromAFencedSourceLandsOnce
 epoch/neg-resend-no-watermark	chunkstore.noWatermark	TestATrimmedWriteSentAgainIsStale
 epoch/neg-resend-trim-on-answer	chunkstore.trimOnAnswer	TestAWriteIsStaleOnlyOnceItsClientHeard
+epoch/neg-trim-counts-half	chunkstore.oldestInHalf	TestAWriteWaitingAcrossASplitLandsThoughTheOtherHalfWentOn
+epoch/neg-trim-counts-first	chunkstore.madeAsFound	TestAMountStartedAfterASplitLosesNoWriteThatWaits
 voldel/neg-ack-before-answered	chunkstore.ackBeforeAnswered	TestPlantedListingBugsLeaveAChunk
 voldel/neg-copy-landed	chunkstore.copyLanded	TestAListingIsAcknowledgedOnceTheWritesAndCopiesBeforeItAreAnswered
 voldel/neg-done-on-send	chunkstore.sweptOnSend	TestPlantedSweepBugLeavesAChunk

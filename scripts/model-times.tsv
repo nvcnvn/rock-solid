@@ -180,6 +180,9 @@ epoch/ci-split-after.cfg	322
 epoch/ci-split-after-others.cfg	536
 epoch/ci-split-none.cfg	87
 epoch/ci-stays-as-primary.cfg	208
+epoch/ci-trim-halves-refill.cfg	700
+epoch/ci-trim-halves.cfg	130
+epoch/ci-trim-split.cfg	400
 epoch/ci-stays-as-primary-after2.cfg	216
 epoch/ci-stays-as-primary-in2.cfg	306
 epoch/ci-stays-gone.cfg	60
@@ -297,6 +300,8 @@ epoch/neg-resend-recovery-live-only.cfg	217
 epoch/neg-resend-recovery-whole-range.cfg	24
 epoch/neg-resend-reorders.cfg	19
 epoch/neg-resend-trim-on-answer.cfg	4
+epoch/neg-trim-counts-first.cfg	7
+epoch/neg-trim-counts-half.cfg	13
 epoch/neg-restart-no-ask.cfg	9
 epoch/neg-restart-same-interval.cfg	8
 epoch/neg-serve-after-other-primary.cfg	37
