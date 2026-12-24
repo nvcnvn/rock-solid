@@ -132,9 +132,11 @@ Line(l) ==
            /\ \/ CommitRefused(n) /\ took' = "CommitRefused"
               \/ cm[n].on /\ CommitLost(n, FALSE, FALSE) /\ took' = "CommitLost"
            /\ UNCHANGED ask
+        \* One with no answer may also be on its way still, and lands until the node's next, or its fence.
         \/ /\ l.k = "refused" /\ l.of \in {"truncate", "resize", "times"}
            /\ l.known => a.tx # "done"
-           /\ Same /\ Ask(n, [a EXCEPT !.tx = "no"]) /\ took' = "stutter"
+           /\ Same /\ took' = "stutter"
+           /\ Ask(n, [a EXCEPT !.tx = "no"]) \/ (~l.known /\ a.tx # "done" /\ UNCHANGED ask)
         \/ /\ l.k = "refused" /\ l.of = "free"
            /\ Same /\ UNCHANGED ask /\ took' = "stutter"
         \/ /\ l.k = "refused" /\ l.of = "drain"

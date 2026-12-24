@@ -578,6 +578,7 @@ const (
 	stepRelease, stepFree     = uint64(trace.FileUnlock), uint64(trace.FileFree)
 	stepUnlocked, stepRefused = uint64(trace.FileUnlocked), uint64(trace.FileRefused)
 	stepTruncate              = uint64(trace.FileTruncate)
+	stepUnanswered            = uint64(trace.FileUnanswered)
 	exclusive                 = uint64(meta.LockExclusive)
 )
 
@@ -631,6 +632,17 @@ func refusedCut() *fileTrace {
 	})
 }
 
+// lateCut is a truncate whose mount gave up waiting for its answer, landing after another node's commit found the old size.
+func lateCut() *fileTrace {
+	return written([][4]uint64{
+		{7, stepOpening, 0, 0}, {7, stepOpened, 0, 0}, {8, stepOpening, 0, 0}, {8, stepOpened, 0, 0},
+		{7, stepSent, 128, 0}, {7, stepWrote, 128, 1}, {7, stepCommit, 128, 0}, {7, stepCommitted, 128, 0},
+		{7, stepTruncate, 64, 128}, {7, stepUnanswered, stepTruncate, 0},
+		{8, stepSent, 64, 0}, {8, stepWrote, 64, 1}, {8, stepCommit, 128, 128}, {8, stepCommitted, 128, 0},
+		{8, stepSent, 64, 0}, {8, stepWrote, 64, 1}, {8, stepCommit, 64, 64}, {8, stepCommitted, 64, 0},
+	})
+}
+
 // recallPlants are the rules of the recall model whose loss scripts/conform.sh plants recall
 // expects its check to reject the script for.
 var recallPlants = []struct {
@@ -660,6 +672,7 @@ func TestConformScriptedRecall(t *testing.T) {
 	}
 	cutToCut(t).write(t, "recall-scripted-cut-to-cut")
 	cutPastCommit(t, plants{}).write(t, "recall-scripted-cut-past-commit")
+	lateCut().write(t, "recall-scripted-late-cut")
 	lateWriter(t).write(t, "recall-scripted-late-writer")
 	settleScript(t, plants{}).write(t, "recall-scripted-settle")
 	commits, _, _, _ := commitTwice(t)
