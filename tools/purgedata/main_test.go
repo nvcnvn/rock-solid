@@ -156,6 +156,47 @@ func TestAClientsWritesAndDrainsAreLines(t *testing.T) {
 	}
 }
 
+// A direct call goes out as several WRITEs at once: when the later one fails and then the earlier one lands, the
+// trace has a line for each, and the landed one is the one that landed.
+func TestAWriteThatFailsBesideAnotherIsNotTakenForIt(t *testing.T) {
+	d := lines(t, rec(0, 4, trace.PurgeSize, 0, 1, 0), step(4, 7, trace.FileOpening), step(4, 7, trace.FileOpened),
+		writeStep(trace.FileSent, 0, 4096), writeStep(trace.FileSent, 4096, 8192), writeStep(trace.FileUnwritten, 4096, 8192), writeStep(trace.FileWrote, 0, 4096))
+	want := `[k |-> "stored", n |-> "s7", i |-> 1, b |-> 1, ok |-> FALSE],
+[k |-> "stored", n |-> "s7", i |-> 1, b |-> 0, ok |-> TRUE]`
+	if !strings.Contains(d, want) {
+		t.Errorf("no %q in\n%s", want, d)
+	}
+}
+
+// A write over two chunks whose last one the write beside it raised is two of the spec's: the Txn of its own raise names
+// its last byte in the first chunk, and both have a line where it is sent or lands, and where it fails.
+func TestAWriteThroughAChunkItRaisedIsOneThereToo(t *testing.T) {
+	const c = core.ChunkSize
+	raise := func(i, end, hole, holeEnd uint64) []trace.Record {
+		return []trace.Record{rec(1, 0, trace.PurgeTxn, i, 0, 7), rec(1, 4, trace.PurgeSize, 0, 1, 0), rec(1, 4, trace.PurgeAlloc, end, hole, holeEnd)}
+	}
+	for _, ends := range []trace.FileStep{trace.FileWrote, trace.FileUnwritten} {
+		recs := []trace.Record{rec(0, 0, trace.PurgeBegins, 7, 0, 0), rec(1, 0, trace.PurgeOwns, 2, 0, 0), step(4, 7, trace.FileOpening), step(4, 7, trace.FileOpened)}
+		recs = append(append(recs, raise(1, 3, 1, 2)...), writeStep(trace.FileSent, 2*c+100, 2*c+200))
+		recs = append(append(recs, raise(2, 3, 0, 0)...), writeStep(trace.FileSent, 2*c-100, 2*c+100), writeStep(ends, 2*c-100, 2*c+100))
+		d, ok := lines(t, recs...), boolTLA(ends == trace.FileWrote)
+		for _, want := range []string{`alloc |-> {0, 1, 2}, linked |-> TRUE, gone |-> FALSE, entry |-> None]>>, b |-> 5,`,
+			`[k |-> "sent", n |-> "s7", i |-> 1, b |-> 6],
+[k |-> "stored", n |-> "s7", i |-> 1, b |-> 5, ok |-> ` + ok + `],
+[k |-> "stored", n |-> "s7", i |-> 1, b |-> 6, ok |-> ` + ok + `]`} {
+			if !strings.Contains(d, want) {
+				t.Errorf("no %q in\n%s", want, d)
+			}
+		}
+	}
+}
+
+func writeStep(s trace.FileStep, off, end uint64) trace.Record {
+	r := step(4, 7, s)
+	r.Fields[3], r.Fields[4] = end, off<<1
+	return r
+}
+
 // A write whose open was answered with the attributes from before a Txn's purge entry goes before that Txn, and so does
 // the answer, though the client took it later.
 func TestAWriteOfAnOpenAnsweredBeforeAPurgeEntryFollowsItsAnswer(t *testing.T) {
