@@ -75,6 +75,8 @@ When each run happens in CI is under **Continuous integration** below.
 | | `HaltedStill` | `raftshard`'s `invHaltedStill`, for votes and appends after a restart; the auditor's `NamedHalted` on the nodes run, for the applied index. A halted leader's snapshot has no run: `raftshard`'s `TestAHaltedLeaderSendsNoSnapshot` and `meta`'s `TestAHaltedLeaderSendsNoSnapshotOfItsState` |
 | A replica's checkpoints | `HoldsAcked`, `RunsWhole`, `NeverRefuses`, `KeepsUnapplied` | None: `looptest`'s `TestAnyOrderAroundAFailedCheckpointLosesNothing` walks the orders around a failed checkpoint, and `TestMetaReplicasOnADiskThatFillsRecover` restarts each replica with all it answered and runs it, on a disk that fills; the scripted tests in `meta_room_test.go` and `meta_snapshot_test.go` reach what it seldom does |
 | Format level | `KindsWithinLevel`, `LevelByFinalize`, `NoOldRunning`, `ReadsOnlyKnown`, `NoVoterStranded`, `LevelNeverDown` | `node`'s `invKinds`, `invOld` and `invReads` for the first, third and fourth, on a nodes run that upgrades, rolls back and finalizes; scripted tests for the others |
+| Peering in pages | `AnswerWhole` | `chunkstore`'s `invWholePages` |
+| | `ListWhole` | None: `TestAMemberPersistsAListWholeAndOfOneDecision` hands a member every order of parts that matters |
 | Volume deletion | `NoChunkOfDeletedVolume` | `chunkstore`'s `invVolumeSwept`, over sweepers that restart mid-sweep |
 | Voter replacement (`raftshard`) | `AtMostOneLeader` | `invOneLeader` |
 | | `CommittedNeverLost`, `CommittedAgree` | `invNeverLost` |
