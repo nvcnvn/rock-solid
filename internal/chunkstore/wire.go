@@ -296,7 +296,7 @@ type ChunkPeer struct {
 	Empty  bool
 }
 
-// Peering asks member disk Disk to adopt the interval in PG (KindPeer); the member answers, naming its disk, with the newest interval whose decision it persisted for the PG, 0 for none, each chunk of the PG it logged or lists, in Images each version a chunk's copy is an image of, and in Run the run of its store that says so, never 0 (KindPeerReply). The primary then hands it its missing list, each chunk's kept version, in Images the chunks its copy is the kept version's image of, and in Run that of the reply it made them from (KindPersist), which a KindPersistAck answers once durable with the interval in Decided, or refuses with Decided 0 and the member's own PG fields, as a member does whose store runs anew.
+// Peering asks member disk Disk to adopt the interval in PG and for page Page of what it holds, the chunks behind After in the index's key order, or the first (KindPeer). The member answers, naming its disk, with the newest interval whose decision it persisted for the PG, 0 for none, the page's chunks of the PG it logged or lists, in Images each version a chunk's copy is an image of, Last on the last page, in Run the run of its store that says so, never 0, and in Answer a number that differs once what it holds of the PG changed without a new run (KindPeerReply). The primary then hands it part Page of its missing list, Last on the last, each chunk's kept version, in Images the chunks its copy is the kept version's image of, and in Run that of the reply it made them from (KindPersist). A KindPersistAck asks for part Page if More, answers the whole list once durable with the interval in Decided, or refuses it with Decided 0 and the member's own PG fields, as a member does whose store runs anew.
 type Peering struct {
 	Kind    Kind
 	ID      core.RequestID
@@ -304,7 +304,12 @@ type Peering struct {
 	Disk    uint32
 	Decided uint32
 	Run     uint64
+	Answer  uint64
+	Page    uint32
+	After   core.ChunkID
 	Lost    bool
+	Last    bool
+	More    bool
 	Chunks  []ChunkPeer
 	Missing []ChunkVersion
 	Images  []ChunkVersion
@@ -762,67 +767,12 @@ func DecodeProbeReply(b []byte, data int, p *ProbeReply) error {
 	return r.done(err)
 }
 
-// AppendPeering appends p's frame.
-func AppendPeering(dst []byte, p *Peering) []byte {
-	dst = le.AppendUint32(le.AppendUint32(appendPG(appendHead(dst, p.Kind, p.ID), &p.PG), p.Disk), p.Decided)
-	if p.Kind == KindPeerReply || p.Kind == KindPersist {
-		dst = le.AppendUint64(dst, p.Run)
-	}
-	dst = le.AppendUint32(appendBool(dst, p.Lost), uint32(len(p.Chunks)))
-	for _, c := range p.Chunks {
-		dst = le.AppendUint64(le.AppendUint64(c.Chunk.AppendTo(dst), c.Whole), c.Logged)
-		f := byte(0)
-		if c.Listed {
-			f |= peerListed
-		}
-		if c.Full {
-			f |= peerFull
-		}
-		if c.Empty {
-			f |= peerEmpty
-		}
-		dst = le.AppendUint64(le.AppendUint64(append(dst, f), c.Kept), c.Doubt)
-	}
-	return appendChunkVersions(appendChunkVersions(dst, p.Missing), p.Images)
-}
-
 func appendChunkVersions(dst []byte, cvs []ChunkVersion) []byte {
 	dst = le.AppendUint32(dst, uint32(len(cvs)))
 	for _, cv := range cvs {
 		dst = le.AppendUint64(cv.Chunk.AppendTo(dst), cv.Version)
 	}
 	return dst
-}
-
-// DecodePeering decodes a peering frame into p, reusing its slices: a request carries nothing more, a reply no missing list, a list to persist nothing but it, its images and its run, and an acknowledgment only the interval it persisted.
-func DecodePeering(b []byte, data int, p *Peering) error {
-	r, err := open(b, data, KindPeer, KindPeerReply, KindPersist, KindPersistAck)
-	p.Kind, p.ID = r.kind, r.id
-	p.PG = r.pg()
-	p.Disk, p.Decided, p.Run = r.u32(), r.u32(), 0
-	if p.Kind == KindPeerReply || p.Kind == KindPersist {
-		p.Run = r.u64()
-		r.bad = r.bad || p.Run == 0
-	}
-	p.Lost = r.bool()
-	p.Chunks = p.Chunks[:0]
-	for n := r.count(chunkPeerSize); n > 0; n-- {
-		c := ChunkPeer{Chunk: r.chunk(), Whole: r.u64(), Logged: r.u64()}
-		f := r.u8()
-		c.Listed, c.Full, c.Empty, c.Kept, c.Doubt = f&peerListed != 0, f&peerFull != 0, f&peerEmpty != 0, r.u64(), r.u64()
-		if f > peerListed|peerFull|peerEmpty || !validVersion(c.Kept) || !c.Listed && c.Kept != 0 || !validVersion(c.Whole) || !validVersion(c.Logged) || !validVersion(c.Doubt) {
-			r.bad = true
-		}
-		p.Chunks = append(p.Chunks, c)
-	}
-	p.Missing = r.chunkVersions(p.Missing[:0])
-	p.Images = r.chunkVersions(p.Images[:0])
-	if p.Disk == 0 || p.Kind != KindPeerReply && (len(p.Chunks) > 0 || p.Lost) || p.Kind != KindPersist && len(p.Missing) > 0 ||
-		p.Kind != KindPeerReply && p.Kind != KindPersist && len(p.Images) > 0 ||
-		p.Decided != 0 && p.Kind != KindPeerReply && p.Kind != KindPersistAck {
-		r.bad = true
-	}
-	return r.done(err)
 }
 
 func (r *reader) chunkVersions(cvs []ChunkVersion) []ChunkVersion {

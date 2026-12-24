@@ -147,7 +147,8 @@ A node of one build and a node of the next talk only while the next build keeps 
 the metadata's and the admin requests' messages as they were ([What does not work
 yet](../concepts/guarantees.md#what-does-not-yet)). If it changes one, the first node never reads
 HEALTHY again and the walk stops there: put that node back on the previous build, then upgrade with
-everything stopped:
+everything stopped. The builds of 2026-12-25 and later changed the chunk store's, so coming from an earlier
+one takes these steps:
 
 1. Stop every workload that mounts a volume (`kubectl scale ... --replicas=0`), and wait until
    `kubectl get volumeattachment` lists none of the driver's.
