@@ -272,13 +272,46 @@ func (s *Store) DropLeft(ctx *core.Context, pool core.PoolID, c core.ChunkID, ou
 			}
 		}
 	}
-	if _, err := s.settle(ctx, pool, c, keep, true, out); err != nil {
+	return s.dropAbove(ctx, pool, c, keep, true, out)
+}
+
+// dropAbove settles chunk c of pool at keep, leaving what it keeps gated unless commit is set, and has the disk's next
+// decision persisted for the chunk's PG pin the drop, as DropLeft says.
+func (s *Store) dropAbove(ctx *core.Context, pool core.PoolID, c core.ChunkID, keep uint64, commit bool, out *Output) error {
+	if _, err := s.settle(ctx, pool, c, keep, commit, out); err != nil {
 		return err
 	}
 	if pc := (PoolChunk{pool, c}); !s.plant.leftDropInMemory && !slices.Contains(s.leftDrops, pc) {
 		s.leftDrops = append(s.leftDrops, pc)
 	}
 	return nil
+}
+
+// DropEnded drops, before the disk answers peering of PG pg of pool's pgs PGs, each punch it ordered as the PG's primary for a
+// purger or sweeper that its session table has ended since, and the chunk's later versions with it. A machine that stood
+// still through a metadata restore orders such a punch before it hears of the restore, and with every member that lacks it
+// away, peering would complete it and free a chunk of a restored file. Nobody was answered for it: this run of the store
+// ordered it and has it uncommitted, which one that replay holds does not say, so that stays. To peering the disk then is one that lost
+// the record in a crash, and the drop is pinned as DropLeft's is. Chunks with records not yet resolved wait, as PeerState does.
+func (s *Store) DropEnded(ctx *core.Context, pool core.PoolID, pg, pgs uint32, out *Output) {
+	if s.unavailable() != nil || len(s.persists) > 0 || s.plant.endedCompletes {
+		return
+	}
+	for i := range s.chunks {
+		cs := &s.chunks[i]
+		if !cs.live || cs.pool != pool || len(cs.pending) == 0 || core.PGIndexOf(cs.id.Hash(), pgs) != pg {
+			continue
+		}
+		k := slices.IndexFunc(cs.pending, func(oi int32) bool {
+			o := &s.ops[oi]
+			return o.kind == opPunch && o.req.Gated && o.req.Version == 0 && !o.committed && !o.dropped && (s.sweepEnded(&o.req, cs.pool, cs.id.Volume) || s.purgeEnded(&o.req))
+		})
+		if k < 0 || intervalOf(s.ops[cs.pending[k]].version) < s.markedBelow(pool, cs.id) {
+			continue
+		}
+		// Refused only for a record not yet resolved, for which PeerState refuses too, and the disk answers later.
+		_ = s.dropAbove(ctx, pool, cs.id, s.ops[cs.pending[k]].prevVer, false, out)
+	}
 }
 
 // deciding reports whether a decision of chunk c's PG is in flight to the log.
