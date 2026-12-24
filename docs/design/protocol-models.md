@@ -75,6 +75,10 @@ When each run happens in CI is under **Continuous integration** below.
 | | `HaltedStill` | `raftshard`'s `invHaltedStill`, for votes and appends after a restart; the auditor's `NamedHalted` on the nodes run, for the applied index. A halted leader's snapshot has no run: `raftshard`'s `TestAHaltedLeaderSendsNoSnapshot` and `meta`'s `TestAHaltedLeaderSendsNoSnapshotOfItsState` |
 | Format level | `KindsWithinLevel`, `LevelByFinalize`, `NoOldRunning`, `ReadsOnlyKnown`, `NoVoterStranded`, `LevelNeverDown` | `node`'s `invKinds`, `invOld` and `invReads` for the first, third and fourth, on a nodes run that upgrades, rolls back and finalizes; scripted tests for the others |
 | Volume deletion | `NoChunkOfDeletedVolume` | `chunkstore`'s `invVolumeSwept`, over sweepers that restart mid-sweep |
+| Lost writes | `FsyncHonest` | `fsclient`'s `invLossReported` |
+| | `NoStaleRead`, `NeverBuiltOnLoss` | `fsclient`'s `invLossUnread`, for the reads; for the sizes none yet: **The loss model's other rules have plants** ([phase 6 restarts](../checklist/phase-6-restarts.md)) |
+| | `NoStaleSize` | None yet: the same item |
+| Kept buffers | `NoSilentLoss`, `CrashLosesNothing`, `NoOldOverNew`, `CutStaysCut`, `NoChunkOfDeletedInode`, `NoStrangeBytes`, `AppendOnce`, `NoSizeLowered` | None yet: **Write-back buffers that outlive the daemon** ([phase 6 restarts](../checklist/phase-6-restarts.md)) registers them |
 | Voter replacement (`raftshard`) | `AtMostOneLeader` | `invOneLeader` |
 | | `CommittedNeverLost`, `CommittedAgree` | `invNeverLost` |
 | | `VotersCaughtUp` | `invCaughtUp` |
