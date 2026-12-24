@@ -208,6 +208,10 @@ Looking == /\ line <= Len(Trace)
            /\ \/ Trace[line].k = "txn" /\ \E i \in Inodes : Settles(Trace[line], i)
               \/ LateTxns(Trace[line]) # {}
 
+\* A truncate up that finds the file as long, or longer, ends, or cuts it: before a Txn of its node's that cuts the
+\* file, or grows it once more.
+EndedUps(l) == {w \in writes : w.st = "up" /\ w.n = l.n /\ w.b < size[w.i] /\ (l.f[w.i].size < size[w.i] \/ l.up)}
+
 FirstChunks(i) == TCreated[i]
 \* Purge.tla has a raise add any set of chunks, 2^17 of them in a file of 18: only the set the line shows can leave it.
 RaisedChunks(w, h) ==
@@ -263,6 +267,7 @@ Between(l) ==
     \/ l.k = "txn" /\ \E i \in Inodes, n \in Nodes : l.f[i].gone /\ n \notin reg[i] /\ Unheard(n, i)
     \/ l.k = "txn" /\ TWriters # <<>> /\ WritesAside(l) /\ UNCHANGED kept
     \/ l.k = "txn" /\ l.n \in Nodes /\ ClientAside(l, l.n) /\ UNCHANGED kept
+    \/ l.k = "txn" /\ (\E w \in EndedUps(l) : CommitUp(w)) /\ took' = "CommitUp" /\ UNCHANGED kept
     \/ l.k = "txn" /\ (\E i \in Inodes, c \in l.by : Settles(l, i) /\ SettleAside(c, i)) /\ UNCHANGED kept
     \/ /\ l.k = "sent" /\ ~\E w \in writes : w.n = l.n /\ w.i = l.i /\ w.b = l.b /\ w.st = "raise"
        /\ StartWrite(l.n, l.i, l.b) /\ took' = "StartWrite" /\ UNCHANGED kept
