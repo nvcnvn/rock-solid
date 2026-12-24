@@ -453,3 +453,23 @@ func TestReviewTheWindowsEdge(t *testing.T) {
 		t.Fatalf("%v, %d pending", h.ids.err, h.c.Pending())
 	}
 }
+
+// Writes made before the client has a table are counted over their whole pool, so none is past the window of the PG the
+// table then puts it in.
+func TestReviewWritesBeforeTheFirstTableKeepTheWindow(t *testing.T) {
+	h := newTClient(t, Table{})
+	if err := h.c.Punch(&h.ctx, 1, testFile, 0, (RequestWindow+50)*core.ChunkSize, &h.out); err != nil {
+		t.Fatal(err)
+	}
+	h.take()
+	if len(h.c.writes) != RequestWindow+1 && len(h.c.writes) != RequestWindow {
+		t.Fatalf("%d IDs taken before a table", len(h.c.writes))
+	}
+	h.c.SetTable(&h.ctx, rtable(1, 2), &h.out)
+	h.take()
+	for h.c.Pending() > 0 && h.ok() > 0 {
+	}
+	if h.c.Pending() > 0 {
+		t.Fatalf("%d pending", h.c.Pending())
+	}
+}
