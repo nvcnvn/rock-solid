@@ -155,3 +155,136 @@ func TestANodeLeavesABtrfsDriveWhole(t *testing.T) {
 		t.Errorf("the btrfs was written over; the node said:\n%s", out.String())
 	}
 }
+
+// A drive of something else is held as its node starts, and let go of while the node waits for it: the node takes it, finds what it
+// holds, and leaves it whole.
+func TestADriveOfSomethingElseLetGoOfWhileANodeWaitsStaysWhole(t *testing.T) {
+	dir := testDir(t)
+	p := runCtl(t, dir)
+	b := filepath.Join(dir, "dev-foreign")
+	device(t, b, false)
+	magic := bytes.Repeat([]byte("_BHRfS_M"), 512)
+	for _, at := range []int64{4 << 10, 64 << 10, 64 << 20, 100 << 20} {
+		writeAt(t, b, magic, at)
+	}
+	before := sumOf(t, b)
+	release := holdDrive(t, b)
+	var out output
+	cmd := nodeOf(t, p, &out, b)
+	if !within(30*time.Second, func() bool { return strings.Contains(out.String(), "waiting for what holds it") }) {
+		t.Fatalf("the node does not wait for the drive:\n%s", out.String())
+	}
+	release()
+	if !within(30*time.Second, func() bool { return strings.Contains(out.String(), "byte 4096 is not zero") }) {
+		t.Errorf("the node did not refuse the drive once let go of:\n%s", out.String())
+	}
+	_ = cmd.Process.Kill()
+	_ = cmd.Wait()
+	if sumOf(t, b) != before {
+		t.Errorf("the drive was written; the node said:\n%s", out.String())
+	}
+}
+
+// A node is given a drive with a mounted btrfs, whose owner unmounts it while the node waits: the file system mounts again
+// with its file whole.
+func TestAMountedBtrfsUnmountedWhileANodeWaitsStaysWhole(t *testing.T) {
+	dir := testDir(t)
+	dev, mnt := loopDrive(t, dir, "mkfs.btrfs"), filepath.Join(dir, "mnt")
+	if err := os.Mkdir(mnt, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	sh(t, "mkfs.btrfs", "-q", "-f", dev)
+	if b, err := exec.Command("mount", "-t", "btrfs", dev, mnt).CombinedOutput(); err != nil {
+		t.Skipf("no btrfs here: %v: %s", err, b)
+	}
+	t.Cleanup(func() { _ = exec.Command("umount", mnt).Run() })
+	data := bytes.Repeat([]byte("precious"), 32<<20/8)
+	if err := os.WriteFile(filepath.Join(mnt, "f"), data, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	p := runCtl(t, dir)
+	var out output
+	cmd := nodeOf(t, p, &out, dev)
+	if !within(30*time.Second, func() bool { return strings.Contains(out.String(), "waiting for what holds it") }) {
+		t.Fatalf("the node does not wait for the drive:\n%s", out.String())
+	}
+	sh(t, "umount", mnt)
+	if !within(30*time.Second, func() bool { return strings.Contains(out.String(), "is not zero") }) {
+		t.Errorf("the node did not refuse the drive once unmounted:\n%s", out.String())
+	}
+	_ = cmd.Process.Kill()
+	_ = cmd.Wait()
+	if !within(30*time.Second, func() bool { return exec.Command("mount", "-t", "btrfs", dev, mnt).Run() == nil }) {
+		t.Fatalf("the btrfs does not mount again; the node said:\n%s", out.String())
+	}
+	if got, err := os.ReadFile(filepath.Join(mnt, "f")); err != nil || !bytes.Equal(got, data) {
+		t.Errorf("the file of the btrfs: %v, whole: %v", err, bytes.Equal(got, data))
+	}
+}
+
+// A node that waits for a held drive stops when told to.
+func TestANodeThatWaitsForADriveStopsWhenTold(t *testing.T) {
+	dir := testDir(t)
+	p := runCtl(t, dir)
+	b := filepath.Join(dir, "dev-b")
+	device(t, b, false)
+	holdDrive(t, b)
+	var out output
+	cmd := nodeOf(t, p, &out, b)
+	if !within(30*time.Second, func() bool { return strings.Contains(out.String(), "waiting for what holds it") }) {
+		t.Fatalf("the node does not wait for the drive:\n%s", out.String())
+	}
+	if err := cmd.Process.Signal(unix.SIGTERM); err != nil {
+		t.Fatal(err)
+	}
+	done := make(chan struct{})
+	go func() { _ = cmd.Wait(); close(done) }()
+	select {
+	case <-done:
+	case <-time.After(30 * time.Second):
+		t.Fatalf("the node did not stop:\n%s", out.String())
+	}
+}
+
+// A drive that served is held as its node starts again: its disk is down until the holder lets go, then up under the same ID.
+func TestADriveHeldAtItsNodesRestartServesAgainOnceLetGo(t *testing.T) {
+	dir := testDir(t)
+	p := runCtl(t, dir)
+	a, b := filepath.Join(dir, "dev-a"), filepath.Join(dir, "dev-b")
+	device(t, a, false)
+	device(t, b, false)
+	var first, second output
+	cmd := nodeOf(t, p, &first, a, b)
+	if !joined(t, p, 2, 30*time.Second) {
+		t.Fatalf("the drives never came up:\n%s", first.String())
+	}
+	_ = cmd.Process.Kill()
+	_ = cmd.Wait()
+	var release func()
+	if !within(30*time.Second, func() bool {
+		f, err := os.OpenFile(b, os.O_RDWR, 0)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if unix.Flock(int(f.Fd()), unix.LOCK_EX|unix.LOCK_NB) != nil {
+			_ = f.Close()
+			return false
+		}
+		release = func() { _ = f.Close() }
+		return true
+	}) {
+		t.Fatal("the killed node's drive never became free")
+	}
+	t.Cleanup(func() { release() })
+	nodeOf(t, p, &second, a, b)
+	if !joined(t, p, 1, 60*time.Second) {
+		t.Fatalf("the held drive's disk never went down:\n%s", second.String())
+	}
+	release()
+	if !joined(t, p, 2, 30*time.Second) {
+		t.Fatalf("the drive never came up again:\n%s", second.String())
+	}
+	if n := onCtl(t, p, func(_ *core.Context, c *meta.Control) int { return len(c.Disks()) }); n != 2 {
+		t.Errorf("%d disks recorded, want the 2 the node has", n)
+	}
+}
