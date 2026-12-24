@@ -651,8 +651,8 @@ func runFuzzedReadRun(t *testing.T, seed uint64, fence, clients bool, fuzz func(
 		geos, edit = drawDisks(seed, 3, geo)
 	}
 	dups := set.DrawDups(seed ^ readsDups)
-	if plant == nil {
-		drawRoom(seed, &set)
+	if plant == nil && fuzz == nil { // a fuzzed run never hands over the session tables its forged writes wait for
+		drawRoom(seed, &set, 16)
 	}
 	d := newDClusterOnDisks(t, seed, set, !fence, edit, geos...)
 	r.d, d.cut = d, map[int]bool{}

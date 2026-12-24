@@ -364,13 +364,13 @@ func TestAWriteFromANewMountHasItsTableFetchedBesideABusyPG(t *testing.T) {
 	}
 }
 
-// drawRoom has one seed in four of a fault run find room for few writes at a time, so that many wait on their links and what is
-// made of them finds none. It draws nothing from the run's source, so the other seeds keep their schedules.
-func drawRoom(seed uint64, set *sim.Settings) {
+// drawRoom has one seed in four of a fault run, whose writes are longest blocks at most, find room for one such write and its work, or for
+// two, so that many wait on their links and what is made of some finds none. It draws nothing from the run's source, so the other seeds keep their schedules.
+func drawRoom(seed uint64, set *sim.Settings, longest int) {
 	if seed%4 != 3 {
 		return
 	}
-	size, room := max(set.PoolBytes, storePoolBytes), []int{4, 8}[seed/4%2]*core.BlockSize
+	size, room := max(set.PoolBytes, storePoolBytes), longest*core.BlockSize*2<<(seed/4%2)
 	if size > storePoolBytes {
 		room = 2 * core.ChunkSize
 	}
