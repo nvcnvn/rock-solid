@@ -85,8 +85,8 @@ type registry struct {
 // ownership is this replica's ownership of a group's inodes: the term it leads in, whether its
 // grace period runs, the session table ask whose answer lists the sessions it waits on, 0 once
 // taken, those sessions, the version of the table it took them from, which fenced the sessions
-// not live in it, those whose re-registration ended before it took them, how long it has waited on
-// them since it took them or last asked to evict them, and when it last asked them to re-register;
+// not live in it, those whose re-registration ended before it took them, how long its grace
+// period has run since, and when it last asked them to re-register;
 // the clocks of its last pass; whether its scan of the orphan list runs, the key the scan's next
 // step starts at, and the Now of the pass that took the last step, as a pass delivers many events
 // at one Now and takes one step.
@@ -97,7 +97,7 @@ type ownership struct {
 	wait        []waiting
 	fenced      uint64
 	early       []uint64
-	waited      waited
+	ran         waited
 	asked       core.Tick
 	last        waited
 	scanning    bool
@@ -113,12 +113,14 @@ type ownership struct {
 	fetched                    core.Tick
 }
 
-// waiting is a session a new owner waits on to re-register: its ID, its node, and the version of
-// the first table that showed it not live, or 0.
+// waiting is a session a new owner waits on to re-register: its ID, its node, the version of
+// the first table that showed it not live, or 0, and how long the owner has waited since it took the
+// group or last asked to evict it.
 type waiting struct {
 	id     uint64
 	node   uint32
 	fenced uint64
+	waited waited
 }
 
 // drain is the purger's ask, through the owner of term, that every mount that had a file open
@@ -151,7 +153,8 @@ type awaited struct {
 // waited is how long an owner has waited under its leader lease, on CLOCK_BOOTTIME and on
 // CLOCK_MONOTONIC_RAW. Only time under the lease counts, the lease a re-registration or a drain
 // answer is served under: an owner stopped past it (SIGSTOP, a VM pause) may have a successor that
-// holds the answers, and one with none was asking nobody meanwhile (#127).
+// holds the answers, and one with none was asking nobody meanwhile (#127). Nor does time in which its
+// loop holds back the mount's connection, as the answer waits there unread (#529).
 type waited struct{ now, raw core.Tick }
 
 // past reports whether d ran on both clocks, as a wait that lets another node's session go counts
@@ -185,6 +188,9 @@ type regPlants struct {
 	// (neg-word-answers), and wordForAll restarts the count of every mount the drain waits on
 	// (neg-word-for-all).
 	wordAnswers, wordForAll bool
+	// heldCounts counts the time an owner holds a mount's connection back as the mount's silence
+	// (neg-held-counts).
+	heldCounts bool
 	// anyInc takes an open, a release or a word of a mount's start that another followed for the
 	// newer one's (neg-close-late).
 	anyInc bool
@@ -313,20 +319,25 @@ func (o *ownership) list(t *chunkstore.SessionTable) {
 // left the table, when the scan of the orphan list starts; until then o asks each to re-register every
 // ReclaimGap, and asks the control plane to evict those still waited on for lease, again each
 // lease, as an ask that reached a voter not leading is dropped. ran is the time under its leader
-// lease since its last pass, and held whether it holds the lease now.
-func (g *registry) progress(ctx *core.Context, o *ownership, held bool, ran waited, lease core.Tick, acts []core.Action) []core.Action {
+// lease since its last pass, held whether it holds the lease now, and unread whether its loop holds
+// back the connection of a node's mount.
+func (g *registry) progress(ctx *core.Context, o *ownership, held bool, ran waited, lease core.Tick, unread func(uint32) bool, acts []core.Action) []core.Action {
 	if !o.grace || o.ask != 0 {
 		return acts
 	}
-	o.waited.add(ran)
-	if (len(o.wait) == 0 && g.sess.Acked >= o.fenced || g.plant.graceByTime && o.waited.now >= 2*ReclaimGap) && held {
+	o.ran.add(ran)
+	if (len(o.wait) == 0 && g.sess.Acked >= o.fenced || g.plant.graceByTime && o.ran.now >= 2*ReclaimGap) && held {
 		o.grace, o.scanning, o.from = false, true, o.from[:0]
 		g.trace.note(0, trace.PurgeGraceEnds, o.term, 0, 0)
 		return acts
 	}
-	if o.waited.past(lease) {
-		o.waited = waited{}
-		for _, w := range o.wait {
+	for i := range o.wait {
+		w := &o.wait[i]
+		if unread(w.node) {
+			continue
+		}
+		if w.waited.add(ran); w.waited.past(lease) {
+			w.waited = waited{}
 			g.evict(EvictAsk{Session: w.id, Group: o.group, At: ctx.Now})
 		}
 	}
@@ -420,12 +431,12 @@ func (g *registry) drained(s *Shard, at inodeAt, e Purge) (mark uint64, done boo
 
 // drainAsks asks, for the drains of o's group, each mount not yet answered to drain the file
 // every ReclaimGap, to loop 0 of its session's node, and asks the control plane to evict a session
-// not heard of for recall, again each recall, as for an unanswered recall; ran is as for
+// not heard of for recall, again each recall, as for an unanswered recall; ran and unread are as for
 // progress. A mount whose session the table does not list yet, and has not fenced, is asked once a
 // newer table lists it, and its silence counts from then: the drain asks for one, as a grace period does. An older table
 // of the same version may take a listed session back, and the count then stands still too. A drain of another term is
 // dropped.
-func (g *registry) drainAsks(now core.Tick, o *ownership, ran waited, recall core.Tick, acts []core.Action, pool core.BufPool) []core.Action {
+func (g *registry) drainAsks(now core.Tick, o *ownership, ran waited, recall core.Tick, unread func(uint32) bool, acts []core.Action, pool core.BufPool) []core.Action {
 	g.drains = slices.DeleteFunc(g.drains, func(d drain) bool { return d.at.group == o.group && d.term != o.term })
 	for i := range g.drains {
 		d := &g.drains[i]
@@ -437,7 +448,8 @@ func (g *registry) drainAsks(now core.Tick, o *ownership, ran waited, recall cor
 		}
 		for j := range d.wait {
 			w := &d.wait[j]
-			if g.holds(w.session) && (!w.asked || !slices.Contains(g.sess.Live, w.session)) {
+			live := slices.Index(g.sess.Live, w.session)
+			if g.holds(w.session) && (!w.asked || live < 0) || live >= 0 && unread(g.sess.Nodes[live]) {
 				continue
 			}
 			if w.waited.add(ran); w.waited.past(recall) {
@@ -731,6 +743,11 @@ func (sv *Server) FreeRound(ctx *core.Context, a *RoundShard, acts []core.Action
 	return append(acts, out...)
 }
 
+// unread reports whether the server's loop holds back the connection of node's mount, which its loop 0 runs.
+func (sv *Server) unread(node uint32) bool {
+	return sv.Unread != nil && !sv.reg.plant.heldCounts && sv.Unread(core.NodeID{Node: node})
+}
+
 // free runs s's ownership and proposes the frees of s's group, keeping to look at again an orphan
 // whose proposal was refused for a reason that may pass. A replica that does not own the group, or
 // owns it in its grace period, frees none, as its registry may miss the opens an earlier owner
@@ -746,12 +763,12 @@ func (sv *Server) free(ctx *core.Context, s *Shard, acts []core.Action, submit f
 			ran = waited{t.now - o.last.now, t.raw - o.last.raw}
 		}
 		o.last = t
-		acts = g.progress(ctx, o, held, ran, sv.Lease, acts)
+		acts = g.progress(ctx, o, held, ran, sv.Lease, sv.unread, acts)
 		if o.scanning && o.stepped != ctx.Now {
 			o.stepped = ctx.Now
 			g.scanStep(s, o)
 		}
-		acts = g.drainAsks(ctx.Now, o, ran, sv.Recall, acts, ctx.Pool)
+		acts = g.drainAsks(ctx.Now, o, ran, sv.Recall, sv.unread, acts, ctx.Pool)
 	}
 	if o != nil && o.swept != g.sess.Version {
 		o.swept = g.sess.Version
