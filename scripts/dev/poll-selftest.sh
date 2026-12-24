@@ -32,7 +32,7 @@ run() { echo "{\"id\":$1,\"path\":\".github/workflows/$2.yml\",\"name\":\"$2\",\
 list() { local f=$1; shift; (IFS=,; echo "{\"total_count\":$#,\"workflow_runs\":[$*]}") >"$T/hub/actions/runs_$f"; }
 # jobs ID STATUS [HOW MANY [ON WHICH PAGE]]
 jobs() { mkdir -p "$T/hub/actions/runs/$1"; jq -nc --argjson n "${3:-1}" --arg s "$2" --argjson p "${4:-1}" '{total_count: $n, jobs: [range(($p - 1) * 100; [$p * 100, $n] | min) | {id: ., run_id: 1, name: "j\(.)", status: $s, conclusion: null, labels: ["ubuntu-latest"], created_at: "2026-12-22T00:00:00Z", started_at: null, completed_at: null, steps: []}]}' \
-	>"$T/hub/actions/runs/$1/jobs_per_page=100_page=${4:-1}"; }
+	>"$T/hub/actions/runs/$1/jobs_per_page=50_page=${4:-1}"; }
 pass() { : >"$T/calls"; : >"$T/free"; python3 -c 'import sys; sys.path.insert(0, sys.argv[1]); import poll, os
 try: poll.poll({"state": os.environ["RS_DEV_STATE"], "repo": "o/r"})
 except poll.Refused as e: print("refused:", e)' "$here"; }
@@ -59,11 +59,11 @@ check "a gate that ended off the list is asked for by itself, once" "$(pass)$(gr
 list status=in_progress_per_page=100 "$gate"; jobs 7 queued; list status=queued_per_page=100 "$(run 7 try try/y queued 60)"
 was=$(cat "$G")
 for how in refuse cut; do
-	echo "actions/runs/7/jobs?per_page=100&page=1 $how" >"$T/bad"; rm -rf "$T/hub/actions/runs/5"; jobs 5 queued
+	echo "actions/runs/7/jobs?per_page=50&page=1 $how" >"$T/bad"; rm -rf "$T/hub/actions/runs/5"; jobs 5 queued
 	check "a job list that GitHub answers with $how" "$(pass | cut -c1-32) $([ "$(cat "$G")" = "$was" ] && echo kept)" "refused: actions/runs/7/jobs?per kept"
 done
 rm "$T/bad"; pass >/dev/null
-jobs 7 in_progress; echo "actions/runs/5/jobs?per_page=100&page=1 refuse" >"$T/bad"
+jobs 7 in_progress; echo "actions/runs/5/jobs?per_page=50&page=1 refuse" >"$T/bad"
 check "one run's refused job list leaves its last one, and the pass goes on" "$(pass) $(jq -r '"\(.jobs["5"][0].status) \(.jobs["7"][0].status) \(.jobs_at["5"] < .at) \(.jobs_at["7"] == .at)"' "$G")" " queued in_progress true true"
 touch "$T/bad-all"; was=$(cat "$G"); check "two refused stop it" "$(pass | cut -c1-21) $([ "$(cat "$G")" = "$was" ] && echo kept)" "refused: actions/runs kept"; rm "$T/bad" "$T/bad-all"
 echo 100 >"$T/left"; pass >/dev/null; check "the last requests are left to others" "$(pass | cut -c1-32) $(asked)" "refused: 100 requests left until 0 0"

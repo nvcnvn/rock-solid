@@ -104,7 +104,7 @@ class Asker:
         """jobs returns all of a run's jobs."""
         got, page = [], 1
         while True:
-            a = self.get(f"actions/runs/{rid}/jobs?per_page=100&page={page}", lambda b: [b["total_count"], [pick(JOB)(j) for j in b["jobs"]]])
+            a = self.get(f"actions/runs/{rid}/jobs?per_page=50&page={page}", lambda b: [b["total_count"], [pick(JOB)(j) for j in b["jobs"]]])
             got += a[1] if a else []
             if not a or not a[1] or len(got) >= a[0]:
                 return got
