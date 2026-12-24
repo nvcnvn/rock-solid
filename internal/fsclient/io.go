@@ -331,6 +331,7 @@ func (m *Machine) raised(o *op, out *Output) {
 		}
 		m.answered(o, trace.FileCommitted, o.attr.Size)
 		n.step, n.raised = min(maxRaise, max(n.step, 1)*2), n.written
+		m.keep(n)
 		m.landed(o, n, out)
 	}
 }
@@ -737,7 +738,9 @@ func (m *Machine) still(a *meta.DrainAsk, chunk uint32, out *Output) {
 // truncate's ctime or a later one, which it leaves. A settle's drain cuts none: the answer names the end of them, its mark, which no write
 // moves until the entry is gone. The mark leaves out the size the node holds, as a truncate that freed
 // nothing may have lowered the stored one since. A size the kernel holds past theirs, the node's own or
-// one another call lowered already, drops its attributes.
+// one another call lowered already, drops its attributes. The entry lets go of a cut claim before the answer, as the
+// purge that answer lets run may end before the reply, and a successor's commit of the claim would bring back a size over
+// what it zeroed.
 func (m *Machine) drain(o *op, out *Output) {
 	ino := o.req.NodeID
 	n := m.node(ino)
@@ -765,6 +768,9 @@ func (m *Machine) drain(o *op, out *Output) {
 			rd.Mark = max(rd.Mark, n.attr.Size)
 		}
 		m.notedDrain(o, n)
+		if o.ask.Cuts && n.wctime < o.ask.Ctime {
+			m.keepTo(n, 0)
+		}
 		o.step = drainAnswer
 	case drainAnswer:
 		was := shown(n).Size
@@ -779,11 +785,13 @@ func (m *Machine) drain(o *op, out *Output) {
 			if cuts && !m.plant.noCut {
 				n.written = 0
 			}
+			m.keep(n)
 			m.noted(o, trace.FileDrained, ino, n.attr.Size, pending)
 			if shown(n).Size < max(was, n.size) {
 				out.Replies = fuseproto.AppendInvalInode(out.Replies, ino, -1, 0)
 			}
 		} else {
+			m.keep(n)
 			m.note(o, trace.FileRefused, ino, uint64(trace.FileDrain))
 		}
 		n.draining = false
@@ -909,6 +917,7 @@ func (m *Machine) commit(o *op, out *Output) {
 func (m *Machine) committed(o *op, n *node) {
 	if (n.writes == o.writes || m.plant.answerClearsLater) && n.written <= o.attr.Size {
 		n.wrote, n.written, m.changed = false, 0, true
+		m.keep(n)
 	}
 }
 
@@ -917,5 +926,6 @@ func (m *Machine) committed(o *op, n *node) {
 func (m *Machine) sizeStored(o *op, n *node) {
 	if n.writes == o.writes && n.written <= o.attr.Size && !m.plant.truncKeepsClaim {
 		n.written, m.changed = 0, true
+		m.keep(n)
 	}
 }

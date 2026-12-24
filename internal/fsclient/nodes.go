@@ -79,6 +79,10 @@ type node struct {
 	xUntil core.Tick
 	xall   bool
 	wb     wbuf
+	// entry is the file's in the kept area, whose Ino is set by the first write counted, and unkept says that
+	// the index had no place for it.
+	entry  Entry
+	unkept bool
 	// appendFetch is set when the node takes a lock key of the file: its next O_APPEND WRITE reads
 	// the attributes first.
 	appendFetch bool
