@@ -12,13 +12,15 @@ import (
 // client copies the bytes only when it takes the call, which it may refuse for want of pool until
 // a later tick. The flush's request holds the file until then, so no write joins the buffer or
 // grows it, and unbuffer, the one other place that frees it, leaves it to flushDone. landed is the end
-// of the file's uncommitted writes that are on the chunks, not in the buffer.
+// of the file's uncommitted writes that are on the chunks, not in the buffer. kept is where the bytes start
+// that no flush's answer covers, base until one is sent, which a successor flushes.
 type wbuf struct {
 	buf          core.IOBuf
 	size         int
 	at, base, hi uint64
 	charged      uint64
 	landed       uint64
+	kept         uint64
 }
 
 // blocks is the physical blocks a write of [a, b) touches.
@@ -47,7 +49,7 @@ func (m *Machine) buffer(o *op, n *node, data []byte) bool {
 		}
 		base, hi = min(base, w.base), max(hi, w.hi)
 	}
-	if !m.room(w, base, hi) {
+	if !m.room(n, base, hi) {
 		return false
 	}
 	add := blocks(base, hi) - w.charged
@@ -58,19 +60,22 @@ func (m *Machine) buffer(o *op, n *node, data []byte) bool {
 		}
 		return false
 	}
-	copy(m.pool.Bytes(w.buf)[off-w.at:], data)
+	m.listFirst(o)
+	copy(m.buffers().Bytes(w.buf)[off-w.at:], data)
 	if w.charged == 0 {
 		w.landed, m.changed = n.written, true
 	}
-	w.base, w.hi, w.charged = base, hi, w.charged+add
+	w.base, w.kept, w.hi, w.charged = base, base, hi, w.charged+add
 	o.wctime = n.attr.Ctime
 	m.count(o, n)
 	return true
 }
 
-// room makes w's buffer hold [base, hi), growing it by doubling within the chunk, and reports
-// whether the mount's share of the pool and the pool had room.
-func (m *Machine) room(w *wbuf, base, hi uint64) bool {
+// room makes n's buffer hold [base, hi), growing it by doubling within the chunk, and reports
+// whether the mount's share of the pool and the pool had room. The buffer a larger one replaces is freed
+// once the entry names that one.
+func (m *Machine) room(n *node, base, hi uint64) bool {
+	w, pool := &n.wb, m.buffers()
 	at := base / core.BlockSize * core.BlockSize
 	if w.buf != core.NoBuf && at >= w.at && hi <= w.at+uint64(w.size) {
 		return true
@@ -83,20 +88,22 @@ func (m *Machine) room(w *wbuf, base, hi uint64) bool {
 	if m.wbBytes-w.size+size > m.cfg.WriteBack {
 		return false
 	}
-	b, err := m.pool.Alloc(size)
+	b, err := pool.Alloc(size)
 	if err != nil {
 		return false
 	}
-	if w.buf != core.NoBuf {
-		copy(m.pool.Bytes(b)[w.base-at:], m.pool.Bytes(w.buf)[w.base-w.at:w.hi-w.at])
-		m.pool.Free(w.buf)
-	}
+	old := *w
 	m.wbBytes += size - w.size
 	w.buf, w.size, w.at = b, size, at
+	if old.buf != core.NoBuf {
+		copy(pool.Bytes(b)[w.base-at:], pool.Bytes(old.buf)[w.base-old.at:w.hi-old.at])
+		m.keep(n)
+		pool.Free(old.buf)
+	}
 	return true
 }
 
-// count counts o's write as acknowledged, for the size the next commit sets.
+// count counts o's write as acknowledged, for the size the next commit sets, and has its entry hold it.
 func (m *Machine) count(o *op, n *node) {
 	was, wrote := uncommitted(n), n.wrote
 	end := o.req.Offset + uint64(o.req.Size)
@@ -109,6 +116,8 @@ func (m *Machine) count(o *op, n *node) {
 	}
 	n.wrote, n.lastWrite, n.writes = true, max(n.lastWrite, o.now), n.writes+1
 	m.changed = m.changed || !wrote || !was && uncommitted(n)
+	n.entry.Ino = o.req.NodeID
+	m.keep(n)
 	step := trace.FileWrote
 	if o.step != writeChunk {
 		step = trace.FileBuffered
@@ -133,7 +142,7 @@ func (m *Machine) flush(o *op, n *node, out *Output) bool {
 	if w.base == w.hi || m.plant.flushSkipped {
 		return true
 	}
-	m.chunks(o, ChunkCall{Off: w.base, Data: m.pool.Bytes(w.buf)[w.base-w.at : w.hi-w.at], Granted: true}, out)
+	m.chunks(o, ChunkCall{Off: w.base, Data: m.buffers().Bytes(w.buf)[w.base-w.at : w.hi-w.at], Granted: true}, out)
 	o.flush, o.flushed = true, w.charged
 	w.base, w.charged = w.hi, 0
 	return false
@@ -142,19 +151,21 @@ func (m *Machine) flush(o *op, n *node, out *Output) bool {
 // flushDone takes o's flush completed: its blocks flushed, its buffer freed, and a failure told to
 // the file's handles. With none left that could write, a failure is counted instead, and the size the
 // next commit sets covers only the writes that landed. A node that owes nothing lost its writes at a
-// fence, which told or counted them.
+// fence, which told or counted them. The entry lets go of the flushed bytes here, before o goes on to whatever
+// waited for them, and of lost ones only once the state tells of the loss.
 func (m *Machine) flushDone(o *op, n *node, out *Output) {
 	m.cfg.Grants.Flushed(m.cfg.Pool, o.flushed)
 	e, landed := o.flushErr, n.wb.landed
 	o.flush, o.flushed, o.flushErr, m.changed = false, 0, 0, true
-	m.unbuffer(n)
-	m.note(o, trace.FileFlushed, m.dataIno(o), 0)
 	if e != 0 {
 		if n.wrote && m.unheard(m.dataIno(o), e) {
 			lower(n, m.dataIno(o), landed, out)
 		}
 		m.tellLoss(o, e)
+		m.tellNow()
 	}
+	m.unbuffer(n)
+	m.note(o, trace.FileFlushed, m.dataIno(o), 0)
 }
 
 // tellLoss sets loss e on every handle of the session open on o's file, reported once to each at
@@ -186,14 +197,17 @@ func (m *Machine) through(o *op) {
 }
 
 // unbuffer drops n's buffer, its bytes counted flushed, unless a flush in flight sends it: that has
-// every byte, and flushDone drops it.
+// every byte, and flushDone drops it. The entry lets go of the bytes first in both cases.
 func (m *Machine) unbuffer(n *node) {
-	w := &n.wb
+	w := n.wb
 	if w.buf == core.NoBuf || n.busy != nil && n.busy.flush {
+		n.wb.kept = w.hi
+		m.keep(n)
 		return
 	}
+	n.wb = wbuf{}
+	m.keep(n)
 	m.cfg.Grants.Flushed(m.cfg.Pool, w.charged)
-	m.pool.Free(w.buf)
+	m.buffers().Free(w.buf)
 	m.wbBytes -= w.size
-	*w = wbuf{}
 }

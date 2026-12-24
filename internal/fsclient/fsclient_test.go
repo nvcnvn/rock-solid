@@ -79,11 +79,18 @@ func newMount(t testing.TB, cfg Config) *mount {
 	if cfg.SlotLimit == 0 {
 		cfg.SlotLimit = 1 << 20
 	}
+	if *keptMounts && cfg.WriteBack > 0 && cfg.Kept == nil {
+		cfg.Kept = newArea(t, 64<<20, 1<<13)
+	}
 	m := New(cfg)
 	m.left = meta.SessionLease
 	// The kernel asks for the root's attributes before anything is made in it.
 	m.node(meta.RootInode).attr = rootAttr
-	return &mount{t: t, m: m, s: s, call: CallTruncate, ctx: core.Context{Pool: sim.NewPool(64<<20, 1<<16)}, now: 1_000_000_000, data: map[uint64][]byte{}, vers: map[core.ChunkID]uint64{}}
+	h := &mount{t: t, m: m, s: s, call: CallTruncate, ctx: core.Context{Pool: sim.NewPool(64<<20, 1<<16)}, now: 1_000_000_000, data: map[uint64][]byte{}, vers: map[core.ChunkID]uint64{}}
+	if a, ok := cfg.Kept.(*area); ok {
+		a.machine = func() *Machine { return h.m }
+	}
+	return h
 }
 
 // apply applies t as a shard does, refusing it first if it does not pass Check.
@@ -161,6 +168,9 @@ func (h *mount) waitsAreOwed() {
 func (h *mount) serve() {
 	for {
 		h.waitsAreOwed()
+		if a, ok := h.m.cfg.Kept.(*area); ok {
+			a.saw(&h.out)
+		}
 		o := h.out
 		h.out = Output{}
 		for b := o.Replies; len(b) > 0; b = b[binary.LittleEndian.Uint32(b):] {

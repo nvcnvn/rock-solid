@@ -402,7 +402,7 @@ replay/neg-no-mark	meta.noMark	TestFilesystemPlantsAreCaughtAcrossElections	fscl
 replay/neg-no-window	fsclient.oldestResending	TestAWaitedCallTakenForALateCopyFailsAndIsCounted
 replay/neg-remove-marks	open	Replay records of a departed session are removed
 keepbuf/neg-answer-before-entry	open	Write-back buffers that outlive the daemon
-keepbuf/neg-append-again	open	Write-back buffers that outlive the daemon
+keepbuf/neg-append-again	fsclient.listedLate	TestTheStateListsAnAppendBeforeItsEntry
 keepbuf/neg-append-forgotten	open	Write-back buffers that outlive the daemon
 keepbuf/neg-clear-at-send	open	Write-back buffers that outlive the daemon
 keepbuf/neg-clear-before-loss	open	Write-back buffers that outlive the daemon
