@@ -145,10 +145,12 @@ uses it.
   later restart does not bring the record back. If another disk holds what the record held, the PGs take it from
   there; if none does, that write is lost. The one exception is damage in two places of the log at once, after
   which a restart may bring the record back without saying so ([#491](https://github.com/nvcnvn/rock-solid/issues/491)). Deciding needs
-  another member of each PG up; usually it clears by itself within seconds. A PG that stays stuck had
-  no other member up while the disk was: `explain disk` names the PGs and `explain pg` what its
-  peering waits on. Bring one of them back; if none will return, [give the chunks up](disks.md#give-up-chunks-no-disk-holds).
-  Chunks that disk cannot prove then stay unfound until a second give-up.
+  another member of each PG up; usually it clears by itself within seconds. If a PG stays stuck, `explain disk`
+  names it and `explain pg` says what it needs. If it waits on disks that are off, bring one of them back.
+  If those disks are dead, [declare them lost](disks.md#replace-a-dead-disk), then run `rock-solid pg give-up`.
+  If every disk left passed a lost record, bring back any other member that is off, or declare it lost
+  if it is dead. Then run `rock-solid pg give-up`: it [goes on with what they hold](disks.md#give-up-chunks-no-disk-holds). Never declare a disk lost that is up: it
+  may hold the only copy. Chunks that no disk left can prove complete stay unfound until a second give-up.
 - **A disk rebuilding its index** (`disk_rebuilding`): the disk's store found its chunk index damaged
   and rebuilds it from its log. It serves nothing meanwhile, so its PGs run a copy short, and its lost
   PGs aren't known until it finishes. It clears by itself in about the time a restart of the node

@@ -1715,6 +1715,13 @@
         "peering_given_up": {
           "type": "boolean"
         },
+        "peering_lost": {
+          "items": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "type": "array"
+        },
         "peering_persist": {
           "type": "boolean"
         },
