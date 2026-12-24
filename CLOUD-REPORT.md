@@ -1,12 +1,12 @@
 READY: none of the runs these commits now allow is a wrong one. Two traces the check still refuses are the base's; one, `recall-mixed-26-2`, sits in the gate's window and will turn a gate red.
 
-Branch `cloud/rejected2-d`: the eight commits reviewed and one new, on `cloud/base-stack4-b` (2ac1d584); its last three commits are this report alone. Earlier states, not to land: `cloud/rejected2`, `-b`, `-c` (on base-stack-h).
+Branch `cloud/rejected2-d`: the eight commits reviewed and one new, on `cloud/base-stack4-b` (2ac1d584); its last four commits are this report alone. Earlier states, not to land: `cloud/rejected2`, `-b`, `-c` (on base-stack-h).
 Mailbox: the notes of 11:00, 13:45 and 13:53 were found and followed. 7d0285cb1 is on main already, so it is not among the commits.
 
 # For you to decide
 
 1. **`recall-mixed-26-2` is refused on base-stack4-b alone**, with the same recording byte for byte: `ExtensionNeverExposes` broken by line 139, a commit. On base-stack-h
-   seed 26 passes, as its run differs there. `recall-mixed-78553215-4` (first seed 78553144) is refused the same way on base-stack-h and here.
+   seed 26 passes, as its run differs there. `recall-mixed-78553215-4` (first seed 78553144) is refused the same way on base-stack-h; I did not run it here.
    In both, a client asks for a settle of a dead client's bytes, clients answer its drain, and a commit then grows the file past them. The recall trace check has no step that
    frees those bytes, so I think the check is short, not the code; I did not prove it.
 2. **`resend-78553200` is refused on base-stack4-b alone** (same recording): line 1338, a primary's own refill of interval 10 mapped after interval 11 activated. Its source, disk 3, is no
