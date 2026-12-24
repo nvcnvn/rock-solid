@@ -8,35 +8,39 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/meta"
 )
 
-// The purge run's mount sends a write again that a primary refused for an unheard session, as after a
-// failover, once no node counts one, and the write lands.
-func TestThePurgeRunSendsAgainAWriteRefusedForAnUnheardSession(t *testing.T) {
-	again := 0
+// The purge run's mount writes while the nodes count a session their new leader has not heard from, as after a failover:
+// no write is refused for space, and those that waited land once no node counts one.
+func TestThePurgeRunsWritesWaitForAnUnheardSession(t *testing.T) {
+	waited := 0
 	for seed := range uint64(12) {
 		r := newPurgeRun(t, seed, purgePlants{})
 		if err := r.volumes(); err != nil {
 			t.Fatal(err)
 		}
 		r.s.CrashFor(uint32(r.nodesRun.leader())+firstVoter, 30*Interval)
-		if !r.until(10*Interval, r.granted) {
+		if !r.until(10*Interval, r.unheard) {
 			t.Fatalf("seed %d: no node counts an unheard session", seed)
 		}
 		r.until(core.Tick(seed%4)*100_000, func() bool { return false })
-		refused := 0
-		r.planted = func() { refused = max(refused, len(r.refused)) }
+		left := 0
+		r.planted = func() {
+			if r.unheard() {
+				left = r.vols*r.files*fileChunks - r.written
+			}
+		}
 		if err := errors.Join(r.write(), r.purgeErr); err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
-		again += refused
+		waited += left
 	}
-	if again == 0 {
-		t.Error("no write was refused")
+	if waited == 0 {
+		t.Error("no write waited")
 	}
-	t.Logf("%d writes sent again", again)
+	t.Logf("%d writes waited", waited)
 }
 
-// A primary that goes on counting a grant the leader no longer does, as one full for good, fails the
-// purge run: no write it refuses is sent again.
+// A primary that takes what it counts for unheard sessions for grants it knows, as one of a release before the leader told
+// them apart, fails the purge run: it refuses a write for space, which its client does not send again.
 func TestAPrimaryThatStaysFullFailsThePurgeRun(t *testing.T) {
 	r := newPurgeRun(t, 0, purgePlants{})
 	if err := r.volumes(); err != nil {
@@ -44,13 +48,10 @@ func TestAPrimaryThatStaysFullFailsThePurgeRun(t *testing.T) {
 	}
 	r.take = func(_ *devMachine, o *Output) {
 		for i := range o.Grants {
-			o.Grants[i].Grant = meta.WritebackBuffer
+			o.Grants[i].Grant, o.Grants[i].Unheard = meta.WritebackBuffer, 0
 		}
 	}
 	r.until(3*Interval, func() bool { return false })
-	if r.granted() {
-		t.Fatal("a node counts a grant")
-	}
 	if err := errors.Join(r.write(), r.purgeErr); err == nil {
 		t.Fatal("every write was answered OK")
 	}

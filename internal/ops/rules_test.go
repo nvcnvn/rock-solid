@@ -75,6 +75,10 @@ var scenarios = map[string]func(c *cluster){
 	"export_overdue": func(c *cluster) {
 		c.node(10).Ctl.Export = Export{At: 1795576620, Verified: true, LastVerified: 1795576620, Every: 86400}
 	},
+	"writes_wait": func(c *cluster) {
+		p := &c.node(10).Leader.Pools[0]
+		p.WritesWait, p.UnheardMounts, p.Unheard = true, 2, 2*65536
+	},
 	"near_full":        func(c *cluster) { c.node(10).Leader.Pools[0].NearFull = true },
 	"stuck":            func(c *cluster) { c.node(10).Leader.Pools[0].Stuck = []uint32{2} },
 	"cannot_reprotect": func(c *cluster) { c.node(10).Leader.Pools[0].CannotReprotect = true },

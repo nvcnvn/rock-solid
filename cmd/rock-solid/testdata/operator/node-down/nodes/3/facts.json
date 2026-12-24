@@ -60,7 +60,7 @@
     "class": "ssd",
     "device": "1536",
     "disk": 4,
-    "down_age_us": 99185,
+    "down_age_us": 6578,
     "drain": false,
     "gone": false,
     "hold": false,
@@ -355,7 +355,7 @@
      "out": false,
      "window_us": 86400000000
     },
-    "heard_age_us": 679833,
+    "heard_age_us": 643485,
     "mark": "up",
     "slow_in_flap_window": false,
     "stalled_in_flap_window": false
@@ -370,7 +370,7 @@
      "out": false,
      "window_us": 86400000000
     },
-    "heard_age_us": 322787,
+    "heard_age_us": 510081,
     "mark": "up",
     "slow_in_flap_window": false,
     "stalled_in_flap_window": false
@@ -385,7 +385,7 @@
      "out": false,
      "window_us": 86400000000
     },
-    "heard_age_us": 322787,
+    "heard_age_us": 510081,
     "mark": "up",
     "slow_in_flap_window": false,
     "stalled_in_flap_window": false
@@ -393,7 +393,7 @@
    {
     "cause": "silent",
     "disk": 4,
-    "down_age_us": 10726492,
+    "down_age_us": 10733839,
     "flaps": 1,
     "flicker": {
      "count": 0,
@@ -401,7 +401,7 @@
      "out": false,
      "window_us": 86400000000
     },
-    "heard_age_us": 15726492,
+    "heard_age_us": 15733840,
     "mark": "down",
     "slow_in_flap_window": false,
     "stalled_in_flap_window": false
@@ -410,12 +410,12 @@
   "evictions": null,
   "nodes": [
    {
-    "heard_age_us": 679946,
+    "heard_age_us": 643589,
     "node": 4,
     "release": 1
    },
    {
-    "heard_age_us": 322890,
+    "heard_age_us": 510177,
     "node": 5,
     "release": 1
    }
@@ -563,8 +563,11 @@
     "stranded": false,
     "stuck": null,
     "unbalanced": false,
+    "unheard_blocks": 0,
+    "unheard_mounts": 0,
     "unsized_disks": null,
-    "write_limit_percent": 20
+    "write_limit_percent": 20,
+    "writes_wait": false
    }
   ],
   "removed_voters": null,
@@ -574,29 +577,29 @@
  "links": null,
  "loop_pairs": [
   {
-   "given_left_us": 2987269,
+   "given_left_us": 2981581,
    "given_support": 1,
-   "held_left_us": 2128628,
+   "held_left_us": 2128672,
    "held_support": 1,
    "loop": 0,
    "margin_ppm": 10000,
    "peer_loop": 0,
    "peer_node": 1,
-   "rate_bound_ppm": 979277,
+   "rate_bound_ppm": 981635,
    "shortest_round_trip_us": 103,
    "step_check_trips": 0,
    "widened": false
   },
   {
-   "given_left_us": 3370859,
+   "given_left_us": 3370749,
    "given_support": 1,
-   "held_left_us": 2128628,
+   "held_left_us": 2128672,
    "held_support": 1,
    "loop": 0,
    "margin_ppm": 10000,
    "peer_loop": 0,
    "peer_node": 2,
-   "rate_bound_ppm": 966612,
+   "rate_bound_ppm": 966656,
    "shortest_round_trip_us": 103,
    "step_check_trips": 0,
    "widened": false
@@ -623,7 +626,7 @@
  "mounts": null,
  "node": {
   "answer_built_us": 0,
-  "boottime_us": 38931475,
+  "boottime_us": 38931431,
   "flags": null,
   "hosts": [
    {
@@ -638,7 +641,7 @@
    }
   ],
   "id": 3,
-  "monotonic_raw_us": 38931701,
+  "monotonic_raw_us": 38931657,
   "release": 1,
   "roles": [
    "control-plane"
@@ -676,7 +679,7 @@
    "leader": 3,
    "leader_changes": [
     {
-     "age_us": 28775058,
+     "age_us": 28775014,
      "leader": 3,
      "term": 1
     }

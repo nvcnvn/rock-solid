@@ -71,18 +71,18 @@ type swarmRun struct {
 	swarmCounts
 }
 
-// swarmCounts is what a run did: its calls, those excused for failing EIO and for ENOSPC, the log's locks granted,
+// swarmCounts is what a run did: its calls, those excused for failing EIO, the log's locks granted,
 // those granted after another mount's process held it, the log's reads checked and those left out as the kernel dropped an
 // attribute answer, its appends let go of, the names job's calls placed, the file job's reads held to an earlier close,
 // the commit job's fsyncs that succeeded, its reads checked against them, those of what a dead machine's had and the
 // synced pages read back at the end, the chunk versions acknowledged, and each fault and each pair of faults within pairWithin that took effect.
 type swarmCounts struct {
-	calls, excused, noSpace, locks, handed, logReads, dropped, appends, names int
-	closeReads, syncsKept, syncReads, deadReads, readBack, versions           int
-	adopted, lapsed                                                           int
-	fired                                                                     [swarmFaults]int
-	pairs                                                                     [swarmFaults][swarmFaults]int
-	skipped                                                                   map[int]int
+	calls, excused, locks, handed, logReads, dropped, appends, names int
+	closeReads, syncsKept, syncReads, deadReads, readBack, versions  int
+	adopted, lapsed                                                  int
+	fired                                                            [swarmFaults]int
+	pairs                                                            [swarmFaults][swarmFaults]int
+	skipped                                                          map[int]int
 }
 
 func newSwarmRun(t testing.TB, seed uint64, d swarmDraw, plant func(w *swarmRun)) *swarmRun {
@@ -318,7 +318,7 @@ type namedCount struct {
 
 // each is c's plain counts by name.
 func (c *swarmCounts) each() []namedCount {
-	return []namedCount{{"calls", &c.calls}, {"excused", &c.excused}, {"noSpace", &c.noSpace}, {"locks", &c.locks}, {"handed", &c.handed},
+	return []namedCount{{"calls", &c.calls}, {"excused", &c.excused}, {"locks", &c.locks}, {"handed", &c.handed},
 		{"logReads", &c.logReads}, {"dropped", &c.dropped}, {"appends", &c.appends}, {"names", &c.names}, {"closeReads", &c.closeReads},
 		{"syncsKept", &c.syncsKept}, {"syncReads", &c.syncReads}, {"deadReads", &c.deadReads}, {"readBack", &c.readBack}, {"versions", &c.versions}, {"adopted", &c.adopted}, {"lapsed", &c.lapsed}}
 }
@@ -362,7 +362,7 @@ func TestTheSwarmRunKeepsItsInvariants(t *testing.T) {
 			}
 			t.Fatalf("seed %d: %s\n%v\n%v", seed, openBugsString(), &w.draw, err)
 		}
-		if all.add(&w.swarmCounts); (w.excused+w.noSpace)*2 > w.calls {
+		if all.add(&w.swarmCounts); w.excused*2 > w.calls {
 			hollow++
 		}
 	})
@@ -373,7 +373,7 @@ func TestTheSwarmRunKeepsItsInvariants(t *testing.T) {
 	if s := all.short(); len(s) != 0 {
 		t.Errorf("over the seeds no run showed %v", s)
 	}
-	if n := all.excused + all.noSpace; n*excusedShare > all.calls || hollow > 0 {
+	if n := all.excused; n*excusedShare > all.calls || hollow > 0 {
 		t.Errorf("%d of %d calls were excused, and most of a run's in %d runs", n, all.calls, hollow)
 	}
 }

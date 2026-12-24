@@ -54,9 +54,6 @@ type swarmMount struct {
 	// whose READs through any cached handle fail EIO until every one has reported.
 	lost   map[uint64]bool
 	lostAt map[uint64]core.Tick
-	// noSpaceAt is when a device last refused one of the mount's writes for space: a new leader counts each
-	// session it has not heard from at meta.WritebackBuffer, more than the run's disks hold.
-	noSpaceAt core.Tick
 	// writing is the chunk of each write sent and not yet answered.
 	writing map[core.RequestID]core.ChunkID
 	upd     chunkstore.Update
@@ -89,8 +86,6 @@ func (m *swarmMount) answered(c *core.Context, ev *core.Event) {
 	}
 	switch c, ok := m.writing[m.rp.ID]; {
 	case !ok:
-	case m.rp.Status == chunkstore.StatusNoSpace:
-		m.noSpaceAt = m.w.s.Time()
 	case m.rp.Status == chunkstore.StatusOK:
 		m.w.acked[chunkstore.ChunkVersion{Chunk: c, Version: m.rp.Version}] = true
 		delete(m.writing, m.rp.ID)

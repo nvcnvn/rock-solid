@@ -16,8 +16,9 @@ type replicaPlants struct {
 	fullNoSource, fullOnlyAtDecision, trustPG, formerNoSource, formerGatedNoSource, formerNewestOnly bool
 	// copyPastGrants copies onto a disk into the room the grants outstanding on it were promised,
 	// copyBeforeGrants before the grants it holds are as of the interval; grantsUncounted admits a
-	// plain write against a member's fill alone, its pool's grants left out.
-	copyPastGrants, copyBeforeGrants, grantsUncounted bool
+	// plain write against a member's fill alone, its pool's grants left out; unheardNoSpace refuses for
+	// space a write that only the grants of mounts the leader has not heard from make too much.
+	copyPastGrants, copyBeforeGrants, grantsUncounted, unheardNoSpace bool
 	// neverAsk has a restarted primary ask for no new interval, memberNoAsk a restarted member; sendEpoch has a member accept a
 	// write only under the table epoch it was sent in; sameMembers has a member accept a write
 	// tagged with an earlier interval whose members' disks are those of its current one;

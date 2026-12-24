@@ -38,20 +38,24 @@ type Issuer struct {
 
 // PoolGrant is a pool's grant in a session heartbeat's answer, in blocks, or its grants outstanding
 // in the answer to a node's report, which also carries its write_limit, 0 for each disk's default,
-// and its available figure in blocks as of the last step, which statfs reports.
+// its available figure in blocks as of the last step, which statfs reports, and Unheard, the part of
+// Grant that stands for mounts the leader has not heard from (Control.Unheard).
 type PoolGrant struct {
 	Pool       core.PoolID
 	Grant      uint64
 	WriteLimit uint8
 	Available  uint64
+	Unheard    uint64
 }
 
 // grantEntry is a session's grant in a pool: its last ask and buffered blocks, the grant last
-// sent, what the leader counts it at, and the flush count last heard.
+// sent, what the leader counts it at, the flush count last heard, the grant it last said it holds, and
+// whether count is still writeback_buffer for want of an echo of a grant of this lease.
 type grantEntry struct {
-	session                              uint64
-	pool                                 core.PoolID
-	ask, buffered, grant, count, flushed uint64
+	session                                    uint64
+	pool                                       core.PoolID
+	ask, buffered, grant, count, flushed, held uint64
+	assumed                                    bool
 }
 
 // poolGrants is a pool's room for grants as of the last Step, its flushes not yet in the fills
@@ -79,6 +83,8 @@ type poolGrants struct {
 	flushes []flushAt
 	figures chunkstore.Figures
 	cond    chunkstore.Conditions
+	// waits is whether a disk reaches its limit only with the unheard part of the grants counted.
+	waits bool
 }
 
 type diskGap struct {
@@ -124,8 +130,30 @@ type grantPlants struct {
 // node's report carries for write_limit admission and recovery's room check.
 func (c *Control) Granted(id core.PoolID) uint64 { return c.counted(id, 0) }
 
+// Unheard is how many sessions the leader has not heard from about pool id, and how much of Granted
+// stands for what they may hold of an earlier leader's grants, not for anything they said they hold
+// or this leader gave. A primary has a write that only this part makes too much sent again, rather
+// than refuse it for space. A session is heard from once it echoed a grant of this leader lease, or
+// said that it names no such pool, and is counted no more once it leaves the table.
+func (c *Control) Unheard(id core.PoolID) (mounts int, blocks uint64) {
+	c.each(id, func(s *SessionEntry, e *grantEntry) {
+		if n := c.assumed(s, e); n > 0 {
+			mounts, blocks = mounts+1, blocks+n
+		}
+	})
+	return mounts, blocks
+}
+
+// WritesWait reports whether, as of the last Step, pool id has room but for the unheard part of its
+// grants, so writes that add data to a disk at its limit are sent again until those mounts are heard from.
+func (c *Control) WritesWait(id core.PoolID) bool {
+	pg := c.poolGrant(id)
+	return pg != nil && pg.ready && pg.waits
+}
+
 // Capacity is pool id's capacity figures and conditions as of the last Step, false before the
-// leader has a fill of every disk holding a member of it.
+// leader has a fill of every disk holding a member of it. They leave out the unheard part of the
+// pool's grants, as a primary's refusal for space does.
 func (c *Control) Capacity(id core.PoolID) (*chunkstore.Figures, *chunkstore.Conditions, bool) {
 	pg := c.poolGrant(id)
 	if pg == nil || !pg.ready {
@@ -274,6 +302,18 @@ func (c *Control) countOf(s *SessionEntry, e *grantEntry) uint64 {
 	return 0
 }
 
+// assumed is the part of countOf(s, e) that nothing s said, nor a grant of this lease, accounts for.
+func (c *Control) assumed(s *SessionEntry, e *grantEntry) uint64 {
+	n := c.countOf(s, e)
+	switch {
+	case e == nil:
+		return n
+	case !e.assumed:
+		return 0
+	}
+	return n - min(n, max(e.grant, e.buffered, e.held))
+}
+
 // countPools sets each pool's total from the session table, after a change to what it counts
 // other than a heartbeat's own or a session first heard.
 func (c *Control) countPools() {
@@ -376,7 +416,7 @@ func (c *Control) grantPool(t core.Tick, session uint64, issuer Issuer, pb *Pool
 		// this lease holds includes yet; and until it echoes a grant of this lease, an earlier
 		// lease's late reply may still reach it.
 		pg.flush(t, k1*pb.Held)
-		key.count, key.flushed = WritebackBuffer, pb.Flushed
+		key.count, key.flushed, key.assumed = WritebackBuffer, pb.Flushed, true
 		if c.gplant.unheardZero {
 			key.count = pb.Held
 		}
@@ -391,9 +431,9 @@ func (c *Control) grantPool(t core.Tick, session uint64, issuer Issuer, pb *Pool
 	}
 	e.flushed = pb.Flushed
 	if pb.Held == e.grant && issuer == c.issuer {
-		e.count = e.grant
+		e.count, e.assumed = e.grant, false
 	}
-	e.ask, e.buffered = min(pb.Ask, WritebackBuffer), min(pb.Buffered, WritebackBuffer)
+	e.ask, e.buffered, e.held = min(pb.Ask, WritebackBuffer), min(pb.Buffered, WritebackBuffer), pb.Held
 	// It buffered under its old grant until the reply shrinking it arrived.
 	e.count = max(e.count, e.buffered)
 	g := uint64(0)
@@ -567,7 +607,8 @@ func (c *Control) Membership(t lease.Time, m *Membership, at func(d *DiskEntry) 
 		m.Disks = append(m.Disks, DiskAddr{Disk: d.ID, Log: d.Log, At: loop, Blocks: f.blocks, Reserve: f.reserve, Live: f.live, Filled: fresh})
 	}
 	for _, pg := range c.pgrants {
-		m.Grants = append(m.Grants, PoolGrant{Pool: pg.id, Grant: c.Granted(pg.id), WriteLimit: pg.writeLimit, Available: pg.figures.Available})
+		_, unheard := c.Unheard(pg.id)
+		m.Grants = append(m.Grants, PoolGrant{Pool: pg.id, Grant: c.Granted(pg.id), WriteLimit: pg.writeLimit, Available: pg.figures.Available, Unheard: unheard})
 	}
 	// ponytail: every entry in every answer, as a restarted node needs the settings of each group
 	// its disks may hold before they recover; an answer past core.MaxMsgData is not sent, so send
@@ -652,7 +693,9 @@ func (c *Control) grantStep(now core.Tick, leased bool, ds []chunkstore.Disk, mo
 			}
 			cover = min(cover, f.at)
 		}
-		pg.figures = cp.Pool.Capacity(disks, c.counted(cp.ID, 0), now)
+		all := c.counted(cp.ID, 0)
+		_, unheard := c.Unheard(cp.ID)
+		pg.figures = cp.Pool.Capacity(disks, all-unheard, now)
 		for _, df := range pg.figures.Disks {
 			if f := c.diskFill(df.ID); slices.ContainsFunc(disks, func(d chunkstore.Disk) bool { return d.ID == df.ID && d.Mark == chunkstore.MarkUp }) {
 				// Recovery's room check keeps a chunk for the copy it starts, so within a chunk of
@@ -674,6 +717,11 @@ func (c *Control) grantStep(now core.Tick, leased bool, ds []chunkstore.Disk, mo
 		}
 		pgs := c.copying(cp.ID, pt)
 		pg.cond.Update(&pg.figures, !slices.Contains(moved, cp.ID) && pt.Recovered(), pgs)
+		pg.waits = false
+		if unheard > 0 && !pg.cond.Full {
+			whole := cp.Pool.Capacity(disks, all, now)
+			pg.waits = slices.ContainsFunc(whole.Disks, func(d chunkstore.DiskFigures) bool { return d.Blocks != 0 && d.Full() })
+		}
 		c.watch.Watch(now, pt, &pg.cond)
 		copying := slices.Contains(moved, cp.ID) || pgs > 0
 		if pg.copying && !copying {
