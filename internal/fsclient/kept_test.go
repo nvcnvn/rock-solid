@@ -33,12 +33,22 @@ func (h *mount) keptSuccessor(ino uint64, keep bool) {
 
 // An append under a lock is in the file once, though its daemon died between the entry that names its
 // bytes and its answer, so that the kernel sends it again: state in, a synced file "aaaa" and an append of "bbbb"
-// taken but not answered; state out, "aaaabbbb". Today it holds, as the crash drops the first copy. With the
-// first copy kept as the design has it, the successor's end of the file counts it, and the resent append goes after
-// it: twice names that outcome, which the build turns into once.
+// taken but not answered; state out, "aaaabbbb". With the first copy dropped, as a crash does today, it lands at the end
+// again. With the first copy kept, the end counts it already, and only the state's list of the appends in hand says
+// where it goes: also when a first successor flushed and committed that copy and died in turn, the append still
+// unanswered. A state written only once the entry is set may not list it, which twice names the outcome of.
 func TestAnAppendResentToAKeptBuffersSuccessor(t *testing.T) {
 	const once, twice = "aaaabbbb", "aaaabbbbbbbb"
-	for keep, want := range map[bool]string{false: once, true: twice} {
+	for _, tc := range []struct {
+		name                    string
+		keep, listed, committed bool
+		want                    string
+	}{
+		{"the first copy dropped", false, true, false, once},
+		{"the first copy kept", true, true, false, once},
+		{"the first copy kept, flushed and committed before a second crash", true, true, true, once},
+		{"the first copy kept, the append in no state", true, false, false, twice},
+	} {
 		h := newMount(t, Config{Grants: granted(0, 16), WriteBack: 1 << 20})
 		ino, fh := h.create(meta.RootInode, "log")
 		h.ok(h.send(lk(fuseproto.OpSetlkw, ino, fh, 1, 0, wholeFile, fuseproto.LockWrite, false)))
@@ -46,18 +56,27 @@ func TestAnAppendResentToAKeptBuffersSuccessor(t *testing.T) {
 		h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFsync, NodeID: ino, Fh: fh}))
 		w := fuseproto.Request{Opcode: fuseproto.OpWrite, NodeID: ino, Fh: fh, Offset: 4, Size: 4, Data: []byte("bbbb"), Flags: openAppend}
 		u := h.send(w)
-		if keep && h.m.nodes[ino].wb.buf == core.NoBuf {
+		if tc.keep && h.m.nodes[ino].wb.buf == core.NoBuf {
 			t.Fatal("the append was not buffered")
 		}
-		h.keptSuccessor(ino, keep)
+		if !tc.listed {
+			h.m.appends = nil
+		}
+		h.keptSuccessor(ino, tc.keep)
+		if tc.committed {
+			h.ok(h.sync(fuseproto.OpFsync, ino, fh))
+			if a := h.attr(ino); a.Size != 8 {
+				t.Fatalf("the successor committed %d bytes, want 8", a.Size)
+			}
+			h.keptSuccessor(ino, true)
+		}
 		w.Unique = u | fuseproto.UniqueResend
 		h.m.Request(&h.ctx, h.now, &w, &h.out)
 		h.serve()
 		h.ok(w.Unique)
 		h.sync(fuseproto.OpFsync, ino, fh) // without the first copy kept it fails, the loss's report
-		got := string(h.data[ino][:h.attr(ino).Size])
-		if got != want {
-			t.Errorf("kept %v: after the append was sent again the file holds %q, want %q", keep, got, want)
+		if got := string(h.data[ino][:h.attr(ino).Size]); got != tc.want {
+			t.Errorf("%s: after the append was sent again the file holds %q, want %q", tc.name, got, tc.want)
 		}
 	}
 }
