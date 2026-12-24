@@ -4,7 +4,7 @@
 # the others: one that exits 255, boxrun's lost or unreachable runner, or dies before writing its .rc is "lost, not run",
 # records no pass, and makes the exit 1. Each run's logs are a directory of its own under $logs, kept a week, as two runs of
 # one branch may overlap. Test: pregate-selftest.sh.
-# shellcheck disable=SC2154 # pregate.sh sets t, head and ledger, and branch, full, est and walls, where the minutes go
+# shellcheck disable=SC2154 # pregate.sh sets t, head and ledger, and branch, full, est, whole and walls, where the minutes go
 find "$logs" -mindepth 1 -maxdepth 1 -mtime +7 -exec rm -rf {} +
 logs=$(mktemp -d "$logs/$(date +%m%d-%H%M%S)-XXXXXX")
 start=$SECONDS
@@ -44,7 +44,7 @@ while IFS=$'\t' read -r name _ cmd ids; do
 		case $name in
 		# A package can pass go test and fail, or never reach, gate-test.sh's race or crash run of it; a plain go test has none.
 		test-*) if [[ $cmd == *" go test "* ]] || grep -q '^gate-test: every run ended$' "$log"; then sed "s|$(go list -m)/|./|" "$log" | awk '$1 == "ok" { ok[$2] } $1 == "FAIL" { bad[$2] } END { for (p in ok) if (p ~ /^\.\// && !(p in bad)) print "test " p }'; fi ;;
-		seeds-*) sed -n 's/^ok \([^ ]*\) \([^:]*\):.*/seed \1 \2/p' "$log" ;;
+		seeds-*) r=${cmd#*SEEDS_RANGE=}; sed -n "s/^ok \([^ ]*\) \([^:]*\):.*/seed \1 \2 ${r%% *}/p" "$log" ;;
 		models-*) sed -n 's/^ok   \([^ :]*\): .*/model \1/p' "$log" ;;
 		esac
 	fi | sort -u | while read -r id; do record "$id"; done
@@ -62,6 +62,7 @@ while IFS=$'\t' read -r name _ cmd ids; do
 	fi
 	printf '%-18s %-8s %6s  %s\n' "$name" "${where:-?}" "$secs" "$result"
 done <"$t/runs"
+[ -z "${whole:-}" ] || [ $fail = 1 ] || record full
 echo "wall $((SECONDS - start)) s; passes recorded in $ledger"
 [ -z "${walls:-}" ] || printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$(date +%FT%T)" "$branch" "${head:0:9}" "${full:+full}" $(((SECONDS - start + 30) / 60)) "$est" $fail >>"$walls"
 [ -z "${gate_only:-}" ] || echo "$gate_only"

@@ -13,12 +13,13 @@
 #                                        seconds alone, by which plan lists stage 2's models. The parts go by the sweep's ledger (the regression
 #                                        range each test runs, the last main passed; range 0 with none) and the newest gate's
 #                                        seed-times artifact (each test's seconds as last measured)
+#   scripts/gate-changes.sh --ledger DIR writes DIR/ledger.tsv, the sweep's ledger from its branch on origin, and fails when it can't be had
 #   scripts/gate-changes.sh --end-sweep  a gate comes before the seed sweep: cancels each sweep run not yet down to its
 #                                        record job, as an agent's try run does
 # --jobs and --end-sweep read GitHub through gh; --jobs needs GH_REPO and gate-plan.sh's EVENT, MAC_RUNNERS, RECHECK, CODE and
 # CONFORM (EVENT=pull_request plans for hosted runners alone, as on a machine that can't see the others).
 set -euo pipefail
-usage="usage: $0 DIR [BASE] | --jobs DIR | --end-sweep"
+usage="usage: $0 DIR [BASE] | --jobs DIR | --ledger DIR | --end-sweep"
 
 case ${1:?$usage} in
 --end-sweep)
@@ -29,13 +30,18 @@ case ${1:?$usage} in
 	done
 	exit 0
 	;;
+--ledger)
+	git fetch -q origin sweep-ledger
+	git show FETCH_HEAD:ledger.tsv >"${2:?$usage}/ledger.tsv"
+	exit 0
+	;;
 --jobs)
 	dir=${2:?$usage}
 	export CHANGED_FILE=$dir/changed SEEDS_DIFF=$dir/seeds.diff
 	tests='[]' seeds=$'[]\n[]'
 	if [ "${CODE:-}" != false ]; then
 		tests=$(scripts/gate-plan.sh --tests)
-		if git fetch -q origin sweep-ledger; then git show FETCH_HEAD:ledger.tsv >"$dir/ledger.tsv"; else : >"$dir/ledger.tsv"; fi
+		scripts/gate-changes.sh --ledger "$dir" || : >"$dir/ledger.tsv"
 		scripts/gate-plan.sh --measured >"$dir/seed-times.tsv" || : >"$dir/seed-times.tsv"
 		seeds=$(TESTS=$tests LEDGER=$dir/ledger.tsv SEED_TIMES=$dir/seed-times.tsv scripts/gate-plan.sh --seeds 1 2)
 	fi

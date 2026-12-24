@@ -273,13 +273,33 @@ pass pm m/neg-a.cfg; lane ready pm "$(tip pm)" || bad "a lane whose models all p
 branch pm2; change pm2 models/m/m2.tla 'beside m'; r merge -q pm2; r push -q origin main
 lane ship pm --reviewed "$(tip pm)" --on main && bad "models rebased onto others shipped unchecked"; has "a rebase onto a change of the same model" 'pm changes models/, and 2 configurations'
 lane ready pm "$(tip pm)" --unchecked "they run in the gate" || bad "--unchecked did not go past it"
-lane; has "the reason" 'seen; models unchecked: they run in the gate$'
+lane; has "the reason" 'seen; unchecked: they run in the gate$'
 lane ship pm --reviewed "$(tip pm)" --on main || bad "the reason ready took did not hold for ship"
-lane; has "one reason, once" 'seen; models unchecked: they run in the gate$'
+lane; has "one reason, once" 'seen; unchecked: they run in the gate$'
 # A lane stacked on it answers for its own change alone.
 branch pn pm; change pn models/n/n.tla '---- MODULE n ---- two'; lane set pn stage=review; lane ready pn "$(tip pn)"; has "a lane on it" 'and 1 configurations'; has "its own" '^  n/ci.cfg$'
 lane ship pn --reviewed "$(tip pn)" --on pm --unchecked "a reason" || bad "ship --unchecked did not go past it"
-lane; has "ship's reason" 'models unchecked: a reason$'; rm "$T/passed"
+lane; has "ship's reason" 'unchecked: a reason$'; rm "$T/passed"
+# A lane that changes Go code, or holds another lane's commits, goes nowhere without a pregate.sh --full pass at the reviewed commit or its tip.
+rm "$T/state/lanes.json"; runs 1 0 completed success main; touch "$T/unproved"; passes=$T/state/runs/pregate/other.tsv
+proved() { printf 'full\t%s\t1\n' "$1" >"$passes"; }
+branch go1; change go1 docs/go1.md one; lane set go1 stage=review
+lane ready go1 "$(tip go1)" || bad "a lane of documents was asked for a full pregate"
+change go1 internal/go1.go one; : >"$T/state/runs/pregate/x.tsv"; printf 'lint\t%s\t1\n' "$(tip go1)" >"$passes"
+lane ready go1 "$(tip go1)" && bad "Go code is ready with no full pregate"; has "why" '^lane: stopped: go1 changes Go code, and no pregate.sh --full passed at '
+has "how to run it" "^Run it first: cd $T/wt/go1 && $T/repo/scripts/dev/pregate.sh --full$"
+refused "a ship of it" 'go1 changes Go code' go1 --reviewed "$(tip go1)" --on main
+lane batch gb "go1:$(tip go1)" --dry && bad "a batch of it"; has "a batch names the lane" 'stopped: go1 changes Go code'
+proved "$(tip go1^)"; refused "a pass at another commit" 'go1 changes Go code' go1 --reviewed "$(tip go1)" --on main
+proved "$(tip go1)"; lane ready go1 "$(tip go1)" || bad "a pass at the commit did not make it ready"
+echo post >"$T/repo/blogs/8.md"; r add -A; r commit -qm post8; r push -q origin main
+lane ship go1 --reviewed "$(tip go1)" --on main || bad "the pass did not hold over ship's own rebase"
+branch md1; change md1 docs/md1.md one; lane set md1 stage=review; branch md2 md1; change md2 docs/md2.md one; lane set md2 stage=review
+lane ready md2 "$(tip md2)" && bad "a stack is ready with no full pregate"; has "whose commits" 'md2 holds the commits of md1 too, and no pregate'
+lane set md1 stage=stopped; refused "a stack of an ended lane" 'md2 holds the commits of md1 too' md2 --reviewed "$(tip md2)" --on main
+lane ready md2 "$(tip md2)" --unchecked "the gate is idle" || bad "--unchecked did not go past it"; lane; has "that reason" ' unchecked: the gate is idle$'
+lane ship md2 --reviewed "$(tip md2)" --on main || bad "the reason did not hold for ship"
+rm "$T/unproved" "$passes"
 # A push that is refused leaves the table as it was; a ship killed before its push took is done over; without the private file none starts.
 hook=$T/origin.git/hooks/pre-receive
 branch nope; change nope nope.go one; lane set nope stage=review

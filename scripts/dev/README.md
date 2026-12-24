@@ -7,7 +7,7 @@ your own worktree, whose committed HEAD they check.
 | Script | What for |
 | --- | --- |
 | `lane.py` (`lanecloud.py`) | the table of the work under way: each lane's stage, last sign of life, gate and next step; decides which reviewed lanes gate alone or together, and sends them; takes in what cloud sessions push; looks for what is stuck |
-| `pregate.sh` (`pregate-run.sh`) | the part of the gate's checks a change is most likely to fail, once before review and after each fix round; its last line names what it left to the gate, `--full` runs that too (all but the gate's fresh seeds and a few it names), `--models` runs only the model configurations named, on hosted, `--dry` prints the plan and both sizes |
+| `pregate.sh` (`pregate-run.sh`) | the part of the gate's checks a change is most likely to fail, once before review and after each fix round; its last line names what it left to the gate, `--full` runs that too, but for [what only the gate runs](#what-only-the-gate-runs), `--models` runs only the model configurations named, on hosted, `--dry` prints the plan and both sizes |
 | `boxrun.sh` | one heavy command on the first Linux machine with room: the Mac's VMs, the laptop, the server, GitHub's hosted runners; while none has room it asks each again every 10 s |
 | `tryrun.sh`, `deeprun.sh` (`ghrun.sh`) | a wide seed or test run, or a deep TLC configuration, on GitHub's runners |
 | `testsum.sh` | what a log's run really ran, so a green run that ran nothing shows |
@@ -26,6 +26,20 @@ your own worktree, whose committed HEAD they check.
 
 The resource ledger they book in, `~/.claude/bin/res`, serves every project on the Mac and is not kept here; on a cloud machine that name is
 a link to `cloud-res.py`.
+
+## What only the gate runs
+
+`pregate.sh --full` plans its seeds with the gate's own script and the same regression ranges from the sweep's ledger, and runs past a failure, so
+one run shows them all. After it passed, a gate can still fail on:
+
+- its fresh seeds, which no other run has;
+- the conformance plants;
+- the `posix`, `maelstrom` and `getting-started` workflows, and a change of a workflow;
+- the model configurations past `MODELS_CAP`, when a changed model has more than 240 cpu-minutes of them;
+- a regression range main passed after the run, and what the change meets when it is rebased.
+
+The run names those of its change, except the fresh seeds and the last item. A seed that fails here and at main's tip too does not fail the gate. When the sweep's ledger can't be fetched, the run
+says so, takes range 0, and is no full pass.
 
 ## On a cloud machine
 
@@ -76,7 +90,7 @@ scripts/dev/lane.py                                            # the table
 scripts/dev/lane.py set bug12 stage=review next="second check" # adds or changes a line; gate=bug12 for a gate pushed by hand
 scripts/dev/lane.py free                                       # open checklist items no lane works on
 scripts/dev/lane.py ready bug12 4f2a91c                        # its review is done at that commit
-scripts/dev/lane.py ready bug12 4f2a91c --unchecked "why"      # though the gate would be the first to check its models
+scripts/dev/lane.py ready bug12 4f2a91c --unchecked "why"      # though the gate would be the first to check its models or run its tests
 scripts/dev/lane.py plan                                       # which ready lanes gate alone, which batch, where they queue; --go sends them
 scripts/dev/lane.py ship bug12 --reviewed 4f2a91c              # one lane to the gate by hand
 scripts/dev/lane.py batch b1221a bug12:4f2a91c ui30:9c01d2e   # several reviewed lanes through one gate by hand; --dry shows the plan
@@ -115,6 +129,10 @@ or is a file they change) has a pass at that content which the gate's plan would
 which only a run on GitHub's runners leaves: one on the Mac or the server, as `pregate.sh` may place it, does not count. The refusal lists the
 configurations and the `pregate.sh --models` command that runs just those on the hosted runners. `ship` looks again after its rebase, as a base that changes the same
 spec makes a new one. `--unchecked REASON` goes past it, for `plan --go` too when `ready` got it, and the lane's note keeps the reason.
+
+A lane that changes Go code, or that holds another lane's commits, is taken by `ready`, `ship` and `batch` only once `pregate.sh --full` passed, as
+this Mac's state folder records, at the reviewed commit or the lane's tip. A rebase that `ship` makes itself asks for no new one, and neither does a batch, whose
+lanes were each asked. A pass on a cloud machine is not seen here. The same `--unchecked REASON` goes past it.
 
 `batch` puts lanes that each passed review, their package tests and lint through one gate: a gate run costs about an hour of runners
 whatever it carries, and a failure names its package, so lanes in different packages share one with little risk. It takes each lane

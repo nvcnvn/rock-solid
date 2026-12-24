@@ -1,16 +1,19 @@
 #!/bin/bash
 # pregate.sh [--full] [--dry] | --models MODEL/CONFIG... [--dry]: run once from your worktree before review, and again after each fix round. At the committed HEAD it
 # runs the part of the gate's checks that the change itself is most likely to fail, for the change since origin/main
-# (PREGATE_BASE=<rev> sets another base), and ends with what it left to the gate. --full adds the lines marked +, and then a
-# gate fails only on its fresh seeds:
+# (PREGATE_BASE=<rev> sets another base), and ends with what it left to the gate. --full adds the lines marked +, and then
+# only these are left to the gate: its fresh seeds, the conformance plants, the models past MODELS_CAP, the workflows named below, a
+# regression range main passed since, and what the change meets when it is rebased:
 #   lint     scripts/lint.sh on this machine through res; it runs each --full test whose inputs the change touches
 #   test     scripts/gate-test.sh, the gate's own, over the changed packages and their direct importers, past a failure, one
 #            boxrun per gate test job they fall in; a file belongs to the package of the nearest directory above it, as what a
 #            package embeds or keeps in testdata does. Every package for a change of go.mod, go.sum or gate-test.sh, or of
 #            no package when gate-plan's reached() says all; none when the change is documents and specs only
 #          + the other packages reached() names
-#   seeds    scripts/seeds.sh over the seeded tests the change adds or edits, each at its own seeds (range 0): boxruns
-#            of at most 2,400 s of scripts/seed-times.tsv, on the package tests' runners, hosted last
+#   seeds    scripts/seeds.sh over the seeded tests the change adds or edits, each at the seeds the gate runs, the range
+#            that the sweep's ledger says main passed last (scripts/gate-changes.sh --ledger, gate-plan.sh --seeds); without the
+#            ledger it says so and runs range 0. A seed that fails here fails the gate unless it fails at main's tip too. Boxruns of
+#            at most 2,400 s of scripts/seed-times.tsv, on the package tests' runners, hosted last
 #          + the others gate-plan.sh --seeds plans for the change
 #   conform  scripts/conform-part.sh, the gate's own, for the scripted traces, when the change touches a path in
 #            scripts/conform-paths; its plants only the gate runs
@@ -23,7 +26,8 @@
 # and names what only the gate runs: the posix, maelstrom and getting-started workflows the change triggers, a workflow
 # change. Everything starts at once; one table follows (pregate-run.sh): check, where it ran, seconds, and ok, FAIL with
 # a replay line, or "lost, not run" with its command when its runner was lost.
-# Each pass (per package, seeded test, configuration) goes to runs/pregate/<branch>.tsv with its commit. A rerun skips
+# Each pass (per package, seeded test and range, configuration) goes to runs/pregate/<branch>.tsv with its commit, and "full" once a --full
+# run ends with all of it passed, which lane.py ready and ship ask for: not with a PREGATE_BASE that main lacks, or without the ledger. A rerun skips
 # a check whose inputs the commits since its pass leave alone: a package or seeded test they don't reach (reached()), no
 # conform path, no file of the configuration's key; lint reruns on any change. Logs: runs/pregate/<branch>-logs/<time>/.
 # --dry prints the plan, each check's estimated cpu-minutes, the size with and without --full, how many configurations have no
@@ -80,9 +84,10 @@ model_runs() {
 	done
 }
 walls=$dev_state/runs/pregate/wall.tsv
+whole= # set when a run with no failure passes all that --full checks of the change since main
 # go_on runs the checks in $t/runs and ends with their result.
 go_on() {
-	[ -s "$t/runs" ] || { echo "pregate: nothing to run"; exit 0; }
+	[ -s "$t/runs" ] || { [ -z "$whole" ] || printf 'full\t%s\t%s\n' "$head" "$(date +%s)" >>"$ledger"; echo "pregate: nothing to run"; exit 0; }
 	dev_keep_log pregate
 	[ -s "$walls" ] || printf 'ended\tbranch\tcommit\tmode\tminutes\testimated cpu-min\texit\n' >"$walls"
 	est=$(awk -F'\t' '{ s += $2 } END { printf "%.0f", s / 60 }' "$t/runs")
@@ -146,6 +151,8 @@ touched() {
 [ "$base" != "$head" ] || { echo "pregate: no change from ${base:0:12}"; exit 0; }
 diffs "$base" all
 code=$(sed -n 's/^code=//p' "$t/all.kind")
+[ -z "$full" ] || ! git merge-base --is-ancestor "$base" origin/main || whole=1
+seeds_note=
 
 # checks: "id<TAB>group<TAB>est cpu-seconds<TAB>mode", the id what the ledger records a pass of; mode full: with --full alone, gate:
 # in neither.
@@ -185,11 +192,15 @@ if [ $code = true ]; then
 	# The tests of the change's own hunks: a line of one it adds, or git's note of the function a hunk stands in; and the lines of seeds.sh's list.
 	{ git diff -U0 "$base" HEAD -- '*_test.go' | sed -nE 's/^(@@ .* @@ |\+)func (Test[A-Za-z0-9_]+)\(.*/\2/p'
 		sed -n '/^+/s/[^A-Za-z0-9_]/\n/gp' "$t/all.seeds" | sed -n '/^Test/p'; } | sort -u >"$t/mine"
-	EVENT=pull_request CHANGED_FILE=$t/all.changed SEEDS_DIFF=$t/all.seeds GITHUB_STEP_SUMMARY=/dev/null scripts/gate-plan.sh --seeds |
-		jq -r '.[].units' | awk 'NF <= 4 { print $1, $2 }' | sort -u | while read -r p n; do
+	# The tools' own, as an older branch's has no --ledger.
+	GIT_SSH_COMMAND=$(dev_ssh) "$H/../gate-changes.sh" --ledger "$t" ||
+		{ : >"$t/ledger.tsv"; whole=; seeds_note="NO SWEEP LEDGER: the seeds run at range 0, not at the gate's, which is no --full pass"; }
+	EVENT=pull_request CHANGED_FILE=$t/all.changed SEEDS_DIFF=$t/all.seeds LEDGER=$t/ledger.tsv GITHUB_STEP_SUMMARY=$t/seedsum scripts/gate-plan.sh --seeds |
+		jq -r '.[].units' | awk 'NF <= 4 { print $1, $2, (NF == 4 ? $4 : 0) }' | sort -u | while read -r p n r; do
 		s=$(awk -F'\t' -v p="$p" -v n="$n" '$1 == p && $2 == n { print $3 }' scripts/seed-times.tsv)
-		printf 'seed %s %s\tseeds\t%s\t%s\n' "$p" "$n" "${s:-600}" "$(grep -qxF "$n" "$t/mine" || echo full)"
+		printf 'seed %s %s %s\tseeds\t%s\t%s\n' "$p" "$n" "$r" "${s:-600}" "$(grep -qxF "$n" "$t/mine" || echo full)"
 	done >>"$t/checks"
+	[ -n "$seeds_note" ] || seeds_note=$(sed -n 's/^regression range /the seeds are the gate'"'"'s, of range /p' "$t/seedsum" 2>/dev/null || true)
 fi
 gate_only=
 if grep -qx conform=true "$t/all.kind"; then
@@ -264,9 +275,11 @@ while read -r g; do
 	test\ *) add "${g/ /-}" "$est" "BOXRUN_RUNNER='$off_mac' $boxrun KEEP_GOING=1 scripts/gate-test.sh $(tr '|' '\n' <<<"$ids" | cut -d' ' -f2 | paste -s -d' ' -)" "$ids" ;;
 	seeds)
 		i=0
-		awk -F'\t' '$2 == "seeds" { print $3 "\t" $1 }' "$t/run" | pack 2400 | while IFS=$'\t' read -r s b; do
+		for r in $(awk -F'\t' '$2 == "seeds" { sub(/.* /, "", $1); print $1 }' "$t/run" | sort -u); do
+			awk -F'\t' -v r=" $r" '$2 == "seeds" && substr($1, length($1) - length(r) + 1) == r { print $3 "\t" $1 }' "$t/run" | pack 2400 | sed "s/^/$r"$'\t'"/"
+		done | while IFS=$'\t' read -r r s b; do
 			i=$((i + 1))
-			add "seeds-$i" "$s" "BOXRUN_RUNNER='$off_mac' $boxrun KEEP_GOING=1 scripts/seeds.sh $(tr '|' '\n' <<<"$b" | cut -d' ' -f3 | sort -u | paste -s -d' ' -)" "$b"
+			add "seeds-$i" "$s" "BOXRUN_RUNNER='$off_mac' $boxrun KEEP_GOING=1 SEEDS_RANGE=$r scripts/seeds.sh $(tr '|' '\n' <<<"$b" | cut -d' ' -f3 | sort -u | paste -s -d' ' -)" "$b"
 		done ;;
 	conform\ *) add "${g/ /-}" "$est" "$boxrun TLC_SECONDS=1200 scripts/conform-part.sh gate sweep ${g#* }" "$ids" ;;
 	models) awk -F'\t' '$2 == "models" { print $3 / 4 "\t" $1 }' "$t/run" | model_runs ;;
@@ -288,6 +301,7 @@ done
 matches all '.github/workflows/*' && gate_only+=" a workflow change (the gate runs the branch's workflows);"
 
 echo "pregate: $branch at ${head:0:9}, change from ${base:0:9}: $(grep -c . "$t/all.changed") files, code=$code"
+[ -z "$seeds_note" ] || echo "  $seeds_note"
 [ ! -s "$t/skip" ] || awk -F'\t' '{ n[$2]++; k = $1; sub(/ .*/, "", k); kinds[$2] = kinds[$2] (index(kinds[$2], k) ? "" : " " k) }
 	END { for (c in n) print "  skip " n[c] " checks (" substr(kinds[c], 2) ") that passed at " c ", untouched since" }' "$t/skip"
 gate_only=${gate_only:+NOT checked here, left to the gate:${gate_only%;}}

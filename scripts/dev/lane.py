@@ -10,7 +10,7 @@
   lane.py free                  open checklist items, and which of them name a path a lane works on
   lane.py ready LANE COMMIT [--unchecked REASON]
                                 its review passed at COMMIT, refused as ship refuses a tip that differs from it by more than a rebase, or whose
-                                models the gate would be the first to check; a later change of stage clears it
+                                models or Go code the gate would be the first to check; a later change of stage clears it
   lane.py plan [--go]           where the ready lanes gate, oldest first, and why: a protocol lane (one that changes models/) alone, the rest in
                                 batches of up to 4 with no package shared. A lane joins the queue's last gate only while it is a batch that
                                 has started no job, with room and no package shared (it is built anew and its runs cancelled), else a gate
@@ -21,11 +21,14 @@
                                 out. It stops at the first that fails; run again after it was cut short, it finishes. COMMIT is a commit's id, of 7 digits or more. Refused unless the tip is COMMIT
                                 or differs from it by a rebase alone (an empty range-diff), or when it holds commits of a lane that has not shipped,
                                 or changes models/ and a ci or negative configuration it affects has no pass the gate would skip on: it names them
-                                and the pregate.sh command that runs them. --unchecked goes past that, and the lane's note keeps the reason
+                                and the pregate.sh command that runs them; or when it changes Go code or holds another lane's commits, and
+                                pregate.sh --full has not passed at COMMIT, or at the tip before or after ship's rebase. --unchecked goes past
+                                both, and the lane's note keeps the reason
   lane.py batch NAME LANE:COMMIT... [--force] [--dry] [--on main|GATE]
                                 one gate for several reviewed lanes: each lane's own commits, cherry-picked onto the base ship would pick, on a
                                 branch and worktree NAME, shipped as ship does; the lanes turn gate (and landed) with it. Refused: a lane not at
-                                its reviewed COMMIT, a protocol lane (one that changes models/), two lanes that touch one package unless
+                                its reviewed COMMIT, one that ship would ask a pregate.sh --full of (the batch itself needs
+                                none), a protocol lane (one that changes models/), two lanes that touch one package unless
                                 --force. --dry: the checks and the commits, and nothing made; --on as ship's
   lane.py batch-drop NAME LANE [--force]
                                 after NAME's gate failed: which lanes touch the packages that failed; LANE goes back to fixing and NAME-2, the
@@ -508,24 +511,60 @@ def no_report(name, files):
         stop(f"a commit of {name} holds {REPORT}, which never lands: take it out (git rebase -i), and lane.py fetch reads it from the cloud branch")
 
 
-def checked(name, tip, commits, unchecked):
-    """checked stops for a lane whose commits change models/ while a configuration they affect has no pass, at tip, that the gate would skip
-    on; not with a reason to go on unchecked, which the lane's note keeps."""
+def stacked(name, tip, base):
+    """stacked returns the branches of other lanes, ended ones too, that end within what tip holds and base does not."""
+    lanes = read()["lanes"]
+    others = {l["branch"] for n, l in lanes.items() if n != name} - {lanes[name]["branch"]}
+    inside = git("for-each-ref", "--format=%(refname:lstrip=2)", f"--merged={tip}", f"--no-merged={base}", "refs/heads").split()
+    return sorted(b for b in others & set(inside) if must("cherry", base, b, f"{b}^").startswith("+"))
+
+
+def full_passes():
+    """full_passes returns the commits at which a pregate.sh --full passed, of every branch."""
+    out = set()
+    for p in glob.glob(f"{STATE}/runs/pregate/*.tsv"):
+        with open(p) as f:
+            out |= {l.split("\t")[1] for l in f if l.startswith("full\t")}
+    return out
+
+
+def kept_reason(lane, full):
+    """kept_reason returns the reason ready took to go on unchecked at that commit."""
+    kept = lane.get("ready", {})
+    return kept.get("unchecked") if kept.get("commit") == full else None
+
+
+def checked(name, tip, commits, unchecked, was=(), base="origin/main"):
+    """checked stops for a lane that changes Go code, or holds another lane's commits, with no pregate.sh --full passed at tip or at one of
+    was, the commits a rebase alone sets apart from it; and for one whose commits change models/ while a configuration they affect has no pass,
+    at tip, that the gate would skip on. Not with a reason to go on unchecked, which the lane's note keeps. A batch's lanes were asked each."""
     files = files_of(commits)
     no_report(name, files)
-    if not gated_alone(files):
+    lane = read()["lanes"][name]
+    why = ""
+    if not lane.get("members"):
+        if any(f.endswith(".go") or os.path.basename(f) in ("go.mod", "go.sum") for f in files):
+            why = "changes Go code"
+        elif under := stacked(name, was[0] if was else tip, base):
+            why = f"holds the commits of {' and '.join(under)} too"
+    if not why and not gated_alone(files):
         return
     if unchecked:
-        note = read()["lanes"][name].get("note", "")
+        note = lane.get("note", "")
         if unchecked not in note:
-            change(name, {"note": f"{note}{note and '; '}models unchecked: {unchecked}"})
+            change(name, {"note": f"{note}{note and '; '}unchecked: {unchecked}"})
+        return
+    path = worktrees().get(lane["branch"], "its worktree")
+    if why and not full_passes() & {tip, *was}:
+        stop(f"{name} {why}, and no pregate.sh --full passed at {tip[:9]}\nRun it first: cd {path} && {DEV}/pregate.sh --full\n"
+             "or go past it with --unchecked REASON")
+    if not gated_alone(files):
         return
     try:
         left = modelpass.unchecked(MAIN, REPO, tip, files)
     except (modelpass.Unknown, OSError, ValueError, subprocess.TimeoutExpired) as e:
         stop(f"which models of {name} are checked cannot be told: {e}\nTry again later, or go past it with --unchecked REASON")
     if left:
-        path = worktrees().get(read()["lanes"][name]["branch"], "its worktree")
         stop(f"{name} changes models/, and {len(left)} configurations it affects have no pass at {tip[:9]} that the gate would skip on:\n  "
              + "\n  ".join(left) + f"\nRun them first: cd {path} && {DEV}/pregate.sh --models {' '.join(left)}\nor go past it with --unchecked REASON")
 
@@ -572,6 +611,7 @@ def ship(name, reviewed, on, pushed=None, unchecked=None):
         print(f"lane: main moved past gate/{l['gate']}, which cannot land any more")
     under, base = base_of(name, l, on)
     check(tip, base)
+    was = full, tip
     below = [n for n in beneath(read()["lanes"], name, tip, base) if n not in members]
     if below:
         stop(f"{l['branch']} holds commits of {' and '.join(below)}, not shipped yet, which its review did not read: ship that first, or rebase without them")
@@ -585,8 +625,7 @@ def ship(name, reviewed, on, pushed=None, unchecked=None):
         check(tip, base, before)
     if ancestor(tip, base):
         stop(f"{under} holds all of {l['branch']} already")
-    kept = l.get("ready", {})
-    checked(name, tip, must("rev-list", f"{base}..{tip}").split(), unchecked or (kept.get("unchecked") if kept.get("commit") == full else None))
+    checked(name, tip, must("rev-list", f"{base}..{tip}").split(), unchecked or kept_reason(l, full), was, base)
     res = [f"{HOME}/.claude/bin/res", "run", "--first", "--cpu", "4", "--mem", "4", "--minutes", "5", "--name", f"rock-solid {name}: lint", "--"]
     for what, cmd in ("the private check", [f"{DEV}/../private-check.sh"]), ("lint", res + ["scripts/lint.sh"]):
         print(f"lane: {what}", flush=True)
@@ -704,6 +743,9 @@ def batch(name, specs, force, dry, on):
         n, _, c = s.partition(":")
         reviewed[n] = commit_id(c)
     under, base, commits = plan(name, reviewed, force, on)
+    for n, full in reviewed.items():
+        l = read()["lanes"][n]
+        checked(n, must("rev-parse", f"refs/heads/{l['branch']}"), commits[n], kept_reason(l, full), (full,), base)
     if not dry:
         build(name, reviewed, under, base, commits, on)
 
@@ -796,7 +838,7 @@ def ready(name, reviewed, unchecked=None):
     under = [f"^{git('merge-base', tip, 'refs/heads/' + lanes[n]['branch'])}" for n in beneath(lanes, name, tip, "origin/main") if n in lanes]
     under += [f"^{on['at']}" for on in [stands(l)] if on]
     own = set(must("rev-list", tip, "^origin/main", *under).split())
-    checked(name, tip, [c for c in picks({name: tip}, "origin/main")[name] if c in own], unchecked)
+    checked(name, tip, [c for c in picks({name: tip}, "origin/main")[name] if c in own], unchecked, (full,))
     change(name, {"ready": {"commit": full, "at": time.time()} | ({"unchecked": unchecked} if unchecked else {}), "next": "ready: lane.py plan"})
 
 

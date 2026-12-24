@@ -47,6 +47,14 @@ change docs/x.md >/dev/null
 is "a base that is HEAD, its parent instead" "code=false conform=false" "$(scripts/gate-changes.sh .git "$(git rev-parse HEAD)" | paste -s -d' ' -)"
 is "a conform path git would quote" "code=true conform=true" "$(change internal/a/é.txt)"
 
+# --ledger: the sweep's ledger from its branch on origin; a failure, with no ledger written, when origin has none or does not answer.
+git init -q --bare "$tmp/.git/origin" && git remote add origin "$tmp/.git/origin"
+! scripts/gate-changes.sh --ledger .git 2>/dev/null || fail "--ledger passed with no sweep-ledger branch"
+[ ! -e .git/ledger.tsv ] || fail "--ledger wrote one it could not read"
+git push -q origin "$(git commit-tree -m ledger "$(printf '100644 blob %s\tledger.tsv\n' "$(echo row | git hash-object -w --stdin)" | git mktree)"):refs/heads/sweep-ledger"
+scripts/gate-changes.sh --ledger .git && is "the sweep's ledger" row "$(cat .git/ledger.tsv)"
+git remote remove origin
+
 # verdict WANT LINE...: gate-verdict.sh on the jobs' lines, each a job, its result and whether its plan is empty.
 verdict() {
 	local want=$1 got=pass

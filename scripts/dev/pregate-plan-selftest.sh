@@ -14,13 +14,14 @@ for w in posix maelstrom getting-started; do printf 'on:\n  push:\n    paths:\n 
 : >scripts/seed-times.tsv; : >scripts/model-times.tsv; : >scripts/conform-paths
 cat >scripts/gate-changes.sh <<'S'
 #!/bin/bash
+[ "$1" != --ledger ] || { [ -z "${NO_LEDGER:-}" ] && echo rows >"$2/ledger.tsv"; exit; }
 git diff --name-only "$2" HEAD >"$1/changed"; : >"$1/seeds.diff"; echo code=true; echo conform=false
 S
 cat >scripts/gate-plan.sh <<'S'
 #!/bin/bash
 case $1 in
 --tests) [ -n "${TESTS_PLAN:-}" ] || { echo "gate-plan: jq: error" >&2; exit 1; }; echo "packages with tests the change reaches: $TESTS_PLAN" >>"$GITHUB_STEP_SUMMARY" ;;
---seeds) echo "${SEEDS_PLAN:-[]}" ;;
+--seeds) echo "regression range $(if [ -s "$LEDGER" ]; then echo '900; held back by a failure on main: TestOld 800'; else echo 0; fi)" >>"$GITHUB_STEP_SUMMARY"; echo "${SEEDS_PLAN:-[]}" ;;
 esac
 S
 printf '#!/bin/bash\n' >scripts/gate-test.sh; chmod +x scripts/*.sh
@@ -39,13 +40,35 @@ planned "a change of internal/a since its pass"
 printf './internal/a\tTestX\t30000\n' >scripts/seed-times.tsv; git commit -qam 'a long seeded test'
 rm "$t/state/runs/pregate/lane.tsv"
 TESTS_PLAN=internal/a SEEDS_PLAN='[{"units": "./internal/a TestX"}]' scripts/dev/pregate.sh --full --dry >"$t/out" 2>&1
-grep -q '^  seeds-1 .*boxrun[.]sh KEEP_GOING=1 scripts/seeds.sh TestX$' "$t/out" && ! grep -q tryrun "$t/out" ||
+grep -q '^  seeds-1 .*boxrun[.]sh KEEP_GOING=1 SEEDS_RANGE=0 scripts/seeds.sh TestX$' "$t/out" && ! grep -q tryrun "$t/out" ||
 	{ echo "pregate-plan-selftest: long seeds not planned as a boxrun:" >&2; cat "$t/out" >&2; exit 1; }
+# The seeds are the units of the gate's plan that are not fresh, at its ranges, which a pass names; a --full pass is recorded for a change
+# since main, and with no sweep ledger the seeds run at range 0, said so.
+full() {
+	local plan='[{"units": "./internal/a TestX 0/2 4294967328\n./internal/a TestX 1/2 4294967328\n./internal/a TestX 0/1 99 5"}, {"units": "./internal/b TestOld 0/1 800"}]'
+	SEEDS_PLAN=${PLAN:-$plan} TESTS_PLAN=internal/a scripts/dev/pregate.sh --full "$@" >"$t/out" 2>&1
+}
+line() { grep -qE -- "$1" "$t/out" || { echo "pregate-plan-selftest: nothing says $1:" >&2; cat "$t/out" >&2; exit 1; }; }
+full --dry; line 'SEEDS_RANGE=4294967328 scripts/seeds.sh TestX$'; line 'SEEDS_RANGE=800 scripts/seeds.sh TestOld$'; line "the seeds are the gate's, of range 900; held back by"
+[ "$(grep -c '^  seeds-' "$t/out")" = 2 ] || { echo "pregate-plan-selftest: not two seed runs:" >&2; cat "$t/out" >&2; exit 1; }
+p=$(git rev-parse HEAD); passed() { printf "$1\t$p\t1\n" >>"$t/state/runs/pregate/lane.tsv"; }
+passed 'seed ./internal/a TestX 0'; passed 'seed ./internal/b TestOld 800'; full --dry
+line 'SEEDS_RANGE=4294967328 scripts/seeds.sh TestX$'; ! grep -q 'seeds.sh TestOld' "$t/out" || { echo "pregate-plan-selftest: TestOld runs again" >&2; exit 1; }
+passed 'seed ./internal/a TestX 4294967328'; passed 'test ./internal/a'; passed 'test ./internal/b'; passed lint
+whole() { grep -c '^full' "$t/state/runs/pregate/lane.tsv"; }
+full --dry; [ "$(whole)" = 0 ] || { echo "pregate-plan-selftest: --dry recorded a full pass" >&2; exit 1; }
+passed 'seed ./internal/b TestOld 0'; passed 'seed ./internal/a TestX 0'
+NO_LEDGER=1 PLAN='[{"units": "./internal/a TestX 0/1"}]' full; line 'nothing to run'; line 'NO SWEEP LEDGER: the seeds run at range 0'
+PREGATE_BASE=$(git rev-parse HEAD^) full; line 'nothing to run'
+[ "$(whole)" = 0 ] || { echo "pregate-plan-selftest: a full pass without the ledger, or from a base main lacks" >&2; exit 1; }
+full; line 'nothing to run'; [ "$(whole)" = 1 ] || { echo "pregate-plan-selftest: all of --full passed and is not recorded:" >&2; cat "$t/out" >&2; exit 1; }
+rm "$t/state/runs/pregate/lane.tsv"
 # A protocol change: test TestMine edited, TestReached only reached; the spec's Merge edited, which holds the plants of two rules (one named in Bugs, one
 # a switch), and its comment and list of constants name a third; Go's plant of a fourth in an edited function, of a fifth in another.
 git checkout -q main; git checkout -qb proto
 cat >scripts/gate-changes.sh <<'S'
 #!/bin/bash
+[ "$1" != --ledger ] || { [ -z "${NO_LEDGER:-}" ] && echo rows >"$2/ledger.tsv"; exit; }
 git diff --name-only "$2" HEAD >"$1/changed"; : >"$1/seeds.diff"; echo code=true; echo conform=true
 S
 cat >scripts/gate-plan.sh <<'S'

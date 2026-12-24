@@ -13,11 +13,12 @@ row lint true lint
 row test-lost 'printf "ok  \texample.com/m/x\t1s\nboxrun: lap (l) at 1, waited\n"; exit 255' 'test ./x'
 row seeds-dead 'kill -9 $PPID' 'seed ./x TestX'
 row models-mute false 'model a.cfg'
+row seeds-bad 'echo "ok ./y TestY: 5 seeds in 1 s"; exit 1; : SEEDS_RANGE=7 scripts/seeds.sh TestY TestZ' 'seed ./y TestY 7|seed ./y TestZ 7'
 row test-bad 'printf "ok  \texample.com/m/a\t1s\n--- FAIL: TestB (0s)\nFAIL\texample.com/m/b\t1s\ngate-test: every run ended\n"; exit 1' 'test ./a|test ./b'
 row test-killed 'printf "ok  \texample.com/m/cmd/rock-solid\t90s\n"; exit 137' 'test ./cmd/rock-solid'
 row conform-last true 'conform 0-39'
 rc=0
-(logs=$t/logs ledger=$t/ledger head=abc branch=b full='' est=7 walls=$t/walls gate_only='NOT checked here: x'; . "$H/pregate-run.sh") >out 2>err || rc=$?
+(logs=$t/logs ledger=$t/ledger head=abc branch=b full='' whole=1 est=7 walls=$t/walls gate_only='NOT checked here: x'; . "$H/pregate-run.sh") >out 2>err || rc=$?
 bad() { echo "pregate-selftest: $1" >&2; cat out err >&2; exit 1; }
 [ $rc = 1 ] || bad "exit $rc, want 1"
 want() { grep -qE "$1" out || bad "no row like: $1"; }
@@ -29,7 +30,13 @@ want "^test-bad .*  FAIL go test -count=1 -run '.*TestB.*' ./b; "
 want '^conform-last .*  ok$'
 [ "$(tail -1 out)" = 'NOT checked here: x' ] || bad "the end does not name what was left to the gate"
 [ "$(cut -f2-7 walls)" = "$(printf 'b\tabc\t\t0\t7\t1')" ] || { cat walls >&2; bad "no line of its minutes"; }
-[ "$(cut -f1 ledger)" = "$(printf '%s\n' lint 'test ./a' 'conform 0-39')" ] || { cat ledger >&2; bad "the wrong passes recorded"; }
+[ "$(cut -f1 ledger)" = "$(printf '%s\n' lint 'seed ./y TestY 7' 'test ./a' 'conform 0-39')" ] || { cat ledger >&2; bad "the wrong passes recorded"; }
+# Only a --full run with nothing failed is recorded as one.
+for w in 1 ''; do
+	mkdir "w$w"; printf 'lint\t1\ttrue\tlint\n' >"w$w/runs"
+	(logs=$t/logs ledger=$t/w$w/ledger head=abc whole=$w; t=$t/w$w; . "$H/pregate-run.sh") >out 2>err || bad "a pass alone failed"
+	[ "$(cut -f1 "w$w/ledger" | paste -s -d' ' -)" = "lint${w:+ full}" ] || { cat "w$w/ledger" >&2; bad "whole=$w recorded so"; }
+done
 # Two runs of one branch at once: the older one's late pass is not the newer one's result.
 one() { # one HEAD SECONDS-OF-SEEDS RC-OF-SEEDS SECONDS-OF-LINT
 	mkdir "$1"
