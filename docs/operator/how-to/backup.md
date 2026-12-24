@@ -159,8 +159,9 @@ export brings it back.
 
 - **Every metadata change since the export:** a file created after it is gone, and so is what applications had not
   yet synced when the storage stopped.
-- **What the disks freed** of a deleted file or volume before the last storage node stopped. At most 16 more chunks a
-  disk for each volume, whose freeing was already on its way, may go after that.
+- **What the disks freed** of a deleted file or volume before the last storage node stopped. At most 16 chunks a
+  disk for each deleted volume may still go after that. If some placement groups had stopped answering before you stopped
+  the nodes, 16 more for each of them, again for each disk and volume.
 - **The holes of a sparse file**, such as a disk image, in `du` alone: a restored one shows its whole size as used, though
   its holes take no space. It reads as before.
 
@@ -189,7 +190,9 @@ It can also miss:
 - a file cut shorter since the export, or with a hole punched in it, where less than a whole 4 MiB chunk was freed;
 - a file written over since the export, which reads its newer bytes. One emptied and written again shorter reads its newer
   bytes, then zeros up to its old size;
-- at most 16 chunks a disk for each volume, whose freeing was on its way when the node stopped.
+- chunks whose freeing was on its way when the node stopped. At most 16 chunks a disk for each deleted volume may still go
+  after that. If some placement groups had stopped answering before you stopped the nodes, 16 more for each of them, again
+  for each disk and volume.
 
 It can name a file that lost nothing: one an application punched a hole in, or cut and grew again, before the export; or
 one a disk that was away for a while last knew as deleted.
