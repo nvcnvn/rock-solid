@@ -6,6 +6,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/disklog/disklogtest"
 
 	"github.com/nvcnvn/rock-solid/internal/sim"
 )
@@ -23,7 +24,7 @@ func TestStoreWholeCountsNoVersionPastALostRecord(t *testing.T) {
 		t.Fatal("no mapping of b's block")
 	}
 	h.sync(h.memberWrite(b, 1, 1, MakeVersion(3, 2), 3))
-	h.disk.FlipBit(x.Header, 60, 1)
+	disklogtest.RotHeader(h.disk, x.Header, 60, 1)
 	h.inv.Off(invReplay)
 	h.inv.Off(invReads)
 	h.inv.Off(invAcked)
@@ -67,7 +68,7 @@ func TestAMemberPastALostRecordDoesNotAnswerALostVersionOK(t *testing.T) {
 	if !ok || e.Header == 0 {
 		t.Fatal("the member maps no block 0 of b")
 	}
-	c.s.Node(uint32(s)).Disk(0).FlipBit(e.Header, 60, 1)
+	disklogtest.RotHeader(c.s.Node(uint32(s)).Disk(0), e.Header, 60, 1)
 	c.s.Crash(uint32(s), func(int, int, core.LBA) bool { return false })
 	c.s.Restart(uint32(s))
 	c.runFor(2_000_000)

@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/disklog/disklogtest"
 )
 
 // reopenSlotSegment sends the cold lane's first record, which opens segment 2, free with chunk
@@ -77,7 +78,7 @@ func TestAListedSegmentWithNoHeaderLeftIsCorruption(t *testing.T) {
 	h.submit(disklog.Cold, h.write(8, 1, 8))
 	h.run()
 	for _, at := range []int{0, 16, 100} {
-		h.disk.FlipBit(h.geo.LBA(2, 0), at, 0x10)
+		disklogtest.RotHeader(h.disk, h.geo.LBA(2, 0), at, 0x10)
 	}
 	h.crashLanding()
 	if res := h.recover(disklog.ModeOpen); res.err == nil {

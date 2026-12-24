@@ -5,6 +5,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/disklog/disklogtest"
 )
 
 // writeUnflushed submits it to stream s and completes its record's writes, unflushed, returning where they went.
@@ -41,7 +42,7 @@ func markedLostRound(t *testing.T) (h *harness, acked uint64, five core.LBA) {
 	h.writeUnflushed(disklog.Hot, h.write(4, 1, 4))
 	writes := h.writeUnflushed(disklog.Hot, h.write(5, 1, 5))
 	h.crashLanding(writes...)
-	h.disk.FlipBit(rec.LBA, 600, 1)
+	disklogtest.RotHeader(h.disk, rec.LBA, 600, 1)
 	return h, acked, writes[len(writes)-1]
 }
 
@@ -77,7 +78,7 @@ func TestAMarkProvingALostRoundThatRotsDropsNothing(t *testing.T) {
 		t.Fatalf("start 1: recovered to LSN %d, %v, lost %d; want LSN %d with LSN 2 reported lost", res.durable, res.err, res.lost, acked)
 	}
 	h.checkpointWhenDue()
-	h.disk.FlipBit(five, 100, 1)
+	disklogtest.RotHeader(h.disk, five, 100, 1)
 	if res := h.recover(disklog.ModeOpen); res.err != nil || res.durable < acked {
 		t.Fatalf("start 2, the mark rotted: recovered to LSN %d, %v, lost %d; want LSN %d or past", res.durable, res.err, res.lost, acked)
 	}
@@ -113,7 +114,7 @@ func TestAPowerCutDuringTheCheckpointAfterAMarkLeavesItDue(t *testing.T) {
 					k+1, land, res.durable, res.err, res.lost, acked)
 			}
 			h.checkpointWhenDue()
-			h.disk.FlipBit(five, 100, 1)
+			disklogtest.RotHeader(h.disk, five, 100, 1)
 			if res := h.recover(disklog.ModeOpen); res.err != nil || res.durable < acked {
 				t.Fatalf("cut before write or flush %d of the checkpoint (landing %v), the mark rotted at the next start: recovered to LSN %d, %v, lost %d; want LSN %d or past",
 					k+1, land, res.durable, res.err, res.lost, acked)
@@ -137,7 +138,7 @@ func TestALostRoundAKeptRoundProvesOpensReportingIt(t *testing.T) {
 		t.Fatalf("acknowledged to LSN %d, the hot lane's record at LSN %d; want 3 and 2", acked, rec.LSN)
 	}
 	h.disk.Flush()
-	h.disk.FlipBit(rec.LBA, 600, 1)
+	disklogtest.RotHeader(h.disk, rec.LBA, 600, 1)
 	if res := h.recover(disklog.ModeOpen); res.err != nil || res.durable != acked || res.lost != 2 {
 		t.Fatalf("recovered to LSN %d, %v, lost %d; want LSN %d with LSN 2 reported lost", res.durable, res.err, res.lost, acked)
 	}
@@ -185,7 +186,7 @@ func TestALostRoundTheManifestProvesPutsNoWriteInDoubt(t *testing.T) {
 	}
 	h.writeUnflushed(disklog.Hot, h.write(4, 1, 4))
 	h.crashLanding(h.writeUnflushed(disklog.Cold, h.write(5, 1, 5))...)
-	h.disk.FlipBit(rec.LBA, 600, 1)
+	disklogtest.RotHeader(h.disk, rec.LBA, 600, 1)
 	for start := 1; start <= 2; start++ {
 		res := h.recover(disklog.ModeOpen)
 		if res.err != nil || res.durable != acked || res.lost != 2 || len(res.doubted) != 0 || res.manifest.LSN != 3 {
@@ -244,7 +245,7 @@ func TestACheckpointReplayingFromBeforeTheLostRecordProvesIt(t *testing.T) {
 		if h.log.CheckpointDue() {
 			t.Fatalf("replay LSN %d: a checkpoint is still due after the one the log asked for", floor)
 		}
-		h.disk.FlipBit(five, 100, 1)
+		disklogtest.RotHeader(h.disk, five, 100, 1)
 		if res := h.recover(disklog.ModeOpen); res.err != nil || res.durable < acked {
 			t.Fatalf("replay LSN %d, the mark rotted: recovered to LSN %d, %v, lost %d; want LSN %d or past", floor, res.durable, res.err, res.lost, acked)
 		}

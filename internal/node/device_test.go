@@ -233,7 +233,7 @@ func TestAFailedDeviceSaysWhetherItHeldData(t *testing.T) {
 	clear(later[8:12])
 	core.PutCRC32C(later[8:], core.CRC32C(later))
 	written.Put(record, later)
-	if k := held(written, 0); k.State != "failed" || !strings.Contains(k.Error, "a later release wrote") || k.HeldData != "yes" {
+	if k := held(written, 0); k.State != "failed" || !strings.Contains(k.Error, "another release wrote") || k.HeldData != "yes" {
 		t.Errorf("a drive with a record a later release wrote: %+v", k)
 	}
 	disk.Put(0, bytes.Repeat([]byte{0xa5}, core.BlockSize))

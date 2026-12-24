@@ -177,7 +177,9 @@ type Recovery struct {
 	win       []window
 	one       []core.IOBuf
 	markQueue []foundHeader
-	scratch   []Entry
+	// healing is the header blocks healed set a sector right in.
+	healing []foundHeader
+	scratch []Entry
 
 	segs   []segInfo
 	pieces pieceSet
@@ -554,70 +556,6 @@ func (r *Recovery) startQuarantine(ctx *core.Context, out *Output) {
 	}
 }
 
-type readState uint8
-
-const (
-	readPending readState = iota
-	readOK
-	readBad
-)
-
-// readRecord trusts the record's own segment sequence only outside used segments, where the
-// segment header that would give it is damaged.
-func (r *Recovery) readRecord(ctx *core.Context, seg, block uint32, out *Output) (DecodedRecord, readState) {
-	if seg == 0 || seg >= r.sb.SegmentCount || block == 0 || block >= r.sb.SegmentBlocks {
-		return DecodedRecord{}, readBad
-	}
-	img, ok := r.need(ctx, 0, seg, block, 1, out)
-	if !ok {
-		return DecodedRecord{}, readPending
-	}
-	p, ok := r.candidate(img, block, 0, true)
-	if !ok {
-		return DecodedRecord{}, readBad
-	}
-	place := Place{LogID: r.sb.LogID, Seq: p.seq, Offset: block}
-	if info := r.segs[seg]; info.state == segUsed {
-		place.Seq = info.seq
-	}
-	left := r.sb.SegmentBlocks - block
-	if img, ok = r.need(ctx, 0, seg, block, p.headerBlocks, out); !ok {
-		return DecodedRecord{}, readPending
-	}
-	h, _, err := r.header(ctx, seg, img, place, r.scratch[:0], out)
-	if err != nil {
-		return DecodedRecord{}, readBad
-	}
-	if img, ok = r.need(ctx, 0, seg, block, uint32(h.Layout.Blocks()), out); !ok {
-		return DecodedRecord{}, readPending
-	}
-	d, err := decodeRotten(img, place, left, r.scratch[:0])
-	if err != nil {
-		return DecodedRecord{}, readBad
-	}
-	return d, readOK
-}
-
-func (r *Recovery) readBlob(ctx *core.Context, ref BlobRef, out *Output) ([]byte, BlobKind, readState) {
-	d, st := r.readRecord(ctx, ref.Segment, ref.Block, out)
-	if st != readOK {
-		return nil, 0, st
-	}
-	if d.Record.LSN != ref.LSN || int(ref.Entry) >= len(d.Entries) || d.Entries[ref.Entry].Kind != EntryBlob {
-		return nil, 0, readBad
-	}
-	r.keepPiece(ref, &d)
-	return d.Payload(int(ref.Entry)), d.Entries[ref.Entry].BlobKind, readOK
-}
-
-// keepPiece counts a blob recovery read as live: a piece of the loaded manifest, or one its
-// owner read for the runs that manifest names.
-func (r *Recovery) keepPiece(ref BlobRef, d *DecodedRecord) {
-	e := &d.Entries[ref.Entry]
-	lo, hi := spanOf(ref.Block, d.Layout.HeaderBlocks, PayloadOffset(d.Entries, int(ref.Entry)), e.Length)
-	r.pieces.add(ref, lo, hi)
-}
-
 // pumpManifest reads the newest manifest a segment header names: its last piece, then the
 // pieces of the snapshot and of every edit its list names, each manifest but the newest ending
 // in its own last piece, whose bytes after its list are the end of its body.
@@ -915,12 +853,24 @@ func (r *Recovery) advance(ctx *core.Context, s int, out *Output) {
 			if r.again(s, seg, pos) {
 				continue
 			}
+			if healed, ok := r.healed(ctx, s, seg, pos, seq, false, out); !ok {
+				return
+			} else if healed {
+				continue
+			}
 			r.noHeader(s, seg, pos, r.placeRot(img, place, left))
 			st.searching, st.pos = true, pos+1
 			continue
 		}
 		if img, ok = r.need(ctx, s, seg, pos, p.headerBlocks, out); !ok {
 			return
+		}
+		if _, err := checkedHeader(img); err != nil {
+			if healed, ok := r.healed(ctx, s, seg, pos, seq, false, out); !ok {
+				return
+			} else if healed {
+				continue
+			}
 		}
 		h, rot, err := r.header(ctx, seg, img, place, st.ents[:0], out)
 		if err != nil && (r.phase == recFailed || r.again(s, seg, pos)) {

@@ -6,6 +6,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/disklog/disklogtest"
 )
 
 // quietHotLane is a log of commit_depth depth whose hot lane's last record, chunk 2's blocks live in the index,
@@ -48,7 +49,7 @@ func TestOneBadReadOfAnAcknowledgedHeaderCostsNothing(t *testing.T) {
 	for _, cut := range []bool{false, true} {
 		h, rec := quietHotLane(t, 1, 4)
 		want := bytes.Clone(h.read(rec.LBA+core.LBA(rec.HeaderBlocks), 4))
-		h.disk.FlipBit(rec.LBA, 60, 1)
+		disklogtest.RotHeader(h.disk, rec.LBA, 60, 1)
 		bad := true
 		res := h.recoverCrashing(disklog.ModeOpen, func(a core.Action) bool {
 			if !bad || a.Kind != core.ActDiskFsync || a.Settle {
@@ -96,7 +97,7 @@ func TestARottedHeaderBehindTheReplayFloorKeepsItsLiveData(t *testing.T) {
 			}
 			h.crashLanding(end, end+1)
 		}
-		h.disk.FlipBit(rec.LBA, c.at, 1)
+		disklogtest.RotHeader(h.disk, rec.LBA, c.at, 1)
 		if res := h.reopen(); c.dropped && res.erased != 1 {
 			t.Fatalf("%+v: recovery erased %d records, want the dropped round's", c, res.erased)
 		}
@@ -127,7 +128,7 @@ func TestOneBadReadOfTheLastHeaderDropsNothing(t *testing.T) {
 					reads++
 				}
 				if reads == 0 && a.Kind == core.ActDiskRead && a.LBA <= lba && lba < a.LBA+core.LBA(a.Len/core.BlockSize) && (c.block == 0 || a.LBA == lba) {
-					h.disk.FlipBit(lba, c.at, 1)
+					disklogtest.RotHeader(h.disk, lba, c.at, 1)
 					reads++
 				}
 				return false
@@ -179,10 +180,10 @@ func TestAMisreadHeaderALaterRoundOfItsLaneFollowsIsNotErased(t *testing.T) {
 		h.put(disklog.Cold, h.write(uint32(10+i), 120, uint64(900+i)))
 	}
 	h.disk.Flush()
-	h.disk.FlipBit(rec.LBA, 60, 1)
+	disklogtest.RotHeader(h.disk, rec.LBA, 60, 1)
 	if res := h.recover(disklog.ModeOpen); res.err != nil {
 		t.Fatalf("a start misreading the header of LSN %d behind the replay floor failed: %v", rec.LSN, res.err)
 	}
-	h.disk.FlipBit(rec.LBA, 60, 1)
+	disklogtest.RotHeader(h.disk, rec.LBA, 60, 1)
 	h.record(rec)
 }

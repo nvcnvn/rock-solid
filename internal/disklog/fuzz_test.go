@@ -38,7 +38,7 @@ func FuzzDecodeSegmentHeader(f *testing.F) {
 			return
 		}
 		again, err := AppendSegmentHeader(nil, h)
-		if err != nil || !bytes.Equal(again[:sectorSize], b[:sectorSize]) {
+		if err != nil || !bytes.Equal(again[:sectorSize], b[:sectorSize]) && !bytes.Equal(again[:sectorSize], b[core.BlockSize-sectorSize:core.BlockSize]) {
 			t.Fatalf("re-encoding %+v differs: %v", h, err)
 		}
 	})
