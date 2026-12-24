@@ -3,6 +3,7 @@ package chunkstore
 import (
 	"bytes"
 	"encoding/binary"
+	"errors"
 	"math/bits"
 	"slices"
 
@@ -11,10 +12,22 @@ import (
 
 // SweepInFlight is how many punches a Sweeper keeps without a final answer, and SweepScan how many
 // chunk keys its Next reads at most, so a pass over a large index spreads over many calls.
+// SweepRetry is the least time between two passes when the first left a chunk, and sweepRest how many
+// times as long as that pass took the next one waits, as each reads the whole index again.
 const (
 	SweepInFlight = 16
 	SweepScan     = 1024
+	SweepRetry    = core.Tick(10_000_000)
+	sweepRest     = 4
 )
+
+// ErrPunchLeft is a Puncher's answer to a punch it does not send now: its Sweeper leaves the chunk to a later pass.
+var ErrPunchLeft = errors.New("chunkstore: a punch left for later")
+
+// Puncher takes a Sweeper's punches: a Client, or a host that has one send them.
+type Puncher interface {
+	Punch(ctx *core.Context, token uint64, f File, off, n uint64, out *ClientOutput) error
+}
 
 // Sweeper sweeps one disk's chunk index for a deleted volume's chunks in every PG the disk is a
 // member of, whatever its mark, since a member marked down may hold a chunk's newest copy. It
@@ -25,7 +38,9 @@ const (
 // acknowledges the round, and the copy's source punches it through the PG's primary on this disk
 // too. A pass that found chunks only in PGs that mark the disk down or in maintenance waits
 // for a newer table before the next starts: the up members answer its punches at once, but the
-// disk's own copies go only once it is marked up again and recovery reaches them.
+// disk's own copies go only once it is marked up again and recovery reaches them. A pass goes on
+// past a chunk whose punch its owner gave up (Left), and the next starts after a rest (SweepRetry),
+// or once Again is called.
 type Sweeper struct {
 	f    File
 	pg   uint32
@@ -43,10 +58,16 @@ type Sweeper struct {
 	// a table that came during the pass may already mark it up.
 	upFound     bool
 	epoch, wait uint64
-	round       uint64
-	sent        int
-	token       uint64
-	plant       sweepPlants
+	// left is how many chunks the pass left and lastLeft how many the one before did; began is when the
+	// pass started, rest when the next may, and again that Again was called during it.
+	left, lastLeft int
+	began, rest    core.Tick
+	again          bool
+	passes         uint64
+	round          uint64
+	sent           int
+	token          uint64
+	plant          sweepPlants
 }
 
 // sweepPlants are bugs the volume sweep run plants.
@@ -55,6 +76,8 @@ type sweepPlants struct {
 	sweptOnSend bool
 	// upMembersOnly scans only the PGs whose entry marks the disk up.
 	upMembersOnly bool
+	// leftIsGone takes a chunk it left for one that is gone.
+	leftIsGone bool
 }
 
 // NewSweeper makes a Sweeper of volume v of the pool, whose punches take the tokens above tokens.
@@ -75,7 +98,7 @@ func (s *Sweeper) Round() uint64 { return s.round }
 // and reports whether the disk is swept. It reads nothing while the store replays or the table
 // lacks the pool. A false answer with nothing sent and More false waits for an answer, or for its
 // owner to call again after an idle wait.
-func (s *Sweeper) Next(ctx *core.Context, r *Replica, cl *Client, out *ClientOutput) (swept bool, err error) {
+func (s *Sweeper) Next(ctx *core.Context, r *Replica, cl Puncher, out *ClientOutput) (swept bool, err error) {
 	budget := s.scan
 	s.more = false
 	for s.sent < SweepInFlight {
@@ -85,10 +108,11 @@ func (s *Sweeper) Next(ctx *core.Context, r *Replica, cl *Client, out *ClientOut
 				return false, nil
 			}
 			if s.pg == 0 && len(s.at) == 0 {
-				if r.table.Epoch <= s.wait {
+				if r.table.Epoch <= s.wait || ctx.Now < s.rest {
 					return false, nil
 				}
-				s.epoch = r.table.Epoch
+				s.epoch, s.began, s.again = r.table.Epoch, ctx.Now, false
+				s.passes++
 				if d := r.st.fence.deleting(s.f.Pool, s.f.Volume); d != nil {
 					s.round = d.Round
 				}
@@ -116,13 +140,17 @@ func (s *Sweeper) Next(ctx *core.Context, r *Replica, cl *Client, out *ClientOut
 			if s.sent > 0 && !s.plant.sweptOnSend {
 				return false, nil
 			}
-			if !s.found || s.plant.sweptOnSend {
+			if !s.found || s.plant.sweptOnSend || s.left > 0 && s.plant.leftIsGone {
 				return true, nil
 			}
 			s.wait = 0
 			if !s.upFound {
 				s.wait = s.epoch
 			}
+			if s.left > 0 && !s.again {
+				s.rest = ctx.Now + max(SweepRetry, sweepRest*(ctx.Now-s.began))
+			}
+			s.lastLeft, s.left = s.left, 0
 			s.pg, s.found, s.upFound = 0, false, false
 			return false, nil
 		}
@@ -130,17 +158,36 @@ func (s *Sweeper) Next(ctx *core.Context, r *Replica, cl *Client, out *ClientOut
 		f := s.f
 		f.Inode = c.Inode
 		s.token++
-		if err := cl.Punch(ctx, s.token, f, uint64(c.Index)*core.ChunkSize, core.ChunkSize, out); err != nil {
+		if err := cl.Punch(ctx, s.token, f, uint64(c.Index)*core.ChunkSize, core.ChunkSize, out); err == nil {
+			s.sent++
+		} else if errors.Is(err, ErrPunchLeft) {
+			s.left++
+		} else {
 			return false, err
 		}
 		s.todo = s.todo[1:]
-		s.sent++
 	}
 	return false, nil
 }
 
 // Answered takes the final answer to one of its punches.
 func (s *Sweeper) Answered() { s.sent-- }
+
+// Left takes back one of its punches, which its owner gave up or whose chunk can't be freed yet: the pass
+// goes on, and as it found the chunk, only a later one that does not can report the disk swept.
+func (s *Sweeper) Left() {
+	s.sent--
+	s.left++
+}
+
+// Again has the next pass start without a rest, as chunks the last ones left may be freed now.
+func (s *Sweeper) Again() { s.rest, s.again = 0, true }
+
+// Passes is how many passes began.
+func (s *Sweeper) Passes() uint64 { return s.passes }
+
+// Waiting is how many chunks the running pass left, or the one before if more.
+func (s *Sweeper) Waiting() int { return max(s.left, s.lastLeft) }
 
 // VolumeChunks appends to dst, in key order, each chunk of volume v in PG pg of the pool's pgs PGs
 // whose live map holds a block on the disk, seeking past each chunk's maps. It starts at chunk key
