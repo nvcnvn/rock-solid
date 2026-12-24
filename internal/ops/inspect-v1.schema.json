@@ -230,6 +230,10 @@
       },
       "type": "array"
     },
+    "lost_lsn": {
+      "minimum": 0,
+      "type": "integer"
+    },
     "members": {
       "items": {
         "properties": {
@@ -257,6 +261,22 @@
     "pg_count": {
       "minimum": 0,
       "type": "integer"
+    },
+    "records_given_up": {
+      "items": {
+        "properties": {
+          "block": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "lsn": {
+            "minimum": 0,
+            "type": "integer"
+          }
+        },
+        "type": "object"
+      },
+      "type": "array"
     },
     "replicas": {
       "items": {

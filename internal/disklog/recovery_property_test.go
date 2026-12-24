@@ -337,10 +337,14 @@ func gapNamedDurable(t *testing.T, h *harness, r *core.Rand, res *recovered, st 
 	if res.durable < gap.LSN+uint64(h.cfg.CommitDepth) {
 		st.gapsInsideTheWindow++
 	}
-	off := int(r.Below(56))
-	h.disk.FlipBit(gap.LBA, off, 1)
+	whole := slices.Clone(h.disk.Read(gap.LBA, 1))
+	h.disk.FlipBit(gap.LBA, int(r.Below(56)), 1)
 	wantLostOrCorrupt(t, h.recover(disklog.ModeOpen), gap.LSN)
-	h.disk.FlipBit(gap.LBA, off, 1)
+	for i, b := range h.disk.Read(gap.LBA, 1) {
+		if b != whole[i] {
+			h.disk.FlipBit(gap.LBA, i, b^whole[i])
+		}
+	}
 	return true
 }
 

@@ -49,6 +49,7 @@ const (
 	recManifest
 	recLoad
 	recReplay
+	recLost
 	recErase
 	recDone
 	recFailed
@@ -99,32 +100,9 @@ type window struct {
 	n     uint32
 	busy  bool
 	valid bool
-	// next is the block a window read again a block at a time reads next.
+	// next is the block a window read again a block at a time reads next, and at when the window's read went out.
 	next uint32
-}
-
-type tailRecord struct {
-	seg uint32
-	lsn uint64
-	end uint32
-}
-
-type laneScan struct {
-	segs      []uint32
-	i         int
-	pos       uint32
-	searching bool
-	lastLSN   uint64
-	done      bool
-	hasHead   bool
-	head      DecodedRecord
-	headSeg   uint32
-	headBlock uint32
-	headImg   []byte
-	ents      []Entry
-	tail      []tailRecord
-	// reread is the block the scan read a second time last.
-	reread core.LBA
+	at   core.Tick
 }
 
 type ioKind uint8
@@ -235,17 +213,19 @@ type Recovery struct {
 	unproven    []uint32
 	slotsLeft   []uint32
 	unreadErr   error
+	// rereadEnd is when the start stops reading failed blocks again (rereadFor), 0 before the first.
+	rereadEnd core.Tick
 
 	durable     uint64
-	erase       []foundHeader
+	erase, dead []foundHeader
+	gone        []LostAt // dead headers found
 	eraseLeft   int
 	resume      []cursor
 	quarantined []uint32
 
-	perStream  bool
-	skipMerges bool
-	stopEarly  bool
-	pastGaps   bool
+	perStream           bool
+	skipMerges          bool
+	stopEarly, pastGaps bool
 }
 
 // Recover starts recovering the log on a disk of diskBlocks blocks, with IO IDs counting up from firstIO, taking its read buffers from the pool at once and a window for each lane past the hot and slot ones when Replay starts. It flushes the device before it reads: a write that failed before a restart or a rebuild may sit in the drive's cache, which reads see until a flush decides whether it lands, so recovery reads only what the drive decided.
@@ -324,8 +304,11 @@ func (r *Recovery) fail(ctx *core.Context, err error, out *Output) {
 	}
 }
 
-// OnEvent advances recovery on disk completions.
+// OnEvent advances recovery on disk completions and on TrimTimer.
 func (r *Recovery) OnEvent(ctx *core.Context, ev *core.Event, out *Output) {
+	if ev.Kind == core.EvTimer && ev.Timer == TrimTimer {
+		r.onTimer(ctx, out)
+	}
 	if ev.Kind != core.EvDiskDone {
 		return
 	}
@@ -386,8 +369,12 @@ func (r *Recovery) OnEvent(ctx *core.Context, ev *core.Event, out *Output) {
 	case ioHeader:
 		r.onHeader(ctx, p.slot, out)
 	case ioWindow:
-		r.win[p.slot].busy = false
-		r.win[p.slot].valid = true
+		w := &r.win[p.slot]
+		w.busy, w.valid = false, true
+		if r.phase == recReplay {
+			// A block that failed an earlier read, such as a segment header's, hides nothing once the scan reads it.
+			r.unreadIn(w.seg, w.start, w.start+w.n)
+		}
 		r.pump(ctx, out)
 	case ioErase:
 		r.erased(ctx, p.slot, out)
@@ -442,7 +429,7 @@ func (r *Recovery) need(ctx *core.Context, w int, seg, pos, n uint32, out *Outpu
 		win.cap = n
 	}
 	count := max(n, min(win.cap, left))
-	*win = window{buf: win.buf, cap: win.cap, seg: seg, start: pos, n: count, busy: true}
+	*win = window{buf: win.buf, cap: win.cap, seg: seg, start: pos, n: count, busy: true, at: ctx.Now}
 	r.issue(ioWindow, w, core.Action{Kind: core.ActDiskRead, LBA: r.sb.LBA(seg, pos), Buf: win.buf, Len: uint64(count) * core.BlockSize}, out)
 	return nil, false
 }
@@ -884,7 +871,7 @@ func (r *Recovery) pumpReplay(ctx *core.Context, out *Output) {
 // cannot hide the records behind it.
 func (r *Recovery) advance(ctx *core.Context, s int, out *Output) {
 	st := &r.lanes[s]
-	for !st.hasHead && !st.done && r.phase == recReplay {
+	for !st.hasHead && !st.done && st.until == 0 && r.phase == recReplay {
 		if st.i >= len(st.segs) {
 			st.done = true
 			return
@@ -912,10 +899,10 @@ func (r *Recovery) advance(ctx *core.Context, s int, out *Output) {
 		}
 		p, ok := r.candidate(img, pos, seq, false)
 		if !ok {
-			if r.again(s, seg, pos) {
+			if r.again(ctx, s, seg, pos, img[:core.BlockSize], r.isUnread(seg, pos, pos+1), out) {
 				continue
 			}
-			r.noHeader(s, seg, pos, r.placeRot(img, place, left))
+			r.noHeader(s, seg, pos, r.placeRot(img, place, left), img)
 			st.searching, st.pos = true, pos+1
 			continue
 		}
@@ -923,17 +910,20 @@ func (r *Recovery) advance(ctx *core.Context, s int, out *Output) {
 			return
 		}
 		h, rot, err := r.header(ctx, seg, img, place, st.ents[:0], out)
-		if err != nil && (r.phase == recFailed || r.again(s, seg, pos)) {
-			continue
+		if r.phase == recFailed {
+			return
 		}
 		if err != nil {
+			if r.again(ctx, s, seg, pos, img[:p.headerBlocks*core.BlockSize], r.isUnread(seg, pos, pos+p.headerBlocks), out) {
+				continue
+			}
 			r.badHeader(s, seg, pos, cmp.Or(rot, r.placeRot(img, place, left)), img)
 			st.searching, st.pos = true, pos+1
 			continue
 		}
 		if h.headerless {
 			// Like the zeros it stands for: a round behind it may have been acknowledged.
-			r.noHeader(s, seg, pos, 0)
+			r.noHeader(s, seg, pos, 0, nil)
 			st.searching, st.pos = true, pos+1
 			continue
 		}
@@ -945,11 +935,19 @@ func (r *Recovery) advance(ctx *core.Context, s int, out *Output) {
 			r.passMark(st, seg, pos, &h)
 			continue
 		}
+		unread := r.isUnread(seg, pos+h.Layout.HeaderBlocks+h.writeBlocks(), pos+n)
+		if unread && r.again(ctx, s, seg, pos, img[:core.BlockSize], true, out) {
+			continue
+		}
 		r.placeHoles(s, h.Record.LSN)
 		r.maxDurable = max(r.maxDurable, h.Record.Durable)
 		d, err := decodeRotten(img, place, left, st.ents[:0])
 		if err == nil && !r.slotsValid(&d, seg) {
 			err = ErrMalformed
+		}
+		bad := hole{lane: s, seg: seg, block: pos}
+		if err != nil || unread {
+			bad.block, bad.img = r.badBlob(&h, img, seg, pos)
 		}
 		err = r.claim(&d, seg, pos, h.Layout.HeaderBlocks, h.writeBlocks(), n, err)
 		lsn := h.Record.LSN
@@ -957,7 +955,8 @@ func (r *Recovery) advance(ctx *core.Context, s int, out *Output) {
 		st.tail = append(st.tail, tailRecord{seg: seg, lsn: lsn, end: pos + n})
 		st.pos = pos + n
 		if err != nil {
-			r.holes = append(r.holes, hole{lane: s, seg: seg, lo: lsn, hi: lsn, ents: blobLost(&d, err)})
+			bad.lo, bad.hi, bad.ents = lsn, lsn, blobLost(&d, err)
+			r.holes = append(r.holes, bad)
 		}
 		switch {
 		case err != nil || lsn <= st.lastLSN:
