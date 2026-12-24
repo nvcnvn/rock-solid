@@ -58,12 +58,12 @@ A change reaches main through the `gate` workflow ([Continuous integration](test
 | Check | Stage 1 | Stage 2 |
 | --- | --- | --- |
 | Lint | all of it | |
-| Seeds | the first two fifths of the fresh seeds of each test in a package the change touches | the other fresh seeds, and every test's regression range |
+| Seeds | the regression ranges of the tests in a package the change touches | those of the other tests it reaches |
 | Conformance | the traces, scripted and seeded | the plants |
 | Models | configurations of at most 120 s in `scripts/model-times.tsv` | the others, and those with no row |
 | Go tests | | all of them |
 
-The split follows 19 gates that failed on their own in 36 hours to 2026-12-24, against what each check costs a gate that passes:
+The split follows 19 gates that failed on their own in 36 hours to 2026-12-24, against what each check costs a gate that passes. Those gates still ran fresh random seeds, which have [left the gate](#random-seeds-before-the-gate) since:
 
 | Check | Failures | Machine hours in a median gate |
 | --- | --- | --- |
@@ -76,11 +76,25 @@ The split follows 19 gates that failed on their own in 36 hours to 2026-12-24, a
 
 **Each unit of work is in one stage.** `scripts/gate-plan.sh` makes one list and gives each unit a stage; stage 2's models are whatever has no pass and was not in stage 1's list, so one that stage 1 missed is still checked. `scripts/gate-stages-test.sh` compares the two stages with the plan made without them, and checks that `first` and `gate` judge every job. `scripts/gate-verdict.sh` counts a skipped job as passed only when the list planned for it is empty: a stage 2 left out after a failed, cancelled or unplanned stage 1 fails the gate.
 
-**What it gives and costs.** Of the 19 failures 11 are in stage 1, whose verdict comes after a median of 12 minutes with 20 runners free, not 22. A gate that passes ends 3 to 10 minutes later, as stage 2 starts only when stage 1's longest job is done, and 10 to 12 at the median in a replay of those hours with gates queueing for runners. So stage 1's jobs are short: jobs of 15 minutes find the same failures and add 5 to 8 more. Taking all the fresh seeds into stage 1 finds two more of the 19 there, but gives the median verdict 3 minutes later and costs a failed gate a tenth more machine time; a fifth of them finds three fewer.
+**What it gives and costs.** With two fifths of the fresh seeds in stage 1, 11 of the 19 failures were in it, and its verdict came after a median of 12 minutes with 20 runners free, not 22. The regression ranges of the packages a change touches have that place now: they take about as long, and are the seeds a change most likely breaks. How many failures they find there is not measured. A gate that passes ends 3 to 10 minutes later, as stage 2 starts only when stage 1's longest job is done, and 10 to 12 at the median in a replay of those hours with gates queueing for runners. So stage 1's jobs are short: jobs of 15 minutes find the same failures and add 5 to 8 more.
 
 **Whose jobs start first.** GitHub has no priorities. It starts queued jobs roughly in the order they were queued: over those 36 hours a third of the jobs that waited over 3 minutes were passed by one queued later. What helps a new gate is that another's stage 2 is not queued until its stage 1 has passed. A `max-parallel` on stage 2's model jobs was rejected: replaying those hours, stage 1 of the other gates started at most 5 minutes sooner, and a gate with 150 model jobs took up to 95 minutes longer.
 
 **Not built: stage 1 alone for a branch in review**, whose pass the gate of the same commit would then not repeat. It needs a pass of stage 1 saved under a hash of the commit and stage 1's lists, which `changes` looks up and `first` takes for the jobs' results.
+
+## Random seeds before the gate
+
+A gate runs no random seeds, only the ranges that the sweep's ledger says main last passed, so one commit against one main has one answer. A change of Go code meets random ones first:
+
+1. `scripts/dev/round.sh` runs every seeded test the change reaches over a fresh range, at twice its count, never stops at a failure, and says of each failing seed whether main's tip fails it too.
+2. A round with no failure of the change's own is recorded at its commit.
+3. `lane.py` sends a change of Go code to its gate only with that record, or with a reason to go without.
+
+**Why.** Of 34 gates that failed or were cancelled in a day, 11 were stopped by a fresh random seed, and 9 of those showed a wrong test and no product bug. Each cost a whole gate and showed one failure. One stack failed eight times, then passed at once after a whole round run by hand.
+
+**What it costs.** A bug that only a random seed shows can pass the round and land, as it could pass a gate before. The sweep then finds it on main, within hours or days by how rare it is, and `seeds-main` looks at a new range after every 10 landings. A round of all tests takes about 45 minutes of 18 hosted jobs.
+
+**Rejected.** A longer random run inside the gate finds the same, and stops a landing for each failure. Random seeds that only warn in the gate were left out too: they cost the gate's hours, and the sweep reports the same on main.
 
 ## When automation is wrong or stuck
 
