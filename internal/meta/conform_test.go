@@ -224,30 +224,51 @@ var purgeScripts = []struct {
 		}
 		o.cut(0, 3)
 		o.file.AllocEnd = 0
-		pass := func() {
-			for _, p := range o.purge() {
-				o.sv.Punched(p.Token, true)
-			}
-			o.step(func(*core.Context, *Output) {})
-		}
-		pass()
+		o.pass()
 		o.release(1)
-		o.answers(1)
+		o.answers(1, o.draining())
 		o.reg(RegDrained, 1)
 		o.open(1)
 		o.release(2)
-		pass()
+		o.pass()
 		o.open(2)
 		o.release(3)
-		o.answers(3)
+		o.answers(3, o.draining())
 		o.open(3)
 		o.reg(RegDrained, 3)
 		o.unlink()
-		pass()
-		pass()
+		o.pass()
+		o.pass()
 		for s := range uint64(3) {
 			o.release(s + 1)
 		}
+	}},
+	// A mount answers the drain of an owner that failed before it registered its open with the next, which drains anew.
+	{"drainInGrace", regPlants{drainInGrace: true}, purgePlants{}, func(o *owner, p regPlants) {
+		o.begin()
+		o.open(1)
+		o.cut(0, 3)
+		o.file.AllocEnd = 0
+		o.pass()
+		old := o.draining()
+		o.failover(p)
+		o.table(twoLive)
+		o.answers(1, old)
+		o.conform.file(regFile, 1, trace.FileDrained)
+		o.pass()
+		o.reg(RegReclaimed, 2)
+		o.reg(RegReopen, 1)
+		o.reg(RegReclaimed, 1)
+		o.pass()
+		if o.pendingPurge() != nil {
+			o.answers(1, o.draining())
+			o.reg(RegDrained, 1)
+			o.conform.file(regFile, 1, trace.FileDrained)
+		}
+		o.unlink()
+		o.pass()
+		o.pass()
+		o.release(1)
 	}},
 }
 
@@ -287,10 +308,20 @@ func (o *owner) release(session uint64) {
 	o.reg(RegRelease, session)
 }
 
-// answers has session send its answer to the drain at hand.
-func (o *owner) answers(session uint64) {
-	drain := o.c.n[o.l].s.raft.Term() | o.sv.reg.lastDrain<<32
+// draining is the last drain begun, as FileDrain names it.
+func (o *owner) draining() uint64 { return o.c.n[o.l].s.raft.Term() | o.sv.reg.lastDrain<<32 }
+
+// answers has session send its answer to drain.
+func (o *owner) answers(session, drain uint64) {
 	o.conform.on(0)(trace.Record{Name: trace.OutFile, Fields: [trace.MaxFields]uint64{regFile, session, uint64(trace.FileDrain), drain}})
+}
+
+// pass is a pass of the purger, whose punches all succeed.
+func (o *owner) pass() {
+	for _, p := range o.purge() {
+		o.sv.Punched(p.Token, true)
+	}
+	o.step(func(*core.Context, *Output) {})
 }
 
 // The scripted runs, whose traces conform.sh checks and, as purge-plant-<name>-scripted, expects rejected

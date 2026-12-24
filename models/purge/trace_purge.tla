@@ -149,17 +149,16 @@ Line(l) ==
        /\ LET ks == {k \in purger.asks : k.n = l.n /\ k.i = l.i /\ k.late = ~l.now /\ (l.n \in reg[l.i] \/ l.i \in opens[l.n])}
           IN IF ks # {} THEN (\E k \in ks : DrainAnswer(k)) /\ took' = "DrainAnswer" ELSE Same /\ took' = "stutter"
        /\ UNCHANGED kept
-    \* A mark below the entry's start spares nothing. An answer sent with the file closed has none, and may be counted
-    \* once its node opened the file again: the drain dropped the node before (Between).
+    \* A mark below the entry's start spares nothing.
     \/ /\ l.k = "counted"
        /\ LET en == purger.drain[l.i].en
-              waits == l.n \in purger.drain[l.i].wait
-          IN IF waits /\ l.n \in reg[l.i]
+          IN IF l.n \in reg[l.i] /\ l.n \in purger.drain[l.i].wait
              THEN /\ \E a \in purger.answers :
                         a.n = l.n /\ a.i = l.i /\ DrainTake(a) /\ (en[3] => Max(a.mark, en[1]) = Max(l.mark, en[1]))
                   /\ took' = "DrainTake"
-             ELSE /\ en[3] => l.mark <= en[1]
-                  /\ IF waits THEN DrainLeft(l.n, l.i) /\ took' = "DrainLeft" ELSE Same /\ took' = "stutter"
+             \* The spec waits for no node that closed the file since the drain began, whose answer has no mark, though it
+             \* opened the file again before the answer came.
+             ELSE Same /\ took' = "stutter" /\ (en[3] => l.mark <= en[1])
        /\ UNCHANGED kept
     \/ /\ l.k = "heard"
        /\ IF purger.at[l.n][l.i] # None THEN DrainHeard(l.n, l.i) /\ took' = "DrainHeard" ELSE Same /\ took' = "stutter"
@@ -255,8 +254,8 @@ Between(l) ==
     \/ (\E s \in LateTxns(l) : SettleAside(s[1], s[2])) /\ UNCHANGED kept
     \/ l.k = "ack" /\ FenceApply(l.n) /\ took' = "FenceApply" /\ UNCHANGED kept
     \/ l.k = "open" /\ opening[l.n][l.i] = "changed" /\ Answer(l.n, l.i) /\ took' = "Answer" /\ UNCHANGED kept
-    \* The owner's drain found the node gone, or counts later an answer it sent before it opens the file again.
-    \/ l.k = "open" /\ l.n \notin reg[l.i] /\ DrainLeft(l.n, l.i) /\ took' = "DrainLeft" /\ UNCHANGED kept
+    \* The owner counted the answer of a node with the file closed, or found it gone, or will count that answer later.
+    \/ l.k = "open" /\ DrainLeft(l.n, l.i) /\ took' = "DrainLeft" /\ UNCHANGED kept
     \/ l.k = "reclaimed" /\ \E i \in Inodes \ re[l.n] : l.n \notin reg[i] /\ Unheard(l.n, i)
     \* A write that gave up before its chunk write has no line. The kernel closes the file once it returned.
     \/ /\ l.k = "close" /\ UNCHANGED kept

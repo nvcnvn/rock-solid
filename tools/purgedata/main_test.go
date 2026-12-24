@@ -192,25 +192,53 @@ func TestASettleNamesTheCallsThatSentOne(t *testing.T) {
 		return r
 	}
 	const stale = 150
-	settle := func(then trace.Record) string {
-		return lines(t, rec(0, 0, trace.PurgeBegins, 5, 0, 0), rec(0, 0, trace.PurgeBegins, 6, 0, 0), file(4, trace.FileSent, 200, 0), then,
-			file(5, trace.FileSettles, 200, stale<<1|1), file(6, trace.FileSettles, 300, stale<<1), file(6, trace.FileSettles, 300, stale<<1),
-			rec(1, 0, trace.PurgeTxn, 8, 0, 0), rec(1, 7, trace.PurgeSize, 100, 1, 0), rec(1, 7, trace.PurgeEntry, 100, 1, 1),
-			rec(1, 0, trace.PurgeTxn, 9, 0, 0), rec(1, 7, trace.PurgeNoEntry, 0, 0, 0))
-	}
-	d := settle(rec(0, 0, trace.PurgeBegins, 4, 0, 0))
+	d := lines(t, rec(0, 0, trace.PurgeBegins, 5, 0, 0), rec(0, 0, trace.PurgeBegins, 6, 0, 0), file(4, trace.FileSent, 200, 0), rec(0, 0, trace.PurgeBegins, 4, 0, 0),
+		file(5, trace.FileSettles, 200, stale<<1|1), file(6, trace.FileSettles, 300, stale<<1), file(6, trace.FileSettles, 300, stale<<1),
+		rec(1, 0, trace.PurgeTxn, 8, 0, 0), rec(1, 7, trace.PurgeSize, 100, 1, 0), rec(1, 7, trace.PurgeEntry, 100, 1, 1),
+		rec(1, 0, trace.PurgeTxn, 9, 0, 0), rec(1, 7, trace.PurgeNoEntry, 0, 0, 0))
 	for _, want := range []string{`"sent", n |-> "s4", i |-> 1, b |-> 1]`, `by |-> {<<"s5", 2, TRUE>>, <<"s6", 3, FALSE>>}]`, `entry |-> None]>>, b |-> 0, up |-> FALSE, by |-> {}]`} {
 		if !strings.Contains(d, want) {
 			t.Errorf("no %q in\n%s", want, d)
 		}
 	}
-	if d := settle(file(4, trace.FileWrote, 200, 0)); strings.Contains(d, `"txn"`) {
-		t.Errorf("a settle of a live client's bytes, whose write ends past them, has a line in\n%s", d)
-	}
 	late := lines(t, rec(0, 0, trace.PurgeBegins, 4, 0, 0), file(4, trace.FileSent, 200, 0), file(5, trace.FileSettles, 200, stale<<1|1),
 		file(4, trace.FileWrote, 200, 0))
 	if want := `"stored", n |-> "s4", i |-> 1, b |-> 1, ok |-> TRUE]`; !strings.Contains(late, want) {
 		t.Errorf("a write that a settle was sent during does not end where it was sent to, no %q in\n%s", want, late)
+	}
+}
+
+// A punch zeroes what was written before it, so a settle after it is over what was written since: a write that landed
+// in the gap, wherever the call found bytes, or, up to there, one whose answer is to come. Over none of them, the lines
+// end before it.
+func TestASettleIsOverWhatNoPunchZeroed(t *testing.T) {
+	file := func(session uint64, s trace.FileStep, v, w uint64) trace.Record {
+		r := step(7, session, s)
+		r.Fields[3], r.Fields[4] = v, w
+		return r
+	}
+	sent, wrote := file(4, trace.FileSent, 250, 0), file(4, trace.FileWrote, 250, 0)
+	for _, c := range []struct {
+		name  string
+		since []trace.Record
+		size  uint64
+		then  []trace.Record
+		line  bool
+	}{
+		{"none", nil, 300, nil, false},
+		{"one that landed", []trace.Record{sent, wrote}, 300, nil, true},
+		{"one that lands later, past what the call found", []trace.Record{sent}, 300, []trace.Record{wrote}, false},
+		{"one that landed past the gap", []trace.Record{sent, wrote}, 220, nil, false},
+	} {
+		recs := []trace.Record{rec(0, 0, trace.PurgeBegins, 4, 0, 0), rec(0, 0, trace.PurgeBegins, 5, 0, 0), rec(1, 0, trace.PurgeOwns, 2, 0, 0),
+			file(4, trace.FileSent, 150, 0), file(4, trace.FileWrote, 150, 0),
+			rec(1, 7, trace.PurgePunch, 100, 1, 2), rec(1, 0, trace.PurgePunched, 1, 1, 0)}
+		recs = append(append(recs, c.since...), file(5, trace.FileSettles, c.size, 200<<1),
+			rec(1, 0, trace.PurgeTxn, 8, 0, 0), rec(1, 7, trace.PurgeSize, 100, 1, 0), rec(1, 7, trace.PurgeEntry, 100, 1, 1))
+		recs = append(recs, c.then...)
+		if d := lines(t, recs...); strings.Contains(d, `"txn"`) != c.line {
+			t.Errorf("%s: a settle's line is there: %t, in\n%s", c.name, !c.line, d)
+		}
 	}
 }
 

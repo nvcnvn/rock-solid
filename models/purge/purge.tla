@@ -817,9 +817,10 @@ DrainStart(i) ==
 
 \* The owner asks a node again until it counts its answer, and an ask may arrive long after its drain
 \* ended: so a node may take one twice, or first once it closed the file, opened it again and wrote.
+\* One an owner sent before it failed may come before the node registered with the next.
 \* It answers its mark once the chunk writes it sent have returned.
 DrainAnswer(k) ==
-    /\ k \in purger.asks /\ k.n \in reg[k.i] /\ Ready(k.n) /\ Free(k.n, k.i) /\ NodeDrained(k.n, k.i)
+    /\ k \in purger.asks /\ (k.n \in reg[k.i] \/ k.i \in opens[k.n]) /\ Ready(k.n) /\ Free(k.n, k.i) /\ NodeDrained(k.n, k.i)
     /\ purger' = [purger EXCEPT !.at[k.n][k.i] = k,
                     !.answers = IF k.late THEN @ ELSE @ \cup {[n |-> k.n, i |-> k.i, mark |-> Mark(k.n, k.i)]}]
     /\ UNCHANGED <<size, alloc, aver, linked, orphan, gone, data, exists, seen, entry, writes, punches,
@@ -837,15 +838,16 @@ DrainTake(a) ==
     /\ UNCHANGED <<size, alloc, aver, linked, orphan, gone, data, exists, seen, entry, writes, punches,
                    opens, opening, reg, grace, rereg, fence, inc, budget, ghost, flags, held>>
 
-\* The owner waits no more for a node that closed the file since the drain began: it finds it gone from its
-\* registry, or takes the answer the node sent with the file closed. The node may open the file again before the
-\* purge, and is not asked anew: its close ended its writes and claims, and its new open took attributes no older
-\* than the entry. A negative configuration replaces LeavesOnClose with LeavesOpen.
+\* The owner waits no more for a node that closed the file since the drain began, though the node opens it again
+\* before the purge: it found it gone from its registry, or takes the answer the node sent with the file closed,
+\* before the new open or after. The node's close ended its writes and claims, and its new open takes attributes no
+\* older than the entry. As Answered leaves out a node that is not registered, it matters only as the node opens
+\* the file again. A negative configuration replaces LeavesOnClose with LeavesOpen.
 LeavesOnClose == TRUE
 LeavesOpen == FALSE
 DrainLeft(n, i) ==
     /\ purger.drain[i] # None /\ n \in purger.drain[i].wait
-    /\ LeavesOnClose => n \notin reg[i]
+    /\ LeavesOnClose => n \notin reg[i] /\ opening[n][i] = "sent"
     /\ purger' = [purger EXCEPT !.drain[i].wait = @ \ {n}]
     /\ UNCHANGED <<size, alloc, aver, linked, orphan, gone, data, exists, seen, entry, writes, punches,
                    opens, opening, reg, grace, rereg, fence, inc, budget, ghost, flags, held>>
