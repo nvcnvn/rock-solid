@@ -162,7 +162,7 @@ The gate checks the commits since `MODEL_GATE_BASE`, the merge base with `origin
 - The landing of a write that is never acknowledged has no line, so TLC places it anywhere before the settle or purge that meets it.
 - A punch's landing is known by its answer alone: an older purger's punch that the store took is placed before a newer one's on the same chunk, whichever answer came first.
 - A drain's answer that was refused before the owner counted it has no line: the node keeps its claims and is asked again.
-- A raise or a settle that a fenced session had sent, and that applies after the fence, starts right before the fence.
+- A raise or a settle that a fenced session had sent, and that applies after the fence, starts right before the fence. A truncate up may start before that, ahead of a write of another fenced session that landed in its gap.
 - A write sent under attributes older than a purge entry is placed before the `Txn` that put the entry, as the spec's node sees the entry itself.
 - A `Txn`'s line has the Raft term it was proposed in. A file freed in a grace period may be the old owner's late free only when that term is below the new owner's.
 - Other steps with no line are placed by TLC too: when a server applies a fence, a daemon's crash, a run the purger gives up, the read before a commit sent again, and a close its owner never heard of. So a fault in the reason for one of these does not show.
