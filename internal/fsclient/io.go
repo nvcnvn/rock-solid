@@ -283,7 +283,7 @@ func (m *Machine) raised(o *op, out *Output) {
 		b := a
 		b.Raise(o.req.Offset/core.ChunkSize, (o.req.Offset+uint64(o.req.Size)-1)/core.ChunkSize, inc)
 		b.Size = max(a.Size, n.written)
-		if o.req.Flags&openDirect != 0 {
+		if m.undoesWrite(o) {
 			b.Size = max(a.Size, min(n.written, n.raised))
 		}
 		o.step = writeRaise
@@ -378,7 +378,8 @@ func (m *Machine) landed(o *op, n *node, out *Output) {
 // which looks as the synchronous one does. After any other the kernel sends an FSYNC. It is sent
 // through, never buffered, so that its error is its own: the kernel fails an O_DIRECT call when any
 // of its WRITEs fails (fuse_get_res_by_io), and one through a direct handle returns the bytes before
-// it (fuse_direct_io), so the program hears of each and nothing is owed to a later call.
+// it (fuse_direct_io), so the program hears of each and nothing is owed to a later call. What the file
+// lost before it reports too, as the FSYNC would (lostToWrite).
 func (m *Machine) mustSync(o *op) bool {
 	if o.req.Flags&openDsync == 0 || o.copy {
 		return false
@@ -391,6 +392,7 @@ func (m *Machine) mustSync(o *op) bool {
 // Its Txn has no replay record, as the WRITE's own raise may have left one under the request's ID.
 func (m *Machine) syncWrite(o *op, out *Output) {
 	o.req.Opcode, o.write, o.step, o.again, o.fs.Req = fuseproto.OpFsync, true, 0, false, nil
+	o.lost = m.lostToWrite(&o.req)
 	m.synced(o, trace.FileSync)
 	m.wroteFile(o.req.NodeID, out)
 	m.commit(o, out)

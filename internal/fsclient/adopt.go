@@ -150,7 +150,7 @@ func (m *Machine) adopt(handles []Handle, out *Output) {
 // The resent one reports writes lost at that crash too, as a kernel folds every writeback error
 // before an fsync returns into its EIO, so the handle is Lost no more. A WRITE does not fail: the
 // kernel drops its error when an earlier part of the same call was written, as one the
-// predecessor answered before its crash is. Nor does one that syncs, which answers for its own bytes.
+// predecessor answered before its crash is. One that syncs with no FSYNC behind it does (lostToWrite).
 func (m *Machine) lost(r *fuseproto.Request) fuseproto.Errno {
 	switch r.Opcode {
 	case fuseproto.OpFlush, fuseproto.OpFsync:
@@ -177,6 +177,18 @@ func (m *Machine) lost(r *fuseproto.Request) fuseproto.Errno {
 		h.lost = e
 	}
 	return e
+}
+
+// lostToWrite is lost for r, the FSYNC a WRITE goes on as (syncWrite): that WRITE's error is the report.
+// Through a direct handle a loss that came since its open may meet the call between two of its WRITEs,
+// and the kernel then returns the bytes before and drops the error (fuse_direct_io): so that one counts
+// as a FLUSH's does, and the handle's next sync fails too. One from before the open meets a call's first.
+func (m *Machine) lostToWrite(r *fuseproto.Request) fuseproto.Errno {
+	f := *r
+	if h := m.handles[r.Fh]; h != nil && h.direct && (h.lost != 0 || h.failed == r.Unique&^fuseproto.UniqueResend) {
+		f.Opcode = fuseproto.OpFlush
+	}
+	return m.lost(&f)
 }
 
 func lostErr(lost bool) fuseproto.Errno {

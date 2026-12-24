@@ -5,7 +5,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/trace"
 )
 
-// Call is the system call the thread that sent a request waits in. When an O_DIRECT write past the
+// Call is the system call the thread that sent a request waits in. When a direct write (undoes) past the
 // size the kernel holds fails, even before any WRITE of it was sent, the kernel truncates the file to
 // that size (fuse_direct_IO, fuse_do_truncate) by the SETATTR an ftruncate(2) sends, field for field.
 // Only the call tells the two apart.
@@ -52,12 +52,24 @@ func (m *Machine) undone(o *op, n *node) bool {
 	return true
 }
 
-// mayBeUndoing reports that o, whose caller the driver can't tell, came through a handle that may be O_DIRECT,
-// which a predecessor's state does not say. Then what it cut to nothing may be what a failed write made of a
+// undoes reports whether the kernel may truncate the file after a write through h that failed: one with
+// O_DIRECT, or since Linux 6.13 any by io_uring or libaio through a handle opened for direct I/O
+// (fuse_direct_write_iter), which look like a pwrite's, after which it sends none.
+func (m *Machine) undoes(h *handle) bool {
+	return h != nil && (h.odirect || h.direct)
+}
+
+// undoesWrite is undoes for the call that sent o, a WRITE.
+func (m *Machine) undoesWrite(o *op) bool {
+	return o.req.Flags&openDirect != 0 || m.undoes(m.handles[o.req.Fh])
+}
+
+// mayBeUndoing reports that o, whose caller the driver can't tell, came through a handle whose failed writes the
+// kernel may undo, which a predecessor's state may not say. Then what it cut to nothing may be what a failed write made of a
 // file whose lost bytes nobody took away, so it ends no loss.
 func (m *Machine) mayBeUndoing(o *op) bool {
 	h := m.handles[o.req.Setattr.Fh]
-	return o.asked && o.creds.Call == CallUnknown && h != nil && (h.odirect || h.adopted)
+	return o.asked && o.creds.Call == CallUnknown && h != nil && (m.undoes(h) || h.adopted)
 }
 
 // mayUndo reports that o, whose caller the driver can't tell, may be the kernel's own and take away
@@ -67,7 +79,7 @@ func (m *Machine) mayBeUndoing(o *op) bool {
 func (m *Machine) mayUndo(o *op, n *node) bool {
 	s := &o.req.Setattr
 	h := m.handles[s.Fh]
-	if !o.asked || o.creds.Call != CallUnknown || m.plant.undoCuts || h == nil || !h.odirect {
+	if !o.asked || o.creds.Call != CallUnknown || m.plant.undoCuts || !m.undoes(h) {
 		return false
 	}
 	size := shown(n).Size
