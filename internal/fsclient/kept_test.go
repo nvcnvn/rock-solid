@@ -139,10 +139,10 @@ func TestATruncateResentToAKeptBuffersSuccessorHolds(t *testing.T) {
 	}
 }
 
-// The state says the same of a file whose handle was never told of an old loss and that now has a kept
-// write, and of one that never lost any: every handle Lost, no file's loss unreported. So a successor
-// that takes the write back cannot clear Lost by the file: the state has to say it of each handle.
-func TestTheStateCannotTellAnUntoldHandleBesideAKeptWrite(t *testing.T) {
+// A file whose handle was never told of an old loss and that now has a kept write, and one that never lost any, both
+// have every handle Lost and no file's loss unreported. So a successor that takes the write back clears
+// Lost by each handle's Untold: the one that waits for its report, and no other.
+func TestTheStateTellsAnUntoldHandleBesideAKeptWrite(t *testing.T) {
 	state := func(lose bool) ([]Handle, []Unreported) {
 		h := newMount(t, Config{Grants: granted(0, 16), WriteBack: 1 << 20})
 		ino, a := h.create(meta.RootInode, "f")
@@ -170,8 +170,12 @@ func TestTheStateCannotTellAnUntoldHandleBesideAKeptWrite(t *testing.T) {
 	}
 	hs, us := state(true)
 	clean, none := state(false)
+	if len(hs) != 2 || !hs[0].Untold || hs[1].Untold || clean[0].Untold || clean[1].Untold {
+		t.Fatalf("the untold handle is not the one marked: %+v, and with no loss %+v", hs, clean)
+	}
+	hs[0].Untold = false
 	if !slices.Equal(hs, clean) || !slices.Equal(us, none) {
-		t.Fatalf("the state tells them apart now: %+v %+v and %+v %+v", hs, us, clean, none)
+		t.Fatalf("more than the mark tells them apart: %+v %+v and %+v %+v", hs, us, clean, none)
 	}
 }
 
