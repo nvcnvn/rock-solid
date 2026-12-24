@@ -77,9 +77,10 @@ Line(l) ==
     \/ /\ l.k = "begin"
        /\ Same /\ took' = "stutter" /\ born' = born \cup {l.n} /\ UNCHANGED <<closing, re, young, sent>>
     \* A client goes by a lookup, which an unlink may follow: the owner refuses its open. One that has the file open
-    \* registers it again for its next handle, and closes it with the last.
+    \* registers it again for its next handle, and closes it with the last. One that has not heard of its session's fence
+    \* asks for nothing it can get.
     \/ /\ l.k = "opening"
-       /\ IF linked[l.i] /\ opening[l.n][l.i] = "no" /\ ~Holds(l.n, l.i) THEN Open(l.n, l.i) /\ took' = "Open" ELSE Same /\ took' = "stutter"
+       /\ IF linked[l.i] /\ opening[l.n][l.i] = "no" /\ ~Holds(l.n, l.i) /\ Live(l.n) THEN Open(l.n, l.i) /\ took' = "Open" ELSE Same /\ took' = "stutter"
        /\ UNCHANGED kept
     \* An open sent again, as its answer was lost, finds itself registered.
     \/ /\ l.k = "open" /\ ~grace
