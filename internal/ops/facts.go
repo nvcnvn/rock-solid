@@ -602,6 +602,17 @@ type Leader struct {
 	StagedAddr string  `json:"staged_voter_addr" name:"yes"`
 	// RemovedVoters are the control-plane voters whose last report says a plan removed them, by node.
 	RemovedVoters []RemovedVoter `json:"removed_voters"`
+	// CutOff is set while the leader takes no silence for death, as it was cut off itself, and for a minute after the last of cuts that come back.
+	CutOff *CutOff `json:"cut_off,omitempty"`
+}
+
+// CutOff is a leader that lost touch with most voters, or with more than half of the storage nodes at once, and so cannot tell
+// a dead node from its own cut: how long ago that was last so, for how long yet it marks no disk down for its silence, and since when
+// it has come back within a minute each time, 0 for a single cut.
+type CutOff struct {
+	AgeUs   core.Tick `json:"age_us"`
+	LeftUs  core.Tick `json:"left_us"`
+	AgainUs core.Tick `json:"again_us"`
 }
 
 // RemovedVoter is a control-plane voter's last report of its removal, which the leader keeps until
@@ -682,8 +693,10 @@ type LeaderDisk struct {
 	Refilled bool    `json:"refilled_elsewhere,omitempty"`
 	Nowhere  *PGName `json:"no_destination,omitempty"`
 	// SlowKept is set while the disk has been slow for slow_disk_window and stays up, as marking it down would leave a PG below min_live.
-	SlowKept bool    `json:"slow_kept,omitempty"`
-	Flicker  Flicker `json:"flicker"`
+	SlowKept bool `json:"slow_kept,omitempty"`
+	// Doubted is set while the disk, silent for node_down_after, stays up only as the leader was cut off itself (Leader.CutOff).
+	Doubted bool    `json:"silence_doubted,omitempty"`
+	Flicker Flicker `json:"flicker"`
 }
 
 // LeadPG is a PG as its primary's last heartbeat reported it, Short as Member's.

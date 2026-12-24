@@ -343,7 +343,7 @@ func (f ReplayFloor) slotsWait() string {
 
 // diskVerdict sets d's State to the worst of its Concerns, each rated as the rule that fires on the
 // same fact rates it, so no disk reads worse than status on the same facts, nor better than an
-// item naming it: down in the cluster map (member_down); holding blocks no copy can give
+// item naming it: down in the cluster map (member_down); silent, but the leader was cut off itself (leader_cut_off); holding blocks no copy can give
 // (unrepaired_block); rebuilding its index (disk_rebuilding); past a lost record, with PGs it answers peering of as lost (disk_lost_record); failing (failing_disk, or failing_needed while a degraded PG or group keeps
 // a copy on it); its size unknown to the leader (disk_unsized); at its write limit or within 10
 // points of it, rated by its pool's condition as the leader counts it (pool_full, near_full), and
@@ -368,6 +368,9 @@ func (st *Status) diskVerdict(d *DiskStatus) {
 	up := d.Mark == "up"
 	if !up {
 		raise("member_down", d.Mark+" in the cluster map")
+	}
+	if d.Doubted {
+		raise("leader_cut_off", "silent, kept up only as the leader was cut off itself")
 	}
 	if d.Health.Unrepaired > 0 {
 		raise("unrepaired_block", unrepaired(&d.Health))

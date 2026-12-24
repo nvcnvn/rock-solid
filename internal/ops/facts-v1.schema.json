@@ -1053,6 +1053,23 @@
     },
     "leader": {
       "properties": {
+        "cut_off": {
+          "properties": {
+            "again_us": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "age_us": {
+              "minimum": 0,
+              "type": "integer"
+            },
+            "left_us": {
+              "minimum": 0,
+              "type": "integer"
+            }
+          },
+          "type": "object"
+        },
         "disks": {
           "items": {
             "properties": {
@@ -1145,6 +1162,9 @@
                 "type": "boolean"
               },
               "refilled_elsewhere": {
+                "type": "boolean"
+              },
+              "silence_doubted": {
                 "type": "boolean"
               },
               "slow_in_flap_window": {
