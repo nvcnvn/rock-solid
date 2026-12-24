@@ -9,6 +9,7 @@ import (
 	"go.etcd.io/raft/v3/raftpb"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore/storetest"
+	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/loop"
 	"github.com/nvcnvn/rock-solid/internal/raftshard"
 )
@@ -146,6 +147,50 @@ func TestASnapshotWhoseCheckpointFailedIsSavedOnAnIdleDisk(t *testing.T) {
 		}
 	}
 	if runs == 0 {
+		t.Fatal("no checkpoint failed")
+	}
+}
+
+// A disk with no free segment and a checkpoint due takes two chunk writes that overlap, a metadata
+// replica on its own loop. The replica replies to each ask for a flush, for which the loop calls the
+// store again within the pass, so a store that began a failing checkpoint in every call would never
+// leave it.
+func TestAFailingCheckpointIsBegunOnceInAPass(t *testing.T) {
+	failed := 0
+	for before := range 24 {
+		cfg := smallSegments()
+		cfg.Log.MaxReplayBytes = 16 * core.BlockSize
+		f := &metaFollower{(&metaShards{t: t, cfg: cfg, on: []int{1}, trio: true}).format(), 1}
+		f.r.Settle()
+		asks := 0
+		f.r.Mail = func(m *raftshard.Mail) {
+			switch m.Kind {
+			case raftshard.MailFlush:
+				if asks++; asks > 1 {
+					t.Fatalf("after %d writes: %d checkpoints begun in one pass", before, asks)
+				}
+			case raftshard.MailFlushFailed:
+				failed++
+			}
+			f.mail(m)
+		}
+		for range before {
+			f.r.Write(storetest.Chunk(1), 0, storetest.Fill(core.BlockSize, 7), 0)
+			for asks = 0; f.s.Step(); asks = 0 {
+			}
+		}
+		f.r.S.Log().SetNoRoom(true)
+		for range 6 {
+			for c := range uint32(2) {
+				f.r.Write(storetest.Chunk(1+c), 0, storetest.Fill(core.BlockSize, 9), 0)
+			}
+			asks = 0
+			for f.s.Step() {
+				asks = 0
+			}
+		}
+	}
+	if failed == 0 {
 		t.Fatal("no checkpoint failed")
 	}
 }
