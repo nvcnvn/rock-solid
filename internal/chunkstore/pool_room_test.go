@@ -370,11 +370,9 @@ func drawRoom(seed uint64, set *sim.Settings) {
 	if seed%4 != 3 {
 		return
 	}
-	size, room := max(set.PoolBytes, storePoolBytes), drawnRoom<<(seed/4%2)
+	size, room := max(set.PoolBytes, storePoolBytes), []int{4, 8}[seed/4%2]*core.BlockSize
 	if size > storePoolBytes {
-		room = 3 * core.ChunkSize
+		room = 2 * core.ChunkSize
 	}
 	set.Use, set.KeepFree = MsgUse, [2]int{size - room, size - 2*room}
 }
-
-const drawnRoom = 1 << 20

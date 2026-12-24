@@ -108,10 +108,9 @@ type Settings struct {
 	// With ClockDen above 0 every node's raw clock also runs within ±4% of real time.
 	ClockNum uint64
 	ClockDen uint64
-	// Use is the TCP driver's Config.Use on a node whose pool keeps some free: a message that finds no room but what is kept from it waits
-	// on its link, those behind it too, and one that waited useWait breaks the link.
+	// Use is the TCP driver's Config.Use: a message that finds only room kept from it waits on its link with those behind it, and breaks it after useWait.
 	Use func(inline []byte) core.BufUse
-	// KeepFree is what each node's pool keeps free of clients' writes and of members' copies.
+	// KeepFree is what each node's pool keeps from clients' writes and from members' copies (core.Pool.KeepFree).
 	KeepFree [2]int
 	// MsgType names a message in the trace, read from the pool its buffer is in; nil names it by its first byte.
 	MsgType func(pool core.BufPool, m *core.Msg) uint64
@@ -214,8 +213,7 @@ type item struct {
 	// reserve is set on a recovery's image (core.Action.Reserve), which the receiver takes into its
 	// pool's reserve.
 	reserve bool
-	// held is when the message first found no room in the receiver's pool but what is kept from it, 0 for never.
-	held core.Tick
+	held    core.Tick // when the message first found only room kept from it, 0 for never
 }
 
 // Node is one simulated node: its clocks, disks and buffer pool, and the loops and actors of its current incarnation.
