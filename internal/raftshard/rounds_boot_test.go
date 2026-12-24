@@ -110,3 +110,37 @@ func TestACompactionToZeroLeavesTheCompactionWhereItWas(t *testing.T) {
 		t.Fatalf("after a newer hard state the replica still needs the blob at LSN %d, of the round with the one before (to %d)", floor, hs)
 	}
 }
+
+// TestAReplicaWithNoBlobLeftHoldsNoReplayFloor has a checkpoint kill the boot rounds of a new replica that
+// wrote nothing else, as its group has no leader. ReplayLSN then follows the bases the disk's owner mails
+// (Rewrite), or the log could never pass those rounds; a round written later lands past what it told.
+func TestAReplicaWithNoBlobLeftHoldsNoReplayFloor(t *testing.T) {
+	b := newBootReplica(t)
+	b.write(&Round{Snapshot: raftpb.Snapshot{Metadata: bootBase}})
+	if lsn, ok := b.rs.ReplayLSN(); !ok || lsn != 0 {
+		t.Fatalf("replay LSN %d, %v with the boot round at LSN 1, want 0", lsn, ok)
+	}
+	if err := b.rs.Compact(bootBase.Index, bootBase.ConfState); err != nil {
+		t.Fatal(err)
+	}
+	for range 3 {
+		b.lsn += 50
+		b.rs.Rewrite(b.lsn)
+		if b.rs.HasReady() {
+			t.Fatal("a replica with no blob left writes something again")
+		}
+		if lsn, ok := b.rs.ReplayLSN(); !ok || lsn != b.lsn {
+			t.Fatalf("replay LSN %d, %v with no blob left, want the base %d", lsn, ok, b.lsn)
+		}
+	}
+	b.rs.Write(9, &Round{HardState: raftpb.HardState{Term: 2, Vote: 1, Commit: 1}})
+	b.rs.Rewrite(b.lsn + 50)
+	if lsn, ok := b.rs.ReplayLSN(); ok {
+		t.Fatalf("replay LSN %d told with a round about to land", lsn)
+	}
+	told := b.lsn
+	b.land()
+	if lsn, _ := b.rs.ReplayLSN(); b.rs.hd.refs[0].LSN <= told || lsn >= b.rs.hd.refs[0].LSN {
+		t.Fatalf("the round at LSN %d is not past the replay LSNs told, %d and %d", b.rs.hd.refs[0].LSN, told, lsn)
+	}
+}
