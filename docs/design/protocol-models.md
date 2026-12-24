@@ -83,6 +83,7 @@ When each run happens in CI is under **Continuous integration** below.
 | Lost writes | `FsyncHonest` | `fsclient`'s `invLossReported` |
 | | `NoStaleRead`, `NeverBuiltOnLoss` | `fsclient`'s `invLossUnread`, for the reads; for the sizes none yet: **The loss model's other rules have plants** ([phase 6 restarts](../checklist/phase-6-restarts.md)) |
 | | `NoStaleSize` | None yet: the same item |
+| Kept buffers | `NoSilentLoss`, `CrashLosesNothing`, `NoOldOverNew`, `CutStaysCut`, `NoChunkOfDeletedInode`, `NoStrangeBytes`, `AppendOnce`, `NoSizeLowered` | None yet: **Write-back buffers that outlive the daemon** ([phase 6 restarts](../checklist/phase-6-restarts.md)) registers them |
 | Voter replacement (`raftshard`) | `AtMostOneLeader` | `invOneLeader` |
 | | `CommittedNeverLost`, `CommittedAgree` | `invNeverLost` |
 | | `VotersCaughtUp` | `invCaughtUp` |
