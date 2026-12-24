@@ -69,6 +69,8 @@ var scenarios = map[string]func(c *cluster){
 		h.Unrepaired, h.UnrepairedChunks = 2, []Chunk{{Volume: 1, Inode: 7, Index: 0}}
 	},
 	"failed_device": func(c *cluster) { c.node(1).Disks = append(c.node(1).Disks, usedDrive) },
+	"drive_busy":    func(c *cluster) { c.node(1).Disks = append(c.node(1).Disks, heldDrive(2_000_000)) },
+	"drive_held":    func(c *cluster) { c.node(1).Disks = append(c.node(1).Disks, heldDrive(heldTooLong)) },
 	"export_failed": func(c *cluster) {
 		c.node(10).Ctl.Export = Export{At: 1795835820, LastVerified: 1795749420, Every: 86400}
 	},
@@ -695,6 +697,29 @@ func TestADiskWhoseStoreStoppedShowsItsError(t *testing.T) {
 
 // usedDrive is a device its node refused at start, as one holding a filesystem is.
 var usedDrive = Disk{Loop: 2, Path: "/dev/disk/by-id/nvme-used", Device: 9, State: "failed", Error: "disk holds no valid superblock but is not blank", HeldData: "unknown"}
+
+// heldDrive is a device its node has waited for since held ago, as something else holds it.
+func heldDrive(held core.Tick) Disk {
+	return Disk{Loop: 2, Path: "/dev/disk/by-id/nvme-held", Device: 9, State: "held", Error: "uring: opening /dev/disk/by-id/nvme-held: device or resource busy", HeldUs: held}
+}
+
+// A drive something else holds is named with its path and for how long: a note for the seconds a killed daemon's I/O
+// takes to end, then a finding, and never a failed device.
+func TestStatusNamesADriveSomethingElseHolds(t *testing.T) {
+	for held, rule := range map[core.Tick]string{2_000_000: "drive_busy", heldTooLong - 1: "drive_busy", heldTooLong: "drive_held"} {
+		c := newCluster(1)
+		c.node(1).Disks = append(c.node(1).Disks, heldDrive(held))
+		st := c.status()
+		var got []string
+		for _, it := range st.Now {
+			got = append(got, it.Rule)
+		}
+		want := fmt.Sprintf("node-1 waits for drive /dev/disk/by-id/nvme-held, which something else has held for %v: ", us(held).Round(time.Second))
+		if !slices.Equal(got, []string{rule}) || !strings.HasPrefix(st.Now[0].Text, want) || (st.State == Healthy) != (rule == "drive_busy") {
+			t.Errorf("held for %v: state %v, items %+v", us(held), st.State, st.Now)
+		}
+	}
+}
 
 // A device its node failed at start is a "now" item naming its node, path and reason, so an
 // install that names a used drive says which and why from status alone.

@@ -325,8 +325,10 @@ type Disk struct {
 	MemberAckUs []Latency  `json:"member_ack_p99"`
 	Health      DiskHealth `json:"health"`
 
-	// Error is why the disk's store stopped, "" while it serves or opens.
+	// Error is why the disk's store stopped, "" while it serves or opens, or, in State held, what the last try to open it said.
 	Error string `json:"error,omitempty" name:"no"`
+	// HeldUs is how long its node has waited for a device something else holds.
+	HeldUs core.Tick `json:"held_us,omitempty"`
 	// HeldData is, once its start failed, whether the device ever held rock-solid data: no for a
 	// blank device its format failed on, yes once its node read its superblock or log, else unknown.
 	HeldData string `json:"held_data,omitempty" name:"no"`
