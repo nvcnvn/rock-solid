@@ -28,7 +28,7 @@ func (h *CtlHost) report(ctx *core.Context, ev *core.Event, out *CtlHostOutput) 
 		h.nodes = slices.Insert(h.nodes, i, heardNode{})
 	}
 	n := &h.nodes[i]
-	n.at, n.heard, n.raw, n.loops = ev.Peer, ctx.Now, ctx.Raw, n.loops[:0]
+	n.at, n.heard, n.raw, n.loops, n.formatting = ev.Peer, ctx.Now, ctx.Raw, n.loops[:0], h.nr.Formatting
 	for _, o := range h.nr.Opened {
 		n.loops = append(n.loops, diskLoop{log: o.Log, loop: o.Loop})
 	}

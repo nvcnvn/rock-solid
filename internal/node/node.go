@@ -125,14 +125,16 @@ type replica struct {
 // membership names, as one the control plane refused, runs no replica and never pins the report. A replica's ask for the session table is one fetch from the control plane at a time,
 // and an answer stands for the asks made before its fetch went out, which it hands back by number.
 type Node struct {
-	cfg      Config
-	rng      *core.Rand
-	start    uint64
-	opened   []meta.OpenedDisk
-	failed   []uint64
-	reps     []replica
-	table    chunkstore.SessionTable
-	fetching bool
+	cfg    Config
+	rng    *core.Rand
+	start  uint64
+	opened []meta.OpenedDisk
+	failed []uint64
+	// formatting is the devices under format, until each is opened or failed.
+	formatting []uint64
+	reps       []replica
+	table      chunkstore.SessionTable
+	fetching   bool
 	// badSessions counts the session tables dropped as malformed.
 	badSessions uint64
 	fetchSeq    uint64
@@ -269,6 +271,7 @@ func (n *Node) Recovered(device uint64, err error) (chunkstore.DeviceStart, uint
 
 // Failed reports device failed from then on, as a format that ended in an error leaves it.
 func (n *Node) Failed(device uint64) {
+	n.formatted(device)
 	if !slices.Contains(n.failed, device) {
 		n.failed = append(n.failed, device)
 	}
@@ -278,8 +281,20 @@ func (n *Node) Failed(device uint64) {
 // its log. The node hands its store no session table: one opened again in this process has lost the
 // session floor of the copies it took, which the node's newest table may be below, so it asks for one.
 func (n *Node) Opened(d meta.OpenedDisk) {
+	n.formatted(d.Device)
 	n.opened = append(n.opened, d)
 	n.reps = append(n.reps, replica{device: d.Device, log: d.Log})
+}
+
+// Formatting reports device under format until it is opened or failed.
+func (n *Node) Formatting(device uint64) {
+	if !slices.Contains(n.formatting, device) {
+		n.formatting = append(n.formatting, device)
+	}
+}
+
+func (n *Node) formatted(device uint64) {
+	n.formatting = slices.DeleteFunc(n.formatting, func(d uint64) bool { return d == device })
 }
 
 // Remove takes device's replica away, as a device opened again in the same process or a failed
@@ -652,6 +667,9 @@ func (n *Node) token() uint64 { return n.start | n.fetchSeq&0xffffffff }
 
 // Take hands the node what device's machine output, o, asks of it.
 func (n *Node) Take(ctx *core.Context, device uint64, o *DeviceOutput, out *Output) {
+	if o.Formatting {
+		n.Formatting(device)
+	}
 	switch {
 	case o.Opened != nil:
 		n.Opened(*o.Opened)
@@ -700,7 +718,7 @@ func (n *Node) heartbeat(ctx *core.Context, out *Output) {
 	for _, h := range n.halts {
 		n.haltRep = append(n.haltRep, meta.HaltReport{Group: h.halt.Group, ID: h.halt.ID, Index: h.halt.Index, Cause: h.halt.Cause, Age: ctx.Now - min(h.halt.Since, ctx.Now)})
 	}
-	*nr = meta.NodeReport{Node: n.cfg.Node, Release: n.cfg.Release, Meta: !n.cfg.Client, MetaOnly: n.cfg.MetaOnly, Epoch: n.epoch, Sessions: n.table.Version, Opened: n.opened, Failed: n.failed,
+	*nr = meta.NodeReport{Node: n.cfg.Node, Release: n.cfg.Release, Meta: !n.cfg.Client, MetaOnly: n.cfg.MetaOnly, Epoch: n.epoch, Sessions: n.table.Version, Opened: n.opened, Failed: n.failed, Formatting: uint32(len(n.formatting)),
 		Halts: n.haltRep, Replicas: n.metaRep, Deleting: nr.Deleting[:0], Unacked: nr.Unacked[:0], Swept: nr.Swept[:0]}
 	for _, r := range n.reps {
 		if r.runs {

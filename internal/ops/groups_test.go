@@ -69,6 +69,29 @@ func TestStoppedNodesOnOnePathAreNoLostGroup(t *testing.T) {
 	}
 }
 
+// A group no node can hold yet says that no drive is in the cluster, not that no node joined, and names those under format.
+func TestAGroupWithNoVoterNamesTheDrivesUnderFormat(t *testing.T) {
+	c := newCluster(1)
+	c.node(10).Ctl.Groups[1].Voters = nil
+	const none = "metadata group 2: no voter placed yet: no node that holds metadata has a drive in the cluster"
+	text := func() string {
+		for _, it := range c.status().Now {
+			if strings.HasPrefix(it.Text, "metadata group 2") {
+				return it.Text
+			}
+		}
+		return ""
+	}
+	if got := text(); got != none {
+		t.Errorf("no drive under format: %q", got)
+	}
+	c.node(1).Disks = []Disk{startingDrive("formatting", 1, 0), startingDrive("formatting", 1, 0)}
+	c.node(3).Disks = append(c.node(3).Disks, startingDrive("formatting", 1, 0))
+	if got, want := text(), none+", with 2 drives of node-1, 1 drive of node-3 still under format"; got != want {
+		t.Errorf("%q, want %q", got, want)
+	}
+}
+
 // A new voter whose disk's store keeps failing the round naming it for room has not started: status
 // says so in its group's item and explain gives the failures, rather than an empty replica no
 // leader reached.

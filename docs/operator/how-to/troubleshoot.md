@@ -206,7 +206,17 @@ a clone with `CGO_ENABLED=0 go build -trimpath -o rock-solid ./cmd/rock-solid`.
 ### The install's pool Job never finishes
 
 `helm install` fails in its post-install hook, or the pool Job keeps retrying. `kubectl -n rock-solid
-logs job/rs-pool-1` says why. When it is waiting for drives, `rock-solid disk failed -ctl $CTL` lists each
+logs job/rs-pool-1` says why.
+
+**`with drives still under format the pool would get too few placement groups for good: 3 drives of node 11`:**
+the pool is sized by the number of drives, so it waits for them all. The Job goes on by itself for over an hour, also
+after Helm gave up with `timed out waiting for the condition`; once `rock-solid status` shows no drive that
+formats and the pool is there, run `helm upgrade` with the same file, so that Helm records the release as
+deployed. To go on without a drive that hangs, make the pool by hand with the count the finished cluster needs, the
+smallest power of two that is at least 100 × drives ÷ copies: `rock-solid pool 1 -ctl $CTL -preset rep3 -pg-count 512`
+for 12 drives and three copies. See [A new drive that is still formatting](#a-new-drive-that-is-still-formatting).
+
+When it is waiting for drives, `rock-solid disk failed -ctl $CTL` lists each
 drive a node would not format (`$CTL` as in [Check health](install.md#4-check-health)): see [the next entry](#a-drive-a-node-would-not-open). After fixing a drive,
 delete its storage pod (`kubectl -n rock-solid delete pod -l rock-solid.io/node=<id>`) and run `helm
 upgrade` with the same file.
