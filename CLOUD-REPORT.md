@@ -72,7 +72,7 @@ On the last code commit, a01d6b0b; nothing but this report came after it. Machin
 | TestNoPGServesReadsFromTwoPrimaries, 3,000 seeds | ok | 2,100 s |
 | TestGiveUpsUnderFaultsLoseOnlyWhatIsLost, 1,000 seeds (#391) | ok | 1,353 s |
 | TestRestartsKeepTheHeldWritesOfPGsDecidedApart, 1,000 seeds (#329) | ok | 365 s |
-| 19 of the 48 other seeded tests of chunkstore, at their own count | ok | 3,713 s |
+| 19 of the 48 other seeded tests of chunkstore, at their own count | ok | 3,955 s |
 
 All random seeds start at 167549966000.
 
