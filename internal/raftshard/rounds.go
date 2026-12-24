@@ -97,6 +97,7 @@ func (r *Rounds) Ready(pool core.BufPool, items []disklog.Item) ([]disklog.Item,
 		rd = &r.own
 	}
 	r.rec = AppendRound(r.rec[:0], rd)
+	n := len(items)
 	items, err := RoundItems(pool, r.hd.owner, r.maxBlob, r.rec, items)
 	if errors.Is(err, core.ErrPoolExhausted) {
 		return items, nil
@@ -106,6 +107,9 @@ func (r *Rounds) Ready(pool core.BufPool, items []disklog.Item) ([]disklog.Item,
 	}
 	r.sum = summarize(rd)
 	if r.queued {
+		for i := range items[n:] {
+			items[n+i].Rewrite = true
+		}
 		r.owning, r.ownLast, r.queued, r.own = true, true, false, Round{}
 		return items, nil
 	}

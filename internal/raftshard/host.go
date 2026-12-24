@@ -570,6 +570,7 @@ func (h *Host) submit(ctx *core.Context, hd *hosted, flush uint64, r *Round, out
 	}
 	sum := summarize(r)
 	for k, it := range items {
+		it.Rewrite = flush == 0
 		t, err := h.Log.Submit(ctx, disklog.Hot, it, out)
 		if err != nil {
 			for _, rest := range items[k:] {
@@ -785,7 +786,7 @@ func (hd *hosted) nextRewrite(pool core.BufPool, maxBlob uint64) (disklog.Item, 
 	if rw.left == 0 {
 		kind, hd.rw = disklog.BlobRaftState, nil
 	}
-	return disklog.Item{Entry: disklog.BlobEntry(kind, hd.owner, k+1), Buf: buf}, nil
+	return disklog.Item{Entry: disklog.BlobEntry(kind, hd.owner, k+1), Buf: buf, Rewrite: true}, nil
 }
 
 // close makes the blobs since the last whole round one round, appending to dead the blobs that
@@ -1055,28 +1056,6 @@ func (h *Host) Rewrite(ctx *core.Context, lsn uint64, out *disklog.Output) error
 		}
 	}
 	return nil
-}
-
-// rewrite decides what of hd, with no round of its own in flight or waiting and no full rewrite
-// going out, a checkpoint whose last manifest's base is lsn writes again: a round of its hard
-// state or, with none yet, of its base, returned, or a full rewrite, which it starts in hd.rw.
-func (hd *hosted) rewrite(lsn uint64) (Round, bool) {
-	if len(hd.refs) == 0 || hd.refs[0].LSN > lsn {
-		return Round{}, false
-	}
-	if hd.newest < 0 {
-		return Round{Snapshot: raftpb.Snapshot{Metadata: hd.st.Base()}}, hd.onlyBoot()
-	}
-	newest := &hd.rounds[hd.newest]
-	switch {
-	case hd.rounds[0].last > newest.state.Commit:
-		if hd.st.took == hd.done {
-			hd.rw = newRewriting(hd.st, newest)
-		}
-	case hd.newest == 0 && hd.rounds[0].last <= hd.compacted:
-		return Round{HardState: newest.state, Removed: newest.removed, Deleted: newest.deleted}, true
-	}
-	return Round{}, false
 }
 
 // Reusable reports whether owner may be given to a new shard: no shard holds it, hosted or on the

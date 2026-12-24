@@ -101,6 +101,8 @@ type Item struct {
 	Keep bool
 	// CRCs are a copy's block checksums as its source record holds them, checked by the cleaner, which the log writes instead of computing its own; it holds them until the item resolves.
 	CRCs []uint32
+	// Rewrite marks a blob that repeats what earlier ones hold, written so that those may die: it makes no checkpoint due and holds no item behind one.
+	Rewrite bool
 }
 
 // EventKind tags an Event.
@@ -263,6 +265,7 @@ type queued struct {
 	bytes       []byte
 	crcs        []uint32
 	keep, relog bool
+	rewrite     bool
 }
 
 func (q *queued) payload(pool core.BufPool) []byte {
@@ -396,17 +399,18 @@ type round struct {
 	block        uint32
 	headerBlocks uint32
 	bytes        uint64
-	ordinary     uint64
-	head         core.IOBuf
-	tail         core.IOBuf
-	vec          []core.IOVec
-	writeBufs    []core.IOBuf
-	keepBufs     []core.IOBuf
-	entries      []Entry
-	tickets      []Ticket
-	payloads     []uint64
-	opened       uint64
-	named        ManifestPos
+	// ordinary is the record's ordinaryBytes, and rewritten what its rewrites would add to them.
+	ordinary, rewritten uint64
+	head                core.IOBuf
+	tail                core.IOBuf
+	vec                 []core.IOVec
+	writeBufs           []core.IOBuf
+	keepBufs            []core.IOBuf
+	entries             []Entry
+	tickets             []Ticket
+	payloads            []uint64
+	opened              uint64
+	named               ManifestPos
 }
 
 type pendingPiece struct {
@@ -534,6 +538,7 @@ type Log struct {
 
 	crcs     []uint32
 	slotCRCs []uint32
+	rewrites []bool
 	checkImg []byte
 	checkEnt []Entry
 
@@ -751,7 +756,7 @@ func (l *Log) MaxWriteBlocks() uint16 { return l.maxWrites }
 // FreeSegments is the number of segments free to open, the reserve included.
 func (l *Log) FreeSegments() uint32 { return l.freeCount() }
 
-// ReplayBytes is the size of the records written after the newest manifest's base, which a restart replays.
+// ReplayBytes is the size of the records after the newest manifest's base that a checkpoint is due by: all a restart replays but the rewrites (Item.Rewrite) since the log opened.
 func (l *Log) ReplayBytes() uint64 { return l.replayBytes }
 
 // InFlight is the number of rounds written but not yet durable.
@@ -831,51 +836,6 @@ func (l *Log) FailStalled(ctx *core.Context, out *Output) {
 	}
 }
 
-// ordinaryBytes is the share of a record laid out as lay that the hold behind a checkpoint
-// counts: none for a record of checkpoint items alone, else its header blocks and every data
-// block an ordinary entry's payload touches, so a block shared with a piece counts whole.
-func ordinaryBytes(entries []Entry, lay Layout) uint64 {
-	var blocks, blobOff, counted uint64
-	ordinary := false
-	for i := range entries {
-		e := &entries[i]
-		own := isCheckpointKind(e) || e.Kind == EntryCopy
-		ordinary = ordinary || !own
-		switch e.Kind {
-		case EntryWrite:
-			blocks += uint64(e.Count)
-		case EntryBlob:
-			lo, hi := blobOff/core.BlockSize, (blobOff+e.Length+core.BlockSize-1)/core.BlockSize
-			blobOff += e.Length
-			if !own && e.Length > 0 {
-				blocks += hi - max(lo, counted)
-				counted = hi
-			}
-		}
-	}
-	if !ordinary {
-		return 0
-	}
-	return (uint64(lay.HeaderBlocks) + blocks) * core.BlockSize
-}
-
-// behind reports twice MaxReplayBytes of ordinary records, in flight or durable, after the
-// newest manifest: ordinary items wait for a checkpoint, which bounds the memtables and Raft
-// entries that replay must rebuild. The checkpoint's own records are left out, or one larger
-// than the bound would hold ordinary items past every manifest.
-func (l *Log) behind() bool {
-	n := l.heldBytes
-	for i := range l.count {
-		n += l.round(i).ordinary
-	}
-	return n >= 2*l.cfg.MaxReplayBytes
-}
-
-// CheckpointDue reports whether no checkpoint is running and MaxReplayBytes follow the newest manifest, or a doubt mark names durable an LSN past it (markState).
-func (l *Log) CheckpointDue() bool {
-	return l.cp == nil && l.err == nil && (l.replayBytes >= l.cfg.MaxReplayBytes || l.manifest.LSN < l.marks.durable)
-}
-
 // Submit queues an item for the hot or the cold stream, taking its buffer; a refused item's buffer stays with the caller. A write of a whole chunk to the hot stream goes to a chunk slot if SlotAvailable, its record alone to the hot stream's slot lane, and its Durable event names it as a slot write.
 func (l *Log) Submit(ctx *core.Context, stream Stream, it Item, out *Output) (Ticket, error) {
 	if l.err != nil {
@@ -900,7 +860,7 @@ func (l *Log) Submit(ctx *core.Context, stream Stream, it Item, out *Output) (Ti
 	if it.Entry.Kind == EntrySlot {
 		lane = laneSlot
 	}
-	t := l.enqueue(&l.lanes[lane].q, queued{entry: it.Entry, buf: it.Buf, keep: it.Keep && (it.Entry.Kind == EntryWrite || it.Entry.Kind == EntrySlot)})
+	t := l.enqueue(&l.lanes[lane].q, queued{entry: it.Entry, buf: it.Buf, keep: it.Keep && (it.Entry.Kind == EntryWrite || it.Entry.Kind == EntrySlot), rewrite: it.Rewrite})
 	l.startRounds(ctx, out)
 	return t, nil
 }
@@ -1416,7 +1376,7 @@ func (l *Log) retire(out *Output) {
 	r := l.round(0)
 	l.durableLSN = r.lsn
 	r.keepBufs = r.keepBufs[:0]
-	l.replayBytes, l.durableBytes = l.replayBytes+r.bytes, l.durableBytes+r.bytes
+	l.replayBytes, l.durableBytes = l.replayBytes+r.bytes-r.rewritten, l.durableBytes+r.bytes
 	l.heldBytes += r.ordinary
 	l.changed[r.segment/64] |= 1 << (r.segment % 64)
 	u := &l.usage[r.segment]
@@ -1752,13 +1712,14 @@ func (l *Log) startRound(ctx *core.Context, t target, out *Output) {
 	r.keepBufs = r.keepBufs[:0]
 	r.vec = append(r.vec[:0], core.IOVec{Buf: r.head, Len: headLen})
 	r.slotVec = r.slotVec[:0]
-	l.crcs, l.slotCRCs = l.crcs[:0], l.slotCRCs[:0]
+	l.crcs, l.slotCRCs, l.rewrites = l.crcs[:0], l.slotCRCs[:0], l.rewrites[:0]
 	var slotAt core.LBA
 	var writeOff, blobOff uint64
 	for i := range items {
 		it := &items[i]
 		r.entries = append(r.entries, it.entry)
 		r.tickets = append(r.tickets, it.ticket)
+		l.rewrites = append(l.rewrites, it.rewrite)
 		switch it.entry.Kind {
 		case EntryWrite, EntryCopy, EntrySlot:
 			if it.entry.HasBlocks() {
@@ -1857,7 +1818,8 @@ func (l *Log) startRound(ctx *core.Context, t target, out *Output) {
 		tickets:      r.tickets,
 		payloads:     r.payloads,
 	}
-	r.ordinary = ordinaryBytes(r.entries, lay)
+	r.ordinary = ordinaryBytes(r.entries, l.rewrites, lay)
+	r.rewritten = ordinaryBytes(r.entries, nil, lay) - r.ordinary
 	if t.roll {
 		r.opened, r.named = t.seq, l.manifest
 	}
