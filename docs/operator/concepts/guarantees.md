@@ -133,7 +133,10 @@ line is linked; this page says what to expect.
   Without a lock, any change of the file by another process on the reader's node (a write, `truncate`,
   `fallocate`, `copy_file_range`, `chmod`, `chown`, `touch`), and more rarely an `ln` or a `stat` of it, can
   hide another node's close from one `read` made at that moment through a file already open; the next `read`
-  sees it.
+  sees it. One rare case also reaches a new open: another node renames a file and writes it while the program
+  that created it here still waits for that call. An open here by the new name, begun in that same moment, can
+  show the file shorter than the other node left it, for up to 1 s, and an append without a lock then writes over
+  the end of it.
 - **`sendfile`, `splice` and `mmap` can give old bytes of a file another node changed,** even under the
   file's lock, when the program opened the file before that change. The Linux kernel hands them the pages
   the node has in memory, and does not check first whether the file changed, as it does before a `read`. If
