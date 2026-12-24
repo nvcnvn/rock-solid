@@ -17,6 +17,11 @@ func (h *mount) version(ino core.InodeID, i uint64) uint64 {
 }
 
 func (h *mount) answerChunk(c ChunkCall) {
+	if h.noRoom != nil && h.noRoom(c) {
+		h.at()
+		h.m.ChunkDone(&h.ctx, &chunkstore.Completion{Token: c.Token, Off: c.Off, Status: chunkstore.StatusNoSpace, Buf: core.NoBuf}, &h.out)
+		return
+	}
 	b := h.data[uint64(c.File.Inode)]
 	if v := h.version(c.File.Inode, c.Off/core.ChunkSize); c.At != 0 && c.At != v {
 		h.m.ChunkDone(&h.ctx, &chunkstore.Completion{Token: c.Token, Off: c.Off, Len: uint32(c.Punch), Status: chunkstore.StatusMismatch, Version: v}, &h.out)

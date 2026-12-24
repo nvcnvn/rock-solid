@@ -62,6 +62,8 @@ type mount struct {
 	// point, if set, is called before each thing the world sees of the daemon, a store to its kept area among them, and
 	// between what a call did and its answer: a test ends the daemon there (crashAt).
 	point func()
+	// noRoom, if set, says which chunk calls the disks have no room for.
+	noRoom func(ChunkCall) bool
 }
 
 func (h *mount) at() {
