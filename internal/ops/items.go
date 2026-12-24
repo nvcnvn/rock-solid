@@ -302,7 +302,7 @@ func pgSafety(st *Status) string {
 		return "No pool yet, so no PG holds data."
 	case slices.ContainsFunc(st.PGs, func(p PGStatus) bool { return len(p.UnfoundKept) > 0 }):
 		p := st.PGs[slices.IndexFunc(st.PGs, func(p PGStatus) bool { return len(p.UnfoundKept) > 0 })]
-		return fmt.Sprintf("PG %d.%d has %s no disk up holds: bring back a disk that holds them, or give them up, losing the writes after the newest copy left: rock-solid pg give-up %d %d.", p.Pool, p.PG, count(len(p.UnfoundKept), "unfound chunk"), p.Pool, p.PG)
+		return fmt.Sprintf("PG %d.%d has %s no disk up can prove whole: bring back a disk that is off and may hold them, or if none is coming back, give them up, again if you did before, losing the writes after the newest copy left: rock-solid pg give-up %d %d.", p.Pool, p.PG, count(len(p.UnfoundKept), "unfound chunk"), p.Pool, p.PG)
 	case slices.ContainsFunc(st.PGs, func(p PGStatus) bool { return p.Health >= AtRisk }):
 		return "Some PG can lose acknowledged writes to one more failure, or cannot be read or written."
 	case !slices.ContainsFunc(st.PGs, func(p PGStatus) bool { return p.Known }):
