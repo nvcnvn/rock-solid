@@ -38,7 +38,7 @@ func (m *Machine) TxnDone(ctx *core.Context, token uint64, r *meta.Result, err e
 		// A metadata restore waits for the sessions before it to be fenced, so what one of them sent
 		// must not reach the restored group: a mkdir would give lost files' inode numbers again. Only a
 		// reservation is of no session: it carries no replay record and no lock's session, and is no settle.
-		if o.fs.Txn.Replay == nil && o.lsess == 0 && !o.look.settling || cmp.Or(o.lsess, o.session) == m.cfg.Session {
+		if o.fs.Txn.Replay == nil && !o.write && o.lsess == 0 && !o.look.settling || cmp.Or(o.lsess, o.session) == m.cfg.Session {
 			o.copied = true
 			m.sendTxn(o, out)
 			return

@@ -292,13 +292,13 @@ func TestALateReadOfTheBytesBeforeALossFailsTheMountsRun(t *testing.T) {
 // Planted, an fsync that tells every handle of the file of a loss, not its own alone, fails the mounts' run.
 func TestAReportThatTellsEveryHandleFailsTheMountsRun(t *testing.T) {
 	budget := seeds.Budget{Seeds: plantBudget}
-	if !seeds.Catch(t, &budget, 20, seeds.For(20, 80), func(seed uint64) (bool, error) {
+	if !seeds.Catch(t, &budget, 21, seeds.For(20, 80), func(seed uint64) (bool, error) {
 		r := newFSRun(t, seed, plants{reportTellsAll: true})
 		r.writeBack, r.adopting = true, true
 		r.inv.Only(invLossUnread)
 		return breaks(r.run(), invLossUnread)
 	}) {
-		t.Errorf("the scan from seed 20 broke no %q", invLossUnread)
+		t.Errorf("the scan from seed 21 broke no %q", invLossUnread)
 	}
 }
 

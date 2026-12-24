@@ -177,7 +177,12 @@ func (pr *runProc) next() {
 		p.Open(f.name, flags)
 	case pr.id != 0 && pr.written < pr.size && (pr.left == 0 || rng.Chance(3, 4)):
 		n := min(pr.size-pr.written, 8*int64(rng.Range(1, 1024)))
-		p.Write(pr.written, words(pr.id, pr.written, int(n)))
+		// A quarter of the writes are an io_uring's through O_DIRECT|O_DSYNC, cut in up to 4 WRITEs.
+		if data := words(pr.id, pr.written, int(n)); (pr.id+uint64(pr.written/8))%4 == 3 && !r.zeroOwed {
+			p.WriteSynced(pr.written, data, max(8, int(n)/32*8))
+		} else {
+			p.Write(pr.written, data)
+		}
 		pr.written, pr.writing = pr.written+n, true
 		r.sizes[pr.ino] = max(r.sizes[pr.ino], pr.written)
 	case r.copying && pr.id != 0 && !pr.untrusted && pr.left > 0 && pr.written >= 8 && rng.Chance(1, 3):
