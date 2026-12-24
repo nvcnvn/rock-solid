@@ -418,7 +418,7 @@ keepbuf/neg-flush-new-session	open	Write-back buffers that outlive the daemon
 keepbuf/neg-flush-unsettled	open	Write-back buffers that outlive the daemon
 keepbuf/neg-giveup-keeps-generation	open	Write-back buffers that outlive the daemon
 keepbuf/neg-late-ask-cuts	fsclient.lateAskCuts	TestPlantedTruncateBugsFailTheTruncateRun
-keepbuf/neg-leave-keeps-generation	open	Write-back buffers that outlive the daemon
+keepbuf/neg-leave-keeps-generation	fsclient.leftKeepsGeneration	TestAKeptBufferOfAnEndedSessionIsDroppedAndTold
 keepbuf/neg-no-generation	open	Write-back buffers that outlive the daemon
 keepbuf/neg-reuse-first	open	Write-back buffers that outlive the daemon
 keepbuf/neg-sum-over-data	open	Write-back buffers that outlive the daemon
