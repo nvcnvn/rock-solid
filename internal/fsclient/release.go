@@ -18,9 +18,6 @@ const (
 // openWrites are the access modes of an open file that writes, O_WRONLY and O_RDWR.
 const openWrites = 3
 
-// openDsync is O_DSYNC, which O_SYNC includes.
-const openDsync = 0x1000
-
 // release ends a handle; the last of a file's on the mount under its session deregisters the
 // mount's open at the file's owner before its reply, holding the inode so no open overtakes it.
 // The writes no flush committed are committed before that, by a commit of the mount's own: the

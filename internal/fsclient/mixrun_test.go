@@ -238,7 +238,11 @@ func (pr *runProc) mixNext() {
 		case s.written < rangeLen:
 			n := min(rangeLen-s.written, 8*int64(r.rng.Range(1, 1024)))
 			off := rangeAt(s.rng) + s.written
-			p.Write(off, words(s.rid, off, int(n)))
+			if s.rid%2 == 1 {
+				p.WriteSynced(off, words(s.rid, off, int(n)), sim.PageSize)
+			} else {
+				p.Write(off, words(s.rid, off, int(n)))
+			}
 			s.written += n
 		case pr.left > 0:
 			pr.left--
@@ -831,12 +835,12 @@ func TestPlantedBugsFailTheMixedClientsRun(t *testing.T) {
 		n    int
 		inv  string
 	}{
-		{plants{lockKeepsAttrs: true}, 0, seeds.For(14, 30), invCounter},
+		{plants{lockKeepsAttrs: true}, 0, seeds.For(23, 30), invCounter},
 		{plants{lockLocal: true}, 0, seeds.For(28, 30), invHolders},
 		{plants{sizeOwn: true}, 0, seeds.For(30, 30), invRanges},
 		{plants{appendAtKernel: true}, 0, seeds.For(30, 30), invAppends},
 		{plants{piecesApart: true}, 0, seeds.For(30, 30), invAppends},
-		{plants{undoCuts: true}, 13, seeds.For(7, 30), invAppends},
+		{plants{undoCuts: true}, 2, seeds.For(8, 30), invAppends},
 		{plants{leftSticks: true}, 0, seeds.For(2, 30), invErrno},
 	} {
 		if !seeds.Catch(t, &budget, c.seed, c.n, func(seed uint64) (bool, error) {
