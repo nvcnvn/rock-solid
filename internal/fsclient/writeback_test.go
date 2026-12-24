@@ -336,19 +336,42 @@ func TestAWriteThroughCountsInTheAsk(t *testing.T) {
 	}
 }
 
-// A buffered write allocates nothing.
+// oneEntry is the least a kept area does: it holds each entry where the file's last was.
+type oneEntry struct {
+	core.BufPool
+	e Entry
+}
+
+func (k *oneEntry) Set(e *Entry) bool {
+	e.Index = 1
+	k.e = *e
+	return true
+}
+func (k *oneEntry) Clear(e *Entry) { e.Index = 0 }
+func (k *oneEntry) WriteState()    {}
+
+// A buffered write allocates nothing, with its entry set too, which each write here changes.
 func BenchmarkABufferedWrite(b *testing.B) {
-	h := newMount(b, Config{Grants: granted(0, meta.WritebackBuffer), WriteBack: 8 << 20})
-	ino, fh := h.create(meta.RootInode, "f")
-	r := fuseproto.Request{Opcode: fuseproto.OpWrite, NodeID: ino, Fh: fh, Size: core.BlockSize, Data: make([]byte, core.BlockSize)}
-	b.ReportAllocs()
-	for i := 0; b.Loop(); i++ {
-		r.Unique, r.Offset = uint64(2*i+1<<20), uint64(i%16)*core.BlockSize
-		h.out.Reset()
-		h.m.Request(&h.ctx, h.now, &r, &h.out)
-		if len(h.out.Chunks) != 0 {
-			b.Fatal("a buffered write sent a chunk write")
-		}
+	for _, kept := range []bool{false, true} {
+		b.Run(map[bool]string{false: "private", true: "kept"}[kept], func(b *testing.B) {
+			cfg := Config{Grants: granted(0, meta.WritebackBuffer), WriteBack: 8 << 20}
+			if kept {
+				cfg.Kept = &oneEntry{BufPool: sim.NewPool(16<<20, 0)}
+			}
+			h := newMount(b, cfg)
+			ino, fh := h.create(meta.RootInode, "f")
+			r := fuseproto.Request{Opcode: fuseproto.OpWrite, NodeID: ino, Fh: fh, Size: core.BlockSize, Data: make([]byte, core.BlockSize)}
+			b.ReportAllocs()
+			for i := 0; b.Loop(); i++ {
+				r.Unique, r.Offset = uint64(2*i+1<<20), uint64(i%16)*core.BlockSize
+				h.m.nodes[ino].shift++
+				h.out.Reset()
+				h.m.Request(&h.ctx, h.now, &r, &h.out)
+				if len(h.out.Chunks) != 0 {
+					b.Fatal("a buffered write sent a chunk write")
+				}
+			}
+		})
 	}
 }
 

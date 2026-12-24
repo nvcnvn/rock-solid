@@ -593,6 +593,7 @@ func (m *Machine) setattr(o *op, out *Output) {
 				n.since = claim{} // It cut a write counted meanwhile, so that came before it.
 			}
 			n.cutTo(s.Size)
+			m.keep(n)
 			n.others, n.lowered = min(n.others, s.Size), m.seq
 		}
 		if s.Valid&fuseproto.AttrSize != 0 && !m.plant.truncKeepsClaim {

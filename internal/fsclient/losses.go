@@ -20,20 +20,21 @@ func (m *Machine) commitLost(o *op, errno fuseproto.Errno, out *Output) {
 	if errno != ENOSPC {
 		errno = EIO
 	}
-	told := false
-	if n := m.nodes[o.req.NodeID]; n != nil {
-		told = n.wrote && n.heard
-		if n.wrote && !told {
-			m.unheard(o.req.NodeID, errno)
-		}
+	n := m.nodes[o.req.NodeID]
+	told := n != nil && n.wrote && n.heard
+	if n != nil && n.wrote && !told {
+		m.unheard(o.req.NodeID, errno)
+	}
+	if !told {
+		m.tellLoss(o, errno)
+	}
+	m.tellNow()
+	if n != nil {
 		lower(n, o.req.NodeID, 0, out)
 		n.wrote = false
 		m.unbuffer(n)
 	}
 	m.note(o, trace.FileLost, o.req.NodeID, 0)
-	if !told {
-		m.tellLoss(o, errno)
-	}
 }
 
 // Unreported is a loss of acknowledged writes to Ino that no FSYNC reported: the file's, which every
