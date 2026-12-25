@@ -29,6 +29,8 @@ type rcluster struct {
 	pages []*looptest.Pages
 	loops []core.NodeID
 	table Table
+	// off is the table each node off the network has, which hears of no newer one.
+	off map[int]Table
 	// sessions is the newest session table, which a replica's store holds from its start.
 	sessions SessionTable
 	client   core.NodeID
@@ -379,7 +381,11 @@ func newRClusterOnDisks(t *testing.T, tbl Table, s *sim.Scheduler, edit func(*Co
 					c.reps[d].SetAuthority(ctx, c.auth, &out)
 				}
 				if !first {
-					c.reps[d].SetTable(ctx, c.table, &out)
+					if old, off := c.off[d]; off {
+						c.reps[d].SetTable(ctx, old, &out)
+					} else {
+						c.reps[d].SetTable(ctx, c.table, &out)
+					}
 				}
 				return c.took(d, &out, acts)
 			})
@@ -496,7 +502,9 @@ func (c *rcluster) publish(t Table, activate bool) {
 	c.noteTable(&t)
 	c.table = t
 	for d := range c.reps {
-		c.call(d, func(ctx *core.Context, r *Replica, out *ReplicaOutput) { r.SetTable(ctx, t, out) })
+		if _, off := c.off[d]; !off && c.s.Node(uint32(d)).Up() {
+			c.call(d, func(ctx *core.Context, r *Replica, out *ReplicaOutput) { r.SetTable(ctx, t, out) })
+		}
 	}
 	if activate {
 		c.untilActive()
