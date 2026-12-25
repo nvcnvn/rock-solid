@@ -202,6 +202,7 @@ type Recovery struct {
 	markDurable uint64
 	keptDurable uint64
 	keptRot     uint64
+	slotted     []keptSlots
 	maxSeq      uint64
 	found       []foundHeader
 	halves      []foundHeader
@@ -725,7 +726,9 @@ func (r *Recovery) pumpReplay(ctx *core.Context, out *Output) {
 			continue
 		}
 		if x == nil {
-			r.startScan(ctx, out)
+			if r.checkKept(ctx, out) {
+				r.startScan(ctx, out)
+			}
 			return
 		}
 		if r.waits(&x.head) {
@@ -840,6 +843,9 @@ func (r *Recovery) advance(ctx *core.Context, s int, out *Output) {
 			continue
 		}
 		r.placeHoles(s, h.Record.LSN)
+		if !rebuilt {
+			r.settleMarks(st, h.Record.LSN)
+		}
 		r.maxDurable = max(r.maxDurable, h.Record.Durable)
 		d, err := decodeRotten(img, place, left, st.ents[:0])
 		if err == nil && !r.slotsValid(&d, seg) {
@@ -862,8 +868,8 @@ func (r *Recovery) advance(ctx *core.Context, s int, out *Output) {
 		switch {
 		case err != nil || lsn <= st.lastLSN:
 			f := foundHeader{segment: seg, block: pos, lsn: lsn, repeat: err == nil, unread: d.unread, mark: r.blobDoubt(&d, err)}
-			if errors.Is(err, ErrBadChecksum) && d.Layout.HeaderBlocks > 0 {
-				f.proof = d.marked(doubtMagic)
+			if errors.Is(err, ErrBadChecksum) {
+				f.proof = h.marked(doubtMagic)
 			}
 			r.found = append(r.found, f)
 		case lsn <= r.minReplay:
