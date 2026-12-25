@@ -305,7 +305,6 @@ func chosenRun(t *testing.T, seed uint64, plant func(*replicaPlants)) (bad strin
 			c.s.Restart(uint32(hang))
 			c.runFor(3 * RetryAfter)
 		}
-		_, e = c.table.entry(pg0)
 		p := c.primary(pg0)
 		l, ok := c.reps[p].Lead(pg0, k)
 		if !ok || !l.Active || c.reps[p].asking(pg0) {
@@ -411,7 +410,6 @@ func chosenRunRich(t *testing.T, seed uint64, plant func(*replicaPlants)) (bad s
 			c.s.Restart(uint32(hang))
 			c.runFor(3 * RetryAfter)
 		}
-		_, e = c.table.entry(pg0)
 		p := c.primary(pg0)
 		l, ok := c.reps[p].Lead(pg0, k)
 		if ok && !l.Active && !c.reps[p].asking(pg0) && r.IntN(2) == 0 {
