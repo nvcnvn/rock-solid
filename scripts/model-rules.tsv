@@ -206,7 +206,7 @@ purge/neg-extend-over-purge	fsclient.extendOverPurge	TestPlantedTruncateBugsFail
 purge/neg-extend-unsettled	fsclient.unsettled	TestARaiseOverADeadClientsUncommittedBytesReadsZeros
 purge/neg-forget-first-only	meta.forgetFirstOnly	TestATruncateEqualToAnOldProgressIsDrained
 purge/neg-grace-by-time	meta.graceByTime	TestPlantedRegistryBugsFreeAnOpenOrphan
-purge/neg-handle-on-first-answer	fsclient.handOutFirst	TestPlantedMountBugsFailTheMountsRun
+purge/neg-handle-on-first-answer	fsclient.handOutFirst	TestAnOpenOvertakenByAReclaimOrASessionChangeGetsNoHandle
 purge/neg-missing-punch-fails	chunkstore.missingPunchFails	TestAPurgeRunAgainPunchesMissingChunks
 purge/neg-no-cut	fsclient.noCut	TestPlantedTruncateBugsFailTheTruncateRun
 purge/neg-no-drain	meta.noDrain	TestAPurgeOfAnOpenFileWaitsForItsDrain
@@ -288,7 +288,7 @@ recall/neg-recall-skips-drain-flush	open	Recalls at the daemon
 recall/neg-recall-spares-held	open	Recalls at the daemon
 recall/neg-release-forgets-peers	fsclient.carriesOnce	TestAReleaseCommittingOnceFailsTheHandOnRun
 recall/neg-release-forgets-loss	fsclient.releaseForgetsLoss	TestALostReleaseLeavesNoFragmentBetweenTheNextHoldersAppends
-recall/neg-release-no-commit	fsclient.releaseDropsWrites	TestPlantedReleaseDroppingItsWritesFailsTheSilentRun
+recall/neg-release-no-commit	fsclient.releaseDropsWrites	TestAReleaseDroppingItsWritesLosesOneInTheCutRun
 recall/neg-rereg-no-mode	open	Cache modes at the owner
 recall/neg-rereg-no-wrote	open	Cache modes under the seeded run
 recall/neg-reval-same-mtime	open	Recalls at the daemon

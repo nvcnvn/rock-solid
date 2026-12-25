@@ -901,17 +901,15 @@ func TestAMountsHistoriesKeepTheirInvariantsOnTheirFoundSeeds(t *testing.T) {
 // the old client's parts left in flight, and the chunks of a call the chunk client refused left
 // uncompleted, either leaving a request waiting; a Read answered with an error that lasts sent
 // again; a regular file's entry cached, so an open on one node skips the LOOKUP that brings
-// the other's close; attributes fetched before another node's commit written for a LOOKUP
-// read after it, their answer held up behind that LOOKUP; an fdatasync answered with no mtime
+// the other's close; an fdatasync answered with no mtime
 // committed, so an open on the other node keeps its old pages; on the second mount, a Read answered
 // with an error that lasts taken as finding no key, an open failing ENOENT outside any gap of its
 // name; an open not registered at the owner, an open holding its inode only behind a release in
-// flight, an open handed out though registered under a session the mount has since left, a new
-// owner's ask to re-register answered with no file, and an open the old owner answered before a
-// leader move handed out on that answer, each letting the owner free an orphan a process holds
+// flight, and a new
+// owner's ask to re-register answered with no file, each letting the owner free an orphan a process holds
 // through a handle of its daemon's session; and a handle of a session the mount left still served,
-// whose read finds its file freed and fails ENOENT. A READ sent past a WRITE of its bytes, which
-// few seeds reach, is TestAReadWaitsForTheWritesOfItsBytesSentBeforeIt's.
+// whose read finds its file freed and fails ENOENT. Those few seeds reach are planted in cases of their own: a READ sent past
+// a WRITE of its bytes in TestAReadWaitsForTheWritesOfItsBytesSentBeforeIt, the others in planted_test.go.
 func TestPlantedMountBugsFailTheMountsRun(t *testing.T) {
 	budget := seeds.Budget{Seeds: plantBudget}
 	for _, c := range []struct {
@@ -925,14 +923,11 @@ func TestPlantedMountBugsFailTheMountsRun(t *testing.T) {
 		{plants{dropRefused: true}, 5, seeds.For(6, 59), invLive},
 		{plants{retryLasting: true}, 0, seeds.For(58, 59), invReadErr},
 		{plants{entryCached: true}, 0, seeds.For(29, 59), invCloseToOpen},
-		{plants{staleKept: true}, 444, seeds.For(6, 500), invCloseToOpen},
 		{plants{datasyncUnstamped: true}, 2, seeds.For(5, 59), invCloseToOpen},
 		{plants{lastingMissing: true}, 0, seeds.For(57, 59), invErrno},
 		{plants{noRegister: true}, 0, seeds.For(49, 59), invOrphanOpen},
 		{plants{openUnheld: true}, 34, seeds.For(6, 59), invOrphanOpen},
-		{plants{handOutStale: true}, 115, seeds.For(11, 300), invOrphanOpen},
 		{plants{noReclaim: true}, 27, seeds.For(8, 59), invOrphanOpen},
-		{plants{handOutFirst: true}, 23, seeds.For(24, 300), invOrphanOpen},
 		{plants{fencedServed: true}, 15, seeds.For(17, 59), invErrno},
 	} {
 		if !seeds.Catch(t, &budget, c.seed, c.n, func(seed uint64) (bool, error) {

@@ -658,16 +658,3 @@ func TestAMountsHistoriesKeepTheirInvariantsClosingSilently(t *testing.T) {
 		}
 	})
 }
-
-// Planted, a last RELEASE that ends the claim on the writes no flush committed breaks close-to-open.
-func TestPlantedReleaseDroppingItsWritesFailsTheSilentRun(t *testing.T) {
-	budget := seeds.Budget{Seeds: plantBudget}
-	if !seeds.Catch(t, &budget, 0, seeds.For(1, 59), func(seed uint64) (bool, error) {
-		r := newFSRun(t, seed, plants{releaseDropsWrites: true})
-		r.silent = true
-		r.inv.Only(invCloseToOpen)
-		return breaks(r.run(), invCloseToOpen)
-	}) {
-		t.Errorf("the scan broke no %q", invCloseToOpen)
-	}
-}
