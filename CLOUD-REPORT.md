@@ -1,27 +1,26 @@
-RUNNING: only seeds are left, and the verdict stands unless one fails.
-
-DO NOT LAND: internal/node fails on its fixed seeds from #544's commit on; a one-line change of a test's first seed clears it. Nothing is wrong in the product that blocks.
+LAND, as the first ten commits of `cloud/base-batch1225x` (up to 10238f504), where finding 1 is repaired. Not from `cloud/base-batch1225w` or `-2`, where internal/node fails.
 
 | Group | Verdict |
 | --- | --- |
-| drives: #544, #532 | DO NOT LAND until finding 1, a test's seeds, is settled; the code may land |
-| pool: #536, #542 | LAND; but not before #544, so finding 1 holds it back in this stack. Findings 2 and 3 are follow-ups |
-| cleaner: #543 | LAND: the new wait ends in every case tried. It has no part in finding 1 |
+| drives: #544, #532 | LAND with the repair of finding 1. Findings 3, 4 and 6 are for later |
+| pool: #536, #542 | LAND. Finding 2 is for later: a pool can still be made too small, less often than on main |
+| cleaner: #543 | LAND: the new wait ends in every case tried, and it needs neither of the others for it |
 
-No drive that held anything within the promise (its first 64 MiB, or an md superblock at its end) was formatted in any run. The mailbox had one note, which
-added #543 to the review. Reviewed: `cloud/base-batch1225w` (a6357c35e), its last nine commits, and 69bab92c2 of `cloud/base-batch1225w-2`.
+No drive that held anything within the promise (its first 64 MiB, or an md superblock at its end) was formatted in any run. The mailbox had two notes: one
+added #543 to the review, one said that finding 1 is repaired and to end checks that cannot change a verdict. Reviewed: `cloud/base-batch1225w` (a6357c35e), its last nine commits, and 69bab92c2 of `cloud/base-batch1225w-2`.
 This branch adds only this report and the review's tests, and merges the second base into the first.
 
 ## Findings
 
-**1. BLOCKING, run. The plain tests of internal/node fail.** Worse than main.
+**1. BLOCKING on the bases under review, repaired on `cloud/base-batch1225x`; run. The plain tests of internal/node fail.** Worse than main.
 `go test ./internal/node -run '^TestNoWriteFailsForSpaceWhileAPoolWithRoomCountsMountsNotHeardFrom$'` says "no write waited: the longest took 4 ms", every time
 (internal/node/nodes_unheard_test.go:108). It passes on main (5ceeef18d) and at 4ef702f5a, and fails at 431fcb6ab (#544), 871a8e43b, 134a1ccf3, a6357c35e and 69bab92c2.
 - Why: a format trims less, which moves every seed's schedule. In the case of the crashed leader the test asks that of its seeds 0 to 3 at least one makes a write wait; now none does.
 - The product is not at fault. That case at seeds 0 to 3 and 70 fresh ones, each alone: 42 of 74 seeds make a write wait 100 ms or more here, 45 of 74 before the change; no write failed at any.
 - Two of the 74, 62612280 and 62612294, fail with "shows nothing: no node counted a mount not heard from"; none of 74 did before. That too is the test asking its seed to show
   something. Too few to say whether it is more frequent now. Replay: the command above with `-seed 62612280`.
-- To clear it: start that case at a seed that waits, as #544 did for chunkstore's tests.
+- The repair, in 88a357763, has the test run 10 seeds. The test passes on the tip of `cloud/base-batch1225x`, and internal/node passes whole at 10238f504 (run). By `git range-diff` the
+  other nine commits are the ones reviewed, unchanged.
 
 **2. FOLLOW-UP, run. A pool can still be made too small: a new drive counts as "under format" only once its format has begun.** Not worse than main, which never waits.
 The node's report (internal/node/node.go:721) says nothing of a drive whose first 64 MiB are being read, or of one that something else holds, though both are likely to join soon.
@@ -76,14 +75,17 @@ Fuzzing, seeds and suites ran side by side on 4 CPUs, so the times are long. Fre
 | internal/ops, internal/meta, cmd/rock-solid, whole | a6357c35e | passed, 6 s, 240 s, 546 s |
 | internal/chunkstore, whole | 69bab92c2 | passed, 4,022 s on one CPU; on a6357c35e cut off by a restart of the machine |
 | internal/node, whole | a6357c35e | **failed**, 1,181 s: finding 1 alone |
+| internal/node, whole | 10238f504 | passed, 512 s |
 | FuzzDecodeNodeReport, FuzzDecodeSessions, FuzzDecodeDisks | a6357c35e | 5 minutes each, passed |
 | `scripts/lint.sh`, MODEL_GATE_BASE at `cloud/base-batch1225w-2` | this branch | passed, 421 s |
 | 500 fresh seeds of the 7 seeded tests of internal/disklog that crash, damage or recover a log | a6357c35e | passed |
-| 500 fresh seeds of the 25 seeded tests of internal/node, and of 3 of the cleaner's | | still running; none has failed |
+| 500 fresh seeds of 10 of the 26 seeded tests of internal/node: replicas across failovers, a stopped leader's successor, both auditors, status, purgers, a disk lost mid copy, the swarm, both clean stops | a6357c35e | passed |
+| 500 fresh seeds of TestCleanerSurvivesCrashes, TestOverwritesOnASmallDiskKeepTheCleanersInvariants | 69bab92c2 | passed |
 
 ## Not checked
-- internal/node whole on 69bab92c2: only finding 1's test, which fails there too. Its author ran the package.
-- `scripts/pathcost.sh --check`, `scripts/fault-cost.sh` and the conformance traces: a review changes no path, and the authors' reports were not checked for them.
+- 500 fresh seeds of the other 16 seeded tests of internal/node in `scripts/seeds.sh`, and of the cleaner's tests TestWritesPassTheWriteLimitOnlyWhereAdmitted: ended unfinished, as the second note asked. None had printed a failure.
+- The seven later commits of `cloud/base-batch1225x`, and any suite but internal/node on it.
+- `scripts/pathcost.sh --check`, `scripts/fault-cost.sh` and the conformance traces: not run; the authors' reports were not searched for them.
 - A real md array, dm devices, a real drive that hangs or reads trimmed blocks as anything but zeros, Kubernetes and the chart's Job, arm64.
 - The 8 TiB loop device of finding 2 failed its opening flush after the restart, and the node reported it failed. The kernel logged an I/O error of the loop device; its cause was not looked into. 1 TiB worked.
 - Whether finding 1's "shows nothing" is more frequent than before the change.
