@@ -60,8 +60,9 @@
 \* - An attribute read: it is served, and its answer arrives later, after another's or after a
 \*   commit's. AttrReply reads storage as the answer arrives, so no answer is late, but under
 \*   LateAttrs, which splits both ends of the kernel's requests and of the daemon's own reads
-\*   (issue #397), and a drain's. The answers of an open and a truncate are one step in all: the
-\*   code takes them by the rules LateAttrs checks (AttrsInOrder, CommitInOrder).
+\*   (issue #397), and a drain's. The answer of an open is one step in all, and so is a truncate's but
+\*   under TruncateAnswers: the code takes them by the rules LateAttrs checks (AttrsInOrder, CommitInOrder).
+\*   A write let in beside a truncate on its way, as an O_TRUNC open's is, is left out: the cut may come after it.
 \* - A setxattr or a link reads the attributes and has its Txn check them, one step (Rename), and its
 \*   answer is another (OwnAnswer). A rename, whose answer brings none, is one step in all.
 \* - Recalls, modes and the append key have no code yet.
@@ -188,11 +189,12 @@ NoCommit == [on |-> FALSE, landed |-> FALSE, mt |-> FALSE, sn |-> [r \in Regions
 \* the kernel holds; own is another read's of the daemon, as a READ's after a lease lapse, a getxattr's
 \* or a chmod's, or, with call, a setxattr's or link's answer; known the last attributes it took, and
 \* mk that they brought another node's change since the cut pending, so it waits for the purge; dr what the drain's read brings, whether the purge
-\* was pending and the truncates left as it was served; cc the ctime a commit in flight was built on.
+\* was pending and the truncates left as it was served; cc the ctime a commit in flight was built on; tr
+\* (TruncateAnswers) what a truncate of the node's own left as it landed, until its answer.
 NoAttrs == [c |-> -1, s |-> NoPage]
 NoLate == [ans |-> NoAttrs, same |-> FALSE, own |-> NoAttrs, call |-> FALSE,
            known |-> [c |-> 0, s |-> 1], mk |-> FALSE,
-           dr |-> [at |-> NoAttrs, pd |-> FALSE, t |-> 0], cc |-> 0]
+           dr |-> [at |-> NoAttrs, pd |-> FALSE, t |-> 0], cc |-> 0, tr |-> NoAttrs]
 \* Whether a dead client's bytes are part of what is checked, and so the settles that free them: a configuration
 \* that checks them replaces Settles with Settling, and every other leaves both out, to stay within its budget.
 Settles == FALSE
@@ -1224,6 +1226,66 @@ TruncateTo(n, s, entry) ==
                    avars, mp, hdrop>>
 Truncate(n, s) == TruncateTo(n, s, TRUE)
 
+\* A configuration replaces the first with the second to have a truncate below the node's own uncommitted writes, and no
+\* lower than the size stored, land in one step and be answered in a later one (LateAttrs).
+TruncateAnswers == FALSE
+TruncateAnswering == TRUE
+\* The answer marks the cut as the node's transaction made it, so an extension waits for its purge. A negative
+\* configuration replaces the first with the second: only where the node shows a size past the cut as the answer comes.
+MarksAsSent == TRUE
+MarksAsShown == FALSE
+
+\* It lands: what TruncateTo does to storage and to the other nodes. n holds what it held until the answer.
+TruncateLand(n, s) ==
+    /\ TruncateAnswers /\ LateAttrs /\ late[n].tr = NoAttrs
+    /\ Serving(n) /\ budget.t > 0 /\ size <= s /\ s < DSize(n) /\ dr[n].st = "no" /\ app[n].st = "none" /\ ~cm[n].on
+    /\ akey = "none"
+    /\ budget' = [budget EXCEPT !.t = @ - 1]
+    /\ size' = s /\ cut' = s /\ drain' = NoDrain
+    /\ stale' = (stale \ {n}) \cup {m \in Nodes \ {n} : Open(m) /\ ~fenced[m]}
+    /\ dr' = [m \in Nodes |-> IF m = n \/ m \in stale' THEN dr[m] ELSE [dr[m] EXCEPT !.cl = 0, !.lk = 0]]
+    /\ store' = [r \in Regions |-> IF r < s THEN Flushed(n)[r] ELSE store[r]]
+    /\ buf' = [buf EXCEPT ![n] = [r \in Regions |-> IF r < s THEN 0 ELSE @[r]]]
+    /\ kmt' = [m \in Nodes |-> FALSE] /\ kpo' = [m \in Nodes |-> {}]
+    /\ hist' = [hist EXCEPT
+           !.failed = @ \cup {w.id : w \in {x \in hist.acked : x.r >= s}},
+           !.bufd[n] = {},
+           !.closed = Superseded(@, {r \in Regions : r >= s} \cup Buffered(n)),
+           !.floor = [m \in Nodes |-> [r \in Regions |-> IF r >= s THEN 0 ELSE @[m][r]]],
+           !.lfl = [m \in Nodes |-> [r \in Regions |-> IF r >= s THEN 0 ELSE @[m][r]]]]
+    /\ late' = [m \in Nodes |-> [late[m] EXCEPT !.mk = FALSE, !.tr = IF m = n THEN Stored' ELSE @]]
+    /\ UNCHANGED <<sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg, hc, hd, pc, attr, ksize, fetch,
+                   dflags, iw, oq, wq, lease, paused, evicted, fenced, rereg, tier2, held,
+                   avars, mp, hdrop, tf, lk, rel, cm, mark>>
+
+\* Its answer comes. The end of n's session may have dropped the writes it cut meanwhile (CommitLost), so n may show no
+\* more than the size it set. The kernel takes it as TruncateTo's, but for the mtime, which another node's commit may
+\* have moved on.
+TruncateAnswer(n) ==
+    /\ late[n].tr # NoAttrs /\ Serving(n)
+    /\ LET l == late[n]
+           a == l.tr
+           shows == Max(DSizeAt(n, Known(n)), dr[n].lk)
+       IN /\ late' = [late EXCEPT ![n] =
+                 [Take(l, l.known, a) EXCEPT !.tr = NoAttrs, !.ans = NoAttrs, !.same = FALSE, !.own = IF l.call THEN @ ELSE NoAttrs,
+                                             !.mk = cut # NoCut /\ (@ \/ MarksAsSent \/ shows > a.s)]]
+          /\ ksize' = [ksize EXCEPT ![n] = late'[n].known.s]
+    /\ buf' = [buf EXCEPT ![n] = [r \in Regions |-> 0]]
+    /\ dr' = [dr EXCEPT ![n].cl = 0, ![n].lk = 0]
+    /\ pc' = [pc EXCEPT ![n] = [r \in Regions |-> NoPage]]
+    /\ attr' = [attr EXCEPT ![n] = IF Open(n) THEN ~dflags[n].reval ELSE @]
+    /\ fetch' = Moved(n, "local")
+    /\ UNCHANGED <<store, size, sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg, hc, hd, kmt, kpo,
+                   dflags, iw, oq, wq, lease, paused, evicted, fenced, rereg, tier2, held,
+                   avars, mp, budget, hist, cut, drain, stale, hdrop, tf, lk, rel, cm, mark>>
+
+\* Until then the node's other calls that change the file wait for it: its writes behind the kernel's inode lock, its commits,
+\* drains and closes behind the daemon's.
+BehindTruncate == TruncateAnswers => \A n \in Nodes : late[n].tr # NoAttrs =>
+    /\ ~\E w \in hist'.acked \ hist.acked : w.n = n
+    /\ dr'[n].st = "no" /\ cm'[n] = cm[n] /\ hc'[n] + hd'[n] >= hc[n] + hd[n]
+    /\ buf'[n] = buf[n] \/ budget'.l < budget.l
+
 \* (not TruncateSetsShown) truncate() to the size the node's uncommitted writes reach, which is
 \* the one it shows, is taken for done and returns. With the rule it commits them, as Fsync does.
 TruncateShown(n) ==
@@ -1535,7 +1597,7 @@ CommitAnswer(n) ==
                    stale, hdrop, tf, lk>>
 
 \* No answer comes, or a refusal: it landed or not, as the daemon that sent it died and a
-\* successor adopted its mount, or the owner refused it. The node commits the writes again, or
+\* successor adopted its mount, its session ended and a new one began, or the owner refused it. The node commits the writes again, or
 \* ends its claim on them and tells every handle of the file of the loss, as a release does. A
 \* successor whose predecessor died with writes past the size it had committed tells the loss
 \* too, but still owes the mtime of what storage holds of them (owes), and owes it again if it
@@ -1670,10 +1732,10 @@ LateAfter == [n \in Nodes |->
         own == \/ iw[n] /\ ~iw'[n]
                \/ lk' = n /\ lk # n
                \/ budget'.t < budget.t /\ kmt'[n]
-               \/ dr[n].st # "flush" /\ \E r \in Regions : buf[n][r] # 0 /\ buf'[n][r] = 0
+               \/ dr[n].st # "flush" /\ budget'.l = budget.l /\ \E r \in Regions : buf[n][r] # 0 /\ buf'[n][r] = 0
                \/ size' # size /\ \E w \in hist'.acked \ hist.acked : w.n = n
         at == [c |-> l.cc, s |-> cm[n].to]
-        fresh == [NoLate EXCEPT !.known = l.known, !.mk = l.mk, !.call = l.call,
+        fresh == [NoLate EXCEPT !.known = l.known, !.mk = l.mk, !.call = l.call, !.tr = l.tr,
                                 !.own = IF l.call THEN l.own ELSE NoAttrs]
         next == CASE cm[n].on /\ ~cm'[n].on ->
                       IF ~cm[n].landed THEN Bring(fresh, Stored, Stored)
@@ -1759,7 +1821,9 @@ Next == \/ /\ \/ Steps /\ mark' = Marked /\ UNCHANGED <<lk, rel, cm>>
               \/ Syncs /\ UNCHANGED <<lk, rel, cm>>
               \/ LockStep
            /\ Later
+           /\ BehindTruncate
         \/ LateStep
+        \/ \E n \in Nodes : TruncateAnswer(n) \/ \E s \in TruncSizes : TruncateLand(n, s)
 
 Spec == Init /\ [][Next]_vars
 
@@ -1774,6 +1838,12 @@ Tier1Unread ==
 \* The first of two truncates leaves a region, which the second may cut, and what follows the last purge is left out:
 \* a configuration of the two alone stays in its budget.
 CutsTwice == Tier1Alone /\ (budget.t = MaxTruncates - 1 => cut # 0 /\ size > 0) /\ (budget.t = 0 => cut # NoCut)
+\* What comes before a truncate lands is its node's or another's one write, as the end of a session matters to its answer from
+\* then on, and what follows its purge is left out.
+AnswersLate ==
+    /\ Tier1Unread
+    /\ budget.t = MaxTruncates => budget.l = MaxLost /\ budget.w >= MaxWrites - 1 /\ \A n \in Nodes : ~cm[n].on
+    /\ budget.t = 0 => cut # NoCut
 
 \* Nodes are interchangeable; configurations check up to their permutations.
 NodeSymmetry == Permutations(Nodes)
