@@ -244,8 +244,7 @@ func TestCleanerCrashSeedsFailWritesBeforeTheirEventMakesAVictim(t *testing.T) {
 // writes waiting for room while an older pass still copies, as at seed 12, and invNoSpace names it.
 func TestFailingWritesWhileAPassRunsBreaksNoSpace(t *testing.T) {
 	t.Parallel()
-	budget := seeds.Budget{Seeds: plantBudget}
-	if n := seeds.For(4, 99); !seeds.Catch(t, &budget, 12, n, func(seed uint64) (bool, error) {
+	if n := seeds.For(15, 200); !seeds.Catch(t, nil, 12, n, func(seed uint64) (bool, error) {
 		_, err := cleanerCrash(t, seed, plants{newPassOnly: true})
 		return violationOf(err) == invNoSpace, err
 	}) {
@@ -281,20 +280,6 @@ func TestPlantedLogBugsBreakNamed(t *testing.T) {
 				t.Fatalf("no seed of %d from %d broke %q", c.n, c.seed, invNamed)
 			}
 		})
-	}
-}
-
-// Planted violation: the net-gain guard charging a metadata victim's rewrite as if it took no
-// steps, leaving out each step's record header, extra blobs and manifest, takes victims whose
-// rewrites write a segment or more, and invRewrite, counting the blocks they wrote, names it at
-// seed 47, the only one of the first 120 it names.
-func TestARewriteChargedBelowWhatItWritesBreaksRewrite(t *testing.T) {
-	budget := seeds.Budget{Seeds: plantBudget}
-	if n := seeds.For(1, 99); !seeds.Catch(t, &budget, 47, n, func(seed uint64) (bool, error) {
-		_, err := cleanerCrash(t, seed, plants{rewriteNoSteps: true})
-		return violationOf(err) == invRewrite, err
-	}) {
-		t.Fatalf("no seed of %d from 47 broke %q", n, invRewrite)
 	}
 }
 

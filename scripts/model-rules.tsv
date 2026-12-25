@@ -182,8 +182,8 @@ sessions/neg-window-per-run	meta.windowPerNode	TestPlantedClientSessionBugs
 sessions/neg-start-out-of-service	meta.acceptOutStart	TestOutOfServiceRefusesStarts
 sessions/neg-start-no-fact-check	meta.startNoFactCheck	TestOutOfServiceRefusesStarts
 sessions/neg-fact-no-head-check	meta.factNoHeadCheck	TestOutOfServiceFailsOnRacingStart
-sessions/neg-floor-skipped	chunkstore.belowFloor	TestPlantedBelowFloorBreaksTheLockOrder
-sessions/neg-read-floor-skipped	chunkstore.readBelowFloor	TestPlantedReadBelowFloorBreaksTheLockRead
+sessions/neg-floor-skipped	chunkstore.belowFloor	TestPlantedBelowFloorOrdersAWriteAndServesARead
+sessions/neg-read-floor-skipped	chunkstore.readBelowFloor	TestPlantedBelowFloorOrdersAWriteAndServesARead
 sessions/neg-read-settle-skipped	chunkstore.readUnsettled	TestPlantedReadUnsettledBreaksTheLockRead
 sessions/neg-read-after-fail	chunkstore.readAfterFail	TestPlantedReadAfterFailBreaksTheLockRead
 sessions/neg-unlock-floor-lost	fsclient.lockFloorLost	TestPlantedLockFloorLostNamesTooOldAFloor
@@ -394,7 +394,7 @@ epoch/neg-resend-no-watermark	chunkstore.noWatermark	TestATrimmedWriteSentAgainI
 epoch/neg-resend-trim-on-answer	chunkstore.trimOnAnswer	TestAWriteIsStaleOnlyOnceItsClientHeard
 epoch/neg-trim-counts-half	chunkstore.oldestInHalf	TestAWriteWaitingAcrossASplitLandsThoughTheOtherHalfWentOn
 epoch/neg-trim-counts-first	chunkstore.madeAsFound	TestAMountStartedAfterASplitLosesNoWriteThatWaits
-voldel/neg-ack-before-answered	chunkstore.ackBeforeAnswered	TestPlantedListingBugsLeaveAChunk
+voldel/neg-ack-before-answered	chunkstore.ackBeforeAnswered	TestAListingIsAcknowledgedOnceTheWritesAndCopiesBeforeItAreAnswered
 voldel/neg-copy-landed	chunkstore.copyLanded	TestAListingIsAcknowledgedOnceTheWritesAndCopiesBeforeItAreAnswered
 voldel/neg-done-on-send	chunkstore.sweptOnSend	TestPlantedSweepBugLeavesAChunk
 voldel/neg-lost-no-reset	meta.lostNoReset	TestALostDiskStartsANewRound
@@ -409,7 +409,7 @@ voldel/neg-restore-old-sweep	chunkstore.endedCompletes	TestAPunchOrderedBeforeIt
 voldel/neg-restore-table-first	meta.tableFirst	TestANodeIsSentNoPlacementTableAheadOfTheSessionTable
 voldel/neg-stray-landed	chunkstore.strayLanded	TestAListedVolumesWriteIsRefusedAndItsPunchOrdered
 voldel/neg-up-disks-only	chunkstore.upMembersOnly	TestADiskMarkedDownIsNotSweptPastItsChunks
-voldel/neg-write-after-deleting	chunkstore.writeAfterDeleting	TestPlantedListingBugsLeaveAChunk
+voldel/neg-write-after-deleting	chunkstore.writeAfterDeleting	TestPlantedListingBugLeavesAChunk
 epoch/neg-revert-non-whole	chunkstore.revertNonWhole	TestRevertNonWholeKeepsATornVersion
 epoch/neg-unfound-ahead	chunkstore.aheadStaysListed	TestAMemberListedForAWriteItDroppedServesTheKeptVersion
 epoch/neg-unfound-disproved	chunkstore.keepDoubted	TestAVersionInDoubtAFormerDiskProvesUnacknowledgedIsDropped

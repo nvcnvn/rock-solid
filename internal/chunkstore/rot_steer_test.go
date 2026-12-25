@@ -409,11 +409,10 @@ func (rr *rotRun) claim(ch core.ChunkID, a, kept uint64, k uint32) uint64 {
 }
 
 // The rot run's steering reaches its rare paths: a seed of it loses an acknowledged write on every copy, the one loss
-// the design accepts, which no seed of thousands reached before the run was steered (#309). About 5 seeds in 100 do.
+// the design accepts, which no seed of thousands reached before the run was steered (#309). About 10 seeds in 100 do.
 func TestTheRotRunLosesAWriteOnEveryCopyInSomeSeeds(t *testing.T) {
 	t.Parallel()
-	budget := seeds.Budget{Seeds: plantBudget}
-	if !seeds.Catch(t, &budget, 1, seeds.For(15, 300), func(seed uint64) (bool, error) {
+	if !seeds.Catch(t, nil, 1, seeds.For(21, 200), func(seed uint64) (bool, error) {
 		r, err := runPrimaryRunOn(t, seed, nil, false, 2, false, false, true, &rotRun{rng: core.NewRand(seed ^ 0x707)})
 		if err != nil {
 			return false, err

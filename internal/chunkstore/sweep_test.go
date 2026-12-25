@@ -241,35 +241,22 @@ func TestSweepRunSeed13246DampedDiskSweepsOnItsReturn(t *testing.T) {
 // punches, its sweeper stopped there, loses a punch its primary never ordered.
 func TestPlantedSweepBugLeavesAChunk(t *testing.T) {
 	t.Parallel()
-	budget := seeds.Budget{Seeds: plantBudget}
-	if n := seeds.For(4, 99); !seeds.Catch(t, &budget, 92, n, func(seed uint64) (bool, error) {
+	if n := seeds.For(13, 200); !seeds.Catch(t, nil, 92, n, func(seed uint64) (bool, error) {
 		return breaks(runSweepRun(t, seed, sweepPlants{sweptOnSend: true}), invVolumeSwept)
 	}) {
 		t.Fatalf("the planted sweep broke no %q in %d seeds from 92", invVolumeSwept, n)
 	}
 }
 
-// Model voldel's neg-write-after-deleting and neg-ack-before-answered on the sweep run: a store that
-// orders the listed volume's writes lands writer 2's chunks after the sweep passed them (seed 0),
-// and one that acknowledges the listing at once lets a sweep start while a write ordered before the
-// listing is still unanswered, which lands behind it (seed 336).
-func TestPlantedListingBugsLeaveAChunk(t *testing.T) {
+// Model voldel's neg-write-after-deleting on the sweep run: a store that
+// orders the listed volume's writes lands writer 2's chunks after the sweep passed them. Its neg-ack-before-answered, which 1 seed in
+// 100 shows, is TestAListingIsAcknowledgedOnceTheWritesAndCopiesBeforeItAreAnswered's.
+func TestPlantedListingBugLeavesAChunk(t *testing.T) {
 	t.Parallel()
-	budget := seeds.Budget{Seeds: plantBudget}
-	for _, p := range []struct {
-		name string
-		seed uint64
-		n    int
-		plants
-	}{
-		{"writes of a listed volume ordered", 0, seeds.For(99, 99), plants{writeAfterDeleting: true}},
-		{"listing acknowledged at once", 336, seeds.For(1, 100), plants{ackBeforeAnswered: true}},
-	} {
-		if !seeds.Catch(t, &budget, p.seed, p.n, func(seed uint64) (bool, error) {
-			return breaks(runDeleteRun(t, seed, sweepPlants{}, p.plants), invVolumeSwept)
-		}) {
-			t.Errorf("%s: no seed of %d from %d broke %q", p.name, p.n, p.seed, invVolumeSwept)
-		}
+	if !seeds.Catch(t, nil, 0, seeds.For(99, 99), func(seed uint64) (bool, error) {
+		return breaks(runDeleteRun(t, seed, sweepPlants{}, plants{writeAfterDeleting: true}), invVolumeSwept)
+	}) {
+		t.Errorf("no seed broke %q with writes of a listed volume ordered", invVolumeSwept)
 	}
 }
 

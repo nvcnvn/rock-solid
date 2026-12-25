@@ -63,12 +63,7 @@ func TestPinnedSeedsDrawNoDuplicates(t *testing.T) {
 		{"TestPlantedReadBugsBreakTheReadRun", 184, readsDups},
 		{"TestPlantedReadBugsBreakTheReadRun", 27, readsDups},
 		{"TestPlantedReadBugsBreakTheReadRun", 65, readsDups},
-		{"TestPlantedClientBugsBreakTheClientRun", 52, readsDups},
-		{"TestPlantedBelowFloorBreaksTheLockOrder", 59, readsDups},
-		{"TestPlantedReadUnsettledBreaksTheLockRead", 18, readsDups},
 		{"TestPlantedReadAfterFailBreaksTheLockRead", 11, readsDups},
-		{"TestPlantedReadBelowFloorBreaksTheLockRead", 88, readsDups},
-		{"TestPlantedListingBugsLeaveAChunk", 37, readsDups},
 		{"TestPlantedSweepBugLeavesAChunk", 16, readsDups},
 	} {
 		var set sim.Settings

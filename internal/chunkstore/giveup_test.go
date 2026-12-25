@@ -322,29 +322,16 @@ func TestACopyBelowAKeptVersionIsNotStranded(t *testing.T) {
 	}
 }
 
-// Each give-up bug planted in the control plane's check breaks invOnlyLost in the seeded give-up run, at the first of
-// seeds 0-39 to break it: giveUpFound at seed 0 (all 40), giveUpWithCandidate at 10 (1 of 40), giveUpNotStopped at 13
-// (1 of 40).
-func TestPlantedGiveUpBugsBreakTheGiveUpRun(t *testing.T) {
-	budget := seeds.Budget{Seeds: plantBudget}
+// A give-up of writes a disk still holds, planted in the control plane's check, breaks invOnlyLost in the seeded give-up run.
+// The check's other bugs, which 1 seed in 40 shows, are TestPlantedGiveUpBugsLoseWrites's.
+func TestAPlantedGiveUpOfFoundWritesBreaksTheGiveUpRun(t *testing.T) {
 	defer func() { plantGiveUp = placementPlants{} }()
-	for _, tc := range []struct {
-		name string
-		seed uint64
-		n    int
-		bug  placementPlants
-	}{
-		{"found", 0, seeds.For(99, 99), placementPlants{giveUpFound: true}},
-		{"candidate", 10, seeds.For(1, 100), placementPlants{giveUpWithCandidate: true}},
-		{"not stopped", 13, seeds.For(1, 99), placementPlants{giveUpNotStopped: true}},
-	} {
-		plantGiveUp = tc.bug
-		if !seeds.Catch(t, &budget, tc.seed, tc.n, func(seed uint64) (bool, error) {
-			_, err := giveUpRun(t, seed)
-			return breaks(err, invOnlyLost)
-		}) {
-			t.Errorf("%s: no seed of %d from %d broke %q", tc.name, tc.n, tc.seed, invOnlyLost)
-		}
+	plantGiveUp = placementPlants{giveUpFound: true}
+	if !seeds.Catch(t, nil, 0, seeds.For(99, 99), func(seed uint64) (bool, error) {
+		_, err := giveUpRun(t, seed)
+		return breaks(err, invOnlyLost)
+	}) {
+		t.Errorf("no seed broke %q", invOnlyLost)
 	}
 }
 

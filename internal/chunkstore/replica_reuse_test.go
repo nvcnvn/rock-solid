@@ -70,12 +70,11 @@ func storedBlockCRC(st *Store, d *sim.Disk, e Extent, b uint16) (uint32, error) 
 // slots and at one with a small member: no other check of the run sees it.
 func TestAPlantedFreePastTheReplayFloorFailsTheFaultsRun(t *testing.T) {
 	t.Parallel()
-	budget := seeds.Budget{Seeds: plantBudget}
 	for _, run := range []struct {
 		disks faultDisks
 		first uint64
 	}{{slotDisks, 0}, {smallMember, 31}} {
-		if n := seeds.For(3, 40); !seeds.Catch(t, &budget, run.first, n, func(seed uint64) (bool, error) {
+		if n := seeds.For(12, 200); !seeds.Catch(t, nil, run.first, n, func(seed uint64) (bool, error) {
 			_, err := runFaultsWith(t, seed, 2, 24, &faultPlant{invReuse, func(c *rcluster) {
 				c.storePlants.freePastFloor = true
 				for _, r := range c.reps {

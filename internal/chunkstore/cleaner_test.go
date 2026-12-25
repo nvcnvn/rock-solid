@@ -222,11 +222,14 @@ func TestARewriteInStepsWritesNoMoreThanItsCost(t *testing.T) {
 	t.Parallel()
 	h, _ := steppedStore(t)
 	log := h.s.Log()
-	costs := map[uint32]uint64{}
+	costs, low := map[uint32]uint64{}, map[uint32]uint64{}
 	for s := uint32(1); s < cleanGeo.SegmentCount; s++ {
 		if pieces, _ := h.s.Index().Tree().RunsIn(s, nil); len(pieces) > 0 {
 			steps, extra := h.s.Index().Tree().RewriteSteps(s)
 			costs[s] = log.RewriteCost(pieces, steps, extra)
+			h.s.plant.rewriteNoSteps = true
+			_, low[s], _ = h.s.judge(s, log.CleanerRoom())
+			h.s.plant.rewriteNoSteps = false
 		}
 	}
 	seg, marked := markRewrites(t, h)
@@ -252,6 +255,10 @@ func TestARewriteInStepsWritesNoMoreThanItsCost(t *testing.T) {
 	}
 	if written = h.stepBlocks - written; written > costs[seg] {
 		t.Fatalf("the rewrite of segment %d's runs wrote %d blocks, charged %d", seg, written, costs[seg])
+	}
+	t.Logf("wrote %d, charged %d, and %d with no steps", written, costs[seg], low[seg])
+	if low[seg] == 0 || written <= low[seg] {
+		t.Fatalf("the rewrite of segment %d's runs wrote %d blocks, and a guard that charges no steps %d: want fewer", seg, written, low[seg])
 	}
 	h.holds()
 }

@@ -6,7 +6,6 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/sim"
-	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
 
 // A client write whose floor is above the store's session table is never ordered below it: it waits
@@ -46,6 +45,43 @@ func TestAWriteAboveTheStoresSessionTableIsNeverOrderedBelowItsFloor(t *testing.
 	if rp := c.reply(w); rp.Status != StatusOK {
 		t.Fatalf("a write with floor 9 at a store holding version 9: %+v", rp)
 	}
+}
+
+// Planted, a primary that orders a write, or serves a read, whose floor is above its store's session table (the sessions
+// model's neg-floor-skipped and neg-read-floor-skipped) does so before the store holds the fence that the floor names, so beside
+// the fenced holder's writes. Few seeds of the client runs show it.
+func TestPlantedBelowFloorOrdersAWriteAndServesARead(t *testing.T) {
+	t.Parallel()
+	for _, plant := range []bool{false, true} {
+		c := newRCluster(t, rtable(4, 2))
+		ch := chunkIn(pg0, 4, 0)
+		c.until(c.write(pg0, ch, 0, []byte{1}))
+		p := c.reps[c.primary(pg0)]
+		p.plant.belowFloor, p.plant.readBelowFloor = plant, plant
+		w := c.update(c.pgFields(pg0), ch, 0, []byte{2}, 0, func(u *Update) { u.Floor = 9 })
+		r := c.readAtFloor(ch, 9)
+		c.settle()
+		wrote, written := c.cl.replies[w]
+		read, served := c.cl.replies[r]
+		if ordered := written && wrote.Status == StatusOK; ordered != plant {
+			t.Errorf("planted %v: a write with floor 9 at a store holding version 0 is ordered: %v", plant, ordered)
+		}
+		if ok := served && read.Status == StatusOK; ok != plant {
+			t.Errorf("planted %v: a read with floor 9 at a store holding version 0 is served: %v", plant, ok)
+		}
+	}
+}
+
+// readAtFloor has the client read a block of ch at floor.
+func (c *rcluster) readAtFloor(ch core.ChunkID, floor uint64) core.RequestID {
+	c.nextID++
+	rd := Read{ID: c.nextID, PG: c.pgFields(pg0), Chunk: ch, Len: core.BlockSize, Floor: floor}
+	c.s.Node(c.client.Node).Call(c.client, func(ctx *core.Context, acts []core.Action) []core.Action {
+		a := core.Action{Kind: core.ActNetSend, Peer: c.at(c.primary(pg0))}
+		a.Msg.Len = uint16(copy(a.Msg.Body[:], AppendRead(nil, &rd)))
+		return append(acts, a)
+	})
+	return rd.ID
 }
 
 // A lock holder's session is fenced while disks are marked down, which acknowledges the fence with
@@ -125,16 +161,7 @@ func TestAReadAboveTheStoresSessionTableIsNeverServedBelowItsFloor(t *testing.T)
 	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))
 	ch := chunkIn(pg0, 4, 0)
-	read := func() core.RequestID {
-		c.nextID++
-		rd := Read{ID: c.nextID, PG: c.pgFields(pg0), Chunk: ch, Len: core.BlockSize, Floor: 9}
-		c.s.Node(c.client.Node).Call(c.client, func(ctx *core.Context, acts []core.Action) []core.Action {
-			a := core.Action{Kind: core.ActNetSend, Peer: c.at(c.primary(pg0))}
-			a.Msg.Len = uint16(copy(a.Msg.Body[:], AppendRead(nil, &rd)))
-			return append(acts, a)
-		})
-		return rd.ID
-	}
+	read := func() core.RequestID { return c.readAtFloor(ch, 9) }
 	var rs []core.RequestID
 	for range maxSessionWaits + 1 {
 		rs = append(rs, read())
@@ -183,25 +210,13 @@ func TestNoFencedHoldersWriteCommitsAfterAReadAtItsFloorMissedIt(t *testing.T) {
 
 // Planted, a primary that serves a read while a version of its chunk ordered below the read's floor
 // waits to commit (the sessions model's neg-read-settle-skipped) lets the next holder's read miss the
-// fenced holder's write that is then acknowledged, here and in the old-table client run at seed 18.
+// fenced holder's write that is then acknowledged, whose stale read 1 in 50 seeds of the old-table client run show.
 func TestPlantedReadUnsettledBreaksTheLockRead(t *testing.T) {
 	t.Parallel()
 	for name, sends := range heldWrites {
 		if err := readAroundAHeldWrite(t, sends, true); err == nil {
 			t.Fatalf("%s: the planted primary served the read at the floor while a write ordered below it waited", name)
 		}
-	}
-	breaksTheOldTableRun(t, 18, seeds.For(4, 200), func(r *readRun) { r.d.replicaPlants.readUnsettled = true })
-}
-
-// breaksTheOldTableRun fails t unless plant, set in the old-table client run, breaks its lock read
-// at one of n seeds from first.
-func breaksTheOldTableRun(t *testing.T, first uint64, n int, plant func(*readRun)) {
-	budget := seeds.Budget{Seeds: plantBudget}
-	if !seeds.Catch(t, &budget, first, n, func(seed uint64) (bool, error) {
-		return breaks(runReadRun(t, seed, true, true, &readPlant{inv: invLockRead, set: func(r *readRun) { r.oldTable = true; plant(r) }}), invLockRead)
-	}) {
-		t.Fatalf("no seed of %d from %d of the old-table client run broke %q", n, first, invLockRead)
 	}
 }
 

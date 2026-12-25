@@ -388,34 +388,10 @@ func TestChunkClientsRunSeed1733AWriteOrderedTwiceKeepsItsFirstVersion(t *testin
 	}
 }
 
-// Planted, a primary that orders a write whose floor is above its store's session table (the
-// sessions model's neg-floor-skipped) breaks the lock order of the old-table run at seed 59.
-func TestPlantedBelowFloorBreaksTheLockOrder(t *testing.T) {
-	t.Parallel()
-	budget := seeds.Budget{Seeds: plantBudget}
-	if n := seeds.For(3, 99); !seeds.Catch(t, &budget, 59, n, func(seed uint64) (bool, error) {
-		return breaks(runReadRun(t, seed, true, true, &readPlant{inv: invLockOrder, set: func(r *readRun) { r.oldTable, r.d.replicaPlants.belowFloor = true, true }}), invLockOrder)
-	}) {
-		t.Fatalf("no seed of %d from 59 broke %q", n, invLockOrder)
-	}
-}
-
-// Planted, a primary that serves a read whose floor is above its store's session table (the
-// sessions model's neg-read-floor-skipped) breaks the lock read of the old-table run at seed 88.
-func TestPlantedReadBelowFloorBreaksTheLockRead(t *testing.T) {
-	t.Parallel()
-	budget := seeds.Budget{Seeds: plantBudget}
-	if n := seeds.For(3, 99); !seeds.Catch(t, &budget, 88, n, func(seed uint64) (bool, error) {
-		return breaks(runReadRun(t, seed, true, true, &readPlant{inv: invLockRead, set: func(r *readRun) { r.oldTable, r.d.replicaPlants.readBelowFloor = true, true }}), invLockRead)
-	}) {
-		t.Fatalf("no seed of %d from 88 broke %q", n, invLockRead)
-	}
-}
-
-// Planted in the clients of the run, a write sent again under a new request ID (1 of the first 30
-// seeds) and a write naming its own ID as the oldest outstanding (26 of 30) each have a primary
+// Planted in the clients of the run, a write naming its own ID as the oldest outstanding (26 of the first 30 seeds) has a primary
 // answer a write stale before its client heard a final answer to it: the client has named as final
-// an ID it never heard answered. A refusal taken as final, and a refused write completed OK and
+// an ID it never heard answered. One sent again under a new ID does too, in few seeds, and is
+// client_test.go's. A refusal taken as final, and a refused write completed OK and
 // sent again (each 27 of 30), tell the caller what no final answer said, and a write sent again
 // after its final answer completes twice (30 of 30).
 func TestPlantedClientBugsBreakTheClientRun(t *testing.T) {
@@ -428,7 +404,6 @@ func TestPlantedClientBugsBreakTheClientRun(t *testing.T) {
 		plant clientPlants
 		inv   string
 	}{
-		{"a write sent again under a new ID", 52, seeds.For(6, 99), clientPlants{resendNewID: true}, invStaleOnlyHeard},
 		{"a refusal taken as final", 1, seeds.For(94, 99), clientPlants{refusedFinal: true}, invClientAnswers},
 		{"a write naming its own ID as the oldest", 2, seeds.For(76, 99), clientPlants{oldestOwn: true}, invStaleOnlyHeard},
 		{"a refused write completed OK", 1, seeds.For(94, 99), clientPlants{refusedOK: true}, invClientAnswers},
