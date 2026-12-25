@@ -1,4 +1,4 @@
-RUNNING (the last seeds and models). DO NOT LAND: a resent `O_TRUNC` open or truncate can drop a write acknowledged after the cut, and an fsync of it returns 0 without it.
+DO NOT LAND: a resent `O_TRUNC` open or truncate can drop a write acknowledged after the cut, and an fsync of it returns 0 without it.
 
 Two findings lose synced data. The first is new with this change and blocks it. The second is on main too, and is the answer to your note of 07:36. The rest are follow-ups in the spec. Base: `origin/cloud/base-batch1225p`.
 
@@ -69,4 +69,23 @@ The first read that the first commit adds comes at 31,516,752, on another file. 
 4. **The joined stack:** I found no fault in reading the ten commits against rename, adoption and the symlinks. A successor adopts no claim on a size, so `tookLeft` meets none of a predecessor's.
 
 ## Checks
-- **One seed fails, on main's tip too:** `go test ./internal/fsclient -run '^TestTheMountsAdoptionRunKeepsItsInvariantsWritingBack$' -seed 558534199 -seeds.first=558533790`: client 1's close returns 0 though a flush of its file was refused before it. Not looked into.
+On the base itself, 4 CPUs shared by three to six jobs, so the times say nothing of a budget. My commits add tests alone.
+
+| Check | Result |
+|---|---|
+| `scripts/models.sh ci`: `recall` 93, `purge` 84, `sessions` 63, one TLC worker each | all as they should |
+| Conformance of recall and purge: scripted; seeds 0 to 39 and 20 fresh from 558533790 of the six seeded tests | 718 seeded traces and the scripted ones pass |
+| `internal/meta`, `internal/fsclient`, whole | pass, 151 s and 2,170 s |
+| 500 seeds from 558533790 of each of 17 tests: 4 of the truncate run, the lapse run, 6 of the adoption run, 5 of the mounts run, the resent calls | one seed fails, below |
+| `scripts/lint.sh`, `MODEL_GATE_BASE` at the base | passes, 189 s |
+
+- **The failing seed fails on main's tip too:** `go test ./internal/fsclient -run '^TestTheMountsAdoptionRunKeepsItsInvariantsWritingBack$' -seed 558534199 -seeds.first=558533790`. Client 1's close returns 0 though a flush of its file was refused before it. I did not look for the cause.
+- `recall/ci-append-fence` was killed once for lack of memory, which my own runs beside it had used, and passes when run again.
+
+## Not checked
+- The deep configurations, `deep-late-commit` and `deep-replayed-cut` among them. The mutations of the cache modes ran on cut-down copies.
+- `scripts/pathcost.sh --check` and `scripts/fault-cost.sh` by themselves, the conformance plants, `internal/node`, and a real mount.
+- The two follow-ups on `hist.back` as spec changes: I tried them on copies, not over all configurations.
+
+## On the branch
+All of it is `internal/fsclient/reviewresend3_test.go`. Two tests fail on purpose, each until its fix: `TestAWriteMadeBetweenTheReadsAfterAResentCutStaysThoughTheModeChanges` and `TestAWriteWaitsForThePurgeOfATruncateThatOutlivedItsSession`. The other three pass.
