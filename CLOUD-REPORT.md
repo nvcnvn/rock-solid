@@ -28,5 +28,6 @@ A member that lacks the table a list names keeps the list for up to 8 s. The PG 
 | 13 seeded chunkstore runs with restarts, splits or lost records, 150 fresh seeds each from 6041100 | 1,950 seeds pass | 805 s |
 | Epoch conformance: scripted, resend seeds 10 from 6041200 | pass | 566 s |
 | The same: primary changes and replacements, seeds 0 to 39 | pass | 775 s |
+| internal/fsclient whole, internal/node whole | 909 and 227 tests pass | about 11 min |
 
-Not run on this branch alone: internal/node, internal/fsclient, internal/meta. They run with the pages, on cloud/pagesfix6-c.
+Not run on this branch alone: internal/meta, cmd/rock-solid. They pass with the pages, on cloud/pagesfix6-d.
