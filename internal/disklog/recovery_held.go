@@ -27,7 +27,7 @@ type heldRecord struct {
 // write.
 func (r *Recovery) unsure(d *DecodedRecord) bool {
 	lsn := d.Record.LSN
-	return !r.gapped && r.passes(lsn) && (d.Layout.SlotBlocks > 0 || d.rot) &&
+	return !r.gapped && r.passes(lsn) && !(r.trustTorn && lsn > r.expected) && (d.Layout.SlotBlocks > 0 || d.rot) &&
 		lsn > r.maxDurable && lsn+uint64(r.cfg.CommitDepth) > r.maxKnown
 }
 
