@@ -182,11 +182,11 @@ func (r *Replica) queueAsk(a peerAsk) {
 	r.answers = append(r.answers, a)
 }
 
-// peerAsked takes a primary's peering request: one for another disk, which this loop's disk replaced, is ignored, one tagged with a newer table than the replica's waits for that table, and one for an older interval is ignored, as the primary learns of the newer table from the control plane.
+// peerAsked takes a primary's peering request: one for another disk, which this loop's disk replaced, is ignored, one tagged with a newer table than the replica's waits for that table, one for an older interval is ignored, as the primary learns of the newer table from the control plane, and one of a peering older than the newest heard is.
 func (r *Replica) peerAsked(ctx *core.Context, ev *core.Event, p *Peering, out *ReplicaOutput) bool {
 	_, e := r.table.named(p.PG)
 	switch {
-	case p.Disk != r.cfg.Disk && !r.plant.answerForOldDisk:
+	case p.Disk != r.cfg.Disk && !r.plant.answerForOldDisk, !r.hears(ev.Peer, p):
 	case p.PG.Epoch > r.table.Epoch:
 		r.park(ctx, ev, p.PG.Epoch, out)
 		return true
@@ -451,23 +451,31 @@ func (r *Replica) mayJoin(pg core.PGID, interval uint32) bool {
 	return r.plant.writePastRestart || ok && r.joined[i].interval == interval
 }
 
-func joinedPG(j pgInterval, pg core.PGID) int { return comparePG(j.pg, pg) }
+// joined is the newest interval of a PG whose list this run of the store persisted, and the peering that made the last one a primary sent.
+type joined struct {
+	pgInterval
+	last peeringID
+}
+
+func joinedPG(j joined, pg core.PGID) int { return comparePG(j.pg, pg) }
 
 // join notes that this run of the store persisted the list of the PG's interval.
-func (r *Replica) join(pg core.PGID, interval uint32) {
+func (r *Replica) join(pg core.PGID, interval uint32) *joined {
 	i, ok := slices.BinarySearchFunc(r.joined, pg, joinedPG)
 	if !ok {
-		r.joined = slices.Insert(r.joined, i, pgInterval{pg, interval})
+		r.joined = slices.Insert(r.joined, i, joined{pgInterval: pgInterval{pg: pg}})
 	}
 	r.joined[i].interval = max(r.joined[i].interval, interval)
+	return &r.joined[i]
 }
 
 // endJoined forgets the intervals the table has ended.
 func (r *Replica) endJoined() {
-	r.joined = slices.DeleteFunc(r.joined, func(j pgInterval) bool {
+	r.joined = slices.DeleteFunc(r.joined, func(j joined) bool {
 		_, e := r.table.entry(j.pg)
 		return e == nil || e.Interval != j.interval
 	})
+	r.endHeard()
 }
 
 // unready is a member refusal's trace field: 1 while the store is not serving, as while it replays its log after a
@@ -503,7 +511,7 @@ func (r *Replica) memberAsk(pg core.PGID, interval uint32, out *ReplicaOutput) {
 	out.Asks = append(out.Asks, a)
 }
 
-// persistAsked takes a primary's missing list for the PG's current interval, persisting it; one for another disk is ignored, one tagged with a newer table waits for that table, and one for an older interval is refused. So is one made from what an earlier run of the store answered, whose replay may have lost what the answer claimed: the interval then waits for the next, which the member asks for.
+// persistAsked takes a primary's missing list for the PG's current interval, persisting it; one for another disk is ignored, one tagged with a newer table waits for that table, and one for an older interval is refused. So is one made from what an earlier run of the store answered, whose replay may have lost what the answer claimed: the interval then waits for the next, which the member asks for. One of a peering this disk has heard a newer one after is ignored, and a copy of the last one it persisted only acknowledged (heardPeerings).
 func (r *Replica) persistAsked(ctx *core.Context, ev *core.Event, p *Peering, out *ReplicaOutput) bool {
 	pt, e := r.table.named(p.PG)
 	switch {
@@ -516,6 +524,10 @@ func (r *Replica) persistAsked(ctx *core.Context, ev *core.Event, p *Peering, ou
 			r.memberAsk(p.PG.PG, e.Interval, out)
 		}
 		r.persistAnswer(ctx, ev.Peer, p.ID, p.PG.PG, 0, out)
+	case !r.newestHeard(p.PG.PG, p.PG.Interval, peeringID{ev.Peer, p.ID}),
+		slices.ContainsFunc(r.persists, func(q persistReq) bool { return q.peer == ev.Peer && q.msgID == p.ID && q.pg == p.PG.PG }):
+	case r.persistedBefore(p.PG.PG, p.PG.Interval, peeringID{ev.Peer, p.ID}):
+		r.persistAnswer(ctx, ev.Peer, p.ID, p.PG.PG, p.PG.Interval, out)
 	default:
 		r.persist(ctx, persistReq{peer: ev.Peer, msgID: p.ID, pg: p.PG.PG, interval: p.PG.Interval}, uint32(len(pt.PGs)), p.Missing, p.Images)
 	}
@@ -536,7 +548,7 @@ func (r *Replica) persisted(ctx *core.Context, rp Reply, out *ReplicaOutput) {
 	if rp.Err == nil {
 		out.note(trace.OutPersisted, pgField(q.pg), uint64(q.interval), uint64(r.cfg.Disk), 0, 0)
 		if q.run == r.run || r.plant.joinAcrossRebuild {
-			r.join(q.pg, q.interval)
+			r.join(q.pg, q.interval).last = peeringID{q.peer, q.msgID}
 		}
 	}
 	if q.local {
