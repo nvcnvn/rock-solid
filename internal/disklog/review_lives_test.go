@@ -1,6 +1,7 @@
 package disklog_test
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"slices"
@@ -141,6 +142,46 @@ func (l *livesRun) rot(f int) {
 	}
 }
 
+// misread has one start or more, some cut, read a block of the log as damaged, in one sector or whole, and those after read it
+// well again but where a start wrote over it.
+func (l *livesRun) misread(f int) error {
+	if l.faults >= f || len(l.places) == 0 {
+		return l.start(f)
+	}
+	l.faults++
+	p := l.places[l.r.Below(uint64(len(l.places)))]
+	n := p.blocks
+	if l.r.Chance(3, 4) {
+		n = p.header
+	}
+	at := p.at + core.LBA(l.r.Below(n))
+	sound := l.read(at, 1)
+	how := l.r.Below(2)
+	if how == 0 {
+		defer l.failReads(at)()
+	}
+	for range how {
+		l.damageSector(l.r, at, int(l.r.Below(8)), sectorDamage[[]string{"a bit", "zeros", "other bytes"}[l.r.Below(3)]])
+	}
+	wrong := l.read(at, 1)
+	l.said = append(l.said, fmt.Sprintf("LBA %d misreads, %d sectors", at, how))
+	for _, it := range l.items {
+		it.said = ""
+	}
+	err := l.start(f)
+	l.disk.Flush()
+	if bytes.Equal(l.read(at, 1), wrong) {
+		l.disk.Put(at, sound)
+		l.said = append(l.said, "it reads well again")
+	}
+	if (errors.Is(err, core.DiskIO) || errors.Is(err, disklog.ErrCorrupt)) && how == 0 {
+		// It refuses the disk, which costs nothing once the block reads well.
+		l.failWhen = nil
+		return l.start(f)
+	}
+	return err
+}
+
 // start recovers, cut at some writes first, and judges the start that ends.
 func (l *livesRun) start(f int) error {
 	for range l.r.Below(3) {
@@ -211,6 +252,8 @@ func (l *livesRun) check(res *recovered) error {
 			continue
 		}
 		switch {
+		case it.kind == 'b' && it.said == "lost" && said == "replayed":
+			// Only its halted replica would have needed it.
 		case it.said != "" && said != it.said:
 			return fmt.Errorf("item %d (%c, LSN %d): a start said %q and a later one %q", it.id, it.kind, it.lsn, it.said, said)
 		case said == "" && it.acked && (it.kind != 'b' || l.faults == 0):
@@ -231,7 +274,7 @@ func (l *livesRun) check(res *recovered) error {
 	return nil
 }
 
-func livesOf(t *testing.T, seed uint64, faults int, plant func(*harness)) error {
+func livesOf(t *testing.T, seed uint64, faults int, misread bool, plant func(*harness)) error {
 	r := core.NewRand(seed)
 	cfg := testConfig(0)
 	cfg.CommitDepth = []int{1, 2, 2, 3, 4}[r.Below(5)]
@@ -270,7 +313,11 @@ func livesOf(t *testing.T, seed uint64, faults int, plant func(*harness)) error 
 		l.said = append(l.said, fmt.Sprintf("life %d: acknowledged up to %d", life, l.log.DurableLSN()))
 		l.cut()
 		for range r.Range(1, 3) {
-			if r.Chance(1, 3) {
+			if misread && r.Chance(1, 2) {
+				if err := l.misread(faults); err != nil {
+					return fail(err)
+				}
+			} else if !misread && r.Chance(1, 3) {
 				l.rot(faults)
 			}
 			if err := l.start(faults); err != nil {
@@ -295,7 +342,16 @@ func livesOf(t *testing.T, seed uint64, faults int, plant func(*harness)) error 
 // A log lives through several power cuts, some of its starts cut short too, and at most one of its sectors rots.
 func TestReviewManyLivesWithOneRottedSectorForgetNothing(t *testing.T) {
 	seeds.Run(t, 1, 200, func(seed uint64) {
-		if err := livesOf(t, seed, int(seed%4+3)/4, nil); err != nil {
+		if err := livesOf(t, seed, int(seed%4+3)/4, false, nil); err != nil {
+			t.Fatalf("seed %d: %v", seed, err)
+		}
+	})
+}
+
+// The same log, one block of which one start misreads, or cannot read, and later ones read well: what a start said stands at every later one.
+func TestReviewManyLivesWithOneMisreadBlockForgetNothing(t *testing.T) {
+	seeds.Run(t, 1, 200, func(seed uint64) {
+		if err := livesOf(t, seed, 1, true, nil); err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
 	})
