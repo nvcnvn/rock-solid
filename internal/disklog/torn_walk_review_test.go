@@ -139,6 +139,8 @@ func buildWalk(t *testing.T, c walkCase) (*harness, diskImage) {
 				return l&4 != 0
 			case lba >= sp.lo && lba < sp.hi, sp.slot != 0 && lba >= sp.slot && lba < sp.slot+core.BlocksPerChunk:
 				return l&1 != 0
+			case os.Getenv("WALK_NOHEAD") != "" && lba+1 == sp.head && uint64(lba)%uint64(h.geo.SegmentBlocks) == 0:
+				return false // the header of the segment the round opened
 			}
 		}
 		return true
