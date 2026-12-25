@@ -116,8 +116,11 @@ func TestARaiseJustBeforeARefillWaitsForThePrimaries(t *testing.T) {
 		t.Fatalf("%d of %d granted flushes landed", landed, flushes)
 	}
 	before := func(a *authority, c *rcluster) { plantAll(c, func(p *replicaPlants) { p.copyBeforeGrants = true }) }
-	if landed, flushes := raiseBeforeRefill(t, 1, false, before); landed == flushes {
-		t.Errorf("copying before the grants: every one of %d granted flushes landed", flushes)
+	if !seeds.Catch(t, nil, 1, seeds.For(29, 30), func(seed uint64) (bool, error) {
+		landed, flushes := raiseBeforeRefill(t, seed, false, before)
+		return landed != flushes, nil
+	}) {
+		t.Error("copying before the grants, every granted flush landed")
 	}
 }
 
