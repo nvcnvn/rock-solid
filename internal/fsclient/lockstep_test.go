@@ -178,7 +178,7 @@ func runLockstep(t *testing.T, seed uint64, drop int) *lockstepRun {
 	b := otherNode(h)
 	bfh := b.open(ino).Fh
 	h.held, b.held = true, true
-	r := &lockstepRun{t: t, rng: rand.New(rand.NewPCG(seed, 0x5e9)), ino: ino}
+	r := &lockstepRun{t: t, rng: rand.New(rand.NewPCG(sim.Salted(seed), 0x5e9)), ino: ino}
 	r.calls.Drop = drop
 	for i, n := range []*mount{h, b, h, b} {
 		f := fh

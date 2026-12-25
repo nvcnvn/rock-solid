@@ -386,7 +386,7 @@ func newFSRunOn(t testing.TB, seed uint64, p plants, jitter core.Tick, draw func
 	set.PoolBytes = 64 << 20
 	set.PartitionNum, set.PartitionDen = 1, 4000
 	set.SlewClocks()
-	r := &fsRun{t: t, s: sim.New(seed, set), rng: core.NewRand(seed), plant: p, last: map[uint64]map[uint64]bool{}, freed: map[uint64]meta.Purge{},
+	r := &fsRun{t: t, s: sim.New(seed, set), rng: core.NewRand(sim.Salted(seed)), plant: p, last: map[uint64]map[uint64]bool{}, freed: map[uint64]meta.Purge{},
 		creates: map[uint64]string{}, sizes: map[uint64]int64{}, mtimes: map[uint64]int64{}, gaps: map[string][][2]core.Tick{}, names: map[uint64]string{}, freedReads: map[int]bool{}, droppedReads: map[int]bool{},
 		inodes: map[uint64]bool{}, orphaned: map[uint64]bool{}, stored: map[storedPair]bool{}, sizeRun: sizeRun{sizing: size != 0, volSize: size}}
 	r.files = [2]runFile{{name: "a"}, {name: "b"}}

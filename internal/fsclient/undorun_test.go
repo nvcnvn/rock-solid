@@ -11,6 +11,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
 	"github.com/nvcnvn/rock-solid/internal/meta"
+	"github.com/nvcnvn/rock-solid/internal/sim"
 	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
 
@@ -231,7 +232,7 @@ func (r *undoRun) shrink(i int) {
 func runUndo(t *testing.T, seed uint64, cfg Config) {
 	a := newMount(t, cfg)
 	a.ctx.Now = 1
-	r := &undoRun{t: t, r: rand.New(rand.NewPCG(seed, 1)), may: map[uint64]map[uint64]bool{}, left: map[uint64][]uint64{},
+	r := &undoRun{t: t, r: rand.New(rand.NewPCG(sim.Salted(seed), 1)), may: map[uint64]map[uint64]bool{}, left: map[uint64][]uint64{},
 		call: 1, size: undoBase, kernel: [2]uint64{undoBase, undoBase}}
 	r.ino, r.fh[0] = a.create(meta.RootInode, "f")
 	a.ok(a.write(r.ino, r.fh[0], undoBase-pieceLen, words(1, 0, pieceLen)))

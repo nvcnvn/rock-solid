@@ -16,6 +16,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
 	"github.com/nvcnvn/rock-solid/internal/lsm"
+	"github.com/nvcnvn/rock-solid/internal/sim"
 )
 
 // waRun is a simulated run of uniform random 4 KiB overwrites, as the cleaner spike ran them. A
@@ -121,7 +122,7 @@ func (r waRun) run(t testing.TB, seed uint64) waResult {
 	h := newHarnessOn(t, cfg, r.geo)
 	h.merging, h.light, h.timed = true, true, true
 	h.s.plant = r.plant
-	rng := core.NewRand(seed)
+	rng := core.NewRand(sim.Salted(seed))
 	blocks := uint64((r.fill-r.index)*float64(r.geo.DiskBlocks())) / core.BlocksPerChunk * core.BlocksPerChunk
 	data := make([]byte, waFillBlocks*core.BlockSize)
 

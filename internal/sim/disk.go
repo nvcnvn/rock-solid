@@ -195,7 +195,7 @@ func NewDisk(blocks uint64) *Disk { return NewDiskWith(blocks, DefaultDiskSettin
 
 // NewDiskWith makes an all-zero disk of the given number of blocks with settings s.
 func NewDiskWith(blocks uint64, s DiskSettings) *Disk {
-	root := core.NewRand(s.Seed)
+	root := core.NewRand(Salted(s.Seed))
 	return &Disk{
 		blocks:   blocks,
 		latency:  s.Latency,

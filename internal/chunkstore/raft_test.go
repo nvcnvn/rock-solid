@@ -407,7 +407,7 @@ var raftGeometry = disklog.Geometry{SegmentBlocks: 128, SegmentCount: 32}
 // each window of the store's checkpoint.
 func raftCrashRun(t *testing.T, seed uint64, rounds int) (restored, compacted int, windows storeCrashWindows, wrote uint64) {
 	r := newRaftRig(t, raftConfig(), raftGeometry, 7, 9)
-	rnd := core.NewRand(seed)
+	rnd := core.NewRand(sim.Salted(seed))
 	for round := range rounds {
 		k := r.shards[rnd.Below(2)]
 		r.write(k, 1+int(rnd.Below(8)), 1000+int(rnd.Below(7000)))
@@ -687,7 +687,7 @@ func (k *kvShard) held() uint64 {
 // may hold what it held at that checkpoint and what it took after, each within the bound.
 func raftBoundRun(t *testing.T, seed uint64) {
 	r := newRaftRig(t, raftConfig(), raftGeometry, 7, 9, 11)
-	rnd := core.NewRand(seed)
+	rnd := core.NewRand(sim.Salted(seed))
 	r.hold, r.delay = 12, rnd
 	for range 20 {
 		r.write(r.shards[2], 4, 4000)

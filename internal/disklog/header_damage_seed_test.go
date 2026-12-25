@@ -9,6 +9,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/sim"
 	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
 
@@ -59,7 +60,7 @@ func TestDamagedSegmentHeadersNeverLoseARoundUnseen(t *testing.T) {
 	data := [4][]byte{chunkData(0, 1), chunkData(1, 1), chunkData(2, 1), chunkData(3, 1)}
 	var opened, refused, reported, cut int
 	seeds.Run(t, 1, 200, func(seed uint64) {
-		r := core.NewRand(seed)
+		r := core.NewRand(sim.Salted(seed))
 		cfg := testConfig(128)
 		cfg.CommitDepth = int(r.Range(1, 4))
 		cfg.NoTrim, cfg.NoSlots = r.Chance(1, 2), r.Chance(1, 4)

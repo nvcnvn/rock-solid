@@ -10,6 +10,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
 	"github.com/nvcnvn/rock-solid/internal/meta"
+	"github.com/nvcnvn/rock-solid/internal/sim"
 	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
 
@@ -216,7 +217,7 @@ func interleave(t *testing.T, copies int) {
 	seen := map[string]int{}
 	bad := 0
 	seeds.Run(t, 1, 500, func(seed uint64) {
-		rng := rand.New(rand.NewPCG(seed, 476))
+		rng := rand.New(rand.NewPCG(sim.Salted(seed), 476))
 		h := newMount(t, Config{CaseIndex: rng.IntN(4) == 0})
 		root := uint64(meta.RootInode)
 		x := &interleaving{h: h, rng: rng, seen: seen, copies: copies}

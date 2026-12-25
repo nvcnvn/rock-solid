@@ -6,6 +6,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/sim/clock"
+	"github.com/nvcnvn/rock-solid/internal/sim/salt"
 	"github.com/nvcnvn/rock-solid/internal/trace"
 )
 
@@ -269,8 +270,13 @@ func New(seed uint64, set Settings) *Scheduler {
 		panic(fmt.Sprintf("sim: pool of %d bytes", set.PoolBytes))
 	}
 	root := core.NewRand(seed)
-	return &Scheduler{set: set, root: root, rand: root.Fork()}
+	return &Scheduler{set: set, root: root, rand: core.NewRand(Salted(root.Uint64()))}
 }
+
+// Salted is the seed of a source that picks a run's steps, another under each -seeds.salt; a run that takes its
+// steps itself, not through a Scheduler, seeds its source with it. What a test draws once from its seed alone,
+// such as which faults a run has, needs none.
+func Salted(seed uint64) uint64 { return salt.Seed(seed) }
 
 // DiskSpec is a disk a node is made with, which outlives its crashes; its seed is drawn from the node's source in place of Settings.Seed.
 type DiskSpec struct {

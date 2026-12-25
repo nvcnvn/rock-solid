@@ -8,6 +8,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/sim"
 	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
 
@@ -27,7 +28,7 @@ func TestRotAndPowerCutsAreToldApart(t *testing.T) {
 	t.Parallel()
 	var lost, torn, refused int
 	seeds.Run(t, 1, 60, func(seed uint64) {
-		r := core.NewRand(seed)
+		r := core.NewRand(sim.Salted(seed))
 		rots := seed%2 == 0
 		cfg := testConfig(0)
 		if !rots {

@@ -265,13 +265,13 @@ func sessionRun(t *testing.T, seed uint64, pl sessionPlants, cp clientPlants, on
 func sessionRunCalls(t *testing.T, seed uint64, pl sessionPlants, cp clientPlants, only string, fz *sessFuzzer, calls *sim.Calls, by *byeRuns) error {
 	const step, faultsEnd, end, sessQuiet = core.Tick(10_000), 90 * sec, 140 * sec, 10 * sec
 	pl.evictBarred = true
-	rng := rand.New(rand.NewPCG(seed, 7))
-	lag := rand.New(rand.NewPCG(seed, 8))
-	part := rand.New(rand.NewPCG(seed, 9))
-	lk := rand.New(rand.NewPCG(seed, 10))
-	fly := rand.New(rand.NewPCG(seed, 11))
-	cf := rand.New(rand.NewPCG(seed, 12))
-	sw := rand.New(rand.NewPCG(seed, 13))
+	rng := rand.New(rand.NewPCG(sim.Salted(seed), 7))
+	lag := rand.New(rand.NewPCG(sim.Salted(seed), 8))
+	part := rand.New(rand.NewPCG(sim.Salted(seed), 9))
+	lk := rand.New(rand.NewPCG(sim.Salted(seed), 10))
+	fly := rand.New(rand.NewPCG(sim.Salted(seed), 11))
+	cf := rand.New(rand.NewPCG(sim.Salted(seed), 12))
+	sw := rand.New(rand.NewPCG(sim.Salted(seed), 13))
 	ticks := func(n int) core.Tick { return core.Tick(rng.IntN(n+1)) * step }
 	rates := func(rng *rand.Rand) (uint64, uint64) {
 		raw := 900_000 + rng.Uint64N(200_001)

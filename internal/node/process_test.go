@@ -11,6 +11,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/meta"
+	"github.com/nvcnvn/rock-solid/internal/sim"
 	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
 
@@ -317,7 +318,7 @@ func (r *procRun) start() {
 }
 
 func runProc(seed uint64, plants procPlants) (map[string]int, error) {
-	r := &procRun{rng: rand.New(rand.NewPCG(seed, seed^0x9e3779b97f4a7c15)), plants: plants, now: 1, pool: core.NewPool([][]byte{make([]byte, 1<<16)}, 0), shapes: map[string]int{}}
+	r := &procRun{rng: rand.New(rand.NewPCG(sim.Salted(seed), seed^0x9e3779b97f4a7c15)), plants: plants, now: 1, pool: core.NewPool([][]byte{make([]byte, 1<<16)}, 0), shapes: map[string]int{}}
 	r.h.upAt = core.Tick(r.rng.Int64N(int64(4 * HoldRetry)))
 	for i := 0; r.err == nil && (i < 80 || i < 800 && slices.ContainsFunc(procShapes, func(s string) bool { return r.shapes[s] == 0 })); i++ {
 		r.start()

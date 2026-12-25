@@ -7,6 +7,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/sim"
 	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
 
@@ -97,7 +98,7 @@ func TestStalledCheckpointBoundsReplay(t *testing.T) {
 	t.Parallel()
 	var holds int
 	seeds.Run(t, 1, 10, func(seed uint64) {
-		r := core.NewRand(seed)
+		r := core.NewRand(sim.Salted(seed))
 		cfg := testConfig(r.Range(3, 16))
 		cfg.CommitDepth = int(r.Range(1, 3))
 		cfg.MaxReplayBytes = r.Range(8, 40) * core.BlockSize

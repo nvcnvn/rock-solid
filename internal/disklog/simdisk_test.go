@@ -135,7 +135,7 @@ func TestAFailedWriteOrFlushIsFinalForTheOpenLog(t *testing.T) {
 	failures := 0
 	for _, kind := range []core.ActionKind{core.ActDiskWrite, core.ActDiskFsync} {
 		seeds.Run(t, 1, 20, func(seed uint64) {
-			r := core.NewRand(seed)
+			r := core.NewRand(sim.Salted(seed))
 			cfg := testConfig(0)
 			cfg.CommitDepth = int(r.Range(1, 3))
 			h := schedHarness(t, seed, gib, 64<<20, cfg)
@@ -426,7 +426,7 @@ func TestABitFlipInARecordFailsItsChecksum(t *testing.T) {
 		set := sim.DefaultDiskSettings()
 		set.Seed = seed
 		h := formattedOn(t, gib, set, testConfig(0))
-		r := core.NewRand(seed)
+		r := core.NewRand(sim.Salted(seed))
 		for i := range 30 {
 			if r.Chance(1, 3) {
 				h.put(disklog.Hot, h.blob(disklog.BlobRaftEntries, 1, int(r.Range(1, 9000)), uint64(i)))
@@ -490,7 +490,7 @@ func TestABitFlipInARecordFailsItsChecksum(t *testing.T) {
 func TestEveryItemIsAcknowledgedOnAFailSlowDisk(t *testing.T) {
 	t.Parallel()
 	run := func(seed uint64, slow uint64) (*harness, []disklog.Ticket) {
-		r := core.NewRand(seed)
+		r := core.NewRand(sim.Salted(seed))
 		cfg := testConfig(0)
 		cfg.CommitDepth = int(r.Range(1, 3))
 		h := schedHarness(t, seed, gib, 64<<20, cfg)

@@ -58,6 +58,16 @@ func TestAPanickingSeedLogsItsReplay(t *testing.T) {
 	}
 }
 
+// Replay names the salt, without which the seed is another run.
+func TestReplayNamesTheSalt(t *testing.T) {
+	cmd := exec.Command(os.Args[0], "-test.run", "^TestAPanickingSeedLogsItsReplay$", "-seeds.salt", "9")
+	cmd.Env = append(os.Environ(), "SEEDS_TEST_PANIC=1")
+	out, err := cmd.CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "-seed 3 -seeds.salt=9") {
+		t.Fatalf("exit %v, output:\n%s", err, out)
+	}
+}
+
 func TestReplayNamesThePackageTestAndSeed(t *testing.T) {
 	t.Run("a sub test", func(t *testing.T) {
 		const want = "go test ./internal/sim/seeds -run '^TestReplayNamesThePackageTestAndSeed$/^a_sub_test$' -seed 42"

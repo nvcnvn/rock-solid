@@ -52,6 +52,7 @@ sequenceDiagram
 | Case | What catches it | Where |
 | --- | --- | --- |
 | The simulator cannot find a bug class it should | Planted bugs it must find within the per-commit seeds | `internal/sim/toy` `TestEachPlantedBugIsFoundAndItsSeedReplays`; each model's plants in `scripts/model-rules.tsv` |
+| A test holds only on the schedules it was written on, and fails with a harmless change | It runs on other schedules of the same seeds | [Tests on any schedule](#tests-on-any-schedule), `scripts/salts.sh` |
 | A seed does not replay | Replayed twice on its runner; one that does not fail both times is marked as pointing at non-determinism | `internal/sim` `TestTwoRunsOfASeedGiveByteIdenticalTraces`; the double replay in `tools/sweep` |
 | A check shares a bug with the code | Independent oracles: a plain byte-range model, a manifest decoded from the records written, a cleaner cost from the blocks written | [Invariants](#invariants), [Crash oracle](#crash-oracle) |
 | `sim.Mount` misreads the kernel | (not built) Committed transcripts of real kernels replayed through it on every commit; today only the posix workflow's real-kernel runs | [Kernel transcripts](#kernel-transcripts), [Phase 6: testing](../checklist/phase-6-testing.md) |
@@ -139,6 +140,12 @@ Floors sit below the least of a test's good days and above its broken ones. The 
 ## Planted bugs
 
 The simulator proves itself on a protocol whose bugs are known. `internal/sim/toy` is a primary-backup protocol on three nodes: the primary writes each value to its disk and both replicas', resends until one replies, and acknowledges once the value is durable locally and on one replica; every message carries the primary's incarnation. Its invariant, checked after every step, is that every acknowledged value is durable on at least two disks. A setting plants one of two bugs: acknowledging once only the primary's copy is durable, and taking a reply to an earlier incarnation's write as one to the restarted primary's write of the same sequence number, which only a primary crash with that reply in flight exposes. Each bug must be found within the seeds every commit runs, its failing seed must replay to a byte-identical trace and the same failing step, and the fixed protocol must pass the same seeds. The toy is a sans-IO package like the others, allocating nothing per event.
+
+## Tests on any schedule
+
+A change that sends one message or disk trim fewer moves the schedule of every simulated run. A test must not fail for that, as nobody can tell such a failure from a bug before the merge. `-seeds.salt N` gives every seed another schedule, as such a change does, and `scripts/salts.sh` runs the seeded tests of a package at many salts and lists those that fail, a run's own failure apart, since that may be a bug. The salt goes into the scheduler's and the disks' sources, and into those of the runs that take their own steps (`sim.Salted`); no machine under test sees it. What a test draws once from its seed, such as which faults a run has, stays.
+
+So a floor ("the run met 10 refusals") is no higher than its rate allows on nearly every schedule, or the test runs seeds until it met the thing. A planted bug is caught by a scripted test where one can be written, and otherwise by a scan (`seeds.Catch`) long enough for the plant's measured rate (`seeds.For`), with a budget that lasts when every plant of the test moves at once. A floor is never deleted: it keeps the test from passing without having met anything.
 
 ## Metamorphic runs
 
@@ -237,7 +244,7 @@ The stepper differs from production in three ways, each covered elsewhere. It ru
 | --- | --- |
 | The simulator: scheduler, network, disk, `sim.Mount`, invariants, crash oracle | `internal/sim` |
 | The kernel releases and the adversary | `internal/sim/fusekernel.go`, `fuseadversary.go`, the [table](testing-kernels.md) |
-| Seeds per test, sharding, `-seeds.dump-at` | `internal/sim/seeds`, `scripts/seeds.sh` |
+| Seeds per test, sharding, `-seeds.dump-at`, `-seeds.salt` | `internal/sim/seeds`, `scripts/seeds.sh`, `scripts/salts.sh` |
 | The clock model | `internal/sim/clock` |
 | The planted-bug toy protocol | `internal/sim/toy` |
 | The metamorphic runner | `internal/sim/metamorphic` |

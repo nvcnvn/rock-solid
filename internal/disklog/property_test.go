@@ -31,7 +31,7 @@ type seedStats struct {
 // after a disk error; that durability is a prefix of the log; that every finished
 // checkpoint's manifest reads back; and that every buffer comes back.
 func runSeed(t testing.TB, seed uint64, setup func(*harness), stats *seedStats) *harness {
-	r := core.NewRand(seed)
+	r := core.NewRand(sim.Salted(seed))
 	maxRec := r.Range(3, 64)
 	disk := uint64(gib)
 	if r.Chance(1, 4) {
@@ -358,7 +358,7 @@ func TestAnythingSubmitAcceptsDecodes(t *testing.T) {
 	refused := map[error]int{}
 	known := []error{disklog.ErrMalformed, disklog.ErrBadExtent, disklog.ErrTooLarge, disklog.ErrBadBuffer, disklog.ErrReservedKind}
 	seeds.Run(t, 1, 20, func(seed uint64) {
-		r := core.NewRand(seed)
+		r := core.NewRand(sim.Salted(seed))
 		cfg := testConfig(r.Range(3, 64))
 		cfg.CommitDepth = int(r.Range(1, 3))
 		h := formatted(t, gib, cfg)

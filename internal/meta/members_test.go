@@ -808,7 +808,7 @@ func TestTheDiskRecordKeepsItsIdentitiesAcrossFailovers(t *testing.T) {
 }
 
 func recordRun(t *testing.T, seed uint64) {
-	rng := rand.New(rand.NewPCG(seed, 3))
+	rng := rand.New(rand.NewPCG(sim.Salted(seed), 3))
 	r := newCtlRun(t)
 	var drives []drive
 	for n := range uint32(5) {

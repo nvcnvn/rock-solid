@@ -44,7 +44,7 @@ const (
 // planted in recovery it stops after the first cycle's recoveries, before any check but the oracle's.
 // It ends with items submitted after the last recovery, each of which must be answered.
 func crashSeed(t *testing.T, seed uint64, st *crashStats, plant crashPlant) (*harness, error) {
-	r := core.NewRand(seed)
+	r := core.NewRand(sim.Salted(seed))
 	disk := [3]uint64{1024, 4096, 1 << 16}[r.Below(3)]
 	cfg := testConfig(r.Range(3, 32))
 	cfg.MaxReplayBytes = r.Range(4, 200) * core.BlockSize

@@ -234,7 +234,7 @@ type startsSeen struct{ opened, refused, lost, cuts int }
 // startTornDisk damages one drawn disk and starts it three times, a round written before the third; then again with the first
 // start cut, and at times the second too, at one of its writes or flushes, any of what it had written landing.
 func startTornDisk(t *testing.T, seed uint64, plant func(*harness), seen *startsSeen) error {
-	r := core.NewRand(seed)
+	r := core.NewRand(sim.Salted(seed))
 	d := drawTornDisk(r)
 	h, im, ok := d.build(t)
 	if !ok {

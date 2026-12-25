@@ -77,7 +77,7 @@ type handOnProc struct {
 var errHandOnStopped = errors.New("stopped")
 
 func newHandOnRun(t *testing.T, seed uint64, p plants) *handOnRun {
-	r := &handOnRun{t: t, rng: rand.New(rand.NewPCG(seed, 0x4a0d)), flock: seed%2 == 0, ids: 100}
+	r := &handOnRun{t: t, rng: rand.New(rand.NewPCG(sim.Salted(seed), 0x4a0d)), flock: seed%2 == 0, ids: 100}
 	a := newMount(t, Config{})
 	ino, fh := a.create(meta.RootInode, "f")
 	a.ok(a.write(ino, fh, 0, make([]byte, handOnRec)))

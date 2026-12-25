@@ -281,7 +281,7 @@ func modelDiff(got, want model) string {
 // of an earlier in-flight round's: a gap with a whole round after it. It returns the recovery
 // and the LSN recovery must stop at.
 func tornMiddle(t *testing.T, seed uint64, plant func(*disklog.Recovery)) (*recovered, uint64) {
-	r := core.NewRand(seed)
+	r := core.NewRand(sim.Salted(seed))
 	cfg := testConfig(0)
 	cfg.CommitDepth = int(r.Range(2, 3))
 	h := formatted(t, gib, cfg)

@@ -7,6 +7,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/sim"
 	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 	"github.com/nvcnvn/rock-solid/internal/trace"
 )
@@ -19,7 +20,7 @@ func TestSlotRoundsKeepTheTraceRules(t *testing.T) {
 	t.Parallel()
 	var slotWrites int
 	seeds.Run(t, 1, 20, func(seed uint64) {
-		r := core.NewRand(seed)
+		r := core.NewRand(sim.Salted(seed))
 		cfg := testConfig(r.Range(4, 64))
 		cfg.CommitDepth = int(r.Range(1, 3))
 		h := schedHarness(t, seed, 16*gib, 48<<20, cfg)
@@ -76,7 +77,7 @@ func TestRandomCrashesOverChunkSlotsOpen(t *testing.T) {
 	var overData, kept, dropped int
 	data := [4][]byte{chunkData(0, 1), chunkData(1, 1), chunkData(2, 1), chunkData(3, 1)}
 	seeds.Run(t, 1, 100, func(seed uint64) {
-		r := core.NewRand(seed)
+		r := core.NewRand(sim.Salted(seed))
 		cfg := testConfig(128)
 		cfg.CommitDepth = int(r.Range(1, 3))
 		h := slotHarness(t, core.BlocksPerChunk, 64, cfg)

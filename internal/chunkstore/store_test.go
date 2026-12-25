@@ -7,6 +7,7 @@ import (
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/sim"
 	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
 
@@ -252,7 +253,7 @@ func TestMergeAgainstPendingWrite(t *testing.T) {
 func subBlockRun(t *testing.T, seed uint64, steps int, plant plants) error {
 	h := newHarness(t, testConfig())
 	h.s.plant, h.catch = plant, true
-	r := core.NewRand(seed)
+	r := core.NewRand(sim.Salted(seed))
 	inflight := map[uint64]int{}
 	var clients [2]int
 	seen := 0

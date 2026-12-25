@@ -136,7 +136,7 @@ func (r *lockRun) takeFlocks(seed uint64) {
 
 func newLockRun(t *testing.T, seed uint64, p plants) *lockRun {
 	h := newMount(t, Config{})
-	r := &lockRun{t: t, rng: rand.New(rand.NewPCG(seed, 0x10c5)), lrng: rand.New(rand.NewPCG(seed, 0x1a7e)), crng: rand.New(rand.NewPCG(seed, 0xc4a5)), plant: p, fencedAt: map[uint64]uint64{}, incAt: map[[2]uint64]uint64{}}
+	r := &lockRun{t: t, rng: rand.New(rand.NewPCG(sim.Salted(seed), 0x10c5)), lrng: rand.New(rand.NewPCG(sim.Salted(seed), 0x1a7e)), crng: rand.New(rand.NewPCG(sim.Salted(seed), 0xc4a5)), plant: p, fencedAt: map[uint64]uint64{}, incAt: map[[2]uint64]uint64{}}
 	var fh uint64
 	r.ino, fh = h.create(meta.RootInode, "db")
 	r.tab = chunkstore.SessionTable{Version: 1, Acked: 1, Next: 10, Live: []uint64{7, 8, 9}, Incs: []uint64{1, 1, 1}}
@@ -781,7 +781,7 @@ func newMixedLockRun(t *testing.T, seed uint64) *lockRun {
 	r := newLockRun(t, seed, plants{})
 	r.takeFlocks(seed)
 	if seed%2 == 1 {
-		r.ranges = rand.New(rand.NewPCG(seed, 0x5a9e))
+		r.ranges = rand.New(rand.NewPCG(sim.Salted(seed), 0x5a9e))
 	}
 	return r
 }
@@ -847,7 +847,7 @@ func TestPlantedLockBugsFailTheLockRun(t *testing.T) {
 		for seed := uint64(1); seed <= c.seeds && !found; seed++ {
 			r := newLockRun(t, seed, c.p)
 			if c.ranged {
-				r.ranges = rand.New(rand.NewPCG(seed, 0x5a9e))
+				r.ranges = rand.New(rand.NewPCG(sim.Salted(seed), 0x5a9e))
 			}
 			if c.flocks {
 				r.takeFlocks(seed)

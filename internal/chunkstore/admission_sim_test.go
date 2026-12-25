@@ -10,6 +10,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/sim"
 	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
 
@@ -58,7 +59,7 @@ func (r admitRun) run(t *testing.T, seed uint64) admitResult {
 	h := newHarnessOn(t, cfg, r.geo)
 	h.merging, h.hold, h.timed, h.light = true, true, true, true
 	h.s.plant.noAdmission, h.s.plant.copiesOnly = r.noAdmit, r.copiesOnly
-	rng := core.NewRand(seed)
+	rng := core.NewRand(sim.Salted(seed))
 	extents := uint64(core.BlocksPerChunk / r.extent)
 	fill := uint64(r.fill*float64(r.geo.DiskBlocks())) / core.BlocksPerChunk * extents
 	end := fill + uint64(r.overwrites*float64(r.geo.DiskBlocks()))/uint64(r.extent)

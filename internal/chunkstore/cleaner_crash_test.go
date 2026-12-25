@@ -68,7 +68,7 @@ func cleanerCrash(t *testing.T, seed uint64, plant plants) (int, error) {
 // with slot set, on a small disk with chunk slots, the workload writing whole chunks and setting
 // *slot as cleanerWorkload does.
 func cleanerCrashLog(t *testing.T, seed uint64, plant plants, logPlant disklog.Plants, slot *bool) (*harness, int, error) {
-	r := core.NewRand(seed)
+	r := core.NewRand(sim.Salted(seed))
 	cfg := cleanConfig()
 	cfg.Log.Plants = logPlant
 	geo := cleanGeo
@@ -306,7 +306,7 @@ func TestReplayingCopiesAsWritesBreaksReplay(t *testing.T) {
 	for seed := range uint64(50) {
 		h := newHarnessOn(t, cleanConfig(), cleanGeo)
 		h.merging, h.catch = true, true
-		cleanerWorkload(h, core.NewRand(seed), 700, nil)
+		cleanerWorkload(h, core.NewRand(sim.Salted(seed)), 700, nil)
 		if h.s.CleanStats().Freed == 0 {
 			continue
 		}
@@ -421,7 +421,7 @@ func TestTheLogMovingDuringAPassThatFreesNothingWakesTheCleaner(t *testing.T) {
 // smallOverwrites makes 700 writes of 1 to 48 blocks, a third of them single blocks, at random
 // offsets of six chunks on the small disk, waiting for each one's reply.
 func smallOverwrites(h *harness, seed uint64) {
-	r := core.NewRand(seed)
+	r := core.NewRand(sim.Salted(seed))
 	for i := range 700 {
 		n := 1 + int(r.Below(48))
 		if r.Below(3) == 0 {

@@ -9,6 +9,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
 	"github.com/nvcnvn/rock-solid/internal/meta"
+	"github.com/nvcnvn/rock-solid/internal/sim"
 	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
 
@@ -231,7 +232,7 @@ func (r *resendRun) answerOne(txn bool) {
 func TestEveryCallResentAfterARestartAnswersAsItsFirstSendDid(t *testing.T) {
 	resent := map[fuseproto.Opcode]int{}
 	seeds.Run(t, 1, 60, func(seed uint64) {
-		r := &resendRun{mount: newMount(t, Config{}), rng: rand.New(rand.NewPCG(seed, 1)), resent: resent}
+		r := &resendRun{mount: newMount(t, Config{}), rng: rand.New(rand.NewPCG(sim.Salted(seed), 1)), resent: resent}
 		r.dir = r.mkdir(meta.RootInode, "dir")
 		r.held = true
 		for n := range 8 {

@@ -46,9 +46,9 @@ func fsRaftRun(t testing.TB, seed uint64, sp statePlants, resetRoot bool, only s
 // count of Txns before it: each is answered once its round settles, by an error if its replica was
 // deposed, or forgotten if that replica restarted.
 func fsRaftRunCalls(t testing.TB, seed uint64, sp statePlants, resetRoot bool, only string, calls *sim.Calls) error {
-	rng := rand.New(rand.NewPCG(seed, 1))
-	tw := rand.New(rand.NewPCG(seed, 3))
-	lr := rand.New(rand.NewPCG(seed, 4))
+	rng := rand.New(rand.NewPCG(sim.Salted(seed), 1))
+	tw := rand.New(rand.NewPCG(sim.Salted(seed), 3))
+	lr := rand.New(rand.NewPCG(sim.Salted(seed), 4))
 	c := newGroup(t, 3, false)
 	c.elect()
 	plant := func() {

@@ -135,7 +135,7 @@ func grantsRunCalls(t *testing.T, seed uint64, tight bool, pools int, pl grantPl
 	// asks fit the disks, to hold one: a dead daemon's grant keeps its room until its session is
 	// evicted and the fills cover its flushes.
 	const last, calmly = faultsEnd + DeadWait + 20*sec, 64
-	rng := rand.New(rand.NewPCG(seed, 9))
+	rng := rand.New(rand.NewPCG(sim.Salted(seed), 9))
 	ticks := func(n int) core.Tick { return core.Tick(rng.IntN(n+1)) * step }
 
 	r := newCtlRun(t)

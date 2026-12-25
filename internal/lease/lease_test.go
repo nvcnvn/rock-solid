@@ -479,7 +479,7 @@ const (
 func runPair(seed uint64, pl plants, c Config) error { return runPairCalls(seed, pl, c, &sim.Calls{}) }
 
 func runPairCalls(seed uint64, pl plants, c Config, calls *sim.Calls) error {
-	rng := core.NewRand(seed)
+	rng := core.NewRand(sim.Salted(seed))
 	pick := func(lim int64) int64 { return int64(rng.Below(uint64(2*lim+1))) - lim }
 	rawLim := int64(100_000)
 	if rng.Chance(1, 2) {

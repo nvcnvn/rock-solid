@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/sim"
 	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
 
@@ -296,7 +297,7 @@ func TestADeadStorageNodeEndsTheWaitForAnIncarnation(t *testing.T) {
 func restartRun(t *testing.T, seed uint64, p sessionPlants) error {
 	const step, healthyFor, loopsFor = sec / 2, 240 * sec, 300 * sec
 	r := newBarredRun(t, p)
-	rng := rand.New(rand.NewPCG(seed, 19))
+	rng := rand.New(rand.NewPCG(sim.Salted(seed), 19))
 	upTo := func(d core.Tick) core.Tick { return core.Tick(rng.IntN(int(d/step)+1)) * step }
 	lags := func(d core.Tick) {
 		for n := range r.lag {

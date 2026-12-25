@@ -8,8 +8,11 @@ import (
 	"math"
 	"regexp"
 	"runtime/debug"
+	"strconv"
 	"strings"
 	"testing"
+
+	"github.com/nvcnvn/rock-solid/internal/sim/salt"
 )
 
 var (
@@ -19,6 +22,25 @@ var (
 	shard = flag.String("seeds.shard", "", "i/k: run only the i-th of k equal contiguous parts of the seeds")
 	dump  = flag.Uint64("seeds.dump-at", 0, "log the state of a run that dumps it once its scheduler has taken this many steps")
 )
+
+// saltFlag is -seeds.salt, which sim.Salted reads through salt.
+type saltFlag uint64
+
+func (s *saltFlag) String() string { return strconv.FormatUint(uint64(*s), 10) }
+
+func (s *saltFlag) Set(v string) error {
+	n, err := strconv.ParseUint(v, 0, 64)
+	if err != nil {
+		return err
+	}
+	*s = saltFlag(n)
+	salt.Set(n)
+	return nil
+}
+
+func init() {
+	flag.Var(new(saltFlag), "seeds.salt", "give every simulated run another schedule from its seed; 0 keeps each as it is")
+}
 
 // DumpAt is the scheduler step -seeds.dump-at names, 0 for none.
 func DumpAt() uint64 { return *dump }
@@ -82,7 +104,7 @@ func part(lo, hi, i, k uint64) (uint64, uint64) {
 }
 
 // Replay is the go test command that runs t on seed alone, with every other flag this run was given
-// and -seeds.first, which Swept reads.
+// -seeds.first, which Swept reads, and -seeds.salt, without which the seed is another run.
 func Replay(t testing.TB, seed uint64) string {
 	pkg := "."
 	if bi, ok := debug.ReadBuildInfo(); ok {
@@ -96,7 +118,7 @@ func Replay(t testing.TB, seed uint64) string {
 	}
 	cmd := fmt.Sprintf("go test %s -run '%s' -seed %d", pkg, strings.Join(names, "/"), seed)
 	flag.Visit(func(f *flag.Flag) {
-		if !strings.HasPrefix(f.Name, "test.") && (!strings.HasPrefix(f.Name, "seed") || f.Name == "seeds.first") {
+		if !strings.HasPrefix(f.Name, "test.") && (!strings.HasPrefix(f.Name, "seed") || f.Name == "seeds.first" || f.Name == "seeds.salt") {
 			cmd += fmt.Sprintf(" -%s=%s", f.Name, f.Value)
 		}
 	})
