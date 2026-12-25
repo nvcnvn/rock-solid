@@ -59,7 +59,7 @@ func TestDamagedSegmentHeadersNeverLoseARoundUnseen(t *testing.T) {
 	t.Parallel()
 	data := [4][]byte{chunkData(0, 1), chunkData(1, 1), chunkData(2, 1), chunkData(3, 1)}
 	var opened, refused, reported, cut int
-	seeds.Run(t, 1, 200, func(seed uint64) {
+	run := func(seed uint64) {
 		r := core.NewRand(sim.Salted(seed))
 		cfg := testConfig(128)
 		cfg.CommitDepth = int(r.Range(1, 4))
@@ -98,8 +98,9 @@ func TestDamagedSegmentHeadersNeverLoseARoundUnseen(t *testing.T) {
 			}
 			d.check(res)
 		}
-	})
-	if seeds.Default() && (opened == 0 || refused == 0 || reported == 0 || cut == 0) {
+	}
+	seeds.Run(t, 1, 200, run)
+	if !seeds.Meet(t, 201, seeds.For(1, 40), func() bool { return opened != 0 && refused != 0 && reported != 0 && cut != 0 }, run) {
 		t.Fatalf("seeds missed a case: %d opens, %d refused, %d reporting a dropped round, %d recoveries cut short", opened, refused, reported, cut)
 	}
 	t.Logf("%d opens, %d refused, %d reporting a dropped round, %d recoveries cut short", opened, refused, reported, cut)
