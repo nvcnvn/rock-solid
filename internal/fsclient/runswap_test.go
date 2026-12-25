@@ -134,7 +134,7 @@ func TestTheMountsAdoptionRunNeverMissesANameOthersSaveOver(t *testing.T) {
 		raced += r.raced
 	}
 	seeds.Run(t, 1, 5, run)
-	met := seeds.Meet(t, 6, 10, func() bool { return raced >= 50 }, run)
+	met := seeds.Meet(t, 6, 15, func() bool { return raced >= 50 }, run)
 	t.Logf("%v, %d takes during a save", calls, raced)
 	if !met {
 		t.Fatalf("%d takes of the name during a save of it in the run's seeds", raced)

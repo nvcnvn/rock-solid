@@ -166,11 +166,11 @@ func Find(t testing.TB, first uint64, n int, start string, f func(seed uint64) b
 // where the scans' seeds together would not fit the package's time, as it fails when every plant's seed moves at once.
 type Budget struct{ Seeds int }
 
-// For is how many seeds a scan takes to catch, 999 times in 1,000, a plant measured catching at
-// caught of seeds seeds; the rate is taken as caught of seeds + 1, so a plant that caught at every
+// For is how many seeds a scan takes to miss at only 1 schedule in 100,000 a plant measured catching at
+// caught of seeds seeds, few enough for a package of hundreds of scans; the rate is taken as caught of seeds + 1, so a plant that caught at every
 // seed measured still gets a seed to spare.
 func For(caught, seeds int) int {
-	return int(math.Ceil(math.Log(0.001) / math.Log1p(-float64(caught)/float64(seeds+1))))
+	return int(math.Ceil(math.Log(1e-5) / math.Log1p(-float64(caught)/float64(seeds+1))))
 }
 
 // Catch reports whether caught, a run with a planted bug, catches it at one of the n seeds from

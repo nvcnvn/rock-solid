@@ -157,8 +157,8 @@ func TestASpentBudgetLeavesEachScanItsFirstSeed(t *testing.T) {
 	}
 }
 
-func TestForCatchesNineHundredNinetyNineTimesInAThousand(t *testing.T) {
-	for _, c := range []struct{ caught, seeds, want int }{{60, 60, 2}, {1, 2, 18}, {1, 100, 695}, {3, 5000, 11512}} {
+func TestForMissesOnceInAHundredThousand(t *testing.T) {
+	for _, c := range []struct{ caught, seeds, want int }{{60, 60, 3}, {1, 2, 29}, {1, 100, 1158}, {3, 5000, 19187}} {
 		if got := For(c.caught, c.seeds); got != c.want {
 			t.Errorf("For(%d, %d) = %d, want %d", c.caught, c.seeds, got, c.want)
 		}

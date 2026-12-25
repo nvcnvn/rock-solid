@@ -145,7 +145,7 @@ The simulator proves itself on a protocol whose bugs are known. `internal/sim/to
 
 A change that sends one message or disk trim fewer moves the schedule of every simulated run. A test must not fail for that, as nobody can tell such a failure from a bug before the merge. `-seeds.salt N` gives every seed another schedule, as such a change does, and `scripts/salts.sh` runs the seeded tests of a package at many salts and lists those that fail, a run's own failure apart, since that may be a bug. The salt goes into the scheduler's and the disks' sources, and into those of the runs that take their own steps (`sim.Salted`); no machine under test sees it. What a test draws once from its seed, such as which faults a run has, stays.
 
-So a floor ("the run met 10 refusals") is no higher than its rate allows on nearly every schedule, or the test runs seeds until it met the thing. A planted bug is caught by a scripted test where one can be written, and otherwise by a scan (`seeds.Catch`) long enough for the plant's measured rate (`seeds.For`), with a budget that lasts when every plant of the test moves at once. A floor is never deleted: it keeps the test from passing without having met anything.
+So a floor ("the run met 10 refusals") is no higher than its rate allows on nearly every schedule, or the test runs seeds until it met the thing. A planted bug is caught by a scripted test where one can be written, and otherwise by a scan (`seeds.Catch`) long enough to miss it at 1 schedule in 100,000 at its measured rate (`seeds.For`), as a package has hundreds of scans, with a budget that lasts when every plant of the test moves at once. A floor is never deleted: it keeps the test from passing without having met anything.
 
 ## Metamorphic runs
 

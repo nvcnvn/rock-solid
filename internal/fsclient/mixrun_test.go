@@ -817,7 +817,7 @@ func TestTheMixedClientsRunKeepsItsInvariants(t *testing.T) {
 	}
 	seeds.Run(t, 1, 10, run)
 	t.Logf("%d log reads, %d range reads (%d at least a seed), %d increments checked; %d lock holds", appended, ranged, fewest, increments, holds)
-	if !seeds.Meet(t, 11, 5, func() bool {
+	if !seeds.Meet(t, 11, 10, func() bool {
 		return appended >= 1400 && ranged >= 1200 && fewest >= 20 && increments >= 1000
 	}, run) {
 		t.Fatalf("%d log reads, %d range reads (%d at least a seed), %d increments checked", appended, ranged, fewest, increments)

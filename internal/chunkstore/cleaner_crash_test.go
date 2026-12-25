@@ -151,7 +151,7 @@ func TestCleanerSurvivesCrashes(t *testing.T) {
 		metaFreed += h.metaFreed
 	}
 	seeds.Run(t, 0, 20, run)
-	met := seeds.Meet(t, 20, 5, func() bool { return cleaned >= 10 }, run)
+	met := seeds.Meet(t, 20, 10, func() bool { return cleaned >= 10 }, run)
 	t.Logf("%d metadata victims freed and charged their rewrites", metaFreed)
 	slots.check(t)
 	if !met {

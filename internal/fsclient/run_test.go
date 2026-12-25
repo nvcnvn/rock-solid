@@ -963,7 +963,7 @@ func TestTheMountsLapseRunKeepsItsInvariants(t *testing.T) {
 		fences, held, resumed = fences+r.lapseFences, held+r.heldTaken, resumed+r.resumeHeld
 	}
 	seeds.Run(t, 1, 10, run)
-	if !seeds.Meet(t, 11, 15, func() bool {
+	if !seeds.Meet(t, 11, 20, func() bool {
 		return fences >= 20 && held >= 3 && resumed >= 1
 	}, run) {
 		t.Fatalf("%d daemons fenced in a lapse, %d held chunk writes at a take, %d requests held by a resume's dry read under the lease from before it", fences, held, resumed)

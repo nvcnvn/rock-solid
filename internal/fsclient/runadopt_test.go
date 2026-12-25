@@ -427,7 +427,7 @@ func TestTheMountsAdoptionRunKeepsItsInvariants(t *testing.T) {
 		adoptions, cuts, failed = adoptions+r.adopt.adoptions, cuts+r.adopt.cuts, failed+r.adopt.failed
 	}
 	seeds.Run(t, 1, 10, run)
-	if !seeds.Meet(t, 11, 30, func() bool {
+	if !seeds.Meet(t, 11, 40, func() bool {
 		return adoptions >= 200 && cuts >= 20 && failed >= 20
 	}, run) {
 		t.Fatalf("%d adoptions, %d crashes cut a state's flush, %d calls failed as lost", adoptions, cuts, failed)

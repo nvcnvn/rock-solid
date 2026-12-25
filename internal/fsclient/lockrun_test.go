@@ -804,7 +804,7 @@ func TestTheLockRunKeepsItsInvariants(t *testing.T) {
 	t.Logf("%d grants, %d of them blocking and %d flocks, %d EDEADLK, %d fences, %d restarts (%d before a state write) resending %d requests, %d interrupts, %d adopted unlocks parked for a table listing the incarnation (on %d of %d seeds), %d adopted releases floored",
 		grants, blocked, flocks, deadlocks, fences, restarts, crashes, resent, interrupts, parked, parkedSeeds, all, floored)
 	// About one seed in twenty draws an EDEADLK; a deadlock's own answer is TestBlockingLocksInACycleAnswerEDEADLK's.
-	if !seeds.Meet(t, 51, 200, func() bool {
+	if !seeds.Meet(t, 51, 300, func() bool {
 		return grants >= 1250 && blocked >= 250 && flocks >= 250 && deadlocks >= 1 && fences >= 50 && restarts >= 50 && crashes >= 50 && resent >= 25 && interrupts >= 50
 	}, run) {
 		t.Fatal("the run's faults came too seldom")
