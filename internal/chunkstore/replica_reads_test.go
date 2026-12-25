@@ -74,6 +74,8 @@ type readRun struct {
 	clientPlant clientPlants
 	// fill, set in a seed that drew a small disk, fills it under the writers' session.
 	fill *filler
+	// unheard, when set, has the primaries' pools fill up but for mounts not heard from, and empty again, all along.
+	unheard *unheardFlips
 	// sweep, when set, deletes the volume of a run whose writers are clients once they stopped.
 	sweep *volSweep
 	// oldTable, in a fence run whose writers are clients, puts the second on a client node of its
@@ -193,6 +195,7 @@ func (c *rcluster) readArrives(d int, ev *core.Event) error {
 // pass notes the versions node d answers the client with: a write's acknowledgment, and a read's, which must return a version acknowledged or kept by a later activated interval.
 func (r *readRun) pass(d int, acts []core.Action) {
 	c := r.d.rcluster
+	r.unheard.ordered(c.reps[d])
 	if r.fence && r.fenceErr == nil {
 		r.fenceErr = r.fencedApplied(d)
 	}
@@ -776,6 +779,7 @@ func runFuzzedReadRun(t *testing.T, seed uint64, fence, clients bool, fuzz func(
 		}
 		if clients {
 			cn.tend()
+			r.unheard.tend(r)
 			if r.sweep != nil {
 				r.sweep.tend(r, cn)
 			}

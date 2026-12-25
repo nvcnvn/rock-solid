@@ -127,7 +127,11 @@ func (w *clientWriter) call(ctx *core.Context, acts []core.Action, rp *Response,
 	cctx.Pool = detachPool{BufPool: ctx.Pool, s: c.s, node: w.node.Node}
 	out := &w.n.out
 	out.Reset()
+	had := w.n.r.unheard != nil && rp != nil && w.waits(rp.ID)
 	f(&cctx, out)
+	if had && !final(rp.Status) && !w.waits(rp.ID) {
+		w.n.r.unheard.dead[rp.ID] = true
+	}
 	w.want = max(w.want, out.Fetch)
 	for _, a := range out.Actions {
 		switch a.Kind {
@@ -315,6 +319,9 @@ func (w *clientWriter) Next(ctx *core.Context, acts []core.Action) []core.Action
 			op.off, op.n = uint32(w.rng.Below(4*core.BlockSize-300)), 1+uint32(w.rng.Below(300))
 		}
 		read = w.rng.Chance(1, 4)
+		if w.n.r.unheard != nil && !read {
+			op.off += core.BlockSize * uint32(w.rng.Below(1000))
+		}
 		if !read {
 			op.data = make([]byte, op.n)
 			for i := range op.data {
