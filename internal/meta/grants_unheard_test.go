@@ -36,6 +36,10 @@ func TestTheLeaderSaysWhichGrantsAreForMountsItHasNotHeardFrom(t *testing.T) {
 	r.failover()
 	r.hearAll()
 	r.opened()
+	r.fills()
+	if _, _, ok := r.ctl.Capacity(1); ok || r.ctl.WritesWait(1) {
+		t.Fatalf("before the new leader has each disk's fill of its own term: figures ready %v, writes wait %v", ok, r.ctl.WritesWait(1))
+	}
 	r.tick(FillCover)
 	r.fills()
 	r.tick(FillCover)
@@ -80,4 +84,38 @@ func TestAFullPoolIsFullWhateverMountsAreNotHeardFrom(t *testing.T) {
 	if _, unheard := r.ctl.Unheard(1); !ok || !cond.Full || r.ctl.WritesWait(1) || unheard != WritebackBuffer {
 		t.Fatalf("ready %v, %+v, writes wait %v, %d blocks for mounts not heard from", ok, cond, r.ctl.WritesWait(1), unheard)
 	}
+}
+
+// What a mount said it holds or buffers is known, and once it echoed a grant of this leader nothing it is counted at stands for
+// an earlier leader's, though the count is above its last grant and the one it says it holds: an answer that raised its grant
+// was lost, and the next lowered it.
+func TestWhatAMountSaidIsNotCountedAsNotHeardFrom(t *testing.T) {
+	r := newGrantRun(t, mib(4096), 0, 90, 2, mib(1024))
+	r.rounds(3, []uint64{mib(20), mib(20)}, []uint64{0, 0})
+	r.failover()
+	r.hearAll()
+	r.opened()
+	r.tick(FillCover)
+	r.fills()
+	r.tick(FillCover)
+	r.fills()
+	unheard := func(when string, mounts int, want uint64) {
+		t.Helper()
+		if n, blocks := r.ctl.Unheard(1); n != mounts || blocks != want {
+			t.Errorf("%s: %d mounts not heard from hold back %d blocks, want %d and %d", when, n, blocks, mounts, want)
+		}
+	}
+	r.beat(1, PoolBeat{Buffered: mib(30), Held: mib(20)})
+	unheard("one mount's first heartbeat, 30 MiB buffered", 2, 2*WritebackBuffer-mib(30))
+	r.beat(1, PoolBeat{Held: r.beat(1, PoolBeat{})})
+	var g uint64
+	for range 3 {
+		g = r.beat(0, PoolBeat{Ask: mib(10), Held: g})
+	}
+	unheard("both echoed", 0, 0)
+	if up := r.beat(0, PoolBeat{Ask: mib(20), Held: g}); up <= g {
+		t.Fatalf("no raise: %d to %d", g, up)
+	}
+	r.beat(0, PoolBeat{Ask: mib(5), Held: g})
+	unheard("a raise lost, then a cut", 0, 0)
 }

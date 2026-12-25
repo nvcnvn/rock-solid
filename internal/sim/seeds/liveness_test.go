@@ -90,6 +90,8 @@ var noCalls = map[string]string{
 	"TestWritesOfADeadPrimaryGoOnThoughTheLeaderStandsStillNowAndThen": "one writer per PG, its longest wait bounded, one still waiting included, which fails the run otherwise",
 	"TestWritesThatOnlyLoseTheirPrimaryAsThreeOfFiveNodesDie":          "one writer per PG, its longest wait bounded, one still waiting included, which fails the run otherwise",
 	"TestAWriteWaitsOutOneRestartWaitWhenVoterAndStoreRestartTogether": "one writer per PG, its longest wait bounded, one still waiting included, which fails the run otherwise",
+
+	"TestNoWriteFailsForSpaceWhileAPoolWithRoomCountsMountsNotHeardFrom": "one program's writes, each awaited in turn, which fails the run without an answer",
 }
 
 // Every seeded run in scripts/seeds.sh checks its calls are answered after its quiet period: its
