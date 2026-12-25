@@ -1,4 +1,4 @@
-RUNNING: all is done but the last conformance traces. READY PART 1.
+READY
 
 Part 1 (review of #508) and part 2 (#547). Branch `cloud/window508` on `cloud/base-batch1225t-2`. No note was in the mailbox at any look.
 
@@ -46,8 +46,7 @@ First fresh seed 1124931.
 | 300 fresh seeds of the swarm run | one failed, finding 1; the others passed |
 | `scripts/pathcost.sh --check epoch`, `scripts/fault-cost.sh` | passed, no baseline moved |
 | Client and buffered-write benchmarks | 0 allocations |
-| Epoch conformance: scripted traces, resend run on seeds 0 to 39 and 20 fresh | passed |
-| Epoch conformance: primary-change run on the same seeds | still running |
+| Conformance: scripted epoch traces; every seeded run of the epoch, lease, purge, recall and voters models on seeds 0 to 39 and 20 fresh | passed, no trace without a verdict |
 
 ## Not checked
 - **`scripts/models.sh ci epoch` whole was not run**, though the brief asks for it: its configurations are booked at 57,000 s. `epoch.tla` and every configuration that was there are unchanged, and the rule is in a module of its own (`epoch_renew.tla`), so their passes stand. The four new ones ran: 20,875 states in 15 s, 111,601 in 70 s, and both negatives break `RenewedOnce`.
