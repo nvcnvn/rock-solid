@@ -52,7 +52,7 @@ type DeviceConfig struct {
 	Unread func(core.NodeID) bool
 }
 
-// DeviceOutput is what a call into a Device asks of its loop and of the node's machine: actions;
+// DeviceOutput is what a call into a Device asks of its loop and of the node's machine: actions; Claimed for Node.Claimed;
 // Formatting for Node.Formatting; once its start ends, the disk Opened for Node.Opened, or Failed for Node.Failed; from its
 // replica and its server, a session ask for Node.Ask, a table fetch for Node.FetchTable, and the
 // session version and placement epoch it holds and, if Acks, the deleting volumes whose round its
@@ -73,6 +73,7 @@ type DeviceOutput struct {
 	// Why is, with Failed, the error that ended the start.
 	Why        error
 	Formatting bool
+	Claimed    bool
 	Ask        uint64
 	Fetch      bool
 	Held       uint64
@@ -104,7 +105,7 @@ func (o *DeviceOutput) Clone() (DeviceOutput, bool) {
 		c.Opened = &d
 	}
 	c.Metas, c.Halts, c.Deleting, c.Unacked, c.Swept, c.Evicts = slices.Clone(o.Metas), slices.Clone(o.Halts), slices.Clone(o.Deleting), slices.Clone(o.Unacked), slices.Clone(o.Swept), slices.Clone(o.Evicts)
-	return c, c.Opened != nil || c.Failed || c.Formatting || c.Ask != 0 || c.Fetch || c.Held != 0 || c.Acks || c.Sweeps || c.Epoch != 0 || c.Reported || c.Rereading != 0 || len(c.Evicts) != 0
+	return c, c.Opened != nil || c.Failed || c.Formatting || c.Claimed || c.Ask != 0 || c.Fetch || c.Held != 0 || c.Acks || c.Sweeps || c.Epoch != 0 || c.Reported || c.Rereading != 0 || len(c.Evicts) != 0
 }
 
 type devicePhase uint8

@@ -133,18 +133,20 @@ type startingError struct{ error }
 
 func (e startingError) Unwrap() error { return e.error }
 
-// refusal is the leader's refusal, a startingError when it says a node has yet to join, to end a
-// drive's format or to report a disk's size to a new leader.
+// refusal is the leader's refusal, a startingError when it says a node or a drive has yet to join, or
+// a node to report a disk's size to a new leader.
 func refusal(refused string) error {
 	err := errors.New("refused: " + refused)
-	if strings.Contains(refused, "has joined yet") || strings.Contains(refused, meta.ErrSizeUnknown.Error()) || formats(refused) {
+	if strings.Contains(refused, "has joined yet") || strings.Contains(refused, meta.ErrSizeUnknown.Error()) || drivesPending(refused) {
 		return startingError{err}
 	}
 	return err
 }
 
-// formats reports whether refused is a pool's for drives under format, which can take minutes: it says itself what to do.
-func formats(refused string) bool { return strings.Contains(refused, meta.ErrDrivesFormat.Error()) }
+// drivesPending reports whether refused is a pool's for drives yet to join, which can take minutes: it says itself what to do.
+func drivesPending(refused string) bool {
+	return strings.Contains(refused, meta.ErrDrivesPending.Error())
+}
 
 // notLeader is why voter did not take the command: it names another node as leader, or knows none.
 func notLeader(voter uint32, leader core.NodeID, known bool) error {
@@ -158,7 +160,7 @@ func notLeader(voter uint32, leader core.NodeID, known bool) error {
 // failure, and the command's exit status stays 1.
 func printFailure(stderr io.Writer, err error) {
 	switch {
-	case errors.As(err, &startingError{}) && formats(err.Error()):
+	case errors.As(err, &startingError{}) && drivesPending(err.Error()):
 		_, _ = fmt.Fprintf(stderr, "rock-solid: waiting: %v\n", err)
 		return
 	case errors.As(err, &startingError{}):

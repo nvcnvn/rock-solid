@@ -29,6 +29,7 @@ func (h *CtlHost) report(ctx *core.Context, ev *core.Event, out *CtlHostOutput) 
 	}
 	n := &h.nodes[i]
 	n.at, n.heard, n.raw, n.loops, n.formatting = ev.Peer, ctx.Now, ctx.Raw, n.loops[:0], h.nr.Formatting
+	n.pending = append(n.pending[:0], h.nr.Pending...)
 	for _, o := range h.nr.Opened {
 		n.loops = append(n.loops, diskLoop{log: o.Log, loop: o.Loop})
 	}

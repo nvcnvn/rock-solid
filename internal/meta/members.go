@@ -120,6 +120,16 @@ type NodeReport struct {
 	Unread bool
 	// Formatting is how many of the node's drives are under format: each joins Opened or Failed once its format ends.
 	Formatting uint32
+	// Pending is the node's other drives neither opened nor failed yet, new ones and disks of the cluster alike: a node cannot
+	// tell them apart until it has read them.
+	Pending []PendingDrive
+}
+
+// PendingDrive is a drive its node has yet to open, by its stable identity; Held is the drive's path and what holds it while
+// something else does, "" for one the node is reading.
+type PendingDrive struct {
+	Device uint64
+	Held   string
 }
 
 // SweptVolume is a deleting volume a disk of the node swept: the disk, by its ID in the placement
