@@ -115,6 +115,7 @@ const (
 	ioHeader
 	ioWindow
 	ioErase
+	ioMarkSync
 	ioEraseSync
 	ioBlock
 	ioHeaderOnly
@@ -378,6 +379,8 @@ func (r *Recovery) OnEvent(ctx *core.Context, ev *core.Event, out *Output) {
 		r.pump(ctx, out)
 	case ioErase:
 		r.erased(ctx, p.slot, out)
+	case ioMarkSync:
+		r.eraseRest(ctx, out)
 	case ioEraseSync:
 		r.finish(out)
 	}
@@ -968,11 +971,6 @@ func (r *Recovery) advance(ctx *core.Context, s int, out *Output) {
 			st.head, st.headSeg, st.headBlock, st.hasHead, st.headImg = d, seg, pos, true, img[:n*core.BlockSize]
 		}
 	}
-}
-
-func (r *Recovery) finish(out *Output) {
-	r.phase = recDone
-	out.Events = append(out.Events, Event{Kind: Recovered, LSN: r.durable})
 }
 
 // Log returns recovery's buffers and resumes group commit after the durable log, each lane appending to its newest segment recovery keeps; a lane past the configured merge workers takes no more records.
