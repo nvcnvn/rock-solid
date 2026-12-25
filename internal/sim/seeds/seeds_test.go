@@ -96,6 +96,23 @@ func TestAShardWithNoSeedSkipsTheTest(t *testing.T) {
 	}
 }
 
+func TestMeetRunsSeedsUntilTheyMetWhatIsNeeded(t *testing.T) {
+	if !Default() {
+		t.Skip("a seed flag is set")
+	}
+	var ran []uint64
+	f := func(seed uint64) { ran = append(ran, seed) }
+	if !Meet(t, 10, 5, func() bool { return len(ran) == 3 }, f) || !slices.Equal(ran, []uint64{10, 11, 12}) {
+		t.Fatalf("ran %v, want 10 to 12", ran)
+	}
+	if !Meet(t, 10, 5, func() bool { return true }, f) || len(ran) != 3 {
+		t.Fatalf("ran %v though nothing was missing", ran)
+	}
+	if Meet(t, 10, 2, func() bool { return false }, f) || len(ran) != 5 {
+		t.Fatalf("ran %v, want 2 seeds more and a miss", ran)
+	}
+}
+
 func TestCatchStopsAtTheFirstSeedThatCatches(t *testing.T) {
 	var ran []uint64
 	at := func(want uint64) func(uint64) (bool, error) {
@@ -104,6 +121,10 @@ func TestCatchStopsAtTheFirstSeedThatCatches(t *testing.T) {
 	b := Budget{Seeds: 100}
 	if !Catch(t, &b, 3, 10, at(5)) || !slices.Equal(ran, []uint64{3, 4, 5}) || b.Seeds != 98 {
 		t.Fatalf("ran %v, budget left %d", ran, b.Seeds)
+	}
+	ran = nil
+	if !Catch(t, nil, 3, 10, at(5)) || !slices.Equal(ran, []uint64{3, 4, 5}) {
+		t.Fatalf("ran %v with no budget", ran)
 	}
 	ran = nil
 	if Catch(t, &b, 3, 4, at(7)) || !slices.Equal(ran, []uint64{3, 4, 5, 6}) {

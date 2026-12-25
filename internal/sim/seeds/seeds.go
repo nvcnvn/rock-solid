@@ -83,19 +83,39 @@ func Run(t *testing.T, first uint64, n int, f func(seed uint64)) {
 		}
 	}
 	for seed := lo; seed < hi && !t.Failed(); seed++ {
-		func() {
-			defer func() {
-				if r := recover(); r != nil {
-					t.Logf("replay: %s", Replay(t, seed))
-					panic(r)
-				}
-				if t.Failed() {
-					t.Logf("replay: %s", Replay(t, seed))
-				}
-			}()
-			f(seed)
-		}()
+		runOne(t, seed, f)
 	}
+}
+
+func runOne(t *testing.T, seed uint64, f func(seed uint64)) {
+	defer func() {
+		if r := recover(); r != nil {
+			t.Logf("replay: %s", Replay(t, seed))
+			panic(r)
+		}
+		if t.Failed() {
+			t.Logf("replay: %s", Replay(t, seed))
+		}
+	}()
+	f(seed)
+}
+
+// Meet runs f on the seeds from first, past those Run gave it, until met reports that the runs together met what the test
+// needs them to, at most n, and returns met's word. A test asks it for what its own seeds meet on nearly every schedule, so that one on
+// which they do not costs some seeds more and no failure; n is For the rate at which a seed meets it. It runs none under a seed flag.
+func Meet(t *testing.T, first uint64, n int, met func() bool, f func(seed uint64)) bool {
+	t.Helper()
+	if !Default() {
+		return true
+	}
+	i := 0
+	for ; i < n && !met() && !t.Failed(); i++ {
+		runOne(t, first+uint64(i), f)
+	}
+	if i > 0 {
+		t.Logf("ran %d seeds more, from %d, to meet what the test needs", i, first)
+	}
+	return met()
 }
 
 // part is the i-th of k contiguous parts of [lo, hi), so the k parts together hold each seed once.
@@ -129,7 +149,8 @@ func Replay(t testing.TB, seed uint64) string {
 // Budget is the seeds the plant scans of one test may run past their first seeds, together, so
 // that a change hiding every plant fails each scan after about one run rather than past the
 // package's timeout. A test should make its own, so its result does not depend on which tests ran
-// before it, as with -run or -count; raftshard's and lease's are still one per package.
+// before it, as with -run or -count; lease's is still one per package. A scan given none runs all its seeds: use one only
+// where the scans' seeds together would not fit the package's time, as it fails when every plant's seed moves at once.
 type Budget struct{ Seeds int }
 
 // For is how many seeds a scan takes to catch, 999 times in 1,000, a plant measured catching at
@@ -143,7 +164,7 @@ func For(caught, seeds int) int {
 // first, stopping at the first that does; caught returns the run's error too. A plant's first seed
 // is the one that caught it when its test was written; a change to the runs' draws, such as more
 // reads at a disk's start, moves the seed that catches it, and the scan follows rather than failing.
-// Each seed past first takes one from b, and once b is spent a scan runs first alone. A catch past
+// Each seed past first takes one from b, if given, and once b is spent a scan runs first alone. A catch past
 // first is logged, to move first there; a scan that catches nothing logs first's error, how many
 // seeds it ran and where to move first to scan on. Under -seeds.rate it runs that many seeds and logs how many
 // caught the plant, for For.
@@ -161,12 +182,12 @@ func Catch(t testing.TB, b *Budget, first uint64, n int, caught func(seed uint64
 	}
 	var firstErr error
 	for i := range uint64(n) {
-		if i > 0 && b.Seeds == 0 {
+		if i > 0 && b != nil && b.Seeds == 0 {
 			t.Logf("seed %d %s; the test's scan budget ran out after %d of the scan's %d seeds: move its first seed to %d to scan on from there",
 				first, ended(firstErr), i, n, first+i)
 			return false
 		}
-		if i > 0 {
+		if i > 0 && b != nil {
 			b.Seeds--
 		}
 		ok, err := caught(first + i)
