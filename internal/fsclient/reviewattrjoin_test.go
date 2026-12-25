@@ -6,6 +6,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
 	"github.com/nvcnvn/rock-solid/internal/meta"
+	"github.com/nvcnvn/rock-solid/internal/trace"
 )
 
 // mappedAt is the kernel's writeback of a page a program dirtied through a mapping: it goes through any handle of the file that can write, with
@@ -192,5 +193,24 @@ func TestAWriteBeforeAnyFsyncOfAToldLossChangesTheState(t *testing.T) {
 	h.ok(h.write(ino, fh, 0, words(3, 0, 4096)))
 	if heard() || !h.m.changed {
 		t.Errorf("the write is answered; the state says that each handle heard of all that can be lost: %t, it is written anew: %t", heard(), h.m.changed)
+	}
+}
+
+// Recordings after a truncate whose mount gave up on its answer, which the check of models/recall is to refuse (lateCut is the right run). Checked by
+// scripts/conform.sh FILE.trace, with CONFORM_DIR set here. It takes the first: the store refuses a truncate built before a commit, which moves the mtime.
+func TestReviewPlantsOfALateTruncate(t *testing.T) {
+	start := [][4]uint64{
+		{7, stepOpening, 0, 0}, {7, stepOpened, 0, 0}, {8, stepOpening, 0, 0}, {8, stepOpened, 0, 0},
+		{7, stepSent, 128, 0}, {7, stepWrote, 128, 1}, {7, stepCommit, 128, 0}, {7, stepCommitted, 128, 0},
+		{7, stepTruncate, 64, 128}, {7, stepUnanswered, stepTruncate, 0},
+	}
+	commits := func(n, to, was uint64) [][4]uint64 {
+		return [][4]uint64{{n, stepSent, 64, 0}, {n, stepWrote, 64, 1}, {n, stepCommit, to, was}, {n, stepCommitted, to, 0}}
+	}
+	for name, steps := range map[string][][4]uint64{
+		"after-its-own-commit":   slices.Concat(commits(7, 128, 128), commits(8, 64, 64)),
+		"after-its-own-truncate": slices.Concat([][4]uint64{{7, stepTruncate, 96, 128}, {7, uint64(trace.FileTruncated), 96, 0}}, commits(8, 64, 64)),
+	} {
+		written(slices.Concat(start, steps)).write(t, "recall-review-late-"+name)
 	}
 }
