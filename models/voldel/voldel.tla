@@ -71,12 +71,15 @@ CONSTANTS
 \* ordered it in this run. One that restarted since does not know, and takes two nodes failing to matter.
 \* ci-restore-faults replaces OldOrders with Not, which leaves out what is ordered so, to stay within its
 \* budget; ci-restore-old has it under the same faults, on one chunk.
-\* What the rules leave (#546) three negative configurations show, each with every rule and more faults than the ci
-\* ones have: neg-restore-open-restart, two disks failing; neg-restore-open-alone, a placement group that serves
-\* with one copy (MayBeAway replaced with Two); and neg-restore-open-all, a group whose members were all on
-\* machines that stood still (AllStood). There a punch is answered in the interval of before, so it lands as any
-\* other does. That holds while no member fails later, so AllStood goes with MaxDowns = 1, which the disk that was
-\* down already uses up. The other two leave that case out (SomeHeard): some disk that is up did not stand still.
+\* A disk that heard the restore keeps that over a restart, and a punch it logged waits for the other members
+\* (HoldDoubt; InDoubt below). ci-restore-doubt and ci-restore-doubt-alone switch it on, with two disks failing: one that
+\* restarts, and one that goes away from a placement group that serves with one copy (MayBeAway replaced with
+\* Two). It is off elsewhere, as it only delays a decision and tracks more state.
+\* What the rules leave (#546) two negative configurations show. In neg-restore-open-restart the disk that ordered the
+\* punch crashes before it hears of the restore (CrashUnheard). In neg-restore-open-all every member was on a machine
+\* that stood still (AllStood), so a punch is answered in the interval of before and lands as any other does. That
+\* holds while no member fails later, so AllStood goes with MaxDowns = 1, which the disk that was down already
+\* uses up. The others leave that case out (SomeHeard): some disk that is up did not stand still.
 Purges == FALSE
 Purging == TRUE
 DroppedRefused == TRUE
@@ -89,8 +92,11 @@ MayBeAway == 1
 Two == 2
 Yes == TRUE
 Not == FALSE
+HoldDoubt == FALSE
+CrashUnheard == TRUE
 
 VARIABLES
+    mem,            \* while a disk of old has not heard the restore, the disks up at it: the members of the interval of before
     ver, live,      \* per disk and chunk: the version held (0 none) and whether it holds data
     nv,             \* the newest version any primary ordered
     up,             \* the disks that are up
@@ -110,10 +116,10 @@ VARIABLES
     old,            \* the disks whose store holds the table of before the last restore
     kept,           \* the chunks the last restore brought back holding data
     purges,         \* punches on their way from the purger of the group from before any restore
-    gated           \* punches ordered in an interval from before the restore and not decided: [c, v, by, on, purge],
+    gated           \* punches ordered in an interval from before the restore and not decided: [c, v, by, on, purge, told, mem],
                     \* by the disk that ordered it in its present run, if any, on the disks that logged it
 
-vars == <<ver, live, nv, up, lost, record, swept, active, pending, found, msgs, wq, strays, rq, lates,
+vars == <<mem, ver, live, nv, up, lost, record, swept, active, pending, found, msgs, wq, strays, rq, lates,
           writes, punches, downs, crashes, losses, restores, old, kept, purges, gated>>
 
 Init ==
@@ -130,7 +136,7 @@ Init ==
     /\ msgs = {}
     /\ wq = {} /\ strays = {} /\ rq = {} /\ lates = 0
     /\ writes = 0 /\ punches = 0 /\ downs = 0 /\ crashes = 0 /\ losses = 0
-    /\ restores = 0 /\ old = {} /\ kept = {} /\ purges = {} /\ gated = {}
+    /\ restores = 0 /\ old = {} /\ kept = {} /\ purges = {} /\ gated = {} /\ mem = {}
 
 Counters == <<writes, punches, downs, crashes, losses>>
 Sweep == <<swept, active, pending, found>>
@@ -227,6 +233,7 @@ Restore(still) ==
     /\ still \subseteq up /\ still # Disks \ lost /\ (AllStood => still = up) /\ (SomeHeard => still # up)
     /\ restores' = restores + 1
     /\ old' = still
+    /\ mem' = IF HoldDoubt /\ still # {} THEN up ELSE {}
     /\ record' = IF RestoreEnds THEN "live" ELSE record
     /\ gated' = {[g EXCEPT !.by = @ \cap still] : g \in gated}
     /\ kept' = {c \in Chunks : NewestLive(c) /\ ~\E g \in gated' : g.c = c /\ g.by = {}}
@@ -239,9 +246,11 @@ Restore(still) ==
 Adopt(d) ==
     /\ d \in old
     /\ old' = old \ {d}
+    /\ mem' = IF old' = {} THEN {} ELSE mem
+    /\ gated' = {[g EXCEPT !.told = IF HoldDoubt THEN @ \cup ({d} \cap g.on) ELSE @] : g \in gated}
     /\ active' = active \ {d}
     /\ pending' = [pending EXCEPT ![d] = {}]
-    /\ UNCHANGED <<ver, live, nv, up, lost, record, swept, found, msgs, Writes, Counters, restores, kept, purges, gated>>
+    /\ UNCHANGED <<ver, live, nv, up, lost, record, swept, found, msgs, Writes, Counters, restores, kept, purges>>
 
 \* The node of a disk that stood still led the metadata, and names the volume from its old replica.
 NameAgain ==
@@ -250,12 +259,13 @@ NameAgain ==
     /\ UNCHANGED <<ver, live, nv, up, lost, Sweep, msgs, Writes, Counters, Restored>>
 
 Down(d) ==
-    /\ d \in up /\ downs < MaxDowns
+    /\ d \in up /\ downs < MaxDowns /\ (d \in old => CrashUnheard)
     /\ up' = up \ {d}
     /\ active' = active \ {d}
     /\ pending' = [pending EXCEPT ![d] = {}]
     /\ downs' = downs + 1
     /\ old' = old \ {d}
+    /\ mem' = IF old' = {} THEN {} ELSE mem
     /\ gated' = {[g EXCEPT !.by = @ \ {d}] : g \in gated}
     /\ UNCHANGED <<ver, live, nv, lost, record, swept, found, msgs, Writes, writes, punches, crashes, losses, restores, kept, purges>>
 
@@ -282,7 +292,7 @@ Lost(d) ==
        THEN /\ swept' = {} /\ active' = {} /\ pending' = [e \in Disks |-> {}]
        ELSE /\ active' = active \ {d} /\ pending' = [pending EXCEPT ![d] = {}]
             /\ UNCHANGED swept
-    /\ gated' = {[g EXCEPT !.by = @ \ {d}, !.on = @ \ {d}] : g \in {x \in gated : x.on # {d}}}
+    /\ gated' = {[g EXCEPT !.by = @ \ {d}, !.on = @ \ {d}, !.told = @ \ {d}] : g \in {x \in gated : x.on # {d}}}
     /\ UNCHANGED <<nv, record, found, msgs, lates, Counters, restores, old, kept, purges>>
 
 \* A pass scans the disk's index for the volume's live chunks.
@@ -314,7 +324,7 @@ Order(p, c, purge) ==
     /\ nv' = nv + 1
     /\ IF p \in old /\ SessionsFirst /\ ~(AllStood /\ up \subseteq old)
        THEN /\ \E also \in SUBSET ((up \cap old) \ {p}) :
-                gated' = gated \cup {[c |-> c, v |-> nv + 1, by |-> {p}, on |-> also \cup {p}, purge |-> purge]}
+                gated' = gated \cup {[c |-> c, v |-> nv + 1, by |-> {p}, on |-> also \cup {p}, purge |-> purge, told |-> {}, mem |-> mem]}
             /\ UNCHANGED <<ver, live>>
        ELSE /\ ver' = [ver EXCEPT ![p][c] = nv + 1]
             /\ live' = [live EXCEPT ![p][c] = FALSE]
@@ -327,9 +337,17 @@ Ended(g) == IF g.purge THEN DroppedRefused ELSE SweepListed /\ record # "deletin
 \* The placement group of punch g peers in a newer interval, among its up members that heard the restore
 \* and with at most MayBeAway away, as a pool's min_live has it: those that logged the punch complete it if
 \* every one of them did and the one that ordered it does not disown it, else it is dropped.
+\* A disk that heard the restore while it ran, having stood still through it, says so to each later peering
+\* until it persists a decision (told), a restart in between or not. A punch that every disk answering logged,
+\* one of them such a disk, with none disowning it, waits until each member of the interval of before that is not
+\* lost has answered: one that lacks it drops it (HoldDoubt). A disk that crashes before it hears (CrashUnheard)
+\* says nothing, as a disk that stopped before the restore cannot be told from it.
+InDoubt(g, in) == HoldDoubt /\ Ended(g) /\ in \subseteq g.on /\ g.by \cap in = {} /\ g.told \cap in # {}
+
 Decide(g) ==
     LET in == up \ old
     IN /\ in # {} /\ Cardinality(in) >= Cardinality(Disks \ lost) - MayBeAway
+       /\ InDoubt(g, in) => g.mem \ lost \subseteq in
        /\ gated' = gated \ {g}
        /\ IF in \subseteq g.on /\ ~(EndedDropped /\ Ended(g) /\ g.by \cap in # {})
           THEN /\ ver' = [d \in Disks |-> IF d \in in THEN [ver[d] EXCEPT ![g.c] = g.v] ELSE ver[d]]
@@ -396,10 +414,9 @@ Gone ==
     /\ record' = "gone"
     /\ UNCHANGED <<ver, live, nv, up, lost, Sweep, msgs, Writes, Counters, Restored>>
 
-Next ==
+Others ==
     \/ Delete \/ Gone \/ NameAgain
-    \/ \E still \in SUBSET up : Restore(still)
-    \/ \E d \in Disks : Down(d) \/ Up(d) \/ Lost(d) \/ StartPass(d) \/ Crash(d) \/ EndPass(d) \/ Adopt(d)
+    \/ \E d \in Disks : Up(d) \/ Lost(d) \/ StartPass(d) \/ Crash(d) \/ EndPass(d)
     \/ \E d \in Disks, c \in Chunks : Write(d, c) \/ Punch(d, c) \/ Arrive(d, c) \/ Refuse(d, c)
     \/ \E w \in wq : Land(w[1], w[2], w[3]) \/ Fail(w[1], w[2], w[3])
     \/ \E w \in strays : LandStray(w[1], w[2], w[3])
@@ -408,6 +425,11 @@ Next ==
     \/ \E g \in gated : Decide(g)
     \/ \E d, e \in Disks, c \in Chunks : Sync(d, e, c) \/ Take(d, e, c)
     \/ \E r \in rq : CopyLand(r[1], r[2], r[3], r[4], r[5])
+
+Next ==
+    \/ Others /\ UNCHANGED mem
+    \/ \E still \in SUBSET up : Restore(still)
+    \/ \E d \in Disks : Down(d) \/ Adopt(d)
 
 Spec == Init /\ [][Next]_vars
 
