@@ -46,7 +46,7 @@ each used once, below 16,777,216):
 
 2. Once the storage nodes are up, create pool 1 with three copies, each on another node (`-preset rep2`
    for two, `-preset none` for one host). It fails until the voters have a leader and the drives have
-   joined and are formatted, so retry:
+   all joined, so retry, and read what it says if it goes on for minutes, as it names a drive that something else holds:
 
     ```sh
     until rock-solid pool 1 -ctl $CTL -preset rep3; do sleep 2; done

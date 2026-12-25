@@ -54,7 +54,7 @@ func TestAPoolIsNotSizedWhileDrivesStillFormat(t *testing.T) {
 	}
 	r.run(StepInterval)
 	no := r.asked(1, Admin{Op: AdminPool, Pool: 1})
-	for _, want := range []string{ErrDrivesFormat.Error(), "3 drives of node 2, 3 drives of node 3, 3 drives of node 4", "again", "-pg-count"} {
+	for _, want := range []string{ErrDrivesPending.Error(), "3 drives of node 2 under format, 3 drives of node 3 under format, 3 drives of node 4 under format", "again", "-pg-count"} {
 		if !strings.Contains(no, want) {
 			t.Errorf("answered %q, which lacks %q", no, want)
 		}
@@ -62,7 +62,7 @@ func TestAPoolIsNotSizedWhileDrivesStillFormat(t *testing.T) {
 	r.report(drives(2, 4, 4))
 	r.report(drives(3, 4, 4))
 	r.report(drives(4, 3, 4))
-	if no := r.asked(2, Admin{Op: AdminPool, Pool: 1}); !strings.Contains(no, ": 1 drive of node 4;") {
+	if no := r.asked(2, Admin{Op: AdminPool, Pool: 1}); !strings.Contains(no, ": 1 drive of node 4 under format;") {
 		t.Errorf("with one drive left to format: answered %q", no)
 	}
 	r.report(drives(4, 4, 4))
@@ -87,7 +87,7 @@ func TestADriveUnderFormatHoldsBackOnlyAPoolSizedByIt(t *testing.T) {
 	hear(4)
 	r.report(drives(5, 0, 2))
 	r.run(StepInterval)
-	if no := r.asked(1, Admin{Op: AdminPool, Pool: 1, Spec: chunkstore.PoolSpec{Replicas: new(9)}}); no == "" || strings.Contains(no, ErrDrivesFormat.Error()) {
+	if no := r.asked(1, Admin{Op: AdminPool, Pool: 1, Spec: chunkstore.PoolSpec{Replicas: new(9)}}); no == "" || strings.Contains(no, ErrDrivesPending.Error()) {
 		t.Errorf("9 replicas: answered %q", no)
 	}
 	for i, spec := range []chunkstore.PoolSpec{{PGCount: new(uint32(64))}, {}, {WriteLimit: new(uint8(50))}} {
@@ -144,7 +144,7 @@ func TestANewLeaderKnowsTheDrivesThatStillFormat(t *testing.T) {
 		t.Fatal("no other voter took the lead")
 	}
 	r.h = r.hs[l]
-	if an, ok := r.command(l, 1, Admin{Op: AdminPool, Pool: 1}); !ok || !strings.Contains(an.Refused, "3 drives of node 2, 3 drives of node 3, 3 drives of node 4") {
+	if an, ok := r.command(l, 1, Admin{Op: AdminPool, Pool: 1}); !ok || !strings.Contains(an.Refused, "3 drives of node 2 under format, 3 drives of node 3 under format, 3 drives of node 4 under format") {
 		t.Errorf("the new leader answered %v, %q", ok, an.Refused)
 	}
 }
@@ -167,22 +167,115 @@ func TestANodeActionSaysThatTheNodesDrivesStillFormat(t *testing.T) {
 	}
 }
 
-// A report of a build from before the count of drives under format ends without it, and says none.
-func TestAReportOfABuildBeforeTheFormattingCountSaysNone(t *testing.T) {
+// yetToOpen is node's report of drives of its own, the first ready of them opened and the others not yet read, held as held says.
+func yetToOpen(node uint32, ready int, held ...string) *NodeReport {
+	nr := drives(node, ready, ready)
+	for i, h := range held {
+		nr.Pending = append(nr.Pending, PendingDrive{Device: uint64(ready + i + 1), Held: h})
+	}
+	return nr
+}
+
+// Nodes that restart while their drives format report none under format until each was read again: a pool with no pg_count
+// still waits for them, and gets the PGs that all 12 disks call for.
+func TestAPoolWaitsForTheDrivesANodeHasYetToRead(t *testing.T) {
+	r := newHostRun(t)
+	r.lead()
+	for n := uint32(2); n <= 4; n++ {
+		r.report(drives(n, 1, 4))
+	}
+	r.run(StepInterval)
+	for n := uint32(2); n <= 4; n++ {
+		r.report(yetToOpen(n, 1, "", "", ""))
+	}
+	if no := r.asked(1, Admin{Op: AdminPool, Pool: 1}); !strings.Contains(no, ErrDrivesPending.Error()+": 3 drives of node 2 still being read, 3 drives of node 3 still being read, 3 drives of node 4 still being read; run") {
+		t.Errorf("answered %q", no)
+	}
+	for n := uint32(2); n <= 4; n++ {
+		r.report(drives(n, 4, 4))
+	}
+	if no := r.asked(2, Admin{Op: AdminPool, Pool: 1}); no != "" {
+		t.Fatalf("with every drive ready: refused: %s", no)
+	}
+	if got, want := r.pgCount(1), chunkstore.PGCountFor(12, 3); got != want {
+		t.Errorf("the pool has %d PGs, want %d for 12 disks", got, want)
+	}
+}
+
+// A held drive holds a pool sized by the disks back, and the refusal names it, its node, what holds it and both ways on: the
+// pool is made once its node no longer waits for it, or with a pg_count. Past 8 such drives it counts the others.
+func TestARefusedPoolNamesTheDriveThatIsHeld(t *testing.T) {
+	r := newHostRun(t)
+	r.lead()
+	const held = "/dev/sdb, which is mounted at /mnt/old"
+	r.report(drives(2, 1, 1))
+	r.report(drives(3, 1, 1))
+	r.report(yetToOpen(4, 1, held))
+	r.run(StepInterval)
+	no := r.asked(1, Admin{Op: AdminPool, Pool: 1})
+	for _, want := range []string{ErrDrivesPending.Error(), "node 4 waits for " + held, "off the node's devices", "run the command again", "-pg-count"} {
+		if !strings.Contains(no, want) {
+			t.Errorf("answered %q, which lacks %q", no, want)
+		}
+	}
+	if no := r.asked(2, Admin{Op: AdminPool, Pool: 1, Spec: chunkstore.PoolSpec{PGCount: new(uint32(256))}}); no != "" || r.pgCount(1) != 256 {
+		t.Errorf("with a pg_count: refused %q, %d PGs", no, r.pgCount(1))
+	}
+	r.report(yetToOpen(4, 1, slices.Repeat([]string{held}, 11)...))
+	if no := r.asked(3, Admin{Op: AdminPool, Pool: 2}); strings.Count(no, held) != 8 || !strings.Contains(no, "3 drives more held by something else") {
+		t.Errorf("with 11 drives held: answered %q", no)
+	}
+	r.report(drives(4, 1, 1))
+	if no := r.asked(4, Admin{Op: AdminPool, Pool: 2}); no != "" || r.pgCount(2) != chunkstore.PGCountFor(3, 3) {
+		t.Errorf("with the drive off its node: refused %q, %d PGs", no, r.pgCount(2))
+	}
+}
+
+// A disk of the cluster counts toward a pool's size also while its node, started again, has yet to open its drive or finds it held,
+// so it holds no pool back. Once it is removed for good, the drive in its place does.
+func TestADiskOfTheClusterThatItsNodeHasYetToOpenHoldsNoPoolBack(t *testing.T) {
+	r := newHostRun(t)
+	r.lead()
+	for n := uint32(2); n <= 4; n++ {
+		r.report(drives(n, 2, 2))
+	}
+	r.run(StepInterval)
+	for n := uint32(2); n <= 4; n++ {
+		r.report(yetToOpen(n, 0, "", "/dev/sdb, which something else holds"))
+	}
+	if no := r.asked(1, Admin{Op: AdminPool, Pool: 1}); no != "" || r.pgCount(1) != chunkstore.PGCountFor(6, 3) {
+		t.Fatalf("refused %q, %d PGs, want %d for the 6 disks", no, r.pgCount(1), chunkstore.PGCountFor(6, 3))
+	}
+	nr := yetToOpen(4, 0, "", "")
+	nr.Pending[1].Device = 9
+	r.report(nr)
+	if no := r.asked(2, Admin{Op: AdminPool, Pool: 2}); !strings.Contains(no, ": 1 drive of node 4 still being read;") {
+		t.Errorf("with a new drive beside the disks: answered %q", no)
+	}
+}
+
+// A report of a build from before the count of drives under format, or from before the drives yet to open, ends without them,
+// and says none.
+func TestAReportOfAnEarlierBuildSaysNoDriveHasYetToJoin(t *testing.T) {
 	pool := sim.NewPool(1<<20, 0)
-	full := appendNodeReport(nil, drives(2, 1, 1))
+	full := appendNodeReport(nil, drives(2, 1, 4))
+	held := yetToOpen(2, 1, "", "/dev/b, which something else holds")
+	held.Formatting = 3
 	for _, c := range []struct {
-		body []byte
-		want uint32
-	}{{full[:len(full)-1], 0}, {full, 0}, {appendNodeReport(nil, drives(2, 1, 4)), 3}, {append(slices.Clone(full[:len(full)-1]), 0xff, 0xff, 0xff, 0xff, 0x1f), 0}} {
+		body    []byte
+		want    uint32
+		pending int
+		bad     bool
+	}{{full[:len(full)-2], 0, 0, false}, {full[:len(full)-1], 3, 0, false}, {full, 3, 0, false}, {appendNodeReport(nil, held), 3, 2, false},
+		{append(slices.Clone(full[:len(full)-2]), 0xff, 0xff, 0xff, 0xff, 0x1f), 0, 0, true}, {append(slices.Clone(full[:len(full)-1]), 2, 7, 0), 0, 0, true}} {
 		var m core.Msg
 		if err := encodeBody(pool, 1, KindNodeReport, 0, c.body, &m); err != nil {
 			t.Fatal(err)
 		}
-		nr := NodeReport{Formatting: 7}
+		nr := NodeReport{Formatting: 7, Pending: []PendingDrive{{Device: 1}}}
 		err := DecodeNodeReport(pool, &m, &nr)
-		if past := len(c.body) == len(full)+4; past != (err != nil) || !past && (nr.Formatting != c.want || len(nr.Opened) != 1) {
-			t.Errorf("%x decodes to %+v, %v, want %d drives under format", c.body, nr, err, c.want)
+		if c.bad != (err != nil) || !c.bad && (nr.Formatting != c.want || len(nr.Pending) != c.pending || len(nr.Opened) != 1) {
+			t.Errorf("%x decodes to %+v, %v, want %d drives under format and %d to open", c.body, nr, err, c.want, c.pending)
 		}
 	}
 }

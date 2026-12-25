@@ -15,7 +15,7 @@ Pools are cluster objects stored under `ctl/pool/` in the control-plane group, a
 **Creating a pool.**
 
 1. The operator names a preset or sets the settings below; every unset one takes its default.
-2. The rules (below) are checked against the disks that have joined, and a refused setting is named in the error. With no `pg_count` given, a new pool is refused while a node heard from has drives [under format](disk-recovery.md) ([Sizing a pool on new drives](#sizing-a-pool-on-new-drives)).
+2. The rules (below) are checked against the disks that have joined, and a refused setting is named in the error. With no `pg_count` given, a new pool is refused while a node heard from has drives that have yet to join ([Sizing a pool on new drives](#sizing-a-pool-on-new-drives)).
 3. Creating it through the CLI prints (not wired yet), for every failure domain, its capacity, its load at balance and the room it strands, and how many node failures the pool's copies and shards survive, and asks for confirmation when a domain would strand more than half its capacity ([Confirmation](capacity.md#volume-size-and-capacity)).
 4. The control plane places the pool's PGs on its disks.
 
@@ -71,13 +71,17 @@ Settings, defaults and creation rules are `internal/chunkstore/pool.go`.
 
 ### Sizing a pool on new drives
 
-The default `pg_count` goes by the disks there are as the pool is made, and nothing raises it later but an operator, who can only double it. A new drive becomes a disk once its format is on it, seconds to minutes after its node starts. So a pool made meanwhile would keep too few placement groups for good: 128 rather than 512 with one of four drives ready on each of three nodes.
+The default `pg_count` goes by the disks there are as the pool is made, and nothing raises it later but an operator, who can only double it. A new drive becomes a disk once its node has read its start and its [format](disk-recovery.md) is on it, seconds to minutes after the node starts, and one that [something else holds](operating.md#node-facts) only after that lets go. So a pool made meanwhile would keep too few placement groups for good: 128 rather than 512 with one of four drives ready on each of three nodes.
 
-Each node's report to the control plane therefore counts its drives under format, and `pool` with no `-pg-count` for a pool that does not exist yet is refused while any node's count is above 0. The refusal names the nodes, how many drives each formats, and both ways on: run it again, or give `-pg-count`. Every voter keeps the counts from the reports it hears, so a new leader has them at once. A node silent for `node_down_after` no longer counts. A format that hangs holds the pool back until the operator gives `-pg-count` or takes the drive out, and `status` names it ([node facts](operating.md#node-facts)).
+Each node's report to the control plane therefore tells, from its first one on, of every drive its command line names that is neither opened nor failed: a count of those under format, and by device those it has yet to read, with the path and the holder of one that is held. `pool` with no `-pg-count` for a pool that does not exist yet is refused while there is any, except a drive whose disk the record holds: the size counts that one already, and a node that restarts cannot tell its old disks from new drives until it has read them. The refusal names the nodes, how many drives each formats or reads, each held drive with what holds it (up to 8), and both ways on: run it again, or give `-pg-count`. Every voter keeps what the reports it hears say, so a new leader has it at once. A node silent for `node_down_after` no longer counts.
 
-What it does not see: a node that has not started yet, and a drive [something else holds](operating.md#node-facts). Give `-pg-count` when more of the cluster is still to come.
+A drive that hangs, or a held one that is not the cluster's, holds the pool back until the operator gives `-pg-count` or takes it off the node. That is the price of not telling a wrong drive from a late one, so the refusal names it. The node looks for the holder once, as it starts: a mount, a RAID or device-mapper volume, or a process that has the drive open. From a container it sees no process or mount of the host, unless they are shared with it, and says that it cannot see the holder.
 
-Rejected: counting the drives under format as disks, since one may fail its format, and a pool's layout is checked against disks with a size; holding the command until the formats end, as the command line gives up after 30 s and the operator would see nothing; and raising `pg_count` as disks join, which splits every placement group of the pool, a decision of the operator's.
+What it does not see: a node that has not started yet, or that has been silent for `node_down_after`. Give `-pg-count` when more of the cluster is still to come.
+
+An upgrade changes no field's meaning: a leader of an older build ignores the list at the report's end and waits for drives under format alone, or for none, as it did, and a node of an older build sends none.
+
+Rejected: counting held and unread drives among those under format, with no list, as the leader could then neither name a held drive nor leave out the disks it knows, and a disk held after its node restarted would block every new pool; counting drives yet to join as disks, since one may fail its format, and a pool's layout is checked against disks with a size; holding the command until they have joined, as the command line gives up after 30 s and the operator would see nothing; and raising `pg_count` as disks join, which splits every placement group of the pool, a decision of the operator's.
 
 **Presets.** Names follow `rep<copies>` and `ec<data>-<parity>`; any combination within the rules below is allowed. A preset sets `min_live` to its default with the copies, so a pool changes from any preset to any other, and one set to a preset again loses a `min_live` set by hand.
 

@@ -43,12 +43,15 @@ func (c *Control) undrainDoes(id uint32) (string, bool) {
 	return fmt.Sprintf("disk %d: %s", id, strings.Join(did, "; ")), st.Count > 0
 }
 
-// ErrDrivesFormat refuses a new pool with no pg_count while drives still format: its count goes by the disks there are, and
+// ErrDrivesPending refuses a new pool with no pg_count while drives have yet to join: its count goes by the disks there are, and
 // only ever doubles from there.
-var ErrDrivesFormat = errors.New("meta: with drives still under format the pool would get too few placement groups for good")
+var ErrDrivesPending = errors.New("meta: with drives yet to join the pool would get too few placement groups for good")
 
-// sized is ErrDrivesFormat, naming the nodes heard from with drives under format, for a pool whose pg_count the disks known
-// now would set. A setting spec may not have is refused for itself.
+// maxHeldNamed is how many held drives a refusal names; it counts the others.
+const maxHeldNamed = 8
+
+// sized is ErrDrivesPending, saying of each node heard from which drives have yet to join, for a pool whose pg_count the disks
+// known now would set. A drive the record holds a disk of is counted already. A setting spec may not have is refused for itself.
 func (h *CtlHost) sized(id core.PoolID, spec chunkstore.PoolSpec) error {
 	if _, ok := slices.BinarySearchFunc(h.ctl.pools, id, cmpPool); ok || spec.PGCount != nil {
 		return nil
@@ -56,16 +59,44 @@ func (h *CtlHost) sized(id core.PoolID, spec chunkstore.PoolSpec) error {
 	if _, err := chunkstore.NewPool(spec, 1); err != nil {
 		return err
 	}
-	var nodes []string
+	var waits []string
+	held := 0
 	for _, n := range h.nodes {
 		if n.formatting > 0 {
-			nodes = append(nodes, fmt.Sprintf("%s of node %d", driveCount(n.formatting), n.at.Node))
+			waits = append(waits, fmt.Sprintf("%s of node %d under format", driveCount(n.formatting), n.at.Node))
+		}
+		reading := uint32(0)
+		for _, p := range n.pending {
+			switch {
+			case h.ctl.records(n.at.Node, p.Device):
+			case p.Held == "":
+				reading++
+			default:
+				if held++; held <= maxHeldNamed {
+					waits = append(waits, fmt.Sprintf("node %d waits for %s", n.at.Node, p.Held))
+				}
+			}
+		}
+		if reading > 0 {
+			waits = append(waits, fmt.Sprintf("%s of node %d still being read", driveCount(reading), n.at.Node))
 		}
 	}
-	if nodes == nil {
+	if waits == nil {
 		return nil
 	}
-	return fmt.Errorf("%w: %s; run the command again once they are done, which rock-solid status shows, or give -pg-count", ErrDrivesFormat, strings.Join(nodes, ", "))
+	if held > maxHeldNamed {
+		waits = append(waits, fmt.Sprintf("%s more held by something else", driveCount(uint32(held-maxHeldNamed))))
+	}
+	again := "run the command again once they have joined, which rock-solid status shows, or give -pg-count"
+	if held > 0 {
+		again = "free a held drive that is its node's and take any other off the node's devices, then " + again
+	}
+	return fmt.Errorf("%w: %s; %s", ErrDrivesPending, strings.Join(waits, ", "), again)
+}
+
+// records reports whether the disk record holds a disk of node's device that is not gone.
+func (c *Control) records(node uint32, device uint64) bool {
+	return slices.ContainsFunc(c.rec.Disks(), func(d chunkstore.RecordedDisk) bool { return d.Node == node && d.Device == device && !d.Gone })
 }
 
 // noDisk adds to an ErrUnknownNode that the node has drives under format, if it does.
