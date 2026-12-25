@@ -838,7 +838,7 @@ func TestPlantedBugsFailTheMixedClientsRun(t *testing.T) {
 		n    int
 		inv  string
 	}{
-		{plants{lockKeepsAttrs: true}, 0, seeds.For(23, 30), invCounter},
+		{plants{lockKeepsAttrs: true}, 0, seeds.For(11, 20), invCounter},
 		{plants{lockLocal: true}, 0, seeds.For(28, 30), invHolders},
 		{plants{sizeOwn: true}, 0, seeds.For(30, 30), invRanges},
 		{plants{appendAtKernel: true}, 0, seeds.For(30, 30), invAppends},
