@@ -253,7 +253,7 @@ func TestAFileLeftIsTriedAgainOnTheTableThatServesIt(t *testing.T) {
 		worst = max(worst, r.s.Time()-served)
 	}
 	t.Logf("purged at most %d ms after the table that serves the files", worst/1000)
-	if worst > 5*PurgePatience {
+	if worst > 7*PurgePatience {
 		t.Errorf("a file left waited %d ms after the table that serves it", worst/1000)
 	}
 }

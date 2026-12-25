@@ -28,6 +28,10 @@ func twoDisksDownSweep(t *testing.T, seed uint64, p purgePlants) (left int, err 
 	}) {
 		return 0, fmt.Errorf("at %d the pool never had three copies: %s", r.s.Time(), r.unsettled())
 	}
+	for epoch := uint64(0); epoch != c.Table().Epoch; { // no placement group is being moved
+		epoch = c.Table().Epoch
+		r.until(5*Interval, func() bool { return c.Table().Epoch != epoch })
+	}
 	diskOf := func(node uint32) uint32 {
 		return uint32(slices.IndexFunc(c.Disks(), func(d meta.DiskEntry) bool { return d.Node == node })) + 1
 	}
@@ -73,13 +77,22 @@ func twoDisksDownSweep(t *testing.T, seed uint64, p purgePlants) (left int, err 
 	r.hold = func(dm *devMachine, _ *core.Action) bool { return dm == silent }
 	r.until(away/3, func() bool { return false })
 	r.s.Reboot(r.ns[2].id)
+	// named is a stopped group's chunk that the facts of a disk still up say its sweep waits for, or what they say instead.
 	named := func() (l *ops.SweepLeft, ok bool) {
-		if d := r.ns[2].dms[0].dl.D; d != nil {
-			l = d.sweepLeft(r.s.Node(r.ns[2].id).Context().Now)
+		for _, sr := range r.ns[1:] {
+			for _, dm := range sr.dms {
+				if d := dm.dl.D; d != nil && dm != silent {
+					if x := d.sweepLeft(r.s.Node(sr.id).Context().Now); x != nil {
+						if l = x; l.ForUs >= 10*Interval && slices.Contains(stuck, core.ChunkID{Volume: 1, Inode: core.InodeID(l.Inode), Index: l.Chunk}) {
+							return l, true
+						}
+					}
+				}
+			}
 		}
-		return l, l != nil && l.ForUs >= 10*Interval && slices.Contains(stuck, core.ChunkID{Volume: 1, Inode: core.InodeID(l.Inode), Index: l.Chunk})
+		return l, false
 	}
-	r.until(back-Interval-r.s.Time(), func() bool { _, ok := named(); return ok && held(healthy) == 0 })
+	r.until(back-Interval-r.s.Time(), func() bool { _, ok := named(); return ok && held(healthy) == 0 && held(stuck) == len(stuck) })
 	left = held(healthy)
 	if n := held(stuck); n != len(stuck) || r.recordGone() {
 		return left, fmt.Errorf("at %d %d of %d chunks of the stopped groups are held, the volume's record gone: %v", r.s.Time(), n, len(stuck), r.recordGone())
