@@ -13,7 +13,8 @@
 \* (dr), the opens sent (asks) and those landed and not answered (opens), and the chunk writes sent
 \* and not yet ended (fly), and the settles sent that have not landed (gaps). key says that the node's fence found the lock its own or free, and late
 \* that it sent a commit after the fence. top is the largest size to which a write acknowledged to its program still gives the node a claim, 0
-\* for none: a commit ends it, and a drain that cuts, as each truncate below it brings. owes says that such a write waits for a commit of its
+\* for none: a commit ends it, and a drain that cuts, as each truncate below it brings. since is the same of the writes acknowledged since
+\* the commit or call that stores the size was sent, which its answer leaves (SizeStored). owes says that such a write waits for a commit of its
 \* mtime, which neither a truncate nor a drain is. A WRITE that syncs counts for neither, as its answer waits for its commit.
 \* buffered says that the write-back buffer holds writes, and syncs has each FLUSH, FSYNC
 \* and WRITE that syncs (write) in hand: due while a write acknowledged before it came may have no commit answered, and
@@ -33,7 +34,7 @@ VARIABLES line, ask,
 tvs == <<line, ask, took>>
 
 Idle == [tx |-> "no", s |-> 0, c |-> 0, free |-> FALSE, dr |-> "no", settle |-> FALSE, cut |-> FALSE, sz |-> 0, fly |-> 0, asks |-> 0, opens |-> 0,
-         key |-> FALSE, late |-> FALSE, buffered |-> FALSE, top |-> 0, owes |-> FALSE, syncs |-> {}, gaps |-> {}]
+         key |-> FALSE, late |-> FALSE, buffered |-> FALSE, top |-> 0, since |-> 0, owes |-> FALSE, syncs |-> {}, gaps |-> {}]
 
 \* The spec's frames of the steps used here.
 InSteps == UNCHANGED <<tier2, held, avars, mp, tvars, lk, rel, cm>> /\ PurgeFirst /\ HoldsWrites
@@ -65,6 +66,10 @@ Carried(a, c) == [a EXCEPT !.syncs = IF c.mt THEN {[s EXCEPT !.due = @ /\ ~s.sen
 
 \* Its answer leaves what the node still has to commit.
 Left(n, a) == IF mark'[n] THEN a ELSE [a EXCEPT !.top = 0, !.owes = FALSE]
+
+\* An answer that stored size to ends the claim of the writes it was sent with, where to covers them. A truncate below one
+\* acknowledged since cut that, and so came after it and all before it.
+SizeStored(a, to, trunc) == [a EXCEPT !.top = IF trunc THEN IF a.since > to THEN 0 ELSE a.since ELSE IF @ <= to THEN a.since ELSE @]
 
 \* A daemon goes on until it learns of its session's fence. What it sends since changes nothing, and
 \* an answer it takes is to a request that landed before: a lock it is told of was its own at the
@@ -110,20 +115,21 @@ Line(l) ==
            /\ Same /\ Ask(n, [a EXCEPT !.fly = @ - 1]) /\ took' = "stutter"
         \/ /\ l.k = "wrote"
            /\ Wrote(l) /\ took' = "Write"
-           /\ Ask(n, [a EXCEPT !.fly = @ - 1, !.top = IF l.waits THEN @ ELSE Max(@, l.v), !.owes = @ \/ ~l.waits])
+           /\ Ask(n, [a EXCEPT !.fly = @ - 1, !.top = IF l.waits THEN @ ELSE Max(@, l.v),
+                                !.since = IF l.waits THEN @ ELSE Max(@, l.v), !.owes = @ \/ ~l.waits])
         \/ /\ l.k = "buffered"
-           /\ Wrote(l) /\ Ask(n, [a EXCEPT !.buffered = TRUE, !.top = Max(@, l.v), !.owes = TRUE]) /\ took' = "Write"
+           /\ Wrote(l) /\ Ask(n, [a EXCEPT !.buffered = TRUE, !.top = Max(@, l.v), !.since = Max(@, l.v), !.owes = TRUE]) /\ took' = "Write"
         \* No commit, truncate or drain goes ahead of the writes the buffer holds.
         \/ /\ l.k = "flushed"
            /\ Same /\ Ask(n, [a EXCEPT !.buffered = FALSE]) /\ took' = "stutter"
         \/ /\ l.k \in {"commit", "raise"}
            /\ CommitSend(n, l.was, l.k = "commit") /\ cm'[n].to = l.v
            /\ l.k = "commit" => ~a.buffered
-           /\ Ask(n, [a EXCEPT !.syncs = IF l.k = "commit" THEN {[s EXCEPT !.sent = TRUE] : s \in @} ELSE @])
+           /\ Ask(n, [a EXCEPT !.since = 0, !.syncs = IF l.k = "commit" THEN {[s EXCEPT !.sent = TRUE] : s \in @} ELSE @])
            /\ took' = "CommitSend"
         \/ /\ l.k = "committed"
            /\ cm[n].to = l.v /\ CommitAnswer(n)
-           /\ Ask(n, Left(n, Carried(a, cm[n]))) /\ took' = "CommitAnswer"
+           /\ Ask(n, Left(n, SizeStored(Carried(a, cm[n]), l.v, FALSE))) /\ took' = "CommitAnswer"
         \* The owner refuses a commit for the size it compares, or for a change the spec does not
         \* have, of the allocation or the ctime. One with no
         \* answer (not known) may have landed; one refused never did.
@@ -152,10 +158,10 @@ Line(l) ==
            /\ Same /\ Ask(n, [a EXCEPT !.syncs = {s \in @ : s.id # l.id}]) /\ took' = "stutter"
         \/ /\ l.k \in {"truncate", "resize", "times"}
            /\ a.tx = "no" /\ ~a.buffered /\ Same
-           /\ Ask(n, [a EXCEPT !.tx = l.k, !.s = l.v, !.c = l.was]) /\ took' = "stutter"
+           /\ Ask(n, [a EXCEPT !.tx = l.k, !.s = l.v, !.c = l.was, !.since = 0]) /\ took' = "stutter"
         \/ /\ l.k \in {"truncated", "timed"}
            /\ a.tx = "done" /\ a.s = l.v /\ Same
-           /\ Ask(n, [a EXCEPT !.tx = "no"]) /\ took' = "stutter"
+           /\ Ask(n, [SizeStored(a, l.v, l.k = "truncated") EXCEPT !.tx = "no"]) /\ took' = "stutter"
         \/ /\ l.k = "locked"
            /\ Grant(n) /\ UNCHANGED ask /\ took' = "Grant"
         \* The key was a predecessor's, or this mount's own of a Txn whose answer was lost.
