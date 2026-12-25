@@ -1,5 +1,3 @@
-RUNNING: the verdict below stands, the last checks still run
-
 DO NOT LAND: a disk that lost the first blocks of a write still calls its copy whole and serves the old bytes, in a case that main doubts
 
 Review of `a1d23b0de` and `ae3d653ec` (#551) on `cloud/base-midpart551`. Nothing is fixed here. The tests are in `internal/chunkstore/review_midpart_*_test.go`.
@@ -86,7 +84,23 @@ The last row changes no report that my histories could see either: such a write 
 
 ## Checks
 
-Still running; this report is complete but for them.
+All on `ae3d653ec`, or on this branch, which adds tests alone.
+
+| Check | Result |
+|---|---|
+| `scripts/lint.sh`, `MODEL_GATE_BASE=ae3d653ec` | passed, before the last report commits |
+| `internal/chunkstore` whole, in 24 parts | passed. A first run in one piece hit its 40-minute limit beside my other runs; no test had failed |
+| dependents: storetest, ops, meta, node, fsclient, csi, both drivers, fuse, looptest, nettest, `cmd/rock-solid`, fuselayers, recalldata | passed |
+| 1,000 fresh seeds from 551230000 of each of 17 runs with restarts, rot, lost records or give-ups | 15 passed; the new run fails at 551230987 (finding 1), the slot run at 551230433 (below) |
+| the new run, 4,000 more seeds from 660000000 | passed |
+| epoch conformance: scripted; primary-change and resend on seeds 0 to 39 and 551230000 to 551230009 | passed: 62 scripted traces, then 80 and 20 |
+| `scripts/fault-cost.sh`, `scripts/pathcost.sh --check epoch` | passed |
+
+The 17 runs: `TestAMemberRestartingPastALostRecordLosesNoWrite`, `TestAVersionReportedWholePastLostRecordsIsWhole`, `TestAWriteLoggedAgainAndLostInPartIsNotWhole`, `TestCleanerSurvivesCrashes`, `TestGiveUpsUnderFaultsLoseOnlyWhatIsLost`, `TestPeeringKeepsAcknowledgedWritesAcrossPrimaries`, `TestPeeringKeepsAcknowledgedWritesAcrossPrimariesAtMinLiveOne`, `TestRecoveryAndRebuildEqualLiveIndex`, `TestReplayBuildsScenario`, `TestReplayPastPendingWrites`, `TestReplicatedWritesSurviveFaults`, `TestRestartsKeepTheHeldWritesOfPGsDecidedApart`, `TestRotAmongFaultsIsRepairedOrTrulyLost`, `TestRotAmongFaultsOnSlotDisksIsRepairedOrTrulyLost`, `TestStickyBadRegionsAreRepairedAndNoAcknowledgedWriteIsLost`, `TestStickyBadRegionsOnSlotDisksAreRepaired`, `TestSubBlockWritesMatchTheByteOracle`.
+
+**A failure of the stack, not of this change:** `go test ./internal/chunkstore -run '^TestRotAmongFaultsOnSlotDisksIsRepairedOrTrulyLost$' -seed 551230433` says "no two members hold different data under one
+version". It fails on `a1d23b0de^` too and passes on `origin/main`. By bisection the first commit it fails on is `4a0211d6c` (a drive is formatted only if its first 64 MiB read as zeros), the first of the stack over
+`e90a94864`, which passes. That commit adds reads at a disk's start, so it may only move the schedule onto an older bug: not looked into. It needs an owner before the stack lands. The other 999 seeds of that run passed.
 
 ## Not checked
 
@@ -94,3 +108,5 @@ Still running; this report is complete but for them.
 - The log full in the middle of logging again: my histories end where the log takes no more writes, so nothing is proven there.
 - No round, no TLC model run, no conformance plants. The two repairs above beyond what is said.
 - My four test files are not in `scripts/seeds.sh` or the liveness registry; lift the scripted test of finding 1, not the rest.
+
+Tokens: session=c3dba541-e135-5037-a660-820720e02301 fresh=808490 cached=16390182 out=80723
