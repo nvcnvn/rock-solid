@@ -57,3 +57,41 @@ func TestARottedLastWriteBehindALostRecordOpensAtEveryStart(t *testing.T) {
 		h.crashLanding()
 	}
 }
+
+// At commit_depth 2, LSN 4, a Raft round, and LSN 5, a chunk write, go out together and are both acknowledged. A block of
+// LSN 4's data rots, so a start drops both: it erases LSN 4's header and marks LSN 5's in doubt. The power goes before
+// that start flushes, and the erasure lands without the mark. The next start still has LSN 5's write in doubt.
+func TestAnAcknowledgedWriteBehindARottedRaftRoundStaysInDoubtOverACut(t *testing.T) {
+	cfg := testConfig(0)
+	cfg.CommitDepth = 2
+	h := slotHarness(t, 1024, 8, cfg)
+	for i := range uint32(3) {
+		h.put(disklog.Hot, h.chunkWrite(i, 0, 1, uint64(i+1)))
+	}
+	h.submit(disklog.Hot, h.blob(disklog.BlobRaftEntries, 9, 600, 4))
+	four := h.pending[slices.IndexFunc(h.pending, func(p pendingIO) bool { return p.act.Kind == core.ActDiskWrite })].act.LBA
+	h.submit(disklog.Hot, h.chunkWrite(9, 0, 1, 9))
+	h.run()
+	if got := h.log.DurableLSN(); got != 5 {
+		t.Fatalf("durable up to %d, want both rounds acknowledged", got)
+	}
+	h.crashLanding()
+	h.disk.FlipBit(four+1, 7, 1)
+	inDoubt := func(res *recovered) bool {
+		return res.err == nil && slices.ContainsFunc(res.doubted, func(e disklog.Entry) bool { return e.Chunk == chunkOf(9) })
+	}
+	wrote := false
+	if _, crashed := h.recoverOnce(disklog.ModeOpen, func(a core.Action) bool {
+		if wrote && a.Kind == core.ActDiskFsync {
+			h.crashLanding(four)
+			return true
+		}
+		wrote = wrote || a.Kind == core.ActDiskWrite
+		return false
+	}); !crashed {
+		t.Fatal("the first start wrote nothing")
+	}
+	if res := h.recover(disklog.ModeOpen); !inDoubt(res) && !slices.Contains(res.lsns(), 5) {
+		t.Fatalf("%v, replayed %v up to %d, lost %v, doubted %v: LSN 5's acknowledged write is gone without a word", res.err, res.lsns(), res.durable, lostLSNs(res), res.doubted)
+	}
+}
