@@ -57,7 +57,7 @@ others, writes that wait for it can fill that room and hold up other writes to t
 - **CPU after a restart:** a restarted node's PGs agree on their data before they serve again, which may take
   up to a minute on a slow processor. `status` lists them under `now` as `pg_peering`; it is working while
   their number falls, as they come back one after another. If it does not fall and disks keep going down and up, a
-  PG has too many chunks for the processor, from about 100,000 on a fast one and 10,000 on one ten times slower:
+  PG has too many chunks for the processor, from about 80,000 on a fast one and 8,000 on one ten times slower:
   such a PG may never finish, and more PGs (`pg_count`) make each smaller.
 - **Local disk:** 1 GiB per voter for its log, and up to 2 GiB of flight-recorder files per daemon under
   `/var/lib/rock-solid` (`-recorder-bytes`, kept 7 days).
