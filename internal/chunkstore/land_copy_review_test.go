@@ -47,9 +47,19 @@ func (c unfoundRig) untilInFlight() {
 	}
 }
 
+// checkpoint1 has disk 1 take a checkpoint, which ends as later writes follow it. The chunk's held copy keeps the replay before it.
 func (c unfoundRig) checkpoint1() {
-	c.call(0, func(ctx *core.Context, r *Replica, _ *ReplicaOutput) { r.st.beginCheckpoint(ctx, true, &r.sout) })
-	c.runFor(RetryAfter)
+	c.t.Helper()
+	st := c.reps[0].Store()
+	n := st.log.DurableLSN()
+	for i := range uint32(6) {
+		c.call(0, func(ctx *core.Context, r *Replica, _ *ReplicaOutput) { r.st.beginCheckpoint(ctx, true, &r.sout) })
+		c.until(c.write(pg0, chunkIn(pg0, 1, 1+i), 0, bytes.Repeat([]byte{0x44}, core.BlockSize)))
+		c.runFor(200_000)
+	}
+	if ci, ok := st.chunkOf[PoolChunk{testPool, c.ch}]; st.replayLSN < n && !(ok && len(st.chunks[ci].pending) > 0) {
+		c.t.Fatalf("a checkpoint has the replay start past %d, not past %d", st.replayLSN, n)
+	}
 }
 
 func (c unfoundRig) rebuild1() {
@@ -292,6 +302,34 @@ func TestReviewACopyThatNeverGotDurableIsNotServed(t *testing.T) {
 		c.runFor(12 * RetryAfter)
 		if st, b := c.block0(); b != 8 {
 			t.Errorf("crash %v: with disk 3 back block 0 reads as status %v, byte %d", crash, st, b)
+		}
+	}
+}
+
+// A build before the fix gave the chunk up beside the held copy, wrote block 1 and took a checkpoint or not. The new build's first
+// restart then replays that log. want is whether both disks read block 0 alike afterwards.
+func TestReviewALogOfAnOlderBuildAfterAGiveUp(t *testing.T) {
+	t.Parallel()
+	for _, checkpoint := range []bool{false, true} {
+		c := landRig(t, func(p *replicaPlants) { p.lateCopyListed = true })
+		c.untilGated(0)
+		c.cutOff3()
+		c.giveUpGated(4)
+		c.runFor(6 * RetryAfter)
+		c.write1()
+		if checkpoint {
+			c.checkpoint1()
+		}
+		c.plant(func(p *replicaPlants) { p.lateCopyListed = false })
+		c.restart(1)
+		c.onto(5, both...)
+		c.runFor(6 * RetryAfter)
+		_, first := c.block0()
+		c.onto(6, Member{Disk: 2}, Member{Disk: 1})
+		c.runFor(6 * RetryAfter)
+		_, second := c.block0()
+		if alike := first == second; alike != checkpoint {
+			t.Errorf("checkpoint %v: block 0 reads %d with disk 1 leading, %d with disk 2", checkpoint, first, second)
 		}
 	}
 }
