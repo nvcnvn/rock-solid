@@ -167,7 +167,7 @@ func runSweepKill(t *testing.T, seed uint64, p plants) (*sweepKill, error) {
 func TestEveryFreedChunkIsInAStoppedDisksList(t *testing.T) {
 	t.Parallel()
 	zeros, data := 0, 0
-	seeds.Run(t, killFirst, 5, func(seed uint64) {
+	seeds.Run(t, killFirst, 20, func(seed uint64) {
 		l, err := runSweepKill(t, seed, plants{})
 		if err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
