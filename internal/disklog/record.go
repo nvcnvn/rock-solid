@@ -21,6 +21,7 @@ const (
 	copyEntrySize     = writeEntrySize + 8
 	slotEntrySize     = writeEntrySize + 6
 	freezeEntrySize   = 37
+	stoodEntrySize    = 1
 	blobEntrySize     = 14
 	missingEntrySize  = 33
 	decisionEntrySize = 17
@@ -65,6 +66,7 @@ const (
 	EntryWriter
 	EntryResend
 	EntryAhead
+	EntryStood
 )
 
 // BlobKind says what a blob payload holds; the codec carries it without checking it.
@@ -160,6 +162,10 @@ func DroppedEntry(pool core.PoolID, chunk core.ChunkID, version uint64, interval
 	return Entry{Kind: EntryDropped, Pool: pool, Chunk: chunk, Version: version, Interval: interval}
 }
 
+// StoodEntry marks that the disk's node stood still through a metadata restore and heard of it since: every PG of the disk
+// that logs no decision after it may hold a punch the restore ended, which another member lacks.
+func StoodEntry() Entry { return Entry{Kind: EntryStood} }
+
 // ResendEntry is one entry of a resend table a recovery write logged under version recovery copies:
 // the request that took the chunk's version in PG pg's key range of the pool's pgs PGs, or, with
 // request 0, the session's watermark there, held in version. Its layout is a writer entry's, the
@@ -208,6 +214,8 @@ func (e *Entry) wireSize() (int, error) {
 		n = slotEntrySize
 	case EntryFreeze:
 		n = freezeEntrySize
+	case EntryStood:
+		n = stoodEntrySize
 	case EntryBlob:
 		n = blobEntrySize
 	case EntryMissing, EntryAhead, EntryImage, EntryRecovered, EntryDropped:
@@ -244,6 +252,8 @@ func (e *Entry) ofKind() Entry {
 		return ImageEntry(e.Pool, e.Chunk, e.Version, e.Interval)
 	case EntryRecovered:
 		return RecoveredEntry(e.Pool, e.Chunk, e.Version, e.Interval)
+	case EntryStood:
+		return StoodEntry()
 	case EntryDropped:
 		return DroppedEntry(e.Pool, e.Chunk, e.Version, e.Interval)
 	case EntryDecision:
@@ -549,6 +559,8 @@ func decodeEntry(b []byte, e *Entry) (int, error) {
 		e.Version = binary.LittleEndian.Uint64(b[21:])
 		e.Epoch = binary.LittleEndian.Uint64(b[29:])
 		return freezeEntrySize, nil
+	case EntryStood:
+		return stoodEntrySize, nil
 	case EntryBlob:
 		if len(b) < blobEntrySize {
 			return 0, ErrMalformed
@@ -876,6 +888,8 @@ func entrySize(k EntryKind) int {
 		return copyEntrySize
 	case EntryFreeze:
 		return freezeEntrySize
+	case EntryStood:
+		return stoodEntrySize
 	case EntryBlob:
 		return blobEntrySize
 	case EntryMissing, EntryAhead, EntryImage, EntryRecovered, EntryDropped:
