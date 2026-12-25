@@ -80,7 +80,7 @@ func (m *DeviceLoop) Begin(ctx *core.Context) {
 // Claimed ends the wait for a device something else held: the caller claimed it, of blocks blocks, or could not open it for
 // err. The restart wait counts from ctx, which must be read after the claim, as the last holder may have granted a lease until then.
 func (m *DeviceLoop) Claimed(ctx *core.Context, blocks uint64, err error) {
-	m.Cfg.Held, m.Cfg.Blocks, m.Cfg.Err = nil, blocks, err
+	m.Cfg.Held, m.Cfg.Blocks, m.Cfg.Err, m.Out.Claimed = nil, blocks, err, true
 	m.note(ctx)
 	if o := m.early; o.Member {
 		m.early = Output{}

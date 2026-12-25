@@ -215,13 +215,22 @@ a clone with `CGO_ENABLED=0 go build -trimpath -o rock-solid ./cmd/rock-solid`.
 `helm install` fails in its post-install hook, or the pool Job keeps retrying. `kubectl -n rock-solid
 logs job/rs-pool-1` says why.
 
-**`with drives still under format the pool would get too few placement groups for good: 3 drives of node 11`:**
-the pool is sized by the number of drives, so it waits for them all. The Job goes on by itself for over an hour, also
+**`with drives yet to join the pool would get too few placement groups for good: 3 drives of node 11 under format`:**
+the pool is sized by the number of drives, so it waits for every drive you gave a running node until the drive has joined or
+failed. The Job goes on by itself for over an hour, also
 after Helm gave up with `timed out waiting for the condition`; once `rock-solid status` shows no drive that
-formats and the pool is there, run `helm upgrade` with the same file, so that Helm records the release as
-deployed. To go on without a drive that hangs, make the pool by hand with the count the finished cluster needs, the
+formats or is held and the pool is there, run `helm upgrade` with the same file, so that Helm records the release as
+deployed. What follows the colon says what each node waits for:
+
+- `3 drives of node 11 under format`, or `still being read` for the moments before: wait. See
+  [A new drive that is still formatting](#a-new-drive-that-is-still-formatting).
+- `node 11 waits for /dev/sdb, which is mounted at /mnt/old`: something else holds the drive, and the pool waits until it lets go. If the
+  drive belongs to the node, stop the holder. If it is the wrong drive, take it off the node's devices and restart the
+  node. See [A drive that something else holds](#a-drive-that-something-else-holds).
+
+To go on without a drive that hangs or stays held, make the pool by hand with the count the finished cluster needs, the
 smallest power of two that is at least 100 × drives ÷ copies: `rock-solid pool 1 -ctl $CTL -preset rep3 -pg-count 512`
-for 12 drives and three copies. See [A new drive that is still formatting](#a-new-drive-that-is-still-formatting).
+for 12 drives and three copies.
 
 When it is waiting for drives, `rock-solid disk failed -ctl $CTL` lists each
 drive a node would not format (`$CTL` as in [Check health](install.md#4-check-health)): see [the next entry](#a-drive-a-node-would-not-open). After fixing a drive,
@@ -261,7 +270,8 @@ don't restart the node; its other drives serve meanwhile.
 
 - **For a few seconds after a crash or `kill -9`:** nothing to do. Linux keeps a killed daemon's drives
   until their last I/O has ended.
-- **For 30 seconds or more:** find the holder on that node with `sudo fuser -v <path>` and `lsblk <path>`. It
+- **For 30 seconds or more:** find the holder on that node with `sudo fuser -v <path>` and `lsblk <path>`; the node's log names
+  the one it found as it started. It
   is a second rock-solid daemon on the same drive, a mounted filesystem, or a RAID or LVM volume. If the
   drive belongs to this node, stop the holder. If not, take the drive off this node's devices: a node that
   waits for another daemon's drive takes it when that daemon stops.
@@ -269,7 +279,8 @@ don't restart the node; its other drives serve meanwhile.
   is not answering. Look at `dmesg`, and treat it as [a dead disk](disks.md#replace-a-dead-disk) if it stays.
 
 The rest of the cluster counts such a drive as silent: it is marked down after 5 seconds, and its copies are
-rebuilt elsewhere only when a dead disk's would be.
+rebuilt elsewhere only when a dead disk's would be. A new drive that is held is no disk of the cluster yet; until it joins, or is taken off
+the node, `rock-solid pool` makes a new pool only with `-pg-count`.
 
 ### A new drive that is still formatting
 

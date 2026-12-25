@@ -251,6 +251,9 @@ func (sr *storeRep) boot(n *sim.Node) {
 	sr.r.boots[n.ID()]++
 	sr.id = n.ID()
 	sr.nl = Process{NodeLoop: NodeLoop{Cfg: Config{Node: sr.id, Release: sr.r.disk.up.release(sr.id, 1), Ctls: sr.ctls, Group: runGroup, Seed: n.Fork().Uint64(), Session: sr.session, Client: sr.devs == 0}}}
+	for k := range sr.devs {
+		sr.nl.Cfg.Devices = append(sr.nl.Cfg.Devices, meta.PendingDrive{Device: uint64(sr.id)<<8 | uint64(k)})
+	}
 	sr.box, sr.dms = mailbox{}, nil
 	l0 := n.Start(sim.MachineFunc(sr.onNode), nil)
 	n.AddActor(l0, &sr.box)

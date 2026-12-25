@@ -42,7 +42,7 @@ spec:
         - {name: host, hostPath: {path: {{ $.Values.csi.hostDir }}, type: DirectoryOrCreate}}
 {{- end }}
 ---
-# Creates the pool once the voters have a leader, enough drives have joined and none is still under format, retried by its
+# Creates the pool once the voters have a leader, enough drives have joined and no running node waits for another, retried by its
 # pod's restarts; the same pool again changes nothing. Kubernetes waits 10 s before the first restart and twice as long before
 # each next one, up to 5 minutes, so 20 of them last 80 minutes.
 apiVersion: batch/v1

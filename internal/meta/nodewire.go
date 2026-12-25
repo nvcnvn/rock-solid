@@ -155,7 +155,12 @@ func appendNodeReport(dst []byte, nr *NodeReport) []byte {
 	if nr.Unread {
 		unread = 1
 	}
-	return binary.AppendUvarint(append(appendNodes(appendNodes(dst, nr.Fenced), nr.Deleted), unread), uint64(nr.Formatting))
+	dst = binary.AppendUvarint(append(appendNodes(appendNodes(dst, nr.Fenced), nr.Deleted), unread), uint64(nr.Formatting))
+	dst = binary.AppendUvarint(dst, uint64(len(nr.Pending)))
+	for _, p := range nr.Pending {
+		dst = appendBytes(binary.AppendUvarint(dst, p.Device), []byte(p.Held))
+	}
+	return dst
 }
 
 // A list of volumes is its length, then each one's pool and ID, as uvarints.
@@ -193,7 +198,7 @@ func DecodeNodeReport(pool core.BufPool, msg *core.Msg, nr *NodeReport) error {
 	flags := d.byte()
 	*nr = NodeReport{Node: uint32(node), Release: uint32(release), Meta: flags&1 != 0, MetaOnly: flags&2 != 0,
 		Epoch: d.uvarint(), Sessions: d.uvarint(), Opened: nr.Opened[:0], Failed: nr.Failed[:0], Halts: nr.Halts[:0], Replicas: nr.Replicas[:0],
-		Unacked: nr.Unacked[:0], Deleting: nr.Deleting[:0], Swept: nr.Swept[:0], Fenced: nr.Fenced[:0], Deleted: nr.Deleted[:0]}
+		Unacked: nr.Unacked[:0], Deleting: nr.Deleting[:0], Swept: nr.Swept[:0], Fenced: nr.Fenced[:0], Deleted: nr.Deleted[:0], Pending: nr.Pending[:0]}
 	if node > 0xffffffff || release > 0xffffffff || flags > 3 {
 		return ErrMalformed
 	}
@@ -255,6 +260,11 @@ func DecodeNodeReport(pool core.BufPool, msg *core.Msg, nr *NodeReport) error {
 		formatting = d.uvarint()
 	}
 	nr.Formatting = uint32(formatting)
+	if len(d.b) > 0 {
+		for n := d.count(); n > 0; n-- {
+			nr.Pending = append(nr.Pending, PendingDrive{Device: d.uvarint(), Held: string(d.bytes())})
+		}
+	}
 	if d.bad || unread > 1 || formatting > math.MaxUint32 {
 		return ErrMalformed
 	}
