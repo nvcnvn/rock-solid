@@ -64,19 +64,22 @@ const (
 	StatusStale
 	// StatusDeleted answers a write of a volume being deleted.
 	StatusDeleted
+	// StatusUntaken refuses a client's write as StatusRefused does, and says that the primary ordered nothing for
+	// this copy of it and keeps none.
+	StatusUntaken
 )
 
 func replyTakes(k Kind, st Status) bool {
-	var set uint8
+	var set uint16
 	switch k {
 	case KindAck:
 		set = 1<<StatusOK | 1<<StatusNoSpace | 1<<StatusRefused
 	case KindReply:
-		set = 1<<StatusOK | 1<<StatusNoSpace | 1<<StatusRefused | 1<<StatusMismatch | 1<<StatusUnfound | 1<<StatusStale | 1<<StatusDeleted
+		set = 1<<StatusOK | 1<<StatusNoSpace | 1<<StatusRefused | 1<<StatusMismatch | 1<<StatusUnfound | 1<<StatusStale | 1<<StatusDeleted | 1<<StatusUntaken
 	case KindReadReply:
 		set = 1<<StatusOK | 1<<StatusRefused | 1<<StatusMissing | 1<<StatusUnfound
 	}
-	return st < 8 && set&(1<<st) != 0
+	return st < 16 && set&(1<<st) != 0
 }
 
 const headSize = 10
@@ -561,7 +564,7 @@ func DecodeResponse(b []byte, data int, rp *Response) error {
 	if rp.Kind == KindReadReply && rp.Status == StatusOK {
 		dataOK = data > 0 && data%core.BlockSize == 0
 	}
-	if !replyTakes(rp.Kind, rp.Status) || !validVersion(rp.Version) || rp.Status == StatusRefused && rp.Interval == 0 ||
+	if !replyTakes(rp.Kind, rp.Status) || !validVersion(rp.Version) || (rp.Status == StatusRefused || rp.Status == StatusUntaken) && rp.Interval == 0 ||
 		!dataOK {
 		r.bad = true
 	}
