@@ -146,6 +146,19 @@ func Replay(t testing.TB, seed uint64) string {
 	return cmd
 }
 
+// Find runs f, a scripted case, at the seeds from first until one gives it the start it needs, such as a file whose chunks lie on
+// three nodes, which f reports, and fails t when none of n does. The case checks what follows itself: a failure there ends it, and no seed is
+// tried in its place.
+func Find(t testing.TB, first uint64, n int, start string, f func(seed uint64) bool) {
+	t.Helper()
+	for i := range uint64(n) {
+		if f(first+i) || t.Failed() {
+			return
+		}
+	}
+	t.Fatalf("none of %d seeds from %d starts with %s", n, first, start)
+}
+
 // Budget is the seeds the plant scans of one test may run past their first seeds, together, so
 // that a change hiding every plant fails each scan after about one run rather than past the
 // package's timeout. A test should make its own, so its result does not depend on which tests ran

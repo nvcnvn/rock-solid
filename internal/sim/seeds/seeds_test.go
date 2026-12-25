@@ -96,6 +96,14 @@ func TestAShardWithNoSeedSkipsTheTest(t *testing.T) {
 	}
 }
 
+func TestFindStopsAtTheFirstSeedThatStartsTheCase(t *testing.T) {
+	var ran []uint64
+	Find(t, 4, 9, "a 6", func(seed uint64) bool { ran = append(ran, seed); return seed == 6 })
+	if !slices.Equal(ran, []uint64{4, 5, 6}) {
+		t.Fatalf("ran %v, want 4 to 6", ran)
+	}
+}
+
 func TestMeetRunsSeedsUntilTheyMetWhatIsNeeded(t *testing.T) {
 	if !Default() {
 		t.Skip("a seed flag is set")
