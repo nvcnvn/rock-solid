@@ -756,8 +756,20 @@ func TestACommittedVersionBehindAFailedOneKeepsItsOK(t *testing.T) {
 	}
 	n1, n2, n3 := c.node(d1), uint32(c.node(d2)), uint32(c.node(d3))
 	c.s.Partition(n3, uint32(n1), true)
-	w1, w2 := c.write(pg0, ch, 0, []byte{1}), c.write(pg0, ch, 1, []byte{2})
-	c.runFor(5_000)
+	// taken steps the cluster until disk 1 ordered 1.k and, if held, disks 1 and 2 hold it.
+	taken := func(k int, held bool) {
+		t.Helper()
+		for end := c.s.Time() + 1_000_000; len(c.reps[n1].vers) < k || held && (!c.reps[n1].vers[k-1].logged || c.reps[n1].vers[k-1].acked == 0); c.step() {
+			if c.s.Time() > end {
+				t.Fatalf("disk 1 did not take 1.%d", k)
+			}
+		}
+	}
+	w1 := c.write(pg0, ch, 0, []byte{1})
+	taken(1, false)
+	w2 := c.write(pg0, ch, 1, []byte{2})
+	taken(1, true)
+	taken(2, true)
 	from3 := func(rp Response) {
 		ev := core.Event{Kind: core.EvNetRecv, Peer: core.NodeID{Node: n3}}
 		ev.Msg.Len = uint16(copy(ev.Msg.Body[:], AppendResponse(nil, &rp)))

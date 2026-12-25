@@ -11,7 +11,7 @@ import (
 // A primary has 16 MiB of clients' writes on their way to one member, and copies four chunks of 4 MiB there
 // that clients write to, when the link between the two breaks once: more than a link holds. The member asks for the images of four chunks
 // more meanwhile, which it leads and lacks itself. Every node is well from then on, so every write is answered, and no link closes for what
-// is on it.
+// is on it. The last write may find the primary's pool full, which refuses it or breaks the client's link: the client sends that one again.
 func TestAPrimarysCopiesAllReachAMemberAfterTheirLinkBreaks(t *testing.T) {
 	const chunks, writes, long = 4, 16, 1 << 20
 	tbl := rtable(4, 1)
@@ -40,6 +40,8 @@ func TestAPrimarysCopiesAllReachAMemberAfterTheirLinkBreaks(t *testing.T) {
 	c.publish(c.next(func(t *Table) { mark(t, pg0, 2, MarkUp); mark(t, back, 2, MarkUp) }), true)
 	c.settle()
 	c.s.Queue(0, 1, 100_000)
+	broke := false
+	c.cl.lost = func(peer core.NodeID) { broke = broke || peer == c.at(0) }
 	var ids []core.RequestID
 	for i := range uint32(chunks) {
 		ids = append(ids, c.write(pg0, chunkIn(pg0, 4, i), 0, data[:core.BlockSize]), c.write(back, chunkIn(back, 4, i), 0, data[:core.BlockSize]))
@@ -54,7 +56,22 @@ func TestAPrimarysCopiesAllReachAMemberAfterTheirLinkBreaks(t *testing.T) {
 	c.runFor(1_000)
 	c.s.Heal(0, 1)
 	c.s.Queue(0, 1, 0)
-	c.runFor(2 * sec)
+	again := func(i int) {
+		k := uint32(i - (len(ids) - writes))
+		c.resend(ids[i], pg1, chunkIn(pg1, 4, k/4), k%4*long, data)
+	}
+	for range 20 {
+		if _, ok := c.cl.replies[ids[len(ids)-1]]; broke && !ok {
+			again(len(ids) - 1)
+		}
+		broke = false
+		c.runFor(sec / 10)
+		for i := len(ids) - writes; i < len(ids); i++ {
+			if rp, ok := c.cl.replies[ids[i]]; ok && rp.Status == StatusRefused {
+				again(i)
+			}
+		}
+	}
 	open := 0
 	for _, id := range ids {
 		if rp, ok := c.cl.replies[id]; !ok || rp.Status != StatusOK {

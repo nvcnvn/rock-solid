@@ -86,8 +86,14 @@ func newGrantRoom(t *testing.T, seed, permille uint64, limit uint8, plant func(*
 		x.lim.mapped[n] = make([]uint64, len(x.lim.chunks))
 	}
 	x.r.tick(3_000_000)
-	x.renew(1 << 20)
-	if x.g = x.renew(1<<20) / grantSpan * grantSpan; x.g == 0 || (1+ReuseBudget)*x.g > flushChunks*60 {
+	for range 10 {
+		x.renew(1 << 20)
+		if x.g = x.renew(1<<20) / grantSpan * grantSpan; x.g != 0 {
+			break
+		}
+		x.r.tick(1_000_000)
+	}
+	if x.g == 0 || (1+ReuseBudget)*x.g > flushChunks*60 {
 		t.Fatalf("granted %d blocks with the disks at %d of %d", x.g, x.most(), a.size.Blocks)
 	}
 	return x

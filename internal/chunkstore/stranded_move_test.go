@@ -561,8 +561,12 @@ func tornPastTheMove(t *testing.T, r *soleRun, plant func(*replicaPlants)) (core
 		t.Fatalf("no removal: members %v", now)
 	}
 	for _, m := range ms[1:] {
-		until("the crashed member is up", c.s.Node(uint32(c.node(m.Disk))).Up)
+		n := c.node(m.Disk)
+		until("the crashed member is up", c.s.Node(uint32(n)).Up)
 		delete(r.isolated, m.Disk)
+		// A node back from a cut fetches the table it missed.
+		tbl := c.table
+		c.call(n, func(ctx *core.Context, rep *Replica, out *ReplicaOutput) { rep.SetTable(ctx, tbl, out) })
 	}
 	r.tick(20_000_000)
 	if rp, ok := r.answered(y, 1); ok && rp.Status == StatusOK {

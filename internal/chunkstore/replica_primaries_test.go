@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -965,12 +964,35 @@ func TestPeeringKeepsAcknowledgedWritesAcrossPrimariesOnTheRealGroup(t *testing.
 	})
 }
 
-// A primary that holds a client's write each time it arrives while held, each copy keeping its pool
-// buffer, fails the run once its seed draws duplicates (seed 11, the run's first to break it).
-func TestAPrimaryHoldingAResendsCopyFailsTheReplicaRun(t *testing.T) {
+// A primary that peers holds a client's write that arrives twice once: each copy held keeps its pool buffer.
+func TestAPeeringPrimaryHoldsAResentWriteOnce(t *testing.T) {
 	t.Parallel()
-	if _, err := runPrimaryRun(t, 11, &peerPlant{invOneHeldCopy, func(r *primaryRun) { r.c.replicaPlants.holdResends = true }}, false); err == nil || !strings.Contains(err.Error(), invOneHeldCopy) {
-		t.Fatalf("holdResends at seed 11: %v", err)
+	for _, planted := range []bool{false, true} {
+		c := newRCluster(t, rtable(4, 2))
+		c.planted = planted
+		c.untilActive()
+		_, e := c.table.entry(pg0)
+		lead, _ := e.primary()
+		p := c.node(lead)
+		c.reps[p].plant.holdResends = planted
+		for n := range uint32(len(c.reps)) {
+			if n != uint32(p) {
+				c.s.Partition(uint32(p), n, true)
+				c.s.Partition(n, uint32(p), true)
+			}
+		}
+		c.publish(c.next(func(t *Table) { setInterval(t, pg0, e.Interval+1) }), false)
+		ch := chunkIn(pg0, 4, 0)
+		id := c.write(pg0, ch, 0, []byte{1})
+		c.resend(id, pg0, ch, 0, []byte{1})
+		c.runFor(100_000)
+		held := 0
+		for _, l := range c.reps[p].leads {
+			held += len(l.held)
+		}
+		if err := c.oneHeldCopy(); held == 0 || (err != nil) != planted {
+			t.Errorf("planted %v: %d held, %v", planted, held, err)
+		}
 	}
 }
 

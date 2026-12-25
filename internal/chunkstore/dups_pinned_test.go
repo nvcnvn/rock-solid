@@ -17,7 +17,6 @@ func TestPinnedSeedsDrawNoDuplicates(t *testing.T) {
 		test      string
 		seed, key uint64
 	}{
-		{"TestALeftPGNeverSettledBreaksItsInvariant", 4, primariesDups},
 		{"TestPeeringNeverMarksUpADiskNoNodeServes", 67, primariesDups},
 		{"TestAnOKAnsweredWhileThePrimaryPeersCountsItsOwnLoggedCopy", 194, primariesDups},
 		{"TestConformSweepSeeds", 1, primariesDups},

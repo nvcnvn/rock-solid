@@ -133,7 +133,7 @@ epoch/neg-replace-up	meta.replaceUp	TestPlantedReplaceUpDeletesAnUpMember
 epoch/neg-report-before-activate	chunkstore.reportDecided	TestPlantedPeeringBugsBreakTheOracle
 epoch/neg-restart-no-ask	chunkstore.neverAsk	TestPlantedPeeringBugsBreakTheFaultRun
 epoch/neg-member-no-ask	chunkstore.memberNoAsk	TestAMemberThatNeverAsksKeepsItsReplayedWritesGated
-epoch/neg-left-never-settles	chunkstore.leftNeverSettles	TestALeftPGNeverSettledBreaksItsInvariant
+epoch/neg-left-never-settles	chunkstore.leftNeverSettles	TestALeftMemberThatNeverSettlesKeepsItsGatedWrites
 epoch/neg-settle-left-early	chunkstore.settleLeftEarly	TestALeftMemberSettledEarlyLosesAnAcknowledgedWrite
 epoch/neg-left-drop-in-memory	chunkstore.leftDropInMemory	TestALeftDropInMemoryRevivesTheDroppedWrite
 epoch/neg-left-over-marker	chunkstore.leftOverMarker	TestLeftOverMarkerRevivesTheDroppedWrite
