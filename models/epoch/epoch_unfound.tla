@@ -150,6 +150,27 @@ CopyOrder ==
     /\ run'[1] = run[1] \/ run[2] > 1
 SpecFormerCopy == Init /\ [][Next /\ CopyOrder]_vars
 
+\* ci-former-copy-giveup, neg-giveup-forgets-copy: the chunk is given up in interval 3, perhaps with the primary's copy of the read
+\* gated, another block is written once interval 4 activated, and the primary may restart, which replays the copy.
+FormerCopyGiveUpPlans ==
+    {[Plan(MoveOut3 \o <<GiveUpM(2)>>, <<[OneWhole[1] EXCEPT !.c = 2, !.whole = FALSE], [OneWhole[1] EXCEPT !.c = 2, !.whole = FALSE, !.blk = 2, !.after = 1]>>,
+           {"rot", "norot3", "restart", "formers", "late", "replaylater"}) EXCEPT !.k = 5]}
+BothBlocks == [c \in OneChunk |-> 2]
+CopyGiveUpOrder ==
+    /\ vers' = vers \/ AllAt(2) \/ AllAt(4)
+    /\ tbl' = tbl \/ AllAt(Len(tbl))
+    /\ step # 2 \/ step' = 2 \/ \A d \in 1..3 : Held2(d) = 1
+    /\ step # 3 \/ step' = 3 \/ \E x \in act : x.k = 3
+    /\ rcv'[1] = rcv[1] \/ IvAt(1, 2) > 3
+    /\ tbl' = tbl \/ Len(tbl) # 3 \/ step' = 4
+    /\ rot' = rot \/ (step = 3 /\ \A d \in 1..2 : rot'[d] \subseteq rot[d] \/ d = 2 \/ rot[2] # {})
+    /\ run'[3] = run[3]
+    /\ run'[2] = run[2] \/ (rot[1] # {} /\ run[2] = 1 /\ \A x \in dec : x.k < 3) \/ (run[2] = 2 /\ wst[2] = 2)
+    /\ run'[1] = run[1] \/ (run[2] > 1 /\ run[1] = 1 /\ \A x \in dec : x.k < 3)
+    /\ dec' = dec \/ (\A x \in dec' : x.k < 3) \/ (run[1] > 1 /\ run[2] > 1)
+    /\ sends'[2] = sends[2] \/ (step = 4 /\ \E x \in act : x.k = 4)
+SpecFormerCopyGiveUp == Init /\ [][Next /\ CopyGiveUpOrder]_vars
+
 \* neg-former-copy-unproven: ci-former-stale's writes and losses, so that disk 3 holds the older one. The primary takes what it
 \* reads there for the kept version (SourceUnproven), and its restart maps the copy.
 FormerCopyStalePlans == {[x EXCEPT !.f = @ \cup {"late"}, !.k = 4] : x \in FormerStalePlans}
