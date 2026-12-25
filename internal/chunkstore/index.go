@@ -182,8 +182,8 @@ type Index struct {
 	// unmarked is the missing-list entries applied since the last decision marker, which take effect
 	// only with their PG's marker: a member persists a peering's whole list or none of it.
 	unmarked []disklog.Entry
-	// imaged is the image entries the last decision marker applied, which replay settles by as by a listing.
-	imaged []ChunkVersion
+	// imaged is the image entries the last decision marker applied, which replay settles by as by a listing, and settled the chunks it names, each with the version above which its resend entries go.
+	imaged, settled []ChunkVersion
 	// ahead is the chunks the last decision marker applied lists by ahead entries.
 	ahead []core.ChunkID
 	// later is the decisions applied whose markers the replay point has not passed (Pass).
@@ -383,7 +383,7 @@ func (x *Index) Apply(ev *disklog.Event) error {
 // of its PG and interval, keeps its image entries in imaged, which list nothing, and the chunks of its ahead entries in ahead, and records the marker.
 func (x *Index) decide(e *disklog.Entry, lsn uint64) {
 	pgs := uint32(e.Length)
-	x.imaged, x.ahead = x.imaged[:0], x.ahead[:0]
+	x.imaged, x.ahead, x.settled = x.imaged[:0], x.ahead[:0], x.settled[:0]
 	x.unmarked = slices.DeleteFunc(x.unmarked, func(m disklog.Entry) bool {
 		if m.Pool != e.Pool || m.Interval != e.Interval || core.PGIndexOf(m.Chunk.Hash(), pgs) != e.Owner {
 			return false
@@ -401,13 +401,13 @@ func (x *Index) decide(e *disklog.Entry, lsn uint64) {
 		}
 		above := m.Version
 		if recovered > m.Version {
-			// The decision drops the chunk's recovery, and with it the versions the recovery
-			// brought; the index keeps no interval it was logged in, so all earlier ones go.
+			// The decision drops the chunk's recovery with the versions it brought; the index keeps no interval it was logged in, so all earlier ones go.
 			above = 0
 		}
-		x.forget(m.Pool, m.Chunk, above, m.Interval)
+		x.settled = append(x.settled, ChunkVersion{Chunk: m.Chunk, Version: above})
 		return true
 	})
+	x.forgetSettled(e)
 	x.noteDecision(e.Pool, e.Owner, pgs, e.Interval, lsn)
 }
 
