@@ -54,6 +54,8 @@
 - A change reaches main only through `scripts/land.sh <name>` after pushing it as `gate/<name>`
   (`git push origin HEAD:gate/<name>`): it lands only when the `gate` workflow and every workflow whose
   paths the change touches (`posix`, `maelstrom`, `getting-started`) passed on that exact commit, and no run there failed.
+  The gate fails fast, in two stages: stage 2 starts only when all of stage 1 passed, and `scripts/gate-stages-test.sh`, run by lint, proves the two
+  together are the whole plan.
   A commit of tidy files alone (pages of text: `scripts/tidy.sh`) needs no gate: `scripts/land.sh --tidy <branch>` lands it once
   `scripts/lint.sh --full` passed on it. A gated change lands rebased over such commits after the same lint, its patches unchanged or already whole on main; else it is refused.
   `scripts/gate-branch.sh` is the offline fallback when GitHub Actions is unavailable.
@@ -72,7 +74,8 @@
   conformance check on `sys2`.
 - Order of claim on runners: gates, then an agent's runs, then sweep, soak and fleet.
 - Agents' runs go through the tools in `scripts/dev/` (its README is the map): `pregate.sh` once before
-  review, `boxrun.sh` for a package, seed or ci TLC run (placed on a
+  review, `round.sh` once before the gate of a Go change (every seeded test it reaches over random seeds, which
+  the gate does not run; `lane.py` asks for its record), `boxrun.sh` for a package, seed or ci TLC run (placed on a
   machine with room by that machine's cpu/memory ledger, else on hosted within 30 s), `tryrun.sh` for
   wide seed runs on hosted, `deeprun.sh` for a deep configuration, `ci-supply.py` for runner supply,
   demand and the run queue. On the Mac itself, `~/.claude/bin/res` books cpu and memory.
