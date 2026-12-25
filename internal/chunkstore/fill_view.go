@@ -140,12 +140,15 @@ func (r *Replica) full(ctx *core.Context, pg core.PGID, p *PoolTable, e *PGEntry
 
 // refuseFull is the answer to a write past write_limit: NoSpace, which is final, only if a disk is at
 // its limit without what the leader counts for mounts it has not heard from. That part goes once
-// they are heard from or fenced, so with it alone the write is refused for its client to send again.
+// they are heard from or fenced, so with it alone the write is refused for its client to send again, as untaken: one that
+// waits so for long must not hold the window of its PG's request IDs back.
 func (r *Replica) refuseFull(ctx *core.Context, pg core.PGID, p *PoolTable, e *PGEntry) Response {
 	r.st.cl.refusedAt = ctx.Now
 	if !r.plant.unheardNoSpace && !r.full(ctx, pg, p, e, false) {
 		r.st.cl.refused = RefusedUnheard
-		return r.refusal(pg)
+		rp := r.refusal(pg)
+		rp.Status = StatusUntaken
+		return rp
 	}
 	r.st.cl.refused = RefusedLimit
 	return Response{Status: StatusNoSpace}
