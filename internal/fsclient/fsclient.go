@@ -662,6 +662,9 @@ func (m *Machine) Request(ctx *core.Context, now int64, r *fuseproto.Request, ou
 		m.node(r.NodeID).last = m.seq
 	}
 	m.mutating(o)
+	if h := m.handles[r.Fh]; h != nil && r.Opcode == fuseproto.OpWrite {
+		h.odirect = r.Flags&openDirect != 0 // Before any refusal, as the kernel undoes a refused one too (mayUndo).
+	}
 	if m.fenced(r) || len(m.leftLocks) > 0 && changes(r) {
 		m.fail(o, EIO, out)
 		return
@@ -669,9 +672,6 @@ func (m *Machine) Request(ctx *core.Context, now int64, r *fuseproto.Request, ou
 	if r.Opcode == fuseproto.OpRead || r.Opcode == fuseproto.OpWrite {
 		h := m.handles[r.Fh]
 		m.node(r.NodeID).transfer(r, now, h != nil && h.direct)
-		if h != nil && r.Opcode == fuseproto.OpWrite {
-			h.odirect = r.Flags&openDirect != 0
-		}
 	}
 	o.lost = m.lost(r)
 	m.synced(o, trace.FileSync)
