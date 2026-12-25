@@ -183,21 +183,90 @@ func TestStatusSaysWhatWritesWaitForAfterAFailover(t *testing.T) {
 	}
 }
 
+// #547: a program's write waits after a failover for a mount that died with the leader. Others on its mount overwrite
+// a file meanwhile, past the 4,096 request IDs that a write that waits held back. A program that then overwrites a block of its own, in a chunk of the
+// placement group of the write that waits, and calls fsync, has that done about as fast as before the failover.
+func TestAnFsyncBesideAWriteThatWaitsEndsInItsUsualTime(t *testing.T) {
+	w := newWbRun(t, 0)
+	w.openFiles(t, 3)
+	run := func(within core.Tick, i int, f func(p *sim.Process)) (int32, core.Tick) {
+		t.Helper()
+		p, from := w.procs[i].p, w.s.Time()
+		f(p)
+		w.drain()
+		if !w.until(within, func() bool { return !p.Busy() }) {
+			t.Fatalf("at %d a call of process %d hangs for %d ms", w.s.Time(), i, within/1000)
+		}
+		return p.Errno, w.s.Time() - from
+	}
+	pgs := uint32(0)
+	w.onCtl(func(_ *core.Context, c *meta.Control) { pgs = uint32(len(c.Table().Pools[0].PGs)) })
+	pg := func(file int, off int64) uint32 {
+		return core.PGIndexOf(core.ChunkID{Volume: 1, Inode: core.InodeID(fileIno(file)), Index: uint32(off / core.ChunkSize)}.Hash(), pgs)
+	}
+	// A write across two chunks is never buffered.
+	const across, waits, others, synced = core.ChunkSize - core.BlockSize, 0, 1, 2
+	busy, beside, quiet := []uint32{pg(waits, 0), pg(waits, core.ChunkSize)}, int64(0), int64(0)
+	for pg(synced, beside) != busy[0] {
+		beside += core.ChunkSize
+	}
+	for slices.Contains(busy, pg(others, quiet)) || slices.Contains(busy, pg(others, quiet+core.ChunkSize)) {
+		quiet += core.ChunkSize
+	}
+	overwrite := func() {
+		if e, d := run(5*Interval, others, func(p *sim.Process) { p.Write(quiet+across, wbWords(1, quiet+across, 2*core.BlockSize)) }); e != 0 {
+			t.Fatalf("an overwrite failed with errno %d after %d ms", e, d/1000)
+		}
+	}
+	sync := func() (took core.Tick) {
+		for range 20 {
+			we, wd := run(5*Interval, synced, func(p *sim.Process) { p.Write(beside, wbWords(2, beside, core.BlockSize)) })
+			fe, fd := run(5*Interval, synced, func(p *sim.Process) { p.Fsync() })
+			if we != 0 || fe != 0 {
+				t.Fatalf("a write and its fsync gave errno %d and %d", we, fe)
+			}
+			took = max(took, wd+fd)
+		}
+		return took
+	}
+	overwrite()
+	usual := sync()
+	w.crashLeaderAfterADeadMount(t)
+	all := func() bool {
+		return !slices.ContainsFunc(w.ns, func(sr *storeRep) bool {
+			return sr.nl.N == nil || !slices.ContainsFunc(sr.nl.N.disks.Grants, func(g meta.PoolGrant) bool { return g.Unheard != 0 })
+		})
+	}
+	if !w.until(20*Interval, all) {
+		t.Fatal("a node counts no mount not heard from")
+	}
+	p := w.procs[waits].p
+	p.Write(across, wbWords(3, across, 2*core.BlockSize))
+	w.drain()
+	w.until(Interval/10, func() bool { return false })
+	from := w.s.Time()
+	for range chunkstore.RequestWindow/2 + 50 {
+		overwrite()
+	}
+	overwrote := w.s.Time() - from
+	took := sync()
+	t.Logf("a write and its fsync took %d ms at most before the failover and %d beside the write that waits, after %d ms of overwrites", usual/1000, took/1000, overwrote/1000)
+	if !p.Busy() {
+		t.Fatal("the first write ended: the run shows nothing")
+	}
+	if took > usual+Interval/10 {
+		t.Errorf("a write and its fsync took %d ms beside a write that waits, %d at most before", took/1000, usual/1000)
+	}
+	if !w.until(2*meta.DeadWait, func() bool { return !p.Busy() }) || p.Errno != 0 {
+		t.Fatalf("the write that waited: busy %v, errno %d", p.Busy(), p.Errno)
+	}
+}
+
 // writer has a process open a new file through node 4's mount, and returns a write of one new block of it 20 ms after
 // the last, which gives the call's errno and how long it took, and calls look after each step.
 func (w *wbRun) writer(t *testing.T, look func()) func() (int32, core.Tick) {
 	t.Helper()
-	if err := w.volumes(); err != nil {
-		t.Fatal(err)
-	}
-	if err := w.commit("the file's create", 1, func(a *meta.RoundShard) bool { _, ok := attrOf(a, 1, fileIno(0)); return ok }, func(fs *meta.FS, _ *meta.RoundShard) error {
-		return fs.Create(meta.RootInode, meta.RootInode, fileName(0), fileIno(0), &meta.Attr{Mode: meta.ModeFile | 0o644, Nlink: 1}, nil, 1)
-	}); err != nil {
-		t.Fatal(err)
-	}
-	if !w.until(setupWithin, func() bool { return w.mounted && w.hadThreeVoters() }) {
-		t.Fatal("the mount is not ready")
-	}
+	w.openFiles(t, 1)
 	p := w.procs[0].p
 	call := func(f func()) (int32, core.Tick) {
 		from := w.s.Time()
@@ -208,13 +277,36 @@ func (w *wbRun) writer(t *testing.T, look func()) func() (int32, core.Tick) {
 		}
 		return p.Errno, w.s.Time() - from
 	}
-	if e, _ := call(func() { p.Open("f0", 2) }); e != 0 {
-		t.Fatalf("the open failed with errno %d", e)
-	}
 	off := int64(0)
 	return func() (int32, core.Tick) {
 		w.until(20_000, func() bool { return false })
 		off += core.BlockSize
 		return call(func() { p.Write(off, wbWords(1, off, core.BlockSize)) })
+	}
+}
+
+// openFiles makes n files through node 4's mount and has process i hold file i open.
+func (w *wbRun) openFiles(t *testing.T, n int) {
+	t.Helper()
+	if err := w.volumes(); err != nil {
+		t.Fatal(err)
+	}
+	for i := range n {
+		if err := w.commit("a file's create", 1, func(a *meta.RoundShard) bool { _, ok := attrOf(a, 1, fileIno(i)); return ok }, func(fs *meta.FS, _ *meta.RoundShard) error {
+			return fs.Create(meta.RootInode, meta.RootInode, fileName(i), fileIno(i), &meta.Attr{Mode: meta.ModeFile | 0o644, Nlink: 1}, nil, 1)
+		}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if !w.until(setupWithin, func() bool { return w.mounted && w.hadThreeVoters() }) {
+		t.Fatal("the mount is not ready")
+	}
+	for i := range n {
+		p := w.procs[i].p
+		p.Open(string(fileName(i)), 2)
+		w.drain()
+		if !w.until(setupWithin, func() bool { return !p.Busy() }) || p.Errno != 0 {
+			t.Fatalf("open of file %d: busy %v, errno %d", i, p.Busy(), p.Errno)
+		}
 	}
 }

@@ -122,12 +122,13 @@ type clientPlants struct {
 	// again after its final answer; pastWindow assigns IDs past RequestWindow over the oldest;
 	// refusedOK completes a refused write OK and sends it again, completing it no more; oldestInHalf
 	// counts the oldest over the PG of the table it holds, and madeAsFound over that of its first
-	// table, though the pool split since or before.
-	resendNewID, oldestOwn, oldestSent, refusedFinal, keepAnswered, pastWindow, refusedOK, oldestInHalf, madeAsFound bool
+	// table, though the pool split since or before; renewResent gives up the ID of a write sent more than once,
+	// renewRefused that of one whose refusal does not say it was not taken, and keepUntaken gives up none.
+	resendNewID, oldestOwn, oldestSent, refusedFinal, keepAnswered, pastWindow, refusedOK, oldestInHalf, madeAsFound, renewResent, renewRefused, keepUntaken bool
 }
 
-// madePG is the unanswered writes of one PG of a pool as it was made, a list in the order they were
-// asked for: links to the oldest, the newest and the first with no ID yet, each a slot of Client.ops
+// madePG is the unanswered writes of one PG of a pool as it was made but those that gave up their ID, a list in the order they were
+// asked for or came back to it: links to the oldest, the newest and the first with no ID yet, each a slot of Client.ops
 // plus 1, or 0 for none.
 type madePG struct{ oldest, newest, queued int32 }
 
@@ -143,7 +144,8 @@ type madePool struct {
 // Client is the client side of chunk I/O for one session incarnation, its only one: it sends each chunk's
 // writes, punches and reads to the primary the table it holds names for the chunk's PG, after a
 // hello naming the session and incarnation on each connection. Writes take request IDs in order,
-// each named by every send of its write; a write names the lowest ID with no final answer among the
+// each named by every send of its write, but one sent once and refused as untaken, which nothing took nor can: it gives its ID up
+// while it waits to go again, and takes a new one then, so it holds up no other write. A write names the lowest ID with no final answer among the
 // writes of its made PG, its chunk's PG as its pool was made, and no ID is taken more than
 // RequestWindow past it, so a write waits for an ID rather than run ahead, and holds up its made PG
 // alone. A disk raises the watermark a write names in its PG and in every PG that one split from,
@@ -167,10 +169,11 @@ type Client struct {
 	next, nextRead uint64
 	// ops holds every part with no final answer, free its empty slots. writes is the slots of the
 	// writes with an ID, in ID order, and reads those of the reads; waiting counts the writes with
-	// none, which their made PGs' lists alone hold. fresh is one call's new or dropped slots.
+	// none, which their made PGs' lists alone hold, and untaken is the slots of those that gave their ID up and are in no such list. fresh is one call's new or dropped slots.
 	ops           []clientOp
 	free          []int32
 	writes, reads []int32
+	untaken       []int32
 	waiting       int
 	fresh         []int32
 	made          []madePool
@@ -206,7 +209,7 @@ func (c *Client) SetAddr(disk uint32, addr core.NodeID) {
 func (c *Client) Epoch() uint64 { return c.table.Epoch }
 
 // Pending is the parts of requests with no final answer.
-func (c *Client) Pending() int { return len(c.writes) + c.waiting + len(c.reads) }
+func (c *Client) Pending() int { return len(c.writes) + c.waiting + len(c.untaken) + len(c.reads) }
 
 // LastID is the highest request ID the client has taken, without the read bit: a client that
 // replaces it on the same connections takes it as its IDBase, so no answer to this one matches
@@ -235,10 +238,12 @@ func (c *Client) Abandon(ctx *core.Context, out *ClientOutput) {
 		}
 		clear(pgs)
 	}
-	for _, s := range c.reads {
-		missing(&c.ops[s])
+	for _, slots := range [][]int32{c.untaken, c.reads} {
+		for _, s := range slots {
+			missing(&c.ops[s])
+		}
 	}
-	c.ops, c.free, c.writes, c.reads, c.waiting = c.ops[:0], c.free[:0], c.writes[:0], c.reads[:0], 0
+	c.ops, c.free, c.writes, c.untaken, c.reads, c.waiting = c.ops[:0], c.free[:0], c.writes[:0], c.untaken[:0], c.reads[:0], 0
 	for i := range c.links {
 		c.links[i].asked, c.links[i].held = 0, 0
 	}
@@ -279,7 +284,7 @@ func (c *Client) SetTable(ctx *core.Context, t Table, out *ClientOutput) {
 	}
 	c.table = t
 	c.learnMade()
-	for _, slots := range [][]int32{c.writes, c.reads} {
+	for _, slots := range [][]int32{c.writes, c.untaken, c.reads} {
 		for _, s := range slots {
 			op := &c.ops[s]
 			if op.wait != 0 && op.wait <= t.Epoch {
@@ -531,7 +536,7 @@ func (c *Client) OnEvent(ctx *core.Context, ev *core.Event, out *ClientOutput) {
 		c.recv(ctx, ev, out)
 	case core.EvPeerLost:
 		c.links = slices.DeleteFunc(c.links, func(l clientLink) bool { return l.peer == ev.Peer })
-		for _, slots := range [][]int32{c.writes, c.reads} {
+		for _, slots := range [][]int32{c.writes, c.untaken, c.reads} {
 			for _, s := range slots {
 				op, again := &c.ops[s], ctx.Now+ResendAfter
 				held := false
@@ -583,7 +588,7 @@ func (c *Client) recv(ctx *core.Context, ev *core.Event, out *ClientOutput) {
 	s := (*slots)[i]
 	op := &c.ops[s]
 	switch {
-	case rp.Status == StatusRefused && !(c.plant.refusedFinal && rp.Kind == KindReply) || rp.Kind == KindReply && rp.Status == StatusUnfound && !c.cfg.Unfound:
+	case (rp.Status == StatusRefused || rp.Status == StatusUntaken) && !(c.plant.refusedFinal && rp.Kind == KindReply) || rp.Kind == KindReply && rp.Status == StatusUnfound && !c.cfg.Unfound:
 		if ev.Peer != op.peer {
 			break
 		}
@@ -592,12 +597,20 @@ func (c *Client) recv(ctx *core.Context, ev *core.Event, out *ClientOutput) {
 			out.Done = append(out.Done, Completion{Token: op.token, Off: op.file, Len: op.n, Status: StatusOK})
 			op.token = 0
 		}
-		if rp.Status == StatusRefused && rp.Epoch > c.table.Epoch {
+		if rp.Status != StatusUnfound && rp.Epoch > c.table.Epoch {
 			op.wait = rp.Epoch
 			out.Fetch = max(out.Fetch, rp.Epoch)
 		} else {
 			op.retry = min(max(2*op.retry, ClientRetryAfter), ClientRetryMax)
 			op.at = ctx.Now + op.retry
+		}
+		untaken := rp.Status == StatusUntaken && !c.plant.keepUntaken || rp.Status == StatusRefused && c.plant.renewRefused
+		if op.kind == KindWrite && untaken && (!op.again || c.plant.renewResent) {
+			c.leave(s)
+			c.writes = slices.Delete(c.writes, i, i+1)
+			op.id = 0
+			c.untaken = append(c.untaken, s)
+			c.number(c.madePG(op))
 		}
 	case c.plant.keepAnswered && rp.Kind == KindReply:
 		out.Done = append(out.Done, Completion{Token: op.token, Off: op.file, Len: op.n, Status: rp.Status, Version: rp.Version})
@@ -620,6 +633,23 @@ func (c *Client) recv(ctx *core.Context, ev *core.Event, out *ClientOutput) {
 		c.empty(s)
 	}
 	freeBuf(ctx, ev.Msg.Buf)
+}
+
+// renew puts each write that gave its ID up and is due again last in its made PG, for a new ID.
+func (c *Client) renew(now core.Tick) {
+	wait := c.untaken[:0]
+	for _, s := range c.untaken {
+		op := &c.ops[s]
+		if op.wait > c.table.Epoch || op.at > now {
+			wait = append(wait, s)
+			continue
+		}
+		op.sent, op.again = false, false
+		c.join(s)
+		c.waiting++
+		c.number(c.madePG(op))
+	}
+	c.untaken = wait
 }
 
 // release frees answered op's buffer, or keeps it as spent while a send of this pass names it: one
@@ -655,10 +685,16 @@ func (c *Client) reap(ctx *core.Context, all bool) {
 // a client keeps thousands.
 func (c *Client) pump(ctx *core.Context, out *ClientOutput) {
 	c.reap(ctx, false)
+	c.renew(ctx.Now)
 	for i := range c.links {
 		c.links[i].full, c.links[i].readsFull, c.links[i].held = false, false, 0
 	}
 	next := core.Tick(0)
+	for _, s := range c.untaken {
+		if op := &c.ops[s]; op.wait <= c.table.Epoch && (next == 0 || op.at < next) {
+			next = op.at
+		}
+	}
 	for _, slots := range [][]int32{c.writes, c.reads} {
 		for _, s := range slots {
 			op := &c.ops[s]

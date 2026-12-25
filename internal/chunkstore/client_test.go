@@ -463,7 +463,8 @@ func TestAClientReadsCommittedBytesFromThePrimary(t *testing.T) {
 // idRules holds a client's writes to the rules of request IDs: every send names its own ID at most
 // RequestWindow past an oldest at or below it, no ID below the oldest that a write of the same PG, as
 // the pool was made, took lacks a final answer, a write
-// goes again only under its request ID, and never once it has a final answer. It also holds what the
+// goes again only under its request ID, or a new one once the one copy sent under the old was refused as untaken, and never
+// under an ID given up so or once it has a final answer. It also holds what the
 // client tells its caller: a write completes once, on its first final answer, as answered.
 type idRules struct {
 	pool  core.BufPool
@@ -473,6 +474,9 @@ type idRules struct {
 	made  uint32
 	open  map[core.RequestID]uint32
 	named map[uint32]uint64
+	// sends is how often each ID was sent, and dead the IDs whose one copy was refused as untaken.
+	sends map[core.RequestID]int
+	dead  map[core.RequestID]bool
 	idOf  map[core.IOBuf]core.RequestID
 	bufOf map[core.RequestID]core.IOBuf
 	// due is whether the answer being given is its write's first final answer.
@@ -481,11 +485,11 @@ type idRules struct {
 }
 
 func newIDRules(pool core.BufPool, made uint32) *idRules {
-	return &idRules{pool: pool, final: map[core.RequestID]bool{}, made: made, open: map[core.RequestID]uint32{}, named: map[uint32]uint64{}, idOf: map[core.IOBuf]core.RequestID{}, bufOf: map[core.RequestID]core.IOBuf{}}
+	return &idRules{pool: pool, final: map[core.RequestID]bool{}, made: made, open: map[core.RequestID]uint32{}, named: map[uint32]uint64{}, sends: map[core.RequestID]int{}, dead: map[core.RequestID]bool{}, idOf: map[core.IOBuf]core.RequestID{}, bufOf: map[core.RequestID]core.IOBuf{}}
 }
 
 // final reports whether a write's answer is final: its client never sends it again.
-func final(st Status) bool { return st != StatusRefused && st != StatusUnfound }
+func final(st Status) bool { return st != StatusRefused && st != StatusUntaken && st != StatusUnfound }
 
 func (r *idRules) send(a *core.Action) {
 	if Kind(a.Msg.Body[1]) != KindWrite || r.err != nil {
@@ -508,6 +512,8 @@ func (r *idRules) send(a *core.Action) {
 		r.err = fmt.Errorf("write %d names oldest %d", id, u.Oldest)
 	case r.final[id]:
 		r.err = fmt.Errorf("write %d sent again after its final answer", id)
+	case r.dead[id]:
+		r.err = fmt.Errorf("write %d sent again after its ID was given up", id)
 	case r.idOf[buf] != 0 && r.idOf[buf] != id:
 		r.err = fmt.Errorf("write %d sent again as %d", r.idOf[buf], id)
 	case u.Oldest > uint64(low):
@@ -517,6 +523,7 @@ func (r *idRules) send(a *core.Action) {
 	case r.bufOf[id] != core.NoBuf && r.bufOf[id] != buf:
 		r.err = fmt.Errorf("request %d names two writes", id)
 	}
+	r.sends[id]++
 	r.idOf[buf], r.bufOf[id], r.open[id], r.named[pg] = id, buf, pg, max(r.named[pg], u.Oldest)
 }
 
@@ -524,6 +531,11 @@ func (r *idRules) answered(rp Response) {
 	r.due = rp.Kind == KindReply && final(rp.Status) && !r.final[rp.ID]
 	if rp.Kind == KindReply && final(rp.Status) {
 		r.final[rp.ID] = true
+		delete(r.open, rp.ID)
+		delete(r.idOf, r.bufOf[rp.ID])
+	}
+	if rp.Status == StatusUntaken && r.sends[rp.ID] == 1 {
+		r.dead[rp.ID] = true
 		delete(r.open, rp.ID)
 		delete(r.idOf, r.bufOf[rp.ID])
 	}
@@ -536,7 +548,7 @@ func (r *idRules) completed(rp Response, done []Completion) {
 }
 
 // clientRun drives a client against replicas the run plays: writes of up to 3 blocks to 8 chunks
-// of 4 PGs, answered OK, refused for space, refused (naming a newer table, given later, half the
+// of 4 PGs, answered OK, refused for space, refused, half of them as untaken (naming a newer table, given later, half the
 // time), answered unfound or left unanswered; lost connections; and tables that move a PG's primary
 // or leave it with none, or split the pool, which one seed in four finds already split. It then
 // answers everything OK and checks that every byte written completes.
@@ -606,15 +618,22 @@ func clientRun(t *testing.T, seed uint64, plant clientPlants) error {
 			i := int(rng.Below(uint64(len(inflight))))
 			a := inflight[i]
 			inflight = slices.Delete(inflight, i, i+1)
+			no := func(epoch uint64) Response {
+				rp := refused(epoch)
+				if splits.Chance(1, 2) {
+					rp.Status = StatusUntaken
+				}
+				return rp
+			}
 			switch rng.Below(8) {
 			case 0, 1, 2:
 				h.answer(a, Response{Kind: KindReply, Version: MakeVersion(1, 1)})
 			case 3:
 				h.answer(a, Response{Kind: KindReply, Status: StatusNoSpace})
 			case 4:
-				h.answer(a, refused(tbl.Epoch))
+				h.answer(a, no(tbl.Epoch))
 			case 5:
-				h.answer(a, refused(tbl.Epoch+1))
+				h.answer(a, no(tbl.Epoch+1))
 				later = later || rng.Chance(1, 2)
 			case 6:
 				h.answer(a, Response{Kind: KindReply, Status: StatusUnfound})
@@ -767,6 +786,8 @@ func TestPlantedClientBugsBreakItsRequestIDRules(t *testing.T) {
 		{"IDs taken past the window", clientPlants{pastWindow: true}, "names oldest"},
 		{"a refused write completed OK", clientPlants{refusedOK: true}, "answered 2 at 0x0 completed"},
 		{"the oldest counted over a half of a split PG", clientPlants{oldestInHalf: true}, "which has no final answer"},
+		{"a write sent more than once under a new ID", clientPlants{renewResent: true}, "sent again as"},
+		{"a refusal that does not say untaken taken as one", clientPlants{renewRefused: true}, "sent again as"},
 		{"a split pool taken as made with the PGs it has", clientPlants{madeAsFound: true}, "which has no final answer"},
 	} {
 		var err error

@@ -52,10 +52,13 @@ type plainOp struct {
 	sent  bool
 	// passed says a link broke while the write was not sent: it stays behind the writes that go again, and new ones may pass it.
 	passed bool
+	// sends is how often the write was sent under its ID, and untaken says it gave that up and has not come back for another.
+	sends   int
+	untaken bool
 }
 
 type plainCounts struct {
-	answers, refusals, unfound, late, dropped, tables, splits, named, abandons, replaced, failed, lost, waited, regrouped int
+	answers, refusals, untaken, unfound, late, dropped, tables, splits, named, abandons, replaced, failed, lost, waited, regrouped int
 }
 
 // plainLists makes random calls on a client and holds it against a plain list of its unanswered parts in the order asked.
@@ -67,6 +70,7 @@ func plainLists(seed uint64, plant clientPlants, n *plainCounts) (err error) {
 	}()
 	rng := core.NewRand(seed ^ 0xba7c4c)
 	below := func(n int) int { return int(rng.Below(uint64(n))) }
+	untaken := core.NewRand(seed ^ 0x547)
 	pool := &failPool{BufPool: sim.NewPool(64<<20, 0), held: map[core.IOBuf]bool{}}
 	ctx := &core.Context{Now: 1, Raw: 1, Pool: pool}
 	var out ClientOutput
@@ -125,6 +129,8 @@ func plainLists(seed uint64, plant clientPlants, n *plainCounts) (err error) {
 		}
 		return id
 	}
+	// were is the writes that gave their ID up, in that order.
+	var were []*plainOp
 	// sync learns the IDs given, checks the client's own links, then its sends and completions.
 	sync := func(want []Completion) error {
 		slot := map[int32]string{}
@@ -153,6 +159,26 @@ func plainLists(seed uint64, plant clientPlants, n *plainCounts) (err error) {
 			}
 			last = c.ops[s].id
 		}
+		var back []*plainOp
+		list = slices.DeleteFunc(list, func(o *plainOp) bool {
+			if o.untaken && !slices.ContainsFunc(c.untaken, func(s int32) bool { return c.ops[s].token == o.token && c.ops[s].chunk == o.chunk }) {
+				o.untaken, o.passed = false, false
+				back = append(back, o)
+				return true
+			}
+			return false
+		})
+		for _, s := range c.untaken {
+			if e := put(s, "untaken"); e != nil {
+				return e
+			}
+			if op := &c.ops[s]; op.id != 0 || !slices.ContainsFunc(list, func(o *plainOp) bool { return o.untaken && o.token == op.token && o.chunk == op.chunk }) {
+				return fmt.Errorf("write %d of %v, ID %d, waits as untaken", op.token, op.chunk, op.id)
+			}
+		}
+		// What came back stands behind every other, each made PG's in the order they came back.
+		slices.SortStableFunc(back, func(a, b *plainOp) int { return slices.Index(were, a) - slices.Index(were, b) })
+		list, were = append(list, back...), slices.DeleteFunc(were, func(o *plainOp) bool { return !o.untaken })
 		for _, s := range c.reads {
 			if e := put(s, "reads"); e != nil {
 				return e
@@ -167,6 +193,9 @@ func plainLists(seed uint64, plant clientPlants, n *plainCounts) (err error) {
 		for _, o := range list {
 			if o.kind == KindRead {
 				reads++
+				continue
+			}
+			if o.untaken {
 				continue
 			}
 			writes++
@@ -259,12 +288,13 @@ func plainLists(seed uint64, plant clientPlants, n *plainCounts) (err error) {
 				}
 				if !list[i].sent {
 					for _, o := range list[:i] {
-						if o.kind != KindRead && o.chunk == u.Chunk && o.pool == list[i].pool && !o.sent && !o.passed {
+						if o.kind != KindRead && o.chunk == u.Chunk && o.pool == list[i].pool && !o.sent && !o.passed && !o.untaken {
 							return fmt.Errorf("ID %d went ahead of an older write of its chunk", u.ID)
 						}
 					}
 				}
 				list[i].sent = true
+				list[i].sends++
 				sends = append(sends, wire{u: u, peer: a.Peer})
 			case KindRead:
 				var r Read
@@ -289,7 +319,7 @@ func plainLists(seed uint64, plant clientPlants, n *plainCounts) (err error) {
 		}
 		out.Reset()
 		bufs := len(c.spent)
-		for _, s := range append(slices.Clone(c.writes), c.free...) {
+		for _, s := range slices.Concat(c.writes, c.untaken, c.free) {
 			if c.ops[s].buf != core.NoBuf {
 				bufs++
 			}
@@ -361,6 +391,16 @@ func plainLists(seed uint64, plant clientPlants, n *plainCounts) (err error) {
 		case k < 64 && len(sends) > 0:
 			// An answer to any send ever made: the ones of a client replaced, or answered before, change nothing.
 			i := below(len(sends))
+			// Now and then as untaken, a write sent once.
+			once := -1
+			if untaken.Chance(1, 8) {
+				once = slices.IndexFunc(sends, func(w wire) bool {
+					return w.r == 0 && slices.ContainsFunc(list, func(o *plainOp) bool { return o.id == w.u.ID && o.kind == KindWrite && o.sends == 1 })
+				})
+			}
+			if once >= 0 {
+				i = once
+			}
 			w := sends[i]
 			if below(4) > 0 {
 				sends = slices.Delete(sends, i, i+1)
@@ -370,7 +410,11 @@ func plainLists(seed uint64, plant clientPlants, n *plainCounts) (err error) {
 				rp = Response{Kind: KindReadReply, ID: w.r, Status: StatusMissing}
 			}
 			peer := w.peer
-			switch below(8) {
+			how := below(8)
+			if once >= 0 {
+				how = 0
+			}
+			switch how {
 			case 0:
 				rp.Status, rp.Version, rp.Interval = StatusRefused, 0, 1
 				if rp.Epoch = tbl.Epoch; below(2) == 0 {
@@ -378,6 +422,9 @@ func plainLists(seed uint64, plant clientPlants, n *plainCounts) (err error) {
 				}
 				n.refusals++
 				what = "a refusal"
+				if once >= 0 || w.r == 0 && untaken.Chance(1, 2) {
+					rp.Status = StatusUntaken
+				}
 			case 1:
 				if w.r == 0 {
 					rp.Status, rp.Version = StatusUnfound, 0
@@ -389,7 +436,7 @@ func plainLists(seed uint64, plant clientPlants, n *plainCounts) (err error) {
 					rp.Status, rp.Version = StatusStale, 0
 				}
 			}
-			ends := rp.Status != StatusRefused && (rp.Status != StatusUnfound || unf)
+			ends := rp.Status != StatusRefused && rp.Status != StatusUntaken && (rp.Status != StatusUnfound || unf)
 			ours := -1
 			if w.r != 0 {
 				if j := slices.IndexFunc(c.reads, func(s int32) bool { return c.ops[s].id == w.r }); j >= 0 {
@@ -404,6 +451,11 @@ func plainLists(seed uint64, plant clientPlants, n *plainCounts) (err error) {
 			}
 			if ours < 0 {
 				n.late++
+			} else if o := list[ours]; rp.Status == StatusUntaken && o.kind == KindWrite && o.sends == 1 {
+				heard[o.id] = true
+				o.id, o.sent, o.sends, o.untaken = 0, false, 0, true
+				were = append(were, o)
+				n.untaken++
 			} else if ends {
 				want = append(want, Completion{Token: list[ours].token, Status: rp.Status, Version: rp.Version})
 				if w.r == 0 {
@@ -472,7 +524,7 @@ func plainLists(seed uint64, plant clientPlants, n *plainCounts) (err error) {
 			for _, o := range list {
 				want = append(want, Completion{Token: o.token, Status: StatusMissing})
 			}
-			list = nil
+			list, were = nil, nil
 			old := c
 			if below(3) == 0 {
 				old.Abandon(ctx, &out)
@@ -539,6 +591,14 @@ func plainLists(seed uint64, plant clientPlants, n *plainCounts) (err error) {
 	for round := 0; len(list) > 0; round++ {
 		if round > 5000 {
 			return fmt.Errorf("%d parts are never answered", len(list))
+		}
+		if slices.ContainsFunc(list, func(o *plainOp) bool { return o.untaken }) {
+			ctx.Now += ClientRetryMax
+			c.OnEvent(ctx, &core.Event{Kind: core.EvTimer, Timer: ClientTimer}, &out)
+			if e := sync(nil); e != nil {
+				return fmt.Errorf("the end: %w", e)
+			}
+			continue
 		}
 		o := list[0]
 		if o.kind == KindRead || o.id == 0 {

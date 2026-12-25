@@ -22,8 +22,8 @@ func TestAWriteWaitsWhileOnlyMountsNotHeardFromFillThePool(t *testing.T) {
 		want                  Status
 		why                   string
 	}{
-		{880, 20, 20, StatusRefused, RefusedUnheard}, {880, 20, 1, StatusRefused, RefusedUnheard}, {880, 20, 0, StatusNoSpace, RefusedLimit},
-		{895, 20, 16, StatusRefused, RefusedUnheard}, {895, 20, 15, StatusNoSpace, RefusedLimit}, {896, 20, 17, StatusRefused, RefusedUnheard},
+		{880, 20, 20, StatusUntaken, RefusedUnheard}, {880, 20, 1, StatusUntaken, RefusedUnheard}, {880, 20, 0, StatusNoSpace, RefusedLimit},
+		{895, 20, 16, StatusUntaken, RefusedUnheard}, {895, 20, 15, StatusNoSpace, RefusedLimit}, {896, 20, 17, StatusUntaken, RefusedUnheard},
 		{896, 20, 16, StatusNoSpace, RefusedLimit}, {900, 20, 20, StatusNoSpace, RefusedLimit}, {880, 19, 19, StatusOK, RefusedLimit},
 	} {
 		fill := func() {
@@ -36,7 +36,7 @@ func TestAWriteWaitsWhileOnlyMountsNotHeardFromFillThePool(t *testing.T) {
 		if v := c.reps[0].Store().FillView(); st != x.want || v.Refused != x.why {
 			t.Fatalf("X at %d with %d granted, %d of them for mounts not heard from: %v, facts %q, want %v, %q", x.live, x.grants, x.unheard, st, v.Refused, x.want, x.why)
 		}
-		if rp := c.reply(id); st == StatusRefused && (rp.Epoch != c.table.Epoch || rp.Interval == 0) {
+		if rp := c.reply(id); st == StatusUntaken && (rp.Epoch != c.table.Epoch || rp.Interval == 0) {
 			t.Fatalf("refused as %+v, which has its client wait for a table newer than %d", rp, c.table.Epoch)
 		}
 		fill()

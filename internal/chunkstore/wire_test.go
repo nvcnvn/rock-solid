@@ -402,6 +402,7 @@ func TestWireRejectsIntervalZero(t *testing.T) {
 		"activation":     AppendReport(nil, &Report{Activations: []PGReport{{pg, 64}}}),
 		"recovery":       AppendReport(nil, &Report{Recovered: []PGReport{{pg, 64}}}),
 		"refusal":        AppendResponse(nil, &Response{Kind: KindReply, Status: StatusRefused, Epoch: 80}),
+		"untaken":        AppendResponse(nil, &Response{Kind: KindReply, Status: StatusUntaken, Epoch: 80}),
 	} {
 		mustMalformed(t, what, b, 0)
 	}
@@ -411,7 +412,7 @@ func TestWireRejectsBadFields(t *testing.T) {
 	for _, c := range []struct {
 		k  Kind
 		st Status
-	}{{KindAck, StatusMismatch}, {KindAck, StatusMissing}, {KindReply, StatusMissing}, {KindReadReply, StatusNoSpace}, {KindReadReply, StatusMismatch}, {KindAck, StatusStale}, {KindReadReply, StatusStale}, {KindAck, StatusDeleted}, {KindReply, 8}, {KindAck, 255}} {
+	}{{KindAck, StatusMismatch}, {KindAck, StatusMissing}, {KindReply, StatusMissing}, {KindReadReply, StatusNoSpace}, {KindReadReply, StatusMismatch}, {KindAck, StatusStale}, {KindReadReply, StatusStale}, {KindAck, StatusDeleted}, {KindAck, StatusUntaken}, {KindReadReply, StatusUntaken}, {KindReply, StatusUntaken + 1}, {KindReply, 16}, {KindAck, 255}} {
 		mustMalformed(t, "a status its reply kind does not take", AppendResponse(nil, &Response{Kind: c.k, Status: c.st, Interval: 1}), 0)
 	}
 	mustMalformed(t, "an expected version on a recovery write", AppendUpdate(nil, &Update{Kind: KindRecover, PG: wirePG, Len: core.ChunkSize, Version: MakeVersion(1, 1), HasExpect: true, Expect: MakeVersion(1, 1)}), 0)
