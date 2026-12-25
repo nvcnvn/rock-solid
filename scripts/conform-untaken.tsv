@@ -83,6 +83,8 @@ recall	Reregister	-	the cache modes are not built
 recall	Resend	-	the cache modes are not built
 recall	Stat	-	no line is a read
 recall	TimeoutAnswer	-	the cache modes are not built
+recall	TruncateAnswer	-	enabled only with TruncateAnswers on: a trace takes the landing as Truncate, and the answer as a line of its own that changes no state
+recall	TruncateLand	Truncate	enabled only with TruncateAnswers on: a trace takes the landing as Truncate, and the answer as a line of its own that changes no state
 recall	TruncateShown	-	enabled only with TruncateSetsShown off
 recall	TruncateSkipped	-	enabled only with GrantTruncFetches off
 recall	Unlock	-	enabled only with SplitCommit off: a release takes steps of its own
