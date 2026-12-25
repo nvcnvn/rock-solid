@@ -25,6 +25,12 @@ func (l *LostRecord) OnlyBlobs() bool {
 	return l.Entries != nil && !slices.ContainsFunc(l.Entries, func(e Entry) bool { return e.Kind != EntryBlob })
 }
 
+// lostUnknown reports a lost record that may have named chunks, over which the disk's word proves no write absent, so a
+// block that hides another needs no failure of its own. One of blobs alone leaves the disk's word standing.
+func (r *Recovery) lostUnknown() bool {
+	return slices.ContainsFunc(r.lost, func(l LostRecord) bool { return !l.OnlyBlobs() })
+}
+
 // deadHeader is the first block of a record header that every read finds rotted after it landed, and LSN lsn's
 // (placeRot): a header of no entries at place at whose checksum is inverted. Past its fields it keeps the bytes of
 // was, what lay there, for a person to read.
