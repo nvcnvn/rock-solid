@@ -146,9 +146,10 @@ that reads the record while another can't. Put the first voter on the newer buil
 A node of one build and a node of the next talk only while the next build keeps the chunk store's,
 the metadata's and the admin requests' messages as they were ([What does not work
 yet](../concepts/guarantees.md#what-does-not-yet)). If it changes one, the first node never reads
-HEALTHY again and the walk stops there: put that node back on the previous build, then upgrade with
-everything stopped. The builds of 2026-12-25 and later changed the chunk store's, so coming from an earlier
-one takes these steps:
+HEALTHY again and the walk stops there. Every placement group with a disk of that node serves nothing
+until the node is back on the previous build: on three nodes with three copies, that is all of them. Put it
+back, then upgrade with everything stopped. The builds after 2026-12-25 changed the chunk store's, so
+coming from an earlier one takes these steps:
 
 1. Stop every workload that mounts a volume (`kubectl scale ... --replicas=0`), and wait until
    `kubectl get volumeattachment` lists none of the driver's.
