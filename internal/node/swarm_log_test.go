@@ -117,6 +117,7 @@ func (p *swarmProc) logTook(op sim.Op) {
 	if op.Output[0] != 0 {
 		l.lost, p.failed = true, true
 	}
+	lg.heard(p.m, p.fh, kind, op.Output[0] == 0)
 	switch {
 	case kind == sim.FileLock && op.Input[1] == 1:
 		if op.Output[0] != 0 {
@@ -147,7 +148,7 @@ func (p *swarmProc) logTook(op sim.Op) {
 			w.fail(fmt.Errorf("client %d on mount %d, holding the log's lock since %d: %w", p.client, p.m.k, l.granted, err))
 			return
 		}
-		w.logReads++
+		w.logReads, w.logHoles = w.logReads+1, lg.holes
 	case kind == sim.FileAppend && op.Output[0] == 0 && op.Output[1] != swarmRec:
 		w.fail(fmt.Errorf("client %d on mount %d: %s wrote %d bytes", p.client, p.m.k, swarmCall(op), op.Output[1]))
 	case l.letGo:
@@ -165,25 +166,56 @@ func (p *swarmProc) logTook(op sim.Op) {
 // swarmLog is what the log file must hold: done, the records a reader under the lock found, in order,
 // then pend, those appended since. A reader finds each of pend that is certain, its let-go having
 // succeeded, and any of the rest. What it misses stays missing, and what it finds stays, but for a
-// record not certain that its own mount appended, whose daemon may hold it uncommitted yet.
+// record not certain that its own mount appended, whose daemon may hold it uncommitted yet. A record
+// that its writer was told is lost, or whose writer died, may leave a hole, id 0, before a later one: the daemon that
+// died with it had placed that one behind it.
 type swarmLog struct {
 	done         []uint64
 	pend         []logRec
 	ids          uint64
 	holder, last *swarmProc
+	holes        int
 }
 
+// logRec is a record appended through handle fh of mount m in a hold granted at granted. The first word its writer had of it
+// stands: failed is set by a call of the handle that failed, but for a read, and synced by an fsync or a close that succeeded.
 type logRec struct {
-	id      uint64
-	mount   int
-	certain bool
+	id                      uint64
+	m                       *swarmMount
+	fh                      uint64
+	granted                 core.Tick
+	certain, failed, synced bool
+}
+
+// lost reports whether the record may be lost for good: its writer was told so, or, with no word yet, its daemon died with
+// writes of its handle or its mount left the session. One whose fsync or close succeeded is not.
+func (r *logRec) lost() bool {
+	return r.failed || !r.synced && (r.m.lost[r.fh] || r.m.left(r.granted))
+}
+
+func (r logRec) String() string {
+	return fmt.Sprintf("{%#x of mount %d, certain %t, lost %t}", r.id, r.m.k, r.certain, r.lost())
 }
 
 func (lg *swarmLog) append(p *swarmProc) uint64 {
 	lg.ids++
 	id := lg.ids<<16 | uint64(p.client)
-	lg.pend = append(lg.pend, logRec{id: id, mount: p.m.k})
+	lg.pend = append(lg.pend, logRec{id: id, m: p.m, fh: p.fh, granted: p.log.granted})
 	return id
+}
+
+// heard takes the answer to a call through handle fh of mount m, after the records appended through it.
+func (lg *swarmLog) heard(m *swarmMount, fh, kind uint64, ok bool) {
+	for i := range lg.pend {
+		r := &lg.pend[i]
+		switch {
+		case r.m != m || r.fh != fh || r.failed || r.synced:
+		case !ok:
+			r.failed = kind != sim.FileRead
+		case kind == sim.FileFsync || kind == sim.FileClose:
+			r.synced = true
+		}
+	}
 }
 
 // kept takes the let-go of record id: every later reader finds it.
@@ -204,7 +236,7 @@ func (lg *swarmLog) read(from int, data []byte, own uint64, mount int) error {
 	var ids []uint64
 	for i := 0; i+swarmRec <= len(data); i += swarmRec {
 		id := binary.LittleEndian.Uint64(data[i:])
-		if !slices.Equal(data[i:i+swarmRec], recordBytes(id)) {
+		if !slices.Equal(data[i:i+swarmRec], recordBytes(id)) && !slices.Equal(data[i:i+swarmRec], make([]byte, swarmRec)) {
 			return fmt.Errorf("record %d reads % x", from+i/swarmRec, data[i:i+swarmRec])
 		}
 		ids = append(ids, id)
@@ -218,20 +250,32 @@ func (lg *swarmLog) read(from int, data []byte, own uint64, mount int) error {
 	}
 	found := ids[len(old):]
 	i, settled := 0, 0
-	var open []logRec
+	var open, holes []logRec
 	for _, r := range lg.pend {
-		if i < len(found) && found[i] == r.id {
-			if i++; len(open) == 0 && (r.certain || r.mount != mount) {
+		switch {
+		case i < len(found) && found[i] == r.id:
+			if i++; len(open) == 0 && (r.certain || r.m.k != mount) {
 				settled = i
 			} else {
-				open = append(open, r)
+				open = append(append(open, holes...), r)
 			}
-		} else if r.certain || r.id == own {
-			return fmt.Errorf("record %#x is missing: records from %d read %#x, want %#x and then of %+v", r.id, from, ids, old, lg.pend)
+			holes = nil
+		case r.certain || r.id == own:
+			return fmt.Errorf("record %#x is missing: records from %d read %#x, want %#x and then of %v", r.id, from, ids, old, lg.pend)
+		case i < len(found) && found[i] == 0 && r.lost():
+			i, holes = i+1, append(holes, r)
 		}
 	}
 	if i < len(found) {
-		return fmt.Errorf("record %#x is out of place: records from %d read %#x, want %#x and then of %+v", found[i], from, ids, old, lg.pend)
+		return fmt.Errorf("record %#x is out of place: records from %d read %#x, want %#x and then of %v", found[i], from, ids, old, lg.pend)
+	}
+	if len(holes) > 0 {
+		return fmt.Errorf("the log ends in zeros: records from %d read %#x, want %#x and then of %v", from, ids, old, lg.pend)
+	}
+	for _, id := range found[:settled] {
+		if id == 0 {
+			lg.holes++
+		}
 	}
 	lg.done, lg.pend = append(lg.done, found[:settled]...), open
 	return nil
