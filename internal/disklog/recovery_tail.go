@@ -58,9 +58,9 @@ type laneScan struct {
 // take puts the next record in LSN order into the chain, or past its end.
 func (r *Recovery) take(ctx *core.Context, d *DecodedRecord, seg, block uint32, merge, torn bool, out *Output) {
 	lsn := d.Record.LSN
-	if lsn > r.expected && !r.gapped && r.vouched(r.expected) && r.fillHoles(r.expected, lsn) {
-		r.lose(r.expected, lsn)
-		r.expected = lsn
+	for g := r.expected; g < lsn && !r.gapped && r.vouched(g) && r.fillHoles(g, g+1); g++ {
+		r.lose(g, g+1)
+		r.expected++
 	}
 	switch {
 	case torn || r.gapped:
