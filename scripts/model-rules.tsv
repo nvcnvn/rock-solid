@@ -408,6 +408,9 @@ voldel/neg-restore-old-interval	chunkstore.endedCompletes	TestAPunchOrderedBefor
 voldel/neg-restore-old-punch	chunkstore.sweepsUnlisted	TestASweepersPunchIsOrderedOnlyWhileTheVolumeIsListed
 voldel/neg-restore-old-purge	chunkstore.purgesDropped	TestAPurgersPunchIsOrderedOnlyFromAGroupNoRestoreDropped
 voldel/neg-restore-old-sweep	chunkstore.endedCompletes	TestAPunchOrderedBeforeItsNodeHeardOfARestoreFreesNothing
+voldel/neg-restore-open-all	open	A purge ordered before a restore frees nothing that is in doubt
+voldel/neg-restore-open-alone	open	A purge ordered before a restore frees nothing that is in doubt
+voldel/neg-restore-open-restart	open	A purge ordered before a restore frees nothing that is in doubt
 voldel/neg-restore-table-first	meta.tableFirst	TestANodeIsSentNoPlacementTableAheadOfTheSessionTable
 voldel/neg-stray-landed	chunkstore.strayLanded	TestAListedVolumesWriteIsRefusedAndItsPunchOrdered
 voldel/neg-up-disks-only	chunkstore.upMembersOnly	TestADiskMarkedDownIsNotSweptPastItsChunks

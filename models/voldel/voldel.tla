@@ -71,12 +71,23 @@ CONSTANTS
 \* ordered it in this run. One that restarted since does not know, and takes two nodes failing to matter.
 \* ci-restore-faults replaces OldOrders with Not, which leaves out what is ordered so, to stay within its
 \* budget; ci-restore-old has it under the same faults, on one chunk.
+\* What the rules leave (#546) three negative configurations show, each with every rule and more faults than the ci
+\* ones have: neg-restore-open-restart, two disks failing; neg-restore-open-alone, a placement group that serves
+\* with one copy (MayBeAway replaced with Two); and neg-restore-open-all, a group whose members were all on
+\* machines that stood still (AllStood). There a punch is answered in the interval of before, so it lands as any
+\* other does. That holds while no member fails later, so AllStood goes with MaxDowns = 1, which the disk that was
+\* down already uses up. The other two leave that case out (SomeHeard): some disk that is up did not stand still.
 Purges == FALSE
 Purging == TRUE
 DroppedRefused == TRUE
 SessionsFirst == TRUE
 EndedDropped == TRUE
 OldOrders == TRUE
+AllStood == FALSE
+SomeHeard == FALSE
+MayBeAway == 1
+Two == 2
+Yes == TRUE
 Not == FALSE
 
 VARIABLES
@@ -213,7 +224,7 @@ Delete ==
 Restore(still) ==
     /\ record = "deleting" \/ (Purges /\ record = "live")
     /\ restores < MaxRestores
-    /\ still \subseteq up /\ still # Disks \ lost
+    /\ still \subseteq up /\ still # Disks \ lost /\ (AllStood => still = up) /\ (SomeHeard => still # up)
     /\ restores' = restores + 1
     /\ old' = still
     /\ record' = IF RestoreEnds THEN "live" ELSE record
@@ -301,7 +312,7 @@ Punch(d, c) ==
 Order(p, c, purge) ==
     /\ p \in up /\ ~Waits(c) /\ (p \in old /\ SessionsFirst => OldOrders)
     /\ nv' = nv + 1
-    /\ IF p \in old /\ SessionsFirst
+    /\ IF p \in old /\ SessionsFirst /\ ~(AllStood /\ up \subseteq old)
        THEN /\ \E also \in SUBSET ((up \cap old) \ {p}) :
                 gated' = gated \cup {[c |-> c, v |-> nv + 1, by |-> {p}, on |-> also \cup {p}, purge |-> purge]}
             /\ UNCHANGED <<ver, live>>
@@ -314,11 +325,11 @@ Order(p, c, purge) ==
 Ended(g) == IF g.purge THEN DroppedRefused ELSE SweepListed /\ record # "deleting"
 
 \* The placement group of punch g peers in a newer interval, among its up members that heard the restore
-\* and with at most one away, as a pool's min_live has it: those that logged the punch complete it if
+\* and with at most MayBeAway away, as a pool's min_live has it: those that logged the punch complete it if
 \* every one of them did and the one that ordered it does not disown it, else it is dropped.
 Decide(g) ==
     LET in == up \ old
-    IN /\ in # {} /\ Cardinality(in) >= Cardinality(Disks \ lost) - 1
+    IN /\ in # {} /\ Cardinality(in) >= Cardinality(Disks \ lost) - MayBeAway
        /\ gated' = gated \ {g}
        /\ IF in \subseteq g.on /\ ~(EndedDropped /\ Ended(g) /\ g.by \cap in # {})
           THEN /\ ver' = [d \in Disks |-> IF d \in in THEN [ver[d] EXCEPT ![g.c] = g.v] ELSE ver[d]]

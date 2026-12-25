@@ -56,6 +56,7 @@ deleted, until the last storage node stops.
 
     Power off a node you cannot reach: left running, it goes on freeing data whose every copy is on such nodes.
     A paused or suspended virtual machine is not stopped: power it off, and start it fresh in step 6 rather than resume it.
+    Resumed after the restore, it may free data of the restored files, which then reads zeros.
 
 2. Stop every workload that mounts a volume, then every mounter:
 
@@ -106,9 +107,15 @@ deleted, until the last storage node stops.
    workloads. A pod that still stays `Terminating` holds a [hung
    mount](troubleshoot.md#io-hangs-on-a-mount-after-its-mounter-restarted).
 
+   If a storage node's machine was resumed from a pause after all, stop or restart no storage node until `status` shows
+   every one up and reads as before the failure: a restart before that can lose data that the resumed node was about to free.
+   Data it already freed is gone, and step 4 listed the lost files before that. So in step 7 compare every file of the
+   volumes and directories deleted since the export, not only the listed ones.
+
 7. **Check:** `status` reads as before the failure, and `explain group` lists each metadata group led. Then compare
-   the files step 4 listed with another copy, or by the application's own checks. If you skipped step 4, compare every
-   file of the volumes and directories deleted since the export: where data was freed, a file reads zeros, with no error.
+   the files step 4 listed with another copy, or by the application's own checks. If you skipped step 4, or a machine was
+   resumed from a pause, compare every file of the volumes and directories deleted since the export: where data was freed,
+   a file reads zeros, with no error.
 
 **If the command stops before it is done**, `status` reads UNAVAILABLE and says `restore unfinished`. Nothing more
 is lost: stop the storage nodes and mounters again and run step 5 again, from the same export. It starts over. The
@@ -161,8 +168,8 @@ export brings it back.
 - **Every metadata change since the export:** a file created after it is gone, and so is what applications had not
   yet synced when the storage stopped.
 - **What the disks freed** of a deleted file or volume before the last storage node stopped. At most 16 chunks a
-  disk for each deleted volume may still go after that. If some placement groups had stopped answering before you stopped
-  the nodes, 16 more for each of them, again for each disk and volume.
+  disk for each deleted file or volume may still go after that. If some placement groups had stopped answering before you stopped
+  the nodes, 16 more for each of them, again for each disk and each deleted file or volume.
 - **The holes of a sparse file**, such as a disk image, in `du` alone: a restored one shows its whole size as used, though
   its holes take no space. It reads as before.
 
@@ -194,7 +201,7 @@ It can also miss:
   bytes, then zeros up to its old size;
 - chunks whose freeing was on its way when the node stopped. At most 16 chunks a disk for each deleted file or volume may still go
   after that. If some placement groups had stopped answering before you stopped the nodes, 16 more for each of them, again
-  for each disk and volume.
+  for each disk and each deleted file or volume.
 
 It can name a file that lost nothing: one an application punched a hole in, or cut and grew again, before the export; or
 one a disk that was away for a while last knew as deleted.
