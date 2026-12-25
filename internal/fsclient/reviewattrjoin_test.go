@@ -1,6 +1,7 @@
 package fsclient
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
@@ -169,5 +170,27 @@ func TestACreateShowsTheCloseItsRegistrationRead(t *testing.T) {
 	h.settle()
 	if size := h.entry(u).Attr.Size; size != 4096 {
 		t.Errorf("the create is answered with size %d after its open's registration read 4096", size)
+	}
+}
+
+// As TestAWriteAfterAToldLossChangesTheState, with no fsync before the write: that test's fsync commits what the file owes, so its write changes the
+// state with or without the rule (count's owed).
+func TestAWriteBeforeAnyFsyncOfAToldLossChangesTheState(t *testing.T) {
+	h := newMount(t, Config{})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, words(1, 0, 4096)))
+	h.ok(h.datasync(ino, fh))
+	h.ok(h.write(ino, fh, 4096, words(2, 0, 4096)))
+	h.crash()
+	heard := func() bool {
+		return slices.ContainsFunc(h.m.Unreported(nil), func(l Unreported) bool { return l == Unreported{ino, Heard} })
+	}
+	if !heard() {
+		t.Fatal("the state does not say that each handle is to hear of all that is lost")
+	}
+	h.m.changed = false
+	h.ok(h.write(ino, fh, 0, words(3, 0, 4096)))
+	if heard() || !h.m.changed {
+		t.Errorf("the write is answered; the state says that each handle heard of all that can be lost: %t, it is written anew: %t", heard(), h.m.changed)
 	}
 }
