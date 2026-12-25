@@ -58,3 +58,39 @@ func TestAPunchEndedBetweenTwoPagesOfAnAnswerFreesNothing(t *testing.T) {
 		})
 	}
 }
+
+// A machine that stood still through a metadata restore ordered a punch, and its disk answers the peering of the group's next primary with it. It hears that
+// the restore ended the purger, and only then comes a copy of the primary's first ask, sent as the answer was slow, and then the list decided from that
+// answer. The disk has dropped the punch, and refuses the list: no group serves with a copy that counts as whole and is not. Planted,
+// the disk takes the list and the two copies differ.
+func TestAListMadeFromAnAnswerTakenBackIsRefused(t *testing.T) {
+	t.Parallel()
+	for _, planted := range []bool{false, true} {
+		ch := chunkIn(pg0, 1, 0)
+		c, _ := punchedAway(t, 3, PurgerSession(3), []core.ChunkID{ch}, 0, false)
+		c.reps[0].plant.listTakenBack = planted
+		h := c.holdLists(0)
+		next := c.next(func(t *Table) { ledBy(2)(t); mark(t, pg0, 3, MarkDown) })
+		c.noteTable(&next)
+		c.hand(next, 0, 1)
+		c.untilHeld(h, pg0)
+		c.setSessions(SessionTable{Version: 6, Next: 2, Live: []uint64{1}, Purgers: 4}, 0, 1)
+		c.call(0, func(ctx *core.Context, r *Replica, out *ReplicaOutput) {
+			arrives(t, ctx, r, c.loops[1], h.asks[pg0], out)
+		})
+		c.runFor(10_000)
+		c.drop = nil
+		c.call(0, func(ctx *core.Context, r *Replica, out *ReplicaOutput) {
+			arrives(t, ctx, r, c.loops[1], h.lists[pg0], out)
+		})
+		c.runFor(3_000_000)
+		if !c.active() {
+			c.handUp(func(t *Table) { _, e := t.entry(pg0); setInterval(t, pg0, e.Interval+1) })
+			c.runFor(3_000_000)
+		}
+		read := c.readNow(pg0, ch, 0, core.BlockSize)
+		if got := c.diskBlock(0, ch, 0); bytes.Equal(got, read) == planted {
+			t.Errorf("planted %v: the group serves, disk 1 holds %x, and the chunk reads %x", planted, got[:4], read[:4])
+		}
+	}
+}
