@@ -30,17 +30,40 @@ func (c *rcluster) handUp(edit func(t *Table)) {
 	}
 }
 
-// oldPunch has the primary of a chunk order a punch of session's in interval 1 with disk away crashed, then hear table
-// ended, as a node that stood still through a metadata restore does, and peer in interval 2 with that disk marked down. It
-// returns the cluster, with that disk still away, the chunk, and the requests of the punch and, for a purger, of a client's write behind it.
-func oldPunch(t *testing.T, replicas int, session uint64, ended SessionTable, planted bool) (c *rcluster, ch core.ChunkID, ids []core.RequestID) {
-	tbl := rtable(1, uint8(replicas-1))
+// clusterOf is a cluster of one placement group with that many copies.
+func clusterOf(t *testing.T, replicas int, minLive uint8) *rcluster {
+	tbl := rtable(1, minLive)
 	p := &tbl.Pools[0]
 	p.Replicas = uint8(replicas)
 	for i := range p.PGs {
 		p.PGs[i].Members = p.PGs[i].Members[:replicas]
 	}
-	c = newRCluster(t, tbl)
+	return newRCluster(t, tbl)
+}
+
+// back starts disk d's node, unless it is up, once every node is done being away.
+func (c *rcluster) back(d int) {
+	if !c.s.Node(uint32(d)).Up() {
+		c.runFor(awayFor)
+	}
+	if !c.s.Node(uint32(d)).Up() {
+		c.s.Restart(uint32(d))
+	}
+	c.runFor(1_000_000)
+}
+
+// oldPunch is orderedBefore, after which the group peers in its next interval with the disk that is away marked down.
+func oldPunch(t *testing.T, replicas int, session uint64, ended SessionTable, planted bool) (*rcluster, core.ChunkID, []core.RequestID) {
+	c, ch, ids := orderedBefore(t, replicas, uint8(replicas-1), session, ended, planted)
+	c.handUp(func(t *Table) { mark(t, pg0, uint32(replicas), MarkDown) })
+	return c, ch, ids
+}
+
+// orderedBefore has the primary of a chunk order a punch of session's with the last disk crashed, then hear table ended, as
+// a node that stood still through a metadata restore does. It returns the cluster, with that disk still away and not
+// marked down, the chunk, and the requests of the punch and, for a purger, of a client's write behind it.
+func orderedBefore(t *testing.T, replicas int, minLive uint8, session uint64, ended SessionTable, planted bool) (c *rcluster, ch core.ChunkID, ids []core.RequestID) {
+	c = clusterOf(t, replicas, minLive)
 	for _, r := range c.reps[:replicas] {
 		r.Store().plant.endedCompletes = planted
 	}
@@ -74,7 +97,6 @@ func oldPunch(t *testing.T, replicas int, session uint64, ended SessionTable, pl
 		}
 	}
 	c.setSessions(ended, 0, replicas-2)
-	c.handUp(func(t *Table) { mark(t, pg0, uint32(away+1), MarkDown) })
 	return c, ch, ids
 }
 
@@ -146,5 +168,84 @@ func TestAPunchOrderedBeforeItsNodeHeardOfARestoreFreesNothing(t *testing.T) {
 				})
 			}
 		}
+	}
+}
+
+// What the drop above leaves open (#546; models/voldel's neg-restore-open-restart, neg-restore-open-alone and
+// neg-restore-open-all): with one failure more, or with every copy not marked down on machines that stood still, the punch
+// frees the chunk of the restored file, on every disk once all are back. The operator avoids the first two by having every
+// node back before another one stops. A case that keeps the chunk is closed: take it out here, in the model and in
+// docs/design/safe-operations.md.
+func TestAPunchOrderedBeforeItsNodeHeardOfARestoreStillFreesAChunkAfterAnotherFailure(t *testing.T) {
+	now := SessionTable{Version: 6, Next: 2, Live: []uint64{1}, Purgers: 4}
+	next := func(t *Table) { _, e := t.entry(pg0); setInterval(t, pg0, e.Interval+1) }
+	check := func(t *testing.T, c *rcluster, ch core.ChunkID, disks int, kept bool) {
+		t.Helper()
+		for d := range disks {
+			c.back(d)
+		}
+		c.handUp(func(t *Table) {
+			for d := range disks {
+				mark(t, pg0, uint32(d+1), MarkUp)
+			}
+		})
+		for d := range disks {
+			if got := c.diskBlock(d, ch, 0); (got[0] == 0x11) != kept {
+				t.Errorf("disk %d holds %#x, want the chunk kept %v", d+1, got[0], kept)
+			}
+		}
+	}
+	for _, o := range []struct {
+		name     string
+		replicas int
+		minLive  uint8
+		leaves   bool // the primary stays away, and the other disk that logged the punch leads
+		kept     bool
+	}{
+		{"the primary restarts, 2 copies", 2, 1, false, false},
+		{"the primary restarts, 3 copies", 3, 2, false, false},
+		{"the primary restarts, 2 copies that serve only together", 2, 2, false, true},
+		{"the primary goes away, 3 copies that serve with one", 3, 1, true, false},
+	} {
+		for _, allBack := range []bool{false, true} {
+			t.Run(o.name+map[bool]string{true: "/every node back first"}[allBack], func(t *testing.T) {
+				t.Parallel()
+				c, ch, _ := orderedBefore(t, o.replicas, o.minLive, PurgerSession(3), now, false)
+				if allBack {
+					c.back(o.replicas - 1)
+					c.handUp(next)
+				}
+				if o.leaves {
+					c.s.CrashFor(0, awayFor)
+				} else if c.s.CrashRandom(0); !c.s.Node(0).Up() {
+					c.s.Restart(0)
+				}
+				c.runFor(1_000_000)
+				c.handUp(func(t *Table) {
+					if next(t); o.leaves {
+						mark(t, pg0, 1, MarkDown)
+					}
+					if !allBack {
+						mark(t, pg0, uint32(o.replicas), MarkDown)
+					}
+				})
+				check(t, c, ch, o.replicas, allBack || o.kept)
+			})
+		}
+	}
+	for _, replicas := range []int{2, 3} {
+		t.Run(map[int]string{2: "the other copy was down before, 2 copies", 3: "the third copy was down before, 3 copies"}[replicas], func(t *testing.T) {
+			t.Parallel()
+			c := clusterOf(t, replicas, uint8(replicas-1))
+			ch := chunkIn(pg0, 1, 0)
+			c.handUp(next)
+			c.writeWhole(pg0, ch, 0, 1, 0x11)
+			c.setSessions(SessionTable{Version: 5, Next: 2, Live: []uint64{1}, Purgers: 3}, 0, replicas-2, replicas-1)
+			c.s.CrashFor(uint32(replicas-1), awayFor)
+			c.handUp(func(t *Table) { mark(t, pg0, uint32(replicas), MarkDown) })
+			c.until(c.update(c.pgFields(pg0), ch, 0, nil, core.ChunkSize, func(u *Update) { u.Session, u.Shard, u.Term = PurgerSession(3), 3, u.Incarnation }))
+			c.setSessions(now, 0, replicas-2)
+			check(t, c, ch, replicas, false)
+		})
 	}
 }
