@@ -1,6 +1,6 @@
 RUNNING (the last seeds and models). DO NOT LAND: a resent `O_TRUNC` open or truncate can drop a write acknowledged after the cut, and an fsync of it returns 0 without it.
 
-One finding blocks; the rest are follow-ups in the spec. Base: `origin/cloud/base-batch1225p`. No note was in the mailbox.
+Two findings lose synced data. The first is new with this change and blocks it. The second is on main too, and is the answer to your note of 07:36. The rest are follow-ups in the spec. Base: `origin/cloud/base-batch1225p`.
 
 ## BLOCKING: the `ctime` guard compares with the wrong ctime
 `internal/fsclient/nodes.go:457`, `tookLeft` (run). The call reads the attributes and the purge entry at once. It ends the claim of any write sent under a ctime older than the file's newest one, where the rule needs the cut's. Another node's chmod, chown, link or commit moves the newest one too:
@@ -17,6 +17,26 @@ The node then reads short, and the next fsync returns 0 with the write outside t
 - **A fix I tried in a scratch checkout, not pushed:** read the attributes first and keep their ctime for the comparison, then read the entry, and only if a claim is older than that ctime. This test passes with it, and so do the author's tests of the rule but the three that count two reads at once (`resenddeletion_test.go:34`, `:78`, `:156`). It costs a round trip more only where a claim may end. I ran only the tests of resent and replayed cuts on it.
 - **The spec hides it:** `purge_resend.tla` takes both reads in one step and says that is safe in any order, as `Doomed` spares a write made since. That comment is wrong once another node moves the version.
 
+## Seed 322167608790: a fault is left, on main too, and a real cluster can meet it
+**The first commit does not cure it, it only moves the schedule.** Inode 0x203 was not freed: the truncate run removes no file. I traced the seed with and without the commits (run):
+
+| Time | What happens, the same in both |
+|---|---|
+| 27,316,169 | client 82 has 23,792 bytes written and 7,080 committed, and truncates to 16,072. The transaction is on its way for 2.8 M ticks. |
+| before 30,086,298 | the node's session ends, 23 to 24, which drops the claim of its uncommitted writes |
+| 30,084,288 | the transaction lands and leaves a purge entry from 16,072 on |
+| 30,086,298 | its answer comes. The node now shows 7,080 bytes, so it takes the truncate for a growth and does not note that a purge is pending |
+| 30,113,762 | write 244, 18,768 to 26,720, is acknowledged without waiting for the purge |
+| 31,112,560 | the purge has zeroed it and ends |
+| 31,170,111 | an fsync of it returns 0 |
+
+The first read that the first commit adds comes at 31,516,752, on another file. The bytes are lost by then, and the later calls differ, so no client reads the zeros.
+
+- **Cause:** `internal/fsclient/ns.go:573`. At the answer `cut` is judged by what the node shows then (`s.Size < shown(n).Size`), not by the transaction it sent. Only `cut` sets `n.lowered`, which makes a write wait for the purge.
+- **Scripted:** `TestAWriteWaitsForThePurgeOfATruncateThatOutlivedItsSession` reads three zero bytes of a synced "new". It fails on main's tip too.
+- **On a real cluster:** a program truncates a file below its own unsynced writes but above the committed size; the node loses its session before the answer comes; a program opens the file again and writes past the new size before the purge ended. No clock has to be wrong.
+- **A fix, not tried:** keep in the op that its transaction was built by `Truncate`, and set `n.lowered` at the answer by that. An `O_TRUNC` open takes the same line.
+
 ## FOLLOW-UP
 1. **`hist.back` hides a cut byte that comes back** (`models/recall/recall.tla:1518-1523`, run). A landing takes its writes out of `hist.failed`, also those a truncate cut. With `\ CutSince(n)` removed from `S`, a late commit brings a purged byte back into the file, and every invariant of `deep-late-commit` still passes. The spec as written does not do this; the net under it has a hole. `back` should leave out what `tf.pz` covers.
    To see it: `deep-late-commit` with regions {0, 1}, 3 writes, no lock, Tier 1 alone, over the history: a writes 1 and commits, writes 0 and sends the commit, is fenced; b truncates to 0, the purge runs, b writes 1 and commits.
@@ -28,7 +48,7 @@ The node then reads short, and the next fsync returns 0 with the write outside t
 |---|---|---|---|
 | `~PurgedSince` | fails, `NoRegrowOverPurge` | passes | |
 | `CutSince = {}` | passes | passes | `PurgedSince` implies it, by reading; both removed fails |
-| `\ CutSince` in `S` | passes | not finished here | follow-up 1 |
+| `\ CutSince` in `S` | passes | passes | follow-up 1 |
 | `Uncovered` | fails, `ExtensionNeverExposes` | passes | |
 | the commit's own writes in `back` | fails | fails | |
 | `failed \ back` | fails | fails | |
@@ -47,3 +67,6 @@ The node then reads short, and the next fsync returns 0 with the write outside t
    - An inode number is never used again (`docs/design/metastore-keys.md:130`), so no file comes back under one (read).
 3. **A second window:** yes, the blocking finding.
 4. **The joined stack:** I found no fault in reading the ten commits against rename, adoption and the symlinks. A successor adopts no claim on a size, so `tookLeft` meets none of a predecessor's.
+
+## Checks
+- **One seed fails, on main's tip too:** `go test ./internal/fsclient -run '^TestTheMountsAdoptionRunKeepsItsInvariantsWritingBack$' -seed 558534199 -seeds.first=558533790`: client 1's close returns 0 though a flush of its file was refused before it. Not looked into.
