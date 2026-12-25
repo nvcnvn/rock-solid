@@ -1,0 +1,13 @@
+# After #508: what its review left, and flushes that a waiting write holds back (#547)
+Read briefs/common.md on origin/cloud/briefs first (`git show origin/cloud/briefs:briefs/common.md`): it holds the rules for every session. Your NAME is window508. Start your branch cloud/window508 at origin/cloud/base-batch1225t-2. Read the review: `git show origin/cloud/review-space508:CLOUD-REPORT.md`; its tests are TestReview508* on that branch.
+Part 1, a commit that can land alone; push it with `READY PART 1: ...` in your report:
+- A test that holds the leader's facts (internal/node/facts.go: unheard_mounts, unheard_blocks, writes_wait) and `status` through a real failover (finding 2).
+- The new failover test in scripts/seeds.sh's list, with a budget by its time a seed (finding 3).
+- The review's TestReview508WhatAMountSaidIsNotUnheard under a name that says what it holds (finding 4), and tests for `d.Blocks != 0` and `pg.ready` if they are one line each.
+- docs/design/capacity.md "other calls and other PGs' writes go on" is wrong past the window: say what is true now. "within 35 s" in internal/ops/rules.go and guarantees.md: say when it is no bound (finding 5).
+Part 2, issue #547:
+- The model first: models/epoch has the resend window. Find with `scripts/model-gate.sh for internal/chunkstore/client.go` what rules the ID and the window keep, and why the window is there (a resend table that must know every ID that may still come).
+- The review suggests a new ID for a write that was refused to be sent again. What makes that safe: is a refusal proof that no member took it, also when an earlier copy of the same request is still under way or was taken in an older interval? If it is not proof, the simple way is wrong. Others to weigh: leave refused writes out of what the window counts from; hold back new writes, not flushes; a window by placement group. Take the simplest TLC passes that costs an ordinary write nothing.
+- A negative configuration for the rule, its Go plant and row in scripts/model-rules.tsv, the review's replay as a regression test, and one through a whole mount: an fsync beside a write that waits ends in its usual time.
+CHECKS: scripts/lint.sh with MODEL_GATE_BASE at your base; `scripts/models.sh ci epoch`; epoch conformance, scripted and seeds 0 to 39 and 20 fresh; internal/chunkstore, internal/meta, internal/fsclient and internal/node whole; 500 fresh seeds each of chunkstore's resend and history runs; pathcost.sh --check; fault-cost.sh; the client's benchmarks with 0 allocations.
+REPORT: READY PART 1 as soon as it stands, then READY; what you did not check.
