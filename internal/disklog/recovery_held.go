@@ -27,14 +27,24 @@ type heldRecord struct {
 // write.
 func (r *Recovery) unsure(d *DecodedRecord) bool {
 	lsn := d.Record.LSN
-	return !r.gapped && (lsn == r.expected || lsn > r.expected && r.vouched(r.expected)) && (d.Layout.SlotBlocks > 0 || d.rot) &&
+	return !r.gapped && r.passes(lsn) && (d.Layout.SlotBlocks > 0 || d.rot) &&
 		lsn > r.maxDurable && lsn+uint64(r.cfg.CommitDepth) > r.maxKnown
 }
 
 // waits reports a record replay holds to read past it: one unsure, or one past a missing LSN no
 // header found so far vouches for, which a later header may yet show lost rather than torn.
 func (r *Recovery) waits(d *DecodedRecord) bool {
-	return r.unsure(d) || !r.gapped && d.Record.LSN > r.expected && !r.vouched(r.expected)
+	return r.unsure(d) || !r.gapped && !r.passes(d.Record.LSN)
+}
+
+// passes reports that every LSN missing before found record lsn is vouched for, as all but the last commit_depth-1 are.
+func (r *Recovery) passes(lsn uint64) bool {
+	for g := max(r.expected, lsn-min(lsn, uint64(r.cfg.CommitDepth)-1)); g < lsn; g++ {
+		if !r.vouched(g) {
+			return false
+		}
+	}
+	return true
 }
 
 // vouched reports a missing LSN g that was durable, by the tail rule: a header found names it
