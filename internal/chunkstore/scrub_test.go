@@ -41,7 +41,9 @@ func TestTheScrubRepairsRotNobodyReads(t *testing.T) {
 func TestTheScrubKeepsItsRate(t *testing.T) {
 	t.Parallel()
 	const period = core.Tick(400_000_000)
-	c := newRClusterWith(t, rtable(4, 2), sim.New(1, sim.DefaultSettings()), scrubbing(period))
+	set := sim.DefaultSettings()
+	set.StaleDen = 0 // a stale ScrubTimer earns the scrub one tick more
+	c := newRClusterWith(t, rtable(4, 2), sim.New(1, set), scrubbing(period))
 	for n := range uint32(40) {
 		c.writeWhole(pg0, chunkIn(pg0, 4, n), 0, 64, byte(n+1))
 	}
