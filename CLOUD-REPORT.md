@@ -1,4 +1,4 @@
-RUNNING: only seeds still go; the verdict so far is LAND
+LAND: nothing blocks it and nothing is worse than main; a pool's split still leaves #524 (finding 1, a fix of a few lines)
 
 Review of part 2 of `cloud/base-refill524` (55a4674c3 and 71504144c; #524, #554). Branch `cloud/review-refill2` stands on 71504144c and holds tests and this report, no product code.
 None of the worst outcomes of the brief could be shown: no old or partial copy counted as the kept version, no acknowledged write was covered, no give-up's dropped copy came back on this build.
@@ -28,7 +28,7 @@ None of the worst outcomes of the brief could be shown: no old or partial copy c
 | --- | --- |
 | records not durable as the interval ends; two intervals at once; then a give-up, a write and a restart | the last acknowledged write |
 | the write of the copy fails, or the node dies before it is durable | refused, and right again once the source is back |
-| the older table again, then the new one twice | the last acknowledged write |
+| the older table again, then the new one again | the last acknowledged write |
 | a checkpoint while the copy is held, or after it landed, then a restart | the last acknowledged write |
 | **index rebuilt in place** while the copy is held, in flight or landed, also with a give-up | the last acknowledged write |
 | a write or a punch held meanwhile; a whole-chunk punch and a write after; a write over a snapshot | right, and the snapshot still reads the version before |
@@ -80,3 +80,32 @@ So the first two should stay in the spec though no configuration needs them.
 
 # Checks
 
+On 71504144c plus my tests, 4 CPUs shared by the runs, so the times are longer than alone. Nobody left a note in the mailbox.
+
+| Check | Result | Time |
+| --- | --- | --- |
+| `internal/chunkstore` whole, in 12 parts | pass | 88 min of one core |
+| fsclient, meta, node, ops, `cmd/rock-solid`, storetest, looptest, tcp, uring, fuse | pass | up to 41 min |
+| 1,000 fresh seeds from 340778247302 of each of 15 runs: give-ups, a member past a lost record, copies reported whole past one, rot, sticky bad regions, faults (one and two pools), primary changes (four runs), a left member (two), two primaries, splits | pass | about 8 h of one core |
+| 100 fresh seeds of the rot run on slot disks, same first seed | pass | 40 min of one core |
+| Conformance: scripted traces | 65 of 65 of the epoch model | 26 min |
+| The resending and sweep runs, seeds 0 to 39 and 20 fresh from 340778247302 | 78 of 78 traces | 48 min |
+| `conform.sh plants` slow, resend, rest1, rest2, each over 2 seeds | the epoch plants as expected; `purge uncheckedRemoval` was not caught on 2 seeds, and is on the 10 its check asks for | 31 min, 20 min |
+| TLC, 26 epoch configurations, one worker each | all as they should | 11 s to 39 min |
+| `scripts/fault-cost.sh` | pass, no row moved | 78 s |
+| `scripts/lint.sh`, `MODEL_GATE_BASE` at 803a7f950, `pathcost.sh --check` in it | pass, no known vulnerability | 3 min |
+| With #551's fix: my tests, and 200 fresh seeds from 340778252302 of its own run, the lost record, the reported whole, the rot and the give-up runs | pass, but for the split | 25 min |
+
+TLC: `ci-former-copy` (180,950 states), `ci-former-copy-giveup` (337,370), `ci-full-late` (89,352), `ci-replay-keeps-later-list`, `ci-former-left`, `-lost`, `-source`, `-stale`, `-under-gated`, `-unproven`, `ci-full`,
+`ci-full-moved`, `-source`, `-source-restart`, `ci-giveup-restart`, `ci-giveup-mute-full`; `neg-late-copy-listed` (breaks `LateCopyServes`), `neg-giveup-forgets-copy` (`SameCopies`), `neg-former-copy-unproven`, `-gated`, `-late-report`,
+`-forgotten`, `-newest-only`, `neg-replay-clears-later-list`, `neg-full-no-source`, `-only-at-decision`.
+
+# Not checked
+
+- The other epoch configurations whose plans set "late": about 50, which the author did not run either. The gate should.
+- The slot-disk rot run at 1,000 seeds, which is 7 hours of one core; the plants over more than 2 seeds; a round; deep TLC.
+- The guards of the spec one by one: I took the code's out instead. In question 6 "fails" and "nothing" are of the tests whose names match the change (refill, give-up, former, lost, split, recover, list and scripted
+  traces), without the seeded runs.
+- A purge, a truncate and a clone by a client, and an upgrade between two real builds: the older build's log was made with the plant that restores the old behaviour.
+
+Tokens: session=da660423-e4cd-52d8-a258-0cbf6e514ebe fresh=333695 cached=20371667 out=74392
