@@ -17,7 +17,7 @@ type peerSizes struct{ page, part, window, pgs int }
 var defaultPeerSizes = peerSizes{page: 800, part: 2600, window: 16, pgs: 4}
 
 // pager is a replica's side of peering in pages: whether anything came since peerSend last looked that may let it send, the requests it has yet to answer, the pass it last took a step in, the number its answers carry beside their PG's lists (answerOf), the
-// pages and parts under way by disk, the missing lists it has some parts of, those it has whole and is to persist, and by PG the answer it last dropped ended punches for.
+// pages and parts under way by disk, the missing lists it has some parts of, those it has whole and is to persist, and by PG the peering it last answered.
 type pager struct {
 	peerSizes
 	due      bool

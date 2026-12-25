@@ -237,6 +237,9 @@ func (r *Replica) answerPeers(ctx *core.Context, out *ReplicaOutput) {
 				chunks[j].Full = true
 			}
 		}
+		if j, ok := r.endedOf(a.pg); ok && !more {
+			r.pager.ended[j].whole = true
+		}
 		r.pager.asks = slices.Delete(r.pager.asks, i, i+1)
 		r.pager.stepAt = ctx.Now
 		r.peerImages = r.st.Images(a.pg.Pool, a.pg.Index, uint32(len(p.PGs)), chunks, r.peerImages[:0])
@@ -522,7 +525,7 @@ func (r *Replica) memberAsk(pg core.PGID, interval uint32, out *ReplicaOutput) {
 	out.Asks = append(out.Asks, a)
 }
 
-// persistAsked takes a primary's missing list for the PG's current interval, persisting it; one for another disk is ignored, one tagged with a newer table waits for that table, and one for an older interval is refused. So is one made from what an earlier run of the store answered, whose replay may have lost what the answer claimed: the interval then waits for the next, which the member asks for. One of a peering this disk has heard a newer one after is ignored, and a copy of the last one it persisted only acknowledged (heardPeerings).
+// persistAsked takes a primary's missing list for the PG's current interval, persisting it; one for another disk is ignored, one tagged with a newer table waits for that table, and one for an older interval is refused. So is one made from what an earlier run of the store answered, whose replay may have lost what the answer claimed, or from an answer this disk has taken something back of (tookBack): the interval then waits for the next, which the member asks for. One of a peering this disk has heard a newer one after is ignored, and a copy of the last one it persisted only acknowledged (heardPeerings).
 func (r *Replica) persistAsked(ctx *core.Context, ev *core.Event, p *Peering, out *ReplicaOutput) bool {
 	_, e := r.table.named(p.PG)
 	switch {
@@ -530,7 +533,7 @@ func (r *Replica) persistAsked(ctx *core.Context, ev *core.Event, p *Peering, ou
 	case p.PG.Epoch > r.table.Epoch:
 		r.park(ctx, ev, p.PG.Epoch, out)
 		return true
-	case e == nil || p.PG.Interval != e.Interval || p.Run != r.run && !r.plant.listPastRestart:
+	case e == nil || p.PG.Interval != e.Interval || p.Run != r.run && !r.plant.listPastRestart, r.tookBack(p.PG.PG, peeringID{ev.Peer, p.ID}):
 		if e != nil && p.PG.Interval == e.Interval {
 			r.memberAsk(p.PG.PG, e.Interval, out)
 		}
