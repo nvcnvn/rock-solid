@@ -13,7 +13,7 @@ that is not zero. To give such a drive to rock-solid, zero its first 64 MiB as [
 
 - **Past the first 64 MiB** the node looks only for the superblock of an old Linux RAID array (`mdadm`
   metadata 0.90 or 1.0, near the drive's end), which `dd` over the start leaves: clear it with `wipefs -a
-  <drive>`. Nothing else there is looked for, so name only drives you mean to give it.
+  <drive>`, with the node stopped, as a running one holds the drive open. Nothing else there is looked for, so name only drives you mean to give it.
 - **These need no `dd`:** a new cloud volume or a new drive that reads as zeros, a sparse file, and a drive
   whose first start was cut short, by a crash or a power cut, while it was formatted.
 - **After `blkdiscard` (TRIM)** many SSDs read as zeros, but Linux doesn't say which do

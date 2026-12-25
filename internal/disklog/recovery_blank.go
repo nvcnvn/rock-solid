@@ -25,7 +25,7 @@ type NotBlankError struct {
 // Error says what lies where and how to clear it.
 func (e *NotBlankError) Error() string {
 	if e.Array {
-		return fmt.Sprintf("%v: a Linux RAID (md) superblock lies near its end, at byte %d; if the array is no longer needed, clear it with wipefs -a, then start again", ErrUnrecognized, e.At)
+		return fmt.Sprintf("%v: a Linux RAID (md) superblock lies near its end, at byte %d; if the array is no longer needed, stop the node, clear it with wipefs -a, then start again", ErrUnrecognized, e.At)
 	}
 	return fmt.Sprintf("%v: byte %d is not zero; if nothing on it is needed, zero its first 64 MiB, then start again", ErrUnrecognized, e.At)
 }
