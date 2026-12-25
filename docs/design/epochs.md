@@ -79,13 +79,13 @@ A primary takes a client's write while its interval number is at least the one i
 
 **One step a pass.** A pass of a disk's loop does at most one step of peering, for all the PGs it leads or answers for: read a page, log one PG's missing list, decide one PG or activate one (`Replica.step`). What else is ready waits for the next pass, which comes at once; a PG that can activate goes first. Anything added to peering that reads the index for each chunk of a PG takes a step too. The disk's heartbeat, its answer to a probe and other PGs' reads and writes leave only when a pass ends. Without the bound, a slow core that took several PGs' answers in one pass kept its disk silent past `node_down_after`; the disk was marked down, every PG of it peered again, and so on without end (#490).
 
-No step counts the lists that became durable: a pass that takes the end of a log round has the index take each list in it and settles its chunks, 0.14 s for a list of 100,000 chunks on the machine below.
+No step counts the lists that became durable: a pass that takes the end of a log round has the index take each list in it and settles its chunks, 0.25 to 0.28 s for a list of 100,000 chunks on the machine below. The index reads the PG's resend table once for the whole list: once a chunk, it took 2.1 s with 512 requests in the table.
 
 A step grows with one PG's chunks, not the disk's:
 
 - **The limit is half a second.** A probe waits for the pass under way and its own, so two steps must fit in `member_timeout`. Simulated while clients write, runs held with steps up to 0.4 s and failed from 0.6 s, with 32 PGs and with 128: disks flap without end. Past 200 ms a step also counts as a stop of the loop ([Failure detection](failure-detection.md)), so the disk's own stall shows later.
-- **That is about 100,000 chunks a PG** on one core of a cloud machine (amd64), and 10,000 on one ten times slower. The longest step there is the decision: 0.37 s for 100,000 chunks with nothing missed, 0.43 s with each overwritten while a disk was away; activation takes up to 0.24 s. The index was in memory.
-- **More PGs make a step smaller.** With the default PG count, 3 disks hold about 13 million small files at the limit (#496).
+- **That is about 80,000 chunks a PG** on one core of a cloud machine (amd64), and 8,000 on one ten times slower. The longest step there is the decision: for 100,000 chunks 0.27 to 0.37 s with nothing missed, and 0.38 to 0.62 s with each overwritten while a disk was away; activation takes up to 0.35 s. The index was in memory.
+- **More PGs make a step smaller.** With the default PG count, 3 disks hold about 10 million small files at the limit (#496).
 
 Rejected: a heartbeat sent from inside a pass, which would report a loop that serves nobody as healthy. Not built: a list or a decision over several passes, and a grace for a disk that just came back until it finished one peering.
 

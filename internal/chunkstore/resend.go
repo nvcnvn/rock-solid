@@ -2,6 +2,7 @@ package chunkstore
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/binary"
 	"math/bits"
 	"slices"
@@ -185,8 +186,7 @@ func (x *Index) trim(e *disklog.Entry, wm uint64) {
 
 // forget removes chunk c's entries of versions above above from intervals before before, at
 // every PG count of the pool's table, where its disk stops holding those versions: a give-up
-// drops them all, and a decision marker listing the chunk those above the version it keeps, which
-// covers a recovery's rewrite, since only a listed chunk is recovered. ponytail: scans the PG's whole table at each PG count, which only these
+// drops them all, and so does a recovery those from before its own. ponytail: scans the PG's whole table at each PG count, which only these
 // rare steps pay; index entries by chunk too if a PG's outstanding writes grow large.
 func (x *Index) forget(pool core.PoolID, c core.ChunkID, above uint64, before uint32) {
 	lowest, ok := x.lowestLevel(pool)
@@ -203,6 +203,44 @@ func (x *Index) forget(pool core.PoolID, c core.ChunkID, above uint64, before ui
 				continue
 			}
 			if ver := binary.LittleEndian.Uint64(v[core.ChunkIDSize:]); ver > above && intervalOf(ver) < before {
+				x.dead = append(x.dead, k...)
+			}
+		}
+	}
+	for k := range slices.Chunk(x.dead, resendKeySize) {
+		x.must(x.tree.Delete(k))
+	}
+}
+
+// forgetSettled is forget for every chunk of x.settled, those decision marker e lists or keeps an image of, from intervals before e's: a chunk's
+// entries of versions above the one it keeps, which covers a recovery's rewrite, since only a listed chunk is recovered. It reads the PG's table once, however long the list.
+func (x *Index) forgetSettled(e *disklog.Entry) {
+	lowest, ok := x.lowestLevel(e.Pool)
+	if !ok || len(x.settled) == 0 || x.plant != nil && x.plant.writerAtLog {
+		return
+	}
+	slices.SortFunc(x.settled, func(a, b ChunkVersion) int {
+		return cmp.Or(compareChunk(a.Chunk, b.Chunk), cmp.Compare(a.Version, b.Version))
+	})
+	x.dead = x.dead[:0]
+	top := bits.TrailingZeros32(uint32(e.Length))
+	for l := int(lowest); l < 32; l++ {
+		// The PG's range at a PG count is the PG it split from, itself, or the PGs it splits into.
+		first, last := e.Owner>>max(top-l, 0), e.Owner>>max(top-l, 0)
+		if l > top {
+			first, last = e.Owner<<(l-top), (e.Owner+1)<<(l-top)-1
+		}
+		x.lo = x.resendPrefix(x.lo[:0], e.Pool, uint8(l), first)
+		x.hi = x.resendPrefix(x.hi[:0], e.Pool, uint8(l), last)
+		x.tree.Iter(&x.it)
+		for ok := x.it.SeekGE(x.lo); ok && len(x.it.Key()) >= len(x.hi) && bytes.Compare(x.it.Key()[:len(x.hi)], x.hi) <= 0; ok = x.it.Next() {
+			k, v := x.it.Key(), x.it.Value()
+			if len(k) != resendKeySize || len(v) != resendValueSize {
+				continue
+			}
+			c, ver := core.ChunkIDFromBytes([core.ChunkIDSize]byte(v)), binary.LittleEndian.Uint64(v[core.ChunkIDSize:])
+			i, named := slices.BinarySearchFunc(x.settled, c, func(s ChunkVersion, c core.ChunkID) int { return compareChunk(s.Chunk, c) })
+			if named && ver > x.settled[i].Version && intervalOf(ver) < e.Interval {
 				x.dead = append(x.dead, k...)
 			}
 		}
