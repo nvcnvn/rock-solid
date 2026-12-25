@@ -1,4 +1,4 @@
-RUNNING: all checks but the fresh seeds are done, and nothing in them stands against landing; the seeds need until about 11:00 UTC on 2026-12-25
+RUNNING: all checks but the fresh seeds are done, and nothing in them stands against landing; the seeds need until about 14:00 UTC on 2026-12-25
 
 # keepjoin2: the kept buffers (#497) on `base-batch1225h-2`
 
@@ -71,7 +71,7 @@ On `9e79337ce` unless named; 4 CPUs, several side by side, so the times are long
 
 | Check | Result |
 | --- | --- |
-| Fresh seeds from 851909445 of each of the 30 seeded tests of `internal/fsclient`, 500 as is and 500 with `-kept`; the three runs that keep their buffers anyway once | running, in rounds of 25 seeds over all tests: 6,300 of 28,500 passed so far, 0 parts failed |
+| Fresh seeds from 851909445 of each of the 30 seeded tests of `internal/fsclient`, 500 as is and 500 with `-kept`; the three runs that keep their buffers anyway once | running, in rounds of 25 seeds over all tests: 14,248 of 28,500 passed so far, 2 failed, one seed as is and with `-kept`, on the base too (below) |
 | `internal/fsclient` whole, 929 tests, as is and with `-kept` | none failed. As is, the slow 81 ran before the last seeds moved: only the plants' scan failed, and it passes since |
 | `internal/node` (219 tests), `cmd/rock-solid` (232) | passed |
 | Every other package of `internal/` and `tools/`, `internal/sim` among them | passed |
@@ -85,6 +85,9 @@ On `9e79337ce` unless named; 4 CPUs, several side by side, so the times are long
 
 **The refused recording:** `CONFORM_DIR=<dir> go test ./internal/fsclient -run '^TestConformPurgeTruncate$' -seed 587399339 -seeds.first=587399322`, then `scripts/conform.sh <dir>/purge-truncate-587399339.trace`: no step for line 339 of 406, a settle put while another
 node writes past the size. `syncjoin-c`'s `purgedata` refuses it too. I did not look for the cause.
+
+**The failing seed, on the base too:** `go test ./internal/fsclient -run '^TestTheMountsSizedRunKeepsItsInvariants$' -seed 851909692 -seeds.first=851909670`: a write is refused `ENOSPC` where the run finds the volume has room. The base fails at the same instant, with the same call, and
+`-kept` changes nothing. The parts it ended were run on behind it. I did not look for the cause.
 
 ## Not checked
 
