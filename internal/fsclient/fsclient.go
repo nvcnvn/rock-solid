@@ -206,6 +206,8 @@ type plants struct {
 	// cutUnmarked has the answer of the node's own call bring another node's cut unmarked, so an
 	// extension does not wait for its purge.
 	cutUnmarked bool
+	// cutAsShown marks a truncate's own cut only where the node shows a size past it as the answer comes.
+	cutAsShown bool
 	// truncShownSkipped takes a truncate to the size of the node's own uncommitted writes for one
 	// that changes nothing.
 	truncShownSkipped bool
@@ -424,6 +426,8 @@ type op struct {
 	write bool
 	// carry is a SETATTR of times that commits the node's writes acknowledged before it.
 	carry bool
+	// cuts is a call whose Txn cuts the file below the size the node showed as it was built, which may leave a purge.
+	cuts  bool
 	creds Creds
 	// xval is a SETXATTR's value.
 	xval []byte

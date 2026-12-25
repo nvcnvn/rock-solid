@@ -299,6 +299,7 @@ recall/neg-sync-no-mtime	fsclient.datasyncUnstamped	TestAnotherNodeSeesAnFdatasy
 recall/neg-sync-no-mtime-lock	fsclient.datasyncUnstamped	TestALockCarriesAnFdatasyncedWriteOfAHolderThatDied
 recall/neg-sync-no-mtime-open	fsclient.datasyncUnstamped	TestAnotherNodeSeesAnFdatasyncedWrite
 recall/neg-timeout-answer	open	Cache modes under the seeded run
+recall/neg-truncate-answer	fsclient.cutAsShown	TestACutMarkedAsShownLosesTheNextWriteToThePurge
 recall/neg-truncate-cuts-append	open	Write-shared I/O
 recall/neg-truncate-keeps-claim	fsclient.truncKeepsClaim	TestANodeShowsALowerCutAfterItsOwnTruncate
 recall/neg-truncate-no-key	open	Write-shared I/O
