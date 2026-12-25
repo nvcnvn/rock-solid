@@ -32,21 +32,6 @@ func twoDisksDownSweep(t *testing.T, seed uint64, p purgePlants) (left int, err 
 		return uint32(slices.IndexFunc(c.Disks(), func(d meta.DiskEntry) bool { return d.Node == node })) + 1
 	}
 	down := []uint32{diskOf(r.ns[0].id), diskOf(r.ns[1].id)}
-	pgs := c.Table().Pools[0].PGs
-	stops := func(id core.ChunkID) bool {
-		ms := pgs[core.PGIndexOf(id.Hash(), uint32(len(pgs)))].Members
-		return !slices.ContainsFunc(down, func(d uint32) bool {
-			return !slices.ContainsFunc(ms, func(m chunkstore.Member) bool { return m.Disk == d })
-		})
-	}
-	var stuck, healthy []core.ChunkID
-	for _, id := range r.chunks() {
-		if stops(id) {
-			stuck = append(stuck, id)
-		} else {
-			healthy = append(healthy, id)
-		}
-	}
 	held := func(ids []core.ChunkID) (n int) {
 		for _, id := range ids {
 			holds := false
@@ -65,7 +50,23 @@ func twoDisksDownSweep(t *testing.T, seed uint64, p purgePlants) (left int, err 
 	if !r.until(settleWithin, func() bool { d, _ := r.deleting(); return d.Acked }) {
 		return 0, fmt.Errorf("at %d the deletion is not acknowledged", r.s.Time())
 	}
-	const away = 60 * Interval
+	pgs := c.Table().Pools[0].PGs
+	stops := func(id core.ChunkID) bool {
+		ms := pgs[core.PGIndexOf(id.Hash(), uint32(len(pgs)))].Members
+		return !slices.ContainsFunc(down, func(d uint32) bool {
+			return !slices.ContainsFunc(ms, func(m chunkstore.Member) bool { return m.Disk == d })
+		})
+	}
+	var stuck, healthy []core.ChunkID
+	for _, id := range r.chunks() {
+		if stops(id) {
+			stuck = append(stuck, id)
+		} else {
+			healthy = append(healthy, id)
+		}
+	}
+	// Shorter than chunkstore.DegradedRefillAfter on the fastest clock, past which other disks take the stopped groups.
+	const away = 45 * Interval
 	back := r.s.Time() + away
 	r.s.CrashFor(r.ns[0].id, away)
 	silent := r.ns[1].dms[slices.IndexFunc(r.ns[1].dms, func(dm *devMachine) bool { return dm.dl.D.Replica().Disk() == down[1] })]

@@ -200,7 +200,7 @@ func (r *purgeTap) holds(i int) (ok bool) {
 
 // others are the storage nodes that do not lead the filesystem group.
 func (r *purgeTap) others() (ids []uint32) {
-	lead, _ := r.leader()
+	lead := r.leads()
 	for _, sr := range r.ns {
 		if sr.id != lead.sr.id {
 			ids = append(ids, sr.id)

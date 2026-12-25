@@ -9,6 +9,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/meta"
 	"github.com/nvcnvn/rock-solid/internal/ops"
+	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
 
 // onDisk reports whether a chunk of volume 1's file i lies on a disk of node, in the control plane's table.
@@ -197,11 +198,15 @@ func TestAChunkOnAFullDiskHoldsUpOnlyItsOwnFilesPurge(t *testing.T) {
 }
 
 func refusedPunch(t *testing.T, status chunkstore.Status) {
-	r := newPurgeRunOf(t, 0, purgePlants{}, runDisk{replicas: 1})
+	seeds.Find(t, 0, 20, "a chunk of the file off the leader's node, whose answers the run can't change", func(seed uint64) bool { return refusedPunchAt(t, seed, status) })
+}
+
+func refusedPunchAt(t *testing.T, seed uint64, status chunkstore.Status) bool {
+	r := newPurgeRunOf(t, seed, purgePlants{}, runDisk{replicas: 1})
 	if err := r.prepare(); err != nil {
 		t.Fatal(err)
 	}
-	lead, _ := r.leader()
+	lead := r.leads()
 	const file = 0
 	chunk := uint32(fileChunks)
 	c := r.vs[r.nodesRun.leader()].h.Control()
@@ -213,7 +218,7 @@ func refusedPunch(t *testing.T, status chunkstore.Status) {
 		}
 	}
 	if chunk == fileChunks {
-		t.Fatal("every chunk of the file is on the leader's node, whose answers the run can't change")
+		return false
 	}
 	refuses, ids := true, map[core.RequestID]bool{}
 	punch := r.sent
@@ -262,6 +267,7 @@ func refusedPunch(t *testing.T, status chunkstore.Status) {
 	if p := r.leaderFacts(); p == nil || p.Left != nil {
 		t.Errorf("with every file purged the leader's facts are %+v", p)
 	}
+	return true
 }
 
 // A purger that waits for every punch (neg-skip-none) purges no file after one with a chunk on a dead node.

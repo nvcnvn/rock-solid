@@ -37,7 +37,7 @@ func (r *purgeRun) twoVoters(t *testing.T) *storeRep {
 	if !r.until(20*Interval, func() bool { return r.voters() == 2 }) {
 		return nil
 	}
-	lead, _ := r.leader()
+	lead := r.leads()
 	if lead.sr.id == r.ns[2].id {
 		return nil
 	}

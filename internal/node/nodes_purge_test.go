@@ -233,6 +233,15 @@ func (r *purgeRun) leader() (*devMachine, *meta.RoundShard) {
 	return nil, nil
 }
 
+// leads is the device leader names, once there is one: a lease may lapse for a moment on any schedule.
+func (r *purgeRun) leads() (dm *devMachine) {
+	r.t.Helper()
+	if !r.until(faultFor, func() bool { dm, _ = r.leader(); return dm != nil }) {
+		r.t.Fatalf("at %d nobody leads the filesystem group", r.s.Time())
+	}
+	return dm
+}
+
 // fsKey is k in volume v's fs/ space.
 func fsKey(v uint32, k meta.Key) []byte {
 	k.Space, k.Volume = meta.SpaceFS, v
@@ -692,7 +701,11 @@ func TestATruncateInEachOfTwoPoolsFreesItsChunksInItsOwnPool(t *testing.T) {
 // A new leader's purger finishes a run its predecessor left: the leader's node crashes once its
 // purger freed some of an unlinked file's chunks, and the next leader frees the rest.
 func TestANewLeadersPurgerFinishesARunItsPredecessorLeft(t *testing.T) {
-	r := newPurgeRun(t, 0, purgePlants{})
+	seeds.Find(t, 0, 20, "a leader seen part way through file 0's chunks", func(seed uint64) bool { return leaderCrashesMidPurge(t, seed) })
+}
+
+func leaderCrashesMidPurge(t *testing.T, seed uint64) bool {
+	r := newPurgeRun(t, seed, purgePlants{})
 	if err := r.prepare(); err != nil {
 		t.Fatal(err)
 	}
@@ -701,7 +714,7 @@ func TestANewLeadersPurgerFinishesARunItsPredecessorLeft(t *testing.T) {
 		t.Fatal(err)
 	}
 	if !r.until(purgeWithin, func() bool { return r.purging(0) && r.held(0) < before }) {
-		t.Fatal("the purger never started on file 0's chunks")
+		return false
 	}
 	_, first := r.leader()
 	r.fault(0)
@@ -711,16 +724,23 @@ func TestANewLeadersPurgerFinishesARunItsPredecessorLeft(t *testing.T) {
 	if err := r.finish(1); err != nil {
 		t.Fatal(err)
 	}
+	return true
 }
 
 // A purger term's punch to a primary its leader can no longer reach is never sent again once the
 // term's lease lapsed, to its old primary or a new one: as file 0's purge starts, the leader's
 // node is cut from one storage node while the other is down, for longer than a lease.
 func TestAPurgerTermsPunchIsNeverSentAgainOnceItsLeaseLapsed(t *testing.T) {
-	if err := lapseRun(t, 0, purgePlants{}); err != nil {
-		t.Fatal(err)
-	}
+	seeds.Find(t, 0, 20, "a purge seen as it starts", func(seed uint64) bool {
+		err := lapseRun(t, seed, purgePlants{})
+		if err != nil && !errors.Is(err, errNoPurge) {
+			t.Fatal(err)
+		}
+		return err == nil
+	})
 }
+
+var errNoPurge = errors.New("file 0's purge was over before the run saw it")
 
 func lapseRun(t *testing.T, seed uint64, p purgePlants) error {
 	r := newPurgeRun(t, seed, p)
@@ -731,7 +751,7 @@ func lapseRun(t *testing.T, seed uint64, p purgePlants) error {
 		return err
 	}
 	if !r.until(purgeWithin, func() bool { return r.purging(0) }) {
-		return errors.New("file 0's purge never started")
+		return errNoPurge
 	}
 	_, a := r.leader()
 	r.cutAt, r.cutTerm = r.s.Time(), a.Shard().Raft().Term()
@@ -757,7 +777,7 @@ func TestTheLeadersFactsSayItsPurgerRuns(t *testing.T) {
 	if err := r.finish(1); err != nil {
 		t.Fatal(err)
 	}
-	lead, _ := r.leader()
+	lead := r.leads()
 	var leaders, others int
 	for _, sr := range r.ns {
 		ctx := r.s.Node(sr.id).Context()

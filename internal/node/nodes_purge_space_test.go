@@ -6,20 +6,21 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/meta"
+	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
 
 // The purge run's mount writes while the nodes count a session their new leader has not heard from, as after a failover:
 // no write is refused for space, and those that waited land once no node counts one.
 func TestThePurgeRunsWritesWaitForAnUnheardSession(t *testing.T) {
 	waited := 0
-	for seed := range uint64(12) {
+	run := func(seed uint64) {
 		r := newPurgeRun(t, seed, purgePlants{})
 		if err := r.volumes(); err != nil {
 			t.Fatal(err)
 		}
 		r.s.CrashFor(uint32(r.nodesRun.leader())+firstVoter, 30*Interval)
 		if !r.until(10*Interval, r.unheard) {
-			t.Fatalf("seed %d: no node counts an unheard session", seed)
+			return
 		}
 		r.until(core.Tick(seed%4)*100_000, func() bool { return false })
 		left := 0
@@ -33,7 +34,8 @@ func TestThePurgeRunsWritesWaitForAnUnheardSession(t *testing.T) {
 		}
 		waited += left
 	}
-	if waited == 0 {
+	seeds.Run(t, 0, 12, run)
+	if !seeds.Meet(t, 12, seeds.For(21, 40), func() bool { return waited != 0 }, run) {
 		t.Error("no write waited")
 	}
 	t.Logf("%d writes waited", waited)

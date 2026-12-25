@@ -26,7 +26,7 @@ func standing(t *testing.T, seed uint64, stand int, cutOff bool, off int64) erro
 	if err := r.prepare(); err != nil {
 		return err
 	}
-	lead, _ := r.leader()
+	lead := r.leads()
 	if lead == nil {
 		return fmt.Errorf("at %d no device leads the metadata", r.s.Time())
 	}

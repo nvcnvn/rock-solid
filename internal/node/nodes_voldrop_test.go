@@ -99,7 +99,11 @@ func TestADeletedVolumesRecordGoesOnceEveryDiskSweptIt(t *testing.T) {
 	if err := r.volumeHeld(); err != nil {
 		t.Fatalf("at %d volume 1's record is gone and %v", r.s.Time(), err)
 	}
-	if r.written != 2*purgeFiles*fileChunks {
+	if !r.until(purgeWithin, func() bool {
+		r.handAddrs()
+		r.handTable()
+		return r.written == 2*purgeFiles*fileChunks
+	}) {
 		t.Fatalf("%d of the mount's writes answered", r.written)
 	}
 	if r.purgeErr == nil {

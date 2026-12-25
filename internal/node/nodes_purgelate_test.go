@@ -78,7 +78,7 @@ func latePunch(t *testing.T, plant purgePlants, replicas int, mid, late func(r *
 
 // away is a file whose chunk's primary is not on the leader's node, and that primary's node, if there is one.
 func (r *purgeTap) away() (file int, node uint32, ok bool) {
-	lead, _ := r.leader()
+	lead := r.leads()
 	c := r.vs[r.nodesRun.leader()].h.Control()
 	pgs, disks := c.Table().Pools[0].PGs, c.Disks()
 	for i := range 1000 {
@@ -114,7 +114,7 @@ func TestAPunchLeftFreesNothingLater(t *testing.T) {
 		{"the primary is down for long after the write", 2, nil, crashFor(30 * Interval)},
 		{"the primary is down as the file is purged", 2, crashFor(30 * Interval), nil},
 		{"the purger fails over before the file is purged", 2, func(r *purgeTap, _ uint32) error {
-			lead, _ := r.leader()
+			lead := r.leads()
 			r.s.CrashFor(lead.sr.id, 30*Interval)
 			return nil
 		}, nil},

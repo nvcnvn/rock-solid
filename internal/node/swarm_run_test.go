@@ -21,7 +21,7 @@ const (
 )
 
 const (
-	// swarmSeeds are enough for each count of swarmCounts.short.
+	// swarmSeeds are the seeds the run takes first, to go on until they showed each count of swarmCounts.short, the rarest at 7 of 48.
 	swarmSeeds = 16
 	// excusedShare is one in how many calls the runs together may excuse.
 	excusedShare = 50
@@ -353,7 +353,7 @@ func (c *swarmCounts) short() []string {
 func TestTheSwarmRunKeepsItsInvariants(t *testing.T) {
 	plant := flaggedPlant(t)
 	all, hollow := swarmCounts{skipped: map[int]int{}}, 0
-	seeds.Run(t, 0, swarmSeeds, func(seed uint64) {
+	run := func(seed uint64) {
 		w := newSwarmRun(t, seed, drawSwarm(seed), plant)
 		err := w.run()
 		t.Logf("seed %d ended at %d after %d steps: %+v", seed, w.s.Time(), w.s.Steps(), w.swarmCounts)
@@ -366,13 +366,15 @@ func TestTheSwarmRunKeepsItsInvariants(t *testing.T) {
 		if all.add(&w.swarmCounts); w.excused*2 > w.calls {
 			hollow++
 		}
-	})
+	}
+	seeds.Run(t, 0, swarmSeeds, run)
+	met := plant != nil || seeds.Meet(t, swarmSeeds, seeds.For(7, 48), func() bool { return len(all.short()) == 0 }, run)
 	t.Logf("in all: %+v", all)
 	if !seeds.Default() || plant != nil || t.Failed() {
 		return
 	}
-	if s := all.short(); len(s) != 0 {
-		t.Errorf("over the seeds no run showed %v", s)
+	if !met {
+		t.Errorf("over the seeds no run showed %v", all.short())
 	}
 	if n := all.excused; n*excusedShare > all.calls || hollow > 0 {
 		t.Errorf("%d of %d calls were excused, and most of a run's in %d runs", n, all.calls, hollow)
