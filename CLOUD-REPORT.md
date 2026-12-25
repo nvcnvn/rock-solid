@@ -28,7 +28,8 @@ They are the disks with an unreadable header or one rotted past its first sector
 A round written before the restart ends the danger, so the window is short: from the flush of the mark to the first durable round.
 
 Candidate, tried in a scratch worktree and not pushed: `(r.rotted(g) || r.markDurable >= g) && r.fillHoles(g, g+1)` in that loop. Both tests pass, and
-all the refusals the walk found go away, with no other outcome changed. FIX_WHOLE
+all the refusals the walk found go away, with no other outcome changed. internal/disklog whole passes with it (312 s)
+but for the test of finding 2; that of finding 3, written after, was run alone and fails too. Both fail on the base.
 
 docs/design/disk-recovery.md, "A lost record", says of such a mark "so every later start reports the record lost again". That is not true until the
 line above is in. The sentence is older than this change, but the change is what makes the case reachable in the walk.
@@ -40,20 +41,27 @@ landed whole. The start fails with "log corrupt at LSN 4". `take` (recovery_tail
 passes LSN 4, never acknowledged, as lost too; `endReplay` finds no proof of LSN 4 and refuses. A round whose header is half landed does the same.
 168 of the 7,526 disks, the same on both trees.
 
-### 3. FOLLOW-UP, on the base too: an acknowledged write with a rotted block is kept by one start and in doubt at the next (run)
+### 3. FOLLOW-UP, on the base too: an acknowledged write behind a rotted Raft round is gone without a word (run)
+
+`TestAnAcknowledgedWriteBehindARottedRaftRoundStaysInDoubtOverACut`, commit_depth 2: LSN 4, a Raft round, and LSN 5, a chunk write, go out together and
+are both acknowledged. A block of LSN 4's data rots. The first start drops both: it erases LSN 4's header and marks LSN 5's in doubt, in one unordered batch
+(`endReplay`). The power goes with the erasure landed and the mark not. The next start finds nothing at LSN 4 and drops LSN 5 with no doubt, so the member does not
+report the write to peering. It takes one rotted sector and two power cuts. The candidate line does not change it.
+
+### 4. FOLLOW-UP, on the base too: an acknowledged write with a rotted block is kept by one start and in doubt at the next (run)
 
 Such as at commit_depth 2: LSN 3's data rots, LSN 4's header never landed, LSN 5's did. The first start keeps LSN 3, on LSN 5's word, and erases LSN 5's header;
 the second has nothing to vouch for LSN 3 and puts it in doubt. It costs a refill, not the write. Replay:
 `WALK_OUT=/dev/stdout WALK_ROUNDS=2 WALK_CUTS=0 WALK_CASE='depth2/dd/hh/land[1 7]/rot3-data' go test ./internal/disklog -run TestReviewWalk -v`
 
-### 4. NIT: more rounds go in doubt that were never acknowledged (run)
+### 5. NIT: more rounds go in doubt that were never acknowledged (run)
 
 A torn round behind a lost record and a round whose header never landed was dropped without a doubt, and is now dropped with one (80 of 7,526 disks). It costs
 a refill of a version nobody was told of. Replay as above with `WALK_CASE='depth4/sd/hh/land[1 6]/rot3-lsn'`.
 
-### 5. NIT: the stand-in hears of a format even while the node that formatted is down (read)
+### 6. NIT: the stand-in hears of a format even while the node that formatted is down (read)
 
-internal/chunkstore/replica_primaries_test.go:539. A real heartbeat needs the node up and not cut off. See question 6.
+internal/chunkstore/replica_primaries_test.go:539. A real heartbeat needs the node up and not cut off. See question 6 of the brief.
 
 ## The brief's questions
 
@@ -65,10 +73,11 @@ internal/chunkstore/replica_primaries_test.go:539. A real heartbeat needs the no
    is never replayed, but see finding 2. A proof whose own data is torn proves the loss before it and is dropped.
 3. **`take`.** No missing LSN passes as lost without a hole placed for it, as before: the old `!torn` was always true there, as only the next LSN in number could be torn (read).
    No first start refuses a disk the base opened. Later starts do: finding 1.
-4. **Doubt over three starts.** It never doubles and never vanishes from a start that opens. A start that is refused reports none (finding 1).
+4. **Doubt over three starts.** It never doubles. It can vanish when the first start is cut (finding 3), on the base as well; the change adds no such shape in the walk. A start that is
+   refused reports none (finding 1).
 5. **The walk.** Below.
 6. **The control plane.** I found no hang it hides (read). The new table comes 1 s after the format, from the heartbeat the real one gets, and its test passes on both. Two
-   formats within the second share one table, at the later time, and it counts both disks. Finding 5 is the one difference I saw.
+   formats within the second share one table, at the later time, and it counts both disks. Finding 6 is the one difference I saw.
 
 The changed sentence of disk-recovery.md, "That its own header proves the record before it lost says nothing of its own data", is true and fits where it stands. The
 commit changes one paragraph, not two. The sentence that does not hold is the older one named in finding 1.
@@ -99,11 +108,11 @@ Two cuts in a row, one in flight, 1 in 11: 2,166 outcomes, under review against 
 | Check | Result |
 | --- | --- |
 | internal/disklog whole, at the tip under review | passes, 301 s |
-| internal/chunkstore whole | CS_WHOLE |
+| internal/chunkstore whole | passes, 2,010 s |
 | 2,000 seeds from 2230568214 of each of the 9 seeded tests of internal/disklog that crash, fail or rot | no failure |
 | TestRotAmongFaultsIsRepairedOrTrulyLost, 500 seeds from 2877583186 | no failure |
 | TestRotAmongFaultsOnSlotDisksIsRepairedOrTrulyLost, 100 seeds from 2877583186 | no failure |
-| scripts/lint.sh on this branch | LINT |
+| scripts/lint.sh on this branch | every check passed |
 
 The 9: RandomCrashesKeepAcknowledgedRecords, OracleCatchesReplayPastATornRound, QuarantinedSegmentsAreNeverReused, RandomCrashesOverChunkSlotsOpen,
 DamagedSegmentHeadersNeverLoseARoundUnseen, RotAndPowerCutsAreToldApart, AFailedWriteOrFlushIsFinalForTheOpenLog, TheFirstFlushFailedOnEverySeedKeepsTheFailureRule,
