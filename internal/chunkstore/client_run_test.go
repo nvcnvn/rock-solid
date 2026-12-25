@@ -389,14 +389,14 @@ func TestChunkClientsRunSeed1733AWriteOrderedTwiceKeepsItsFirstVersion(t *testin
 }
 
 // Planted, a primary that orders a write whose floor is above its store's session table (the
-// sessions model's neg-floor-skipped) breaks the lock order of the old-table run at seed 74.
+// sessions model's neg-floor-skipped) breaks the lock order of the old-table run at seed 88.
 func TestPlantedBelowFloorBreaksTheLockOrder(t *testing.T) {
 	t.Parallel()
 	budget := seeds.Budget{Seeds: plantBudget}
-	if n := seeds.For(3, 99); !seeds.Catch(t, &budget, 74, n, func(seed uint64) (bool, error) {
+	if n := seeds.For(3, 99); !seeds.Catch(t, &budget, 88, n, func(seed uint64) (bool, error) {
 		return breaks(runReadRun(t, seed, true, true, &readPlant{inv: invLockOrder, set: func(r *readRun) { r.oldTable, r.d.replicaPlants.belowFloor = true, true }}), invLockOrder)
 	}) {
-		t.Fatalf("no seed of %d from 74 broke %q", n, invLockOrder)
+		t.Fatalf("no seed of %d from 88 broke %q", n, invLockOrder)
 	}
 }
 
@@ -428,7 +428,7 @@ func TestPlantedClientBugsBreakTheClientRun(t *testing.T) {
 		plant clientPlants
 		inv   string
 	}{
-		{"a write sent again under a new ID", 59, seeds.For(6, 99), clientPlants{resendNewID: true}, invStaleOnlyHeard},
+		{"a write sent again under a new ID", 68, seeds.For(6, 99), clientPlants{resendNewID: true}, invStaleOnlyHeard},
 		{"a refusal taken as final", 1, seeds.For(94, 99), clientPlants{refusedFinal: true}, invClientAnswers},
 		{"a write naming its own ID as the oldest", 3, seeds.For(76, 99), clientPlants{oldestOwn: true}, invStaleOnlyHeard},
 		{"a refused write completed OK", 1, seeds.For(94, 99), clientPlants{refusedOK: true}, invClientAnswers},
