@@ -113,6 +113,9 @@ func TestAHeldDeviceStartsOnceClaimedWithWhatItWasHandedMeanwhile(t *testing.T) 
 			continue
 		}
 		dl.Claimed(now, devBlocks, nil)
+		if o, news := dl.Out.Clone(); !news || !o.Claimed {
+			t.Fatalf("the node hears %+v of a device just claimed", dl.Out)
+		}
 		if d := dl.D; d == nil || d.phase == failed || d.table.Epoch != 4 || len(d.cfg.Metas) != 1 || d.cfg.Metas[0].Shard.Raft.Group != group+1 {
 			t.Fatalf("the claimed device started as %+v", d)
 		}

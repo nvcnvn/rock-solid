@@ -1,6 +1,7 @@
 package main
 
 import (
+	"context"
 	"errors"
 	"fmt"
 	"log"
@@ -16,6 +17,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/driver/tcp"
 	"github.com/nvcnvn/rock-solid/internal/driver/uring"
 	"github.com/nvcnvn/rock-solid/internal/loop"
+	"github.com/nvcnvn/rock-solid/internal/meta"
 	"github.com/nvcnvn/rock-solid/internal/node"
 	"github.com/nvcnvn/rock-solid/internal/ops"
 	"golang.org/x/sys/unix"
@@ -69,6 +71,11 @@ func newNode(cfg nodeConfig) (_ *storageNode, err error) {
 		if err := p.add(dm, path); err != nil {
 			return nil, err
 		}
+		d := meta.PendingDrive{Device: deviceID(path)}
+		if dm.claim != nil {
+			d.Held = heldDrive(path, heldUnsaid)
+		}
+		p.nm.nl.Cfg.Devices = append(p.nm.nl.Cfg.Devices, d)
 	}
 	if err := p.limit.check(int64(len(cfg.Devices)) * pageRegion); err != nil {
 		return nil, err
@@ -240,16 +247,48 @@ func (p *storageNode) dial(peer core.NodeID) (int, error) {
 func (p *storageNode) Run() error {
 	p.facts.serve()
 	stop := p.facts.startRecorder(p.cfg.Recorder)
+	looking, lookNoMore := context.WithCancel(context.Background())
+	defer lookNoMore()
+	p.nameHolders(looking)
 	var wg sync.WaitGroup
 	for _, nl := range p.loops[1:] {
 		wg.Go(nl.l.Run)
 	}
 	p.loops[0].l.Run()
 	wg.Wait()
+	lookNoMore()
 	p.jobs.Wait()
 	stop()
 	p.close()
 	return p.nm.nl.Err
+}
+
+// nameHolders looks for what holds the drives the node found held, until ctx ends, and tells the node: beside its loops, as on a host of
+// many processes it takes seconds, in which the disks of a node that says nothing are marked down.
+func (p *storageNode) nameHolders(ctx context.Context) {
+	var devices []uint64
+	var paths []string
+	for i, d := range p.nm.nl.Cfg.Devices {
+		if d.Held != "" {
+			devices, paths = append(devices, d.Device), append(paths, p.cfg.Devices[i])
+		}
+	}
+	if len(paths) == 0 {
+		return
+	}
+	p.jobs.Go(func() {
+		by := driveHolders(ctx, paths)
+		if ctx.Err() != nil {
+			return
+		}
+		p.loops[0].mail.post(func(*core.Context) {
+			for i, device := range devices {
+				if held := heldDrive(paths[i], by[i]); p.nm.nl.N.HeldBy(device, held) {
+					log.Printf("device %s", held)
+				}
+			}
+		})
+	})
 }
 
 // Stop ends Run, once a mount committed what its open files are owed (node.Process.Quit); a second

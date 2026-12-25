@@ -104,6 +104,8 @@ type CtlHost struct {
 	unreads  []uint32
 	// voters is the applied voter sets as last read, which a ctl/voters entry that does not decode leaves.
 	voters voterSets
+	// ledAt is when ctl was read.
+	ledAt core.Tick
 	// term is the term ctl was read for, or the term whose read failed.
 	term  uint64
 	token uint64
@@ -172,12 +174,13 @@ var errHeaderless = errors.New("meta: this voter dropped the end of its log as w
 const ctlOwner = 1
 
 // heardNode is a node heard from: the loop it reported from, when on both clocks, and the loop of each disk its
-// last report opened and how many of its drives that report had under format.
+// last report opened, how many of its drives that report had under format, and those it had yet to open.
 type heardNode struct {
 	at         core.NodeID
 	heard, raw core.Tick
 	loops      []diskLoop
 	formatting uint32
+	pending    []PendingDrive
 }
 
 type diskLoop struct {
@@ -818,7 +821,7 @@ func (h *CtlHost) lead(ctx *core.Context, out *CtlHostOutput) {
 	h.seeRecord(ctx.Now, out)
 	c.recordAt, c.recordLate, c.quiet = h.recordAt, h.recordLate, h.quietNodes(ctx)
 	c.cut, c.doubt.Until = &h.cut, h.cut.until()
-	h.ctl, h.unread, h.reportAt = c, false, 0
+	h.ctl, h.ledAt, h.unread, h.reportAt = c, ctx.Now, false, 0
 	h.reportOwn(ctx, out)
 }
 
