@@ -418,6 +418,7 @@ voldel/neg-done-on-send	chunkstore.sweptOnSend	TestADiskIsNotSweptWhileAPunchIsU
 voldel/neg-lost-no-reset	meta.lostNoReset	TestALostDiskStartsANewRound
 voldel/neg-local-delete	none	A Sweeper has no path that deletes a disk's own copy: every chunk it finds goes to Client.Punch, which the PG's primary orders as a version above the chunk's
 voldel/neg-pass-before-own-ack	chunkstore.passBeforeOwnAck	TestASweepStartsOnceTheTableAndTheDisksOwnStoreAcknowledgeTheRound
+voldel/neg-restore-doubt-unheld	chunkstore.stoodUnheld	TestAPunchOfARestoredChunkWaitsForTheDiskThatLacksIt
 voldel/neg-restore-keeps-listing	meta.restoreKeepsListing	TestARestoreEndsEveryVolumeDeletion
 voldel/neg-restore-named-again	meta.oldNames	TestARestoreEndsEveryVolumeDeletion
 voldel/neg-restore-old-interval	chunkstore.endedCompletes	TestAPunchOrderedBeforeItsNodeHeardOfARestoreFreesNothing
@@ -425,7 +426,6 @@ voldel/neg-restore-old-punch	chunkstore.sweepsUnlisted	TestASweepersPunchIsOrder
 voldel/neg-restore-old-purge	chunkstore.purgesDropped	TestAPurgersPunchIsOrderedOnlyFromAGroupNoRestoreDropped
 voldel/neg-restore-old-sweep	chunkstore.endedCompletes	TestAPunchOrderedBeforeItsNodeHeardOfARestoreFreesNothing
 voldel/neg-restore-open-all	open	A purge ordered before a restore frees nothing that is in doubt
-voldel/neg-restore-open-alone	open	A purge ordered before a restore frees nothing that is in doubt
 voldel/neg-restore-open-restart	open	A purge ordered before a restore frees nothing that is in doubt
 voldel/neg-restore-table-first	meta.tableFirst	TestANodeIsSentNoPlacementTableAheadOfTheSessionTable
 voldel/neg-stray-landed	chunkstore.strayLanded	TestAListedVolumesWriteIsRefusedAndItsPunchOrdered

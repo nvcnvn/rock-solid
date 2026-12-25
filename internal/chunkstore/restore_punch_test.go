@@ -209,10 +209,11 @@ func TestAPunchOfARestoredChunkWaitsForTheDiskThatLacksIt(t *testing.T) {
 		t.Run(o.name, func(t *testing.T) {
 			t.Parallel()
 			away := o.replicas - 1
-			c, ch, _ := orderedBefore(t, o.replicas, o.minLive, PurgerSession(3), now, false, func(r *Replica) {
+			plant := func(r *Replica) {
 				r.plant.stoodUnheld = o.plant == "unheld"
 				r.Store().plant.stoodForgotten = o.plant == "forgotten"
-			})
+			}
+			c, ch, _ := orderedBefore(t, o.replicas, o.minLive, PurgerSession(3), now, false, plant)
 			c.runFor(100_000)
 			if o.leaves {
 				c.s.CrashFor(0, awayFor)
@@ -220,6 +221,9 @@ func TestAPunchOfARestoredChunkWaitsForTheDiskThatLacksIt(t *testing.T) {
 				c.s.Restart(0)
 			}
 			c.runFor(1_000_000)
+			if !o.leaves {
+				plant(c.reps[0])
+			}
 			gone := func(t *Table) {
 				if next(t); o.leaves {
 					mark(t, pg0, 1, MarkDown)
