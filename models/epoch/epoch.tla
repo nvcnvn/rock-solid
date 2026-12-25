@@ -1780,6 +1780,7 @@ FullServes(t, n, p, k, e, c) ==
     /\ St(p, k, e) = "down"
     /\ e \in full
     /\ dnode[e] # 0
+    /\ miss[e][c] = NoMiss
     /\ Newest(Held(e, c)) = TheDec(n, p, k).kept[c]
     /\ KnowsChoice(t, e, c, TheDec(n, p, k).kept[c])
     /\ ~Unproven(e, c)
@@ -1923,8 +1924,8 @@ Recover(n, p, c, d) ==
 \* that disk, landing once its records are durable, and the primary may have
 \* left the interval x.k it ordered the copy in by then, the copy still gated.
 \* The three steps below are what such a copy does to a chunk the disk still
-\* lists; one that lands to a later version before the next decision reads
-\* nothing that decision reads. They change no rule of Recover, which takes the
+\* lists. Its version is the one x kept, as a primary that lists a chunk orders
+\* no write of it (Order). They change no rule of Recover, which takes the
 \* copy at once, so only traces and plans that set "late" take them: each plan
 \* only ci or negative configurations use whose configurations stay within the
 \* time budget with them. Left off are EditPlans, HeldLiveRotPlans, LeftDownPlans,
@@ -1951,8 +1952,8 @@ OwnCopy(n, c, x) ==
 \* A copy to version 0, of a chunk x kept nothing of, landing after the primary
 \* took its disk's reply for a later interval still punches the chunk: the disk
 \* keeps only the versions of x.k and later, the copy's own writes and those
-\* over it. Like any recovery it clears a listing no later than x.k: one a
-\* later decision persisted on the disk stays. Unlike Recover to a kept 0, it
+\* over it. It clears the listing: the disk lands it before it answers the next
+\* peering (RecoverReplay). Unlike Recover to a kept 0, it
 \* sets no rcv: every version it leaves is of x.k or later, which the
 \* decisions after rcv's cut drop as they would.
 RecoverLate(n, c, x) ==
@@ -1960,23 +1961,12 @@ RecoverLate(n, c, x) ==
     IN /\ OwnCopy(n, c, x)
        /\ x.kept[c] = 0
        /\ IvAt(n, x.p) > x.k
+       /\ persIv[d][x.p] = x.k
        /\ dlog' = [dlog EXCEPT ![d][c] = {v \in @ : IvOfV(v) >= x.k}]
        /\ ids' = [ids EXCEPT ![d] = {g \in @ : g.c # c \/ g.v \in dlog'[d][c]}]
-       /\ miss' = IF persIv[d][x.p] <= x.k THEN [miss EXCEPT ![d][c] = NoMiss] ELSE miss
+       /\ miss' = [miss EXCEPT ![d][c] = NoMiss]
        /\ UNCHANGED <<rot, fix, ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, rcv, persIv, drp, rdrp, ahd,
                       ldrp, dbt, lost, mrecv, gat, failed, wm, priVars, dataVars, leaseVars, clockVars, raftVars>>
-
-\* Whether a decision after x keeps its copy to v, as Store.Settle keeps a
-\* gated version the spec's Unkept leaves: the primary's next activated
-\* decision of its run, or the newest one its disk persisted, of an interval
-\* after x.k, whichever primary made it, as the disk settles its gated copy at
-\* that decision once the copy's records are durable.
-CopyKept(n, c, x, v) ==
-    LET Y == {y \in dec : y.n = n /\ y.p = x.p /\ y.r = run[n] /\ y.k > x.k /\ [p |-> x.p, k |-> y.k, r |-> y.r] \in act}
-        y == CHOOSE y \in Y : \A z \in Y : y.k <= z.k
-        k == persIv[ddisk[n]][x.p]
-    IN \/ Y # {} /\ v \notin Unkept({v}, y.kept[c])
-       \/ k > x.k /\ \E z \in dec : z.p = x.p /\ z.k = k /\ v \notin Unkept({v}, z.kept[c])
 
 \* What a recovery read of c on disk s returns.
 Image(s, c) ==
@@ -1988,6 +1978,10 @@ Image(s, c) ==
 \* the kept version (FormerServes). With SourceUnproven whatever a disk the PG
 \* left holds is taken for that version. The disk goes by the give-ups its table
 \* held in x.k (ReadUnder), whatever was given up by the time the copy maps.
+\* What a disk must meet to serve is FullServes' and FormerServes' to say, for
+\* this read as for one that maps at once (Sources): the store has one check.
+\* That a disk outside the interval is one the table names only follows the code,
+\* which asks no other: any disk that meets FormerServes holds the kept version.
 ReadUnder(x) == CHOOSE e \in 1..Len(tbl) : tbl[e][x.p].iv = x.k
 LeftServes(x, c, e) ==
     \/ e \in Mem(x.p, x.k) /\ FullServes(ReadUnder(x), x.n, x.p, x.k, e, c)
@@ -2004,20 +1998,20 @@ CopyImages(x, c) ==
        ELSE {Image(s, c) : s \in {e \in UpIn(x.p, x.k) \ {d} : x.kept[c] \in Held(e, c)}
                                 \cup {e \in Disk \ (UpIn(x.p, x.k) \cup {d}) : LeftServes(x, c, e)}}
 
-\* A copy to version v of image m, mapped as RecoverFrom writes it, over the
-\* disk's versions of x.k and later. Of those, what a later decision dropped
-\* stays dropped: Store.Settle never maps a write it dropped, and replay drops
-\* it again at the marker. Only a decision that lists the chunk takes a mapped
-\* copy back (RcvDropped), so on a disk a give-up left unlisted (LateCopyListed)
-\* it stays as if made in the disk's newest decision.
-CopyMaps(n, c, x, v, m) ==
+\* A copy of image m, mapped as RecoverFrom writes it, over the disk's versions
+\* of x.k and later. Of those, what a later decision dropped stays dropped:
+\* Store.Settle never maps a write it dropped, and replay drops it again at the
+\* marker. Only a decision that lists the chunk takes a mapped copy back
+\* (RcvDropped), so on a disk a give-up left unlisted (LateCopyListed) it stays
+\* as if made in the disk's newest decision.
+CopyMaps(n, c, x, m) ==
     LET d == ddisk[n]
         p == x.p
+        v == x.kept[c]
         s == m.d
         W == wm[d] \cup m.wm
         E == {g \in m.ids : g.v <= v}
     IN /\ OwnCopy(n, c, x)
-       /\ v = x.kept[c] \/ (IvOfV(v) = x.k /\ \E r \in vers : r.c = c /\ r.v = v)
        /\ dlog' = [dlog EXCEPT ![d][c] = {u \in m.vs : u <= v}
                                         \cup {u \in @ : IvOfV(u) >= x.k}]
        /\ wm' = [wm EXCEPT ![d] = W]
@@ -2033,15 +2027,14 @@ CopyMaps(n, c, x, v, m) ==
        /\ UNCHANGED <<fix, ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, persIv, dbt, lost, mrecv, gat,
                       failed, pr, pv, pin, known, dec, act, dataVars, leaseVars, clockVars, raftVars>>
 
-\* A copy that CopyKept maps at that decision: the disk stays listed, the
-\* decision's listing being of a later interval than the copy. A copy the
-\* decision drops stays gated and goes. Only a copy logged under a version of x.k
-\* waits so, as a decision may drop that version: one of the kept version is
-\* the disk's before it answers the next peering (RecoverReplay).
-RecoverOver(n, c, x, v, m) ==
-    /\ v # x.kept[c] \/ Bug("LateCopyListed")
-    /\ CopyKept(n, c, x, v)
-    /\ CopyMaps(n, c, x, v, m)
+\* With LateCopyListed alone: a copy that lands after a later decision, which
+\* listed the disk as it knew of no copy, leaves it listed, the listing being of
+\* a later interval than the copy.
+RecoverOver(n, c, x, m) ==
+    /\ Bug("LateCopyListed")
+    /\ x.kept[c] # 0
+    /\ persIv[ddisk[n]][x.p] > x.k
+    /\ CopyMaps(n, c, x, m)
     /\ UNCHANGED miss
 
 \* A copy of x's kept version still gated as the PG left x.k. Whatever a later
@@ -2051,11 +2044,12 @@ RecoverOver(n, c, x, v, m) ==
 \* answers the next peering or takes a give-up. The copy's recovered entry
 \* clears a listing no later than x.k, so the disk then holds the kept version
 \* clean and is a source of it, whatever became of the disk it was read from
-\* (#524). With LateCopyListed the copy stays gated until the next decision,
+\* (#524), and no replay maps a copy the running store had dropped (#554).
+\* With LateCopyListed the copy stays gated until the next decision,
 \* which lists the disk again, and a give-up drops it in memory alone
 \* (OwnCopy), though a replay still maps it. On a disk that persisted a later
 \* decision since, as in a log of such a store, a replay maps the copy and the
-\* disk stays listed by that decision: only traces and plans that set
+\* disk stays listed by that decision (persIv): only traces and plans that set
 \* "replaylater" take that step, ci-replay-keeps-later-list's, as "late" is set
 \* for the time budget. With ReplayClearsLaterList it also clears a later
 \* decision's listing.
@@ -2066,7 +2060,7 @@ RecoverReplay(n, c, x, m) ==
        /\ \/ persIv[d][x.p] = x.k
           \/ persIv[d][x.p] > x.k /\ ("replaylater" \in plan.f \/ Bug("ReplayClearsLaterList"))
        /\ x.kept[c] # 0
-       /\ CopyMaps(n, c, x, x.kept[c], m)
+       /\ CopyMaps(n, c, x, m)
        /\ miss' = IF persIv[d][x.p] = x.k \/ Bug("ReplayClearsLaterList") THEN [miss EXCEPT ![d][c] = NoMiss] ELSE miss
 
 \* A primary that activated reports, on its next heartbeat, that every member
@@ -3538,7 +3532,7 @@ Protocol ==
          /\ OwnCopy(n, c, x)
          /\ \/ RecoverLate(n, c, x)
             \/ \E m \in CopyImages(x, c) :
-                 \/ \E v \in {x.kept[c]} \cup {r.v : r \in vers} : RecoverOver(n, c, x, v, m)
+                 \/ RecoverOver(n, c, x, m)
                  \/ RecoverReplay(n, c, x, m)
     \/ \E i \in 1..Len(Writes) : Send(i)
     \/ \E n \in Node : \E x \in pin[n] : Order(n, x) \/ Reanswer(n, x) \/ Stale(n, x) \/ Refuse(n, x)

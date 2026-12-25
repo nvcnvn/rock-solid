@@ -133,8 +133,8 @@ func (a conformActor) Next(ctx *core.Context, acts []core.Action) []core.Action 
 	return acts
 }
 
-// conformWrite keeps a run's trace for scripts/conform.sh.
-func conformWrite(t *testing.T, name string, c *rcluster) {
+// conformWrite keeps a run's trace for scripts/conform.sh, without the records named drop.
+func conformWrite(t *testing.T, name string, c *rcluster, drop ...trace.Name) {
 	t.Helper()
 	dir := os.Getenv("CONFORM_DIR")
 	if dir == "" {
@@ -143,6 +143,12 @@ func conformWrite(t *testing.T, name string, c *rcluster) {
 	tr := c.s.Trace()
 	if c.traced > 0 {
 		tr = tr[:c.traced]
+	}
+	if len(drop) > 0 {
+		tr = bytes.Join(slices.DeleteFunc(bytes.SplitAfter(tr, []byte("\n")), func(l []byte) bool {
+			r, err := trace.Parse(bytes.TrimSuffix(l, []byte("\n")))
+			return err == nil && slices.Contains(drop, r.Name)
+		}), nil)
 	}
 	if err := os.WriteFile(filepath.Join(dir, name+".trace"), tr, 0o644); err != nil {
 		t.Fatal(err)

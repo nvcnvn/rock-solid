@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/trace"
 )
 
 // formerOver is what happens once interval 3 read the chunk from disk 3, which the PG left, and holds the refill gated on its primary,
@@ -229,10 +230,12 @@ func TestARefillFromADiskThePGLeftThatMapsAnIntervalLateServesNothingOlder(t *te
 }
 
 // The same with the tables the leader computes, for the spec: interval 5 reads disk 3, disk 1 is marked down and up, and interval 7 maps
-// the refill. Under CONFORM_PLANTS naming sourceUnproven, the run whose disk 3 missed the last write is kept too, for the spec to reject.
+// the refill. For the spec to reject, CONFORM_PLANTS keeps with sourceUnproven the run whose disk 3 missed the last write, without the
+// record that the read found the chunk, so that the copy itself is refused; and with lateCopyListed the run whose copy lands too late.
 func TestConformScriptedLateRefill(t *testing.T) {
 	t.Parallel()
-	run := func(name string, stale bool, between func(c unfoundRig)) {
+	plants := strings.Fields(os.Getenv("CONFORM_PLANTS"))
+	run := func(name string, stale bool, between func(c unfoundRig), drop ...trace.Name) {
 		marks := map[uint32]Mark{}
 		c, next := lateReportRun(t, lateReport{between: 3, hold: true, stale: stale, marks: marks}, false)
 		c.untilGated(1)
@@ -241,7 +244,7 @@ func TestConformScriptedLateRefill(t *testing.T) {
 		next(Inputs{Activations: []PGInterval{{pg0, 5}}})
 		c.drop, marks[1] = nil, MarkUp
 		next(Inputs{})
-		conformWrite(t, "scripted-late-refill-"+name, c.rcluster)
+		conformWrite(t, "scripted-late-refill-"+name, c.rcluster, drop...)
 	}
 	run("base", false, func(unfoundRig) {})
 	run("source-restarts", false, func(c unfoundRig) { c.restart(3) })
@@ -250,7 +253,10 @@ func TestConformScriptedLateRefill(t *testing.T) {
 		c.onFormat = func(int) uint32 { return 4 }
 		c.restart(3)
 	})
-	if slices.Contains(strings.Fields(os.Getenv("CONFORM_PLANTS")), "sourceUnproven") {
-		run("unproven", true, func(unfoundRig) {})
+	if slices.Contains(plants, "sourceUnproven") {
+		run("unproven", true, func(unfoundRig) {}, trace.OutFullRead)
+	}
+	if slices.Contains(plants, "lateCopyListed") {
+		run("listed", false, func(c unfoundRig) { c.plant(func(p *replicaPlants) { p.lateCopyListed = true }) })
 	}
 }
