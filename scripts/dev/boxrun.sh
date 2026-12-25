@@ -53,7 +53,7 @@ cur='' started='' pidf='' began='' ended='' lost=0
 mkdir -p "$dev_state/runs/failed"
 runout=$(mktemp "$dev_state/runs/failed/.run.XXXXXX")
 sshlog=$runout.ssh
-trap 'rm -f "$runout" "$sshlog" "$runout".said "$runout".rc' EXIT
+trap 'rm -f "$runout" "$sshlog" "$runout".said "$runout".rc "$runout".push' EXIT
 exec > >(tee -a "$runout") 2> >(tee -a "$runout" >&2)
 # The remote side runs in the session sshd made for it, so a dropped ssh does not stop it: remote_stop
 # <runner> kills that session's process group by the pid it wrote, one file per attempt, and removes its
@@ -272,18 +272,20 @@ runners() {
 # prepare pushes the commit, origin/main for lint's model gate, and the ledger to the runner, and clears
 # worktrees a killed run left.
 # pushc: pushes to one host take turns there, as runs started together pushing one sha race in receive-pack
-# ("reference already exists", "unable to migrate objects to permanent storage"); it retries a dropped push.
+# ("reference already exists", "unable to migrate objects to permanent storage"); it retries a dropped push, not one to a machine that is away.
 pushc() {
 	local try
 	for try in 1 2 3; do
-		GIT_SSH_COMMAND="$(sshcmd "$1")" git push -q --receive-pack='flock ~/.boxrun-push.lock git-receive-pack' "$(dev_host "$1"):rock-solid" "+$sha:refs/boxrun/$sha" "+refs/remotes/origin/main:refs/remotes/origin/main" && return 0
+		GIT_SSH_COMMAND="$(sshcmd "$1")" git push -q --receive-pack='flock ~/.boxrun-push.lock git-receive-pack' "$(dev_host "$1"):rock-solid" "+$sha:refs/boxrun/$sha" "+refs/remotes/origin/main:refs/remotes/origin/main" 2>"$runout.push" && return 0
+		cat "$runout.push" >&2
+		! grep -qE 'connect to host|Could not resolve hostname' "$runout.push" || return 1
 		sleep $((try * 3))
 	done
 	return 1
 }
 prepare() {
 	if [ "$1" = rs-ci ] && ! { [ -e ~/.cache/rock-solid/rs-ci.ready ] && pgrep -qf 'limactl hostagent .*[ /]rs-ci$'; }; then
-		[ -n "$vmup" ] || { vmup=1; hosted_at=$((hosted_at + 120)); echo "boxrun: starting rs-ci" >&2; "$here/rs-ci.sh" up >/dev/null 2>&1 & }
+		[ -n "$vmup" ] || { vmup=$(($(date +%s) + 120)); echo "boxrun: starting rs-ci" >&2; "$here/rs-ci.sh" up >/dev/null 2>&1 & }
 		return 75
 	fi
 	pushc "$1" &&
@@ -602,8 +604,9 @@ while :; do
 		[ "$ready" != " " ] || [ -n "$vmup" ] || [[ "$dev_cloud ${BOXRUN_RUNNER:-local}" == "1 "*local* ]] || hosted_at=0
 		# After a loss there another machine is tried, if one was reached at all.
 		if { [ -z "$preempted" ] || [ "$ready" = " " ]; } && (($(date +%s) >= hosted_at)); then
-			{ book hosted && hosted "$@"; } || spill=1
-			hosted_at=$(($(date +%s) + ${BOXRUN_HOSTED_RETRY:-60}))
+			# The Mac itself takes the run only once the VM had its 2 minutes to come up.
+			{ book hosted && hosted "$@"; } || (($(date +%s) < ${vmup:-0})) || spill=1
+			hosted_at=$(($(date +%s) + ${BOXRUN_HOSTED_RETRY:-30}))
 		fi ;;
 	*" local "*) [ "$ready" != " " ] && (($(date +%s) < start + 30)) || spill=1 ;;
 	*) [ "$ready$later" != " " ] || { echo "boxrun: no runner reachable" >&2; exit 255; } ;;

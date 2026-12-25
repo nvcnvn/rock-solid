@@ -224,6 +224,16 @@ done
 kill $old; wait $old 2>/dev/null
 check "a tryrun leaves the line" "$(find "$T/state/runs/try-line" -type f ! -name "*-$old")" ""
 
+# A boxrun that starts the Mac's VM asks hosted after its first 30 s all the same, and the Mac itself only once the VM had 2 minutes to come up.
+cp scripts/dev/rs-ci.sh "$T/rs-ci.sh"; printf '#!/bin/bash\n' >scripts/dev/rs-ci.sh
+printf '#!/bin/bash\n[ "$1" != run ] || cat "$T/clock" >>"$T/onmac"\n' >"$HOME/.claude/bin/res"; chmod +x "$HOME/.claude/bin/res"
+reset; polled; BOXRUN_RUNNER="rs-ci hosted" scripts/dev/boxrun.sh true >"$T/out" 2>&1 </dev/null
+rc=$? t=$(($(cut -d' ' -f1 "$T/dispatched") - C0)); check "a boxrun that starts rs-ci goes to hosted" "$rc $(grep -c 'starting rs-ci' "$T/out") $((t >= 30 && t <= 60))" "0 1 1"
+reset; run 80 try main m in_progress: "try try/y s"; jq -n '{jobs: [range(30) | {name: "try (\(.))", status: "in_progress"}]}' >"$T/runs/80.jobs"; polled
+BOXRUN_RUNNER="rs-ci hosted local" scripts/dev/boxrun.sh true >"$T/out" 2>&1 </dev/null
+rc=$? t=$(($(head -1 "$T/onmac") - C0)); check "and, hosted full, to the Mac once the VM had its time" "$rc $((t >= 120 && t <= 180))" "0 1"
+cp "$T/rs-ci.sh" scripts/dev/rs-ci.sh; rm "$HOME/.claude/bin/res"
+
 # A tryrun that waits for hosted, here for a gate's queued job, goes to an rs-mac runner once the plan counts one free; a second one that
 # looks before GitHub shows the first's job does not follow it there. It runs in an older branch's tree, whose own plan is not asked.
 git worktree add -q -b older "$T/older"; echo 'echo "$0" >>"$T/older-asked"' >"$T/older/scripts/gate-plan.sh"; git -C "$T/older" commit -qam older

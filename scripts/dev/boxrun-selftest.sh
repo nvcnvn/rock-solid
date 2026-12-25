@@ -222,6 +222,14 @@ EOF
 printf '#!/bin/bash\necho >>"%s"; [ $(grep -c "" "%s") -lt 5 ] || kill -TERM $PPID\n' "$T/naps" "$T/naps" >"$T/bin/sleep"; chmod +x "$T/bin/sleep"
 rc=0; BOXRUN_RETRY=0 BOXRUN_RUNNER="lap box" bash "$script" true >"$T/out" 2>&1 </dev/null || rc=$?
 check "a runner that did not answer is tried again" "$rc $(cut -f3,6 "$T/H/runs/boxrun-results.tsv" | tail -1)" "0 lap	pass"
+# A machine that is away costs one push a pass, not three and the pauses between them; a connection dropped by a busy sshd is tried again.
+mkdir "$T/was"; cp "$T/bin/git" "$T/bin/sleep" "$T/was/"
+printf '#!/bin/bash\n[ "$1" != push ] || { echo >>"%s"; echo "$SAYS" >&2; exit 1; }\nexec "%s" "$@"\n' "$T/pushes" "$T/was/git" >"$T/bin/git"; printf '#!/bin/bash\n' >"$T/bin/sleep"
+for c in "1:ssh: connect to host lap.example port 22: Operation timed out" "1:ssh: Could not resolve hostname lap.example" "3:kex_exchange_identification: read: Connection reset by peer"; do
+	: >"$T/pushes"; rc=0; SAYS=${c#*:} BOXRUN_RUNNER=lap bash "$script" true >"$T/out" 2>&1 </dev/null || rc=$?
+	check "pushes to a machine that says ${c#*:}" "$rc $(grep -c '' "$T/pushes") $(grep -c "^${c#*:}$" "$T/out")" "255 ${c%%:*} ${c%%:*}"
+done
+cp "$T/was/"* "$T/bin/"
 # A run dropped before it said where it runs never started, though no one can be asked: it goes on waiting. One dropped later is lost.
 # Asks share a connection; the run has its own.
 cat >"$T/bin/ssh" <<EOF
