@@ -4,7 +4,7 @@ One seeded run holds the whole system: three voters, three storage nodes, and a 
 
 | Job | What it does | What must hold |
 | --- | --- | --- |
-| log | Appends records to one file under its `fcntl` lock | One holder at a time; every reader under the lock finds every record let go of before |
+| log | Appends records to one file under its `fcntl` lock | One holder at a time; every reader under the lock finds every record let go of before. Zeros are right only where a record stood that died with its daemon, and only before a later one ([What programs get](lost-writes.md#what-programs-get)) |
 | names | Creates, renames, unlinks and opens a few shared names | Each name's calls fit one order (Porcupine) |
 | file | One writer at a time writes a file whole, others read it | Close-to-open (`sim.CloseToOpen`) |
 | commit | Writes pages and calls `fdatasync`, never closing first | What it answered is in the file when the run ends, read through both mounts from their caches and from the disks; and before, wherever a process opens the file, on the other node once the writer's machine died |
