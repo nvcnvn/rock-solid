@@ -37,8 +37,9 @@ line is linked; this page says what to expect.
   shows it as the volume's size.
 - **A write fails with `ENOSPC` only when the volume or its pool is full.** Just after the control plane changed
   its leader, a write to a pool with little room waits instead: a few seconds as a rule, up to 35 s if a mount
-  died at the same time, and longer only while the leader keeps changing or a storage node that is up does not
-  confirm that the dead mount is shut out. `rock-solid status` says meanwhile that the pool has room and for how
+  died at the same time. It waits longer only if the leader changes again, or loses its lease for a moment, as when
+  its disk hangs, its machine pauses or its hardware clock changes speed, which starts the 35 s over, or while a
+  storage node that is up does not confirm that the dead mount is shut out. `rock-solid status` says meanwhile that the pool has room and for how
   many mounts its writes wait.
 - **`stat` shows when a file was made** (its birth time), except for files made by a build from before
   2026-12-23, which show none.
