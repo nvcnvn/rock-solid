@@ -83,6 +83,9 @@ func TestAStoppedNodesUnsizedDiskKeepsGrants(t *testing.T) {
 	if fig.Available == 0 {
 		t.Fatalf("available 0 with disk 3 unsized; %d before the failover", avail)
 	}
+	if n, _ := r.ctl.Unheard(1); n != 1 || r.ctl.WritesWait(1) {
+		t.Fatalf("%d mounts not heard from, want 1; writes to a pool with room wait for them: %v", n, r.ctl.WritesWait(1))
+	}
 	r.beat(0, PoolBeat{Ask: mib(10)})
 	r.fills()
 	if g := r.beat(0, PoolBeat{Ask: mib(10), Held: mib(10)}); g == 0 {
