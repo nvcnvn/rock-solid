@@ -215,8 +215,11 @@ func TestDiskMisdirectsWrites(t *testing.T) {
 		if len(m) != 1 {
 			t.Fatalf("%d misdirected writes reported, want 1", len(m))
 		}
-		if !bytes.Equal(d.Read(10, 2), filled(1, 2)) || !bytes.Equal(d.Read(m[0].Landed, 2), filled(2, 2)) {
-			t.Fatalf("write to LBA 10 reported at LBA %d: the intended blocks changed or the landed ones did not", m[0].Landed)
+		want := make([]byte, 64*core.BlockSize)
+		copy(want[10*core.BlockSize:], filled(1, 2))
+		copy(want[m[0].Landed*core.BlockSize:], filled(2, 2))
+		if !bytes.Equal(d.Read(0, 64), want) {
+			t.Fatalf("write to LBA 10 reported at LBA %d: the disk is not as it was but for the landed blocks", m[0].Landed)
 		}
 		return d, m[0]
 	}

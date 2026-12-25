@@ -897,6 +897,7 @@ func TestABufferSentOnResumedMayBeFreedByTheEventAfterIt(t *testing.T) {
 				if sent != core.NoBuf {
 					s.Detach(0, sent)
 					ctx.Pool.Free(sent)
+					sent = core.NoBuf
 				}
 			}
 			return out
