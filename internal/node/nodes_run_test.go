@@ -143,6 +143,8 @@ type nodesRun struct {
 	pgs   uint32
 	disk  runDisk
 	ring  *factsRing
+	// client is the client-only node, nil for none, whose facts a failing run saves beside the other nodes'.
+	client *storeRep
 }
 
 func newNodesRun(t testing.TB, seed uint64, p loopPlants) *nodesRun {
