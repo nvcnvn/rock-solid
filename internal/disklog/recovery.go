@@ -115,6 +115,7 @@ const (
 	ioHeader
 	ioWindow
 	ioErase
+	ioMarkSync
 	ioEraseSync
 	ioBlock
 	ioHeaderOnly
@@ -378,6 +379,8 @@ func (r *Recovery) OnEvent(ctx *core.Context, ev *core.Event, out *Output) {
 		r.pump(ctx, out)
 	case ioErase:
 		r.erased(ctx, p.slot, out)
+	case ioMarkSync:
+		r.eraseRest(ctx, out)
 	case ioEraseSync:
 		r.finish(out)
 	}
