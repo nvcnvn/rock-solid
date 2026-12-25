@@ -79,7 +79,10 @@ func (r *nodesRun) read(id uint32) ops.Read {
 			f.CtlVoter = &ops.CtlVoter{Asking: true, Fenced: err != nil, Silent: v.ask.Silent(nil), NoLog: v.ask.Named(nil)}
 		}
 	} else {
-		sr := r.ns[id-firstStore]
+		sr := r.client
+		if sr == nil || id != sr.id {
+			sr = r.ns[id-firstStore]
+		}
 		if sr.nl.N != nil {
 			sr.nl.N.Facts(&ctx, f)
 		}
@@ -111,7 +114,14 @@ func (r *nodesRun) read(id uint32) ops.Read {
 // take is every node's facts now, or that it is down or paused.
 func (f *factsRing) take() snapshot {
 	s := snapshot{at: f.r.s.Time()}
+	var ids []uint32
 	for id := uint32(firstVoter); id < firstStore+uint32(len(devicesOn)); id++ {
+		ids = append(ids, id)
+	}
+	if f.r.client != nil {
+		ids = append(ids, f.r.client.id)
+	}
+	for _, id := range ids {
 		rd := f.r.read(id)
 		if rd.Facts == nil {
 			s.nodes = append(s.nodes, nodeFacts{id, []byte(rd.Err + " when the run saved its facts\n"), true})
@@ -453,4 +463,20 @@ func TestAWriteBackRunsFactsListItsMount(t *testing.T) {
 	if f == nil || len(f.Mounts) != 1 || f.Mounts[0].Volume != 1 || f.Mounts[0].State != "mounted" || f.Mounts[0].SessionAgeUs == 0 || len(f.Mounts[0].InHand) == 0 {
 		t.Fatalf("node %d's facts list mounts %+v", w.sr.id, f)
 	}
+}
+
+// The swarm run's facts list the mount of its client-only node too, whose daemon the run kills as it does the other's.
+func TestASwarmRunsFactsListTheClientNodesMount(t *testing.T) {
+	w := handOnRun(t, swarmDraw{})
+	for _, n := range w.ring.take().nodes {
+		var f ops.Facts
+		if n.id != swarmClient {
+			continue
+		}
+		if err := json.Unmarshal(n.body, &f); err != nil || len(f.Mounts) != 1 || f.Mounts[0].State != "mounted" || len(f.Mounts[0].InHand) == 0 {
+			t.Fatalf("node %d's facts list mounts %+v, error %v", n.id, f.Mounts, err)
+		}
+		return
+	}
+	t.Fatalf("the facts leave out node %d", swarmClient)
 }
