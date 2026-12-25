@@ -68,7 +68,7 @@ func (r *Recovery) checkKept(ctx *core.Context, out *Output) bool {
 // this start replayed or called lost behind it. The LSN a mark names was durable when its header went out, so the log never
 // gives it out again, and no start calls one lost that never was; the next start finds the mark and makes no other.
 func (r *Recovery) proveKept() {
-	if r.keptRot > r.proven() {
+	if r.keptRot > r.proven() && !r.forgetKept {
 		r.markProof(r.keptRot)
 	}
 }
