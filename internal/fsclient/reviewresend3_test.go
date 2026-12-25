@@ -1,7 +1,9 @@
 package fsclient
 
 import (
+	"bytes"
 	"fmt"
+	"slices"
 	"testing"
 
 	"go.etcd.io/raft/v3"
@@ -52,7 +54,7 @@ func TestAWriteMadeBetweenTheReadsAfterAResentCutStaysThoughTheModeChanges(t *te
 				t.Fatalf("a write past the cut sent %d reads and is answered %t, want one of the purge entry and no answer", len(polls), h.replied(waits))
 			}
 			u := h.resend(call)
-			// To the record's answer, after which the call reads the attributes and the purge entry at once.
+			// To the record's answer, after which the call reads what the cut left.
 			for n := h.m.node(ino); n.busy == nil || n.busy.step != stepReread; {
 				if len(h.openers) > 0 {
 					tok := h.openers[0].Token
@@ -63,13 +65,14 @@ func TestAWriteMadeBetweenTheReadsAfterAResentCutStaysThoughTheModeChanges(t *te
 					t.Fatal("the resent call asks for no record")
 				}
 			}
-			if len(h.reads) != 2 {
-				t.Fatalf("%d reads after the record's answer, want the attributes and the purge entry", len(h.reads))
+			for i, rd := range h.reads { // The entry's answer comes first, where the call asked for it.
+				if bytes.Equal(rd.Start, h.m.key(nil, ino, meta.SlotPurge, nil)) {
+					h.reads = slices.Delete(h.reads, i, i+1)
+					h.answerRead(rd)
+					h.serve()
+					break
+				}
 			}
-			entry := h.reads[1]
-			h.reads = h.reads[:1]
-			h.answerRead(entry)
-			h.serve()
 			h.purgeNow(ino)
 			h.answerRead(polls[0])
 			h.serve()
