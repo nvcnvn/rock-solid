@@ -1,0 +1,8 @@
+From the coordinator, 07:26: the review of the change is done: DO NOT LAND. Read `git show origin/cloud/review-rotheader:CLOUD-REPORT.md` whole; its failing tests are internal/disklog/review_rotheader*_test.go on that branch. Findings 1 to 8 are yours. Your seed 644257623735 is its finding 1; your seed 4295050824838 is its finding 3, a false alarm of the test.
+Decisions:
+- Finding 1 is a matter of which rebuilt sectors can be trusted. Its suggestion is the way to try first: a header whose first sector had to be rebuilt, and that no later header names as durable, is not replayed; its writes are reported in doubt, its sequence is not counted as given, and the block is erased or marked. Write down as a rule of the design why this is safe both when the sector rotted and when it never landed.
+- If that rule grows a third special case, stop: leave first sectors out of the rebuild altogether, land the rest, say in the design and in #531 what stays open, and use `Part of #531`. A log that refuses to open after power cuts alone is worse than the rot this change is for.
+- Finding 2: make a wrong parity good wherever recovery reads a sound header, as the review tried. Finding 3: the test accepts a write that changes one sector of a header that then checks. Findings 4 to 8: all, with their tests; 5 matters to an operator who upgrades.
+- Take the review's tests as regression tests under names of your own that say what they hold.
+- The walk over every subset of landed sectors now has to include a SECOND and a THIRD cut at the same place, each landing any subset, an empty round's padding too: that is what 100 seeds a test and the author's walk both missed.
+Then 20,000 fresh seeds a test as the brief says. A new reviewer looks at the result.
