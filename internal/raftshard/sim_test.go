@@ -300,7 +300,7 @@ func (c *simCluster) breaksRunning(t *testing.T, seed uint64, inv string) bool {
 // scan fails t unless caught reports that a run with a bug planted breaks its invariant at one of n seeds from first.
 func scan(t *testing.T, first uint64, n int, bug string, caught func(seed uint64) bool) {
 	t.Helper()
-	if !seeds.Catch(t, &seeds.Budget{Seeds: n}, first, n, func(seed uint64) (bool, error) { return caught(seed), nil }) {
+	if !seeds.Catch(t, nil, first, n, func(seed uint64) (bool, error) { return caught(seed), nil }) {
 		t.Errorf("%d seeds from %d %s broke no invariant", n, first, bug)
 	}
 }

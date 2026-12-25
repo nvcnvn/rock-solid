@@ -445,7 +445,7 @@ func TestCrashOracleCatchesPlantedBugs(t *testing.T) {
 		{"stop one LSN early", plantStopEarly, seeds.For(76, 100)},
 		{"stale run at the replay LSN", plantStaleRun, seeds.For(38, 100)},
 	} {
-		if !seeds.Catch(t, &seeds.Budget{Seeds: p.n}, 1, p.n, func(seed uint64) (bool, error) {
+		if !seeds.Catch(t, nil, 1, p.n, func(seed uint64) (bool, error) {
 			_, err := crashSeed(t, seed, &crashStats{}, p.plant)
 			return err != nil, nil
 		}) {

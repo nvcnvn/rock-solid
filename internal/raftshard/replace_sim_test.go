@@ -669,7 +669,7 @@ func TestAConfigurationChangeAppliedBeforeItsCommitIsDurableIsForgotten(t *testi
 // and that seed's run finishes with it off.
 func plantBreaks(t *testing.T, seed uint64, n int, inv string, p plants, cluster func(uint64, plants) *simCluster) {
 	t.Helper()
-	if !seeds.Catch(t, &seeds.Budget{Seeds: n}, seed, n, func(s uint64) (bool, error) {
+	if !seeds.Catch(t, nil, seed, n, func(s uint64) (bool, error) {
 		if !cluster(s, p).breaks(t, s, inv) {
 			return false, nil
 		}
