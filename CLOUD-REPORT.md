@@ -1,4 +1,4 @@
-RUNNING: all three seeds are faults of the checks, not of the product, and main has all three checks as they are. Repairs with scripted tests follow.
+RUNNING: seeds 1 to 4 are faults of the checks, not of the product, and main has all four checks as they are. 1, 2 and 3 are repaired on this branch (a1722fabc, 264e9e3b8, 91e3c41de), their seeds pass; 4 is next.
 
 ## 1. Seed 107393437702, "a purge never misses a chunk written before a crash": a fault of the check (run)
 The history of inode 0x1c2, each step seen in a run with prints added:
@@ -31,3 +31,15 @@ The failed call is a read, not a write (`Input[0]` is 514: kind 2, a read, of in
 
 No acknowledged byte is lost: disk 4 holds them under 1.199, and the give-up keeps that copy. The check (`lostUnheard`, `internal/node/nodes_wb_proc_test.go`)
 excuses such a read only if no write was acknowledged at the kept version and no disk holds a later one.
+
+## 4. Seed 171798693326, a write waited 39.5 s of 35: a fault of the test's sum (run); it does not count a lease lost meanwhile
+1. The old leader crashes at 15.1 s. The new one has its lease at 19.3 s and counts the dead mount's 20 s from there.
+2. At 34.5 s the simulator steps the new leader's raw clock to -1.85% of real time. A step over `lease_drift` (1%) ends its lease, as it must.
+   It has the lease back 0.1 s later, still the leader, and starts every count over, as `docs/design/capacity.md` says.
+3. At 55.7 s, 20 s after that, the dead mount is shut out, and the write ends.
+
+The 35 s are the sum for one failover. The product keeps its promise as capacity.md gives it ("a leader that keeps losing its lease starts the count over each
+time"); the operator's guide says less, "only while the leader keeps changing", and needs the same words. No second election and no retry was missed.
+
+## The note of 16:05
+- 7200000618 on main: number 2, the same cause: main fails and the same code with 264e9e3b8 passes (run on this branch's tip and on main).
