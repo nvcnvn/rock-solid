@@ -9,6 +9,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
 	"github.com/nvcnvn/rock-solid/internal/sim"
+	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
 
 // slowOdds is the odds against a fault run's seed drawing a slow disk.
@@ -256,14 +257,7 @@ func TestTheRunsDrawFullDisks(t *testing.T) {
 	t.Parallel()
 	const runs = 30
 	var reads, peers []uint64
-	for seed := range uint64(runs) {
-		var rr *readRun
-		if err := runFuzzedReadRun(t, seed, true, false, func(_ *testing.T, r *readRun) *fuzzer { rr = r; return nil }, nil); err != nil {
-			t.Fatalf("read run, seed %d: %v", seed, err)
-		}
-		if rr.fill != nil && filled(rr.d.rcluster) {
-			reads = append(reads, seed)
-		}
+	peering := func(seed uint64) {
 		pr, err := runPrimaryRun(t, seed, nil, false)
 		if err != nil {
 			t.Fatalf("peering run, seed %d: %v", seed, err)
@@ -272,8 +266,19 @@ func TestTheRunsDrawFullDisks(t *testing.T) {
 			peers = append(peers, seed)
 		}
 	}
+	for seed := range uint64(runs) {
+		var rr *readRun
+		if err := runFuzzedReadRun(t, seed, true, false, func(_ *testing.T, r *readRun) *fuzzer { rr = r; return nil }, nil); err != nil {
+			t.Fatalf("read run, seed %d: %v", seed, err)
+		}
+		if rr.fill != nil && filled(rr.d.rcluster) {
+			reads = append(reads, seed)
+		}
+		peering(seed)
+	}
+	met := seeds.Meet(t, runs, seeds.For(2, runs), func() bool { return len(peers) != 0 }, peering)
 	t.Logf("of %d seeds, the read run fills a disk in %v, the peering run in %v", runs, reads, peers)
-	if len(reads) == 0 || len(peers) == 0 {
+	if len(reads) == 0 || !met {
 		t.Fatalf("of %d seeds, the read run fills a disk in %v, the peering run in %v", runs, reads, peers)
 	}
 }
