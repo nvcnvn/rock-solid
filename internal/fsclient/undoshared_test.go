@@ -142,3 +142,29 @@ func TestAFailedCallsPartUnderAnotherNodesEarlierWriteStaysInItsPlace(t *testing
 	}
 	h.wantPage("the other node's write", ino, 6*pieceLen, 9)
 }
+
+// A node refuses every change while a program still holds a lock of a session the mount left, so it fails the first WRITE of a ring that turned
+// O_DIRECT on after its open. The lock is let go, and then the kernel's truncate to the size it holds comes, whose caller can't be told. It takes
+// nothing of what another node committed past that size.
+func TestTheUndoingOfAWriteRefusedForALeftLockCutsNothingCommitted(t *testing.T) {
+	h := newMount(t, Config{})
+	h.ctx.Now = 1
+	lock, lfh := h.create(meta.RootInode, "lock")
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, words(1, 0, pieceLen)))
+	h.close(ino, fh, 0)
+	h.ok(h.send(lk(fuseproto.OpSetlk, lock, lfh, 1, 0, wholeFile, fuseproto.LockWrite, true)))
+	h.m.SetSession(8, &h.out)
+	h.serve()
+	fh = h.open(ino).Fh
+	b := otherNode(h)
+	b.m.cfg.Session = 9
+	bfh := b.open(ino).Fh
+	b.ok(b.write(ino, bfh, pieceLen, words(9, 0, pieceLen)))
+	b.ok(b.datasync(ino, bfh))
+	h.errno(h.send(directAt(ino, fh, pieceLen)), EIO)
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: lock, Fh: lfh, LockOwner: 1, OpFlags: fuseproto.ReleaseFlockUnlock}))
+	if errno, size := h.cut(ino, fh, pieceLen, CallUnknown); errno != int32(EIO) || size != 2*pieceLen {
+		t.Errorf("answered %d, and the file has %d bytes, not the %d another node committed", errno, size, 2*pieceLen)
+	}
+}
