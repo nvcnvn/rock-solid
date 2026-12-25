@@ -1,0 +1,9 @@
+## 25 December, 15:00: part 1 (d5213069e, #520) is reviewed: LAND. Its follow-ups are yours, as commits above it
+Part 1 stays as it is; it lands with your part 2, not alone. Before your report, on the final tree:
+1. The rewritten comment in epoch.tla (about line 1988) and epochs.md line 90 must agree with #554: "it maps only if the decision keeps that version" is not true after a give-up, a write and a restart without your fix. If your fix makes it true, say by what rule.
+2. Nothing fails when these parts of the new source are taken out of the spec, on ci-former-copy and neg-former-copy-unproven's plan: KnowsChoice, miss = NoMiss, ~Unproven; "a disk the table names" loosened to any disk (x.fs); CopyKept in RecoverOver; RecoverOver clearing the primary's listing; RecoverReplay without its persIv test. For each: a plan or a scripted trace that fails without it, or the guard goes, or one sentence why it stays. The listing matters most, as the safety argument rests on it. Also no plan sets both "fill" and "late", so the full log as a late source is not checked at all: add one if it stays within a ci budget.
+3. LeftServes (about line 1992) does not ask miss = NoMiss of a full member, which RecoverFrom and the product do. Read, not run; it seems to need a give-up, which is your part.
+4. scripts/conform.sh, about line 678: the plant scripted-late-refill-unproven is refused at its earlier fullread line, by a rule that was there before. Take that line out, so that it is refused at the copy's line.
+5. The seeds 78553200 and 8741195228 pass on the old spec too: do not name them as proof of #520 in a commit or an issue; the scripted traces are.
+6. Small: epoch.tla about 2018 takes the image up to v rather than the kept version; conform.sh:73 counts RecoverOver as Recover.
+If 2 would take more than about two hours, do the listing and the full log, and list the rest in the report.
