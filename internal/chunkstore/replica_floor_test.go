@@ -1,6 +1,7 @@
 package chunkstore
 
 import (
+	"bytes"
 	"fmt"
 	"testing"
 
@@ -114,6 +115,39 @@ func TestAFenceAcknowledgedByDownMarksKeepsTheLockOrder(t *testing.T) {
 				t.Fatal(err)
 			}
 		})
+	}
+}
+
+// Session 7's write was still on its way when it was fenced at version 2, with this store counted
+// through a down mark, and session 9 holds the file's lock now, whose floor is 2. Naming it, 9's
+// write is ordered once the store holds version 2, which refuses 7's. A write that names 9's node's
+// older version instead (#454) is acknowledged, and then 7's lands over it: the store cannot tell,
+// so a client that may not know a lock's floor must not write (fsclient's ResumeOlder).
+func TestAWriteBelowItsLocksFloorIsOverwrittenByTheFencedHolders(t *testing.T) {
+	t.Parallel()
+	for floor, want := range map[uint64]byte{1: 7, 2: 9} {
+		c := newRCluster(t, rtable(4, 2))
+		ch := chunkIn(pg0, 4, 0)
+		c.setSessions(SessionTable{Version: 1, Acked: 1, Next: 10, Live: []uint64{7, 8, 9}}, 0, 1, 2)
+		write := func(session, floor uint64) core.RequestID {
+			return c.update(c.pgFields(pg0), ch, 0, bytes.Repeat([]byte{byte(session)}, core.BlockSize), 0, func(u *Update) { u.Session, u.Floor = session, floor })
+		}
+		w9 := write(9, floor)
+		c.settle()
+		if _, ok := c.cl.replies[w9]; ok != (floor == 1) {
+			t.Fatalf("floor %d: session 9's write at a store holding version 1: answered %v", floor, ok)
+		} else if !ok {
+			c.setSessions(SessionTable{Version: 2, Acked: 2, Next: 10, Live: []uint64{8, 9}}, 0, 1, 2)
+			c.settle()
+		}
+		if rp := c.reply(w9); rp.Status != StatusOK {
+			t.Fatalf("floor %d: session 9's write: %+v", floor, rp)
+		}
+		write(7, 0)
+		c.settle()
+		if got := c.diskBlock(0, ch, 0)[0]; got != want {
+			t.Fatalf("floor %d: the chunk holds session %d's bytes, want %d's", floor, got, want)
+		}
 	}
 }
 

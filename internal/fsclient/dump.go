@@ -123,6 +123,10 @@ func (m *Machine) Refusing() string {
 		return ""
 	}
 	l := m.leftLocks[0]
+	if l.Owner == unlisted {
+		b := appendIno([]byte("a program that has inode "), l.Ino)
+		return string(append(b, " open may rely on a lock that the older state adopted under -adopt-older-state does not list; changes fail until such programs close their files or the mount ends"...))
+	}
 	b := strconv.AppendUint([]byte("pid "), uint64(l.PID), 10)
 	b = appendIno(append(b, " may rely on a lock of inode "...), l.Ino)
 	b = append(b, " that its session's fence lost; changes fail until it unlocks or closes the file"...)

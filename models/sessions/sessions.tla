@@ -10,7 +10,7 @@
 \* daemon's successor resumes its session under a new incarnation, which the leader commits in
 \* a table version that storage nodes apply as they do a fence. A fenced session's
 \* applications go on relying on its lock until they let go of it, writing meanwhile through
-\* the node's next session.
+\* the node's next session, as one does whose lock its restarted daemon's state lacks.
 \*
 \* Time advances in ticks. Each node's raw clock runs at a whole number of units per tick
 \* (its rate), fixed per boot except for one rise within the lease margin's headroom; the
@@ -100,8 +100,11 @@ CONSTANTS
     FoundKeyInherited,      \* a successor that finds its predecessor's lock key, one the state it
                             \* adopted did not list, gives it back as it does a listed one (FALSE:
                             \* by a plain unlock, which raises no floor)
-    DowngradeKeepsFloor     \* a successor that lowers its predecessor's lock to shared raises
+    DowngradeKeepsFloor,    \* a successor that lowers its predecessor's lock to shared raises
                             \* the lock's floor as a release does
+    UnlistedRefused         \* a successor whose adopted state lacks its predecessor's lock
+                            \* writes nothing until the application relying on it lets go
+                            \* (FALSE: it goes on writing, under no lock the daemon knows)
 
 Max(a, b) == IF a >= b THEN a ELSE b
 Min(a, b) == IF a <= b THEN a ELSE b
@@ -187,7 +190,7 @@ Init ==
                 wkey |-> None, wn |-> 0, B |-> None, hs |-> 0, ra |-> 0, gt |-> 0,
                 stopped |-> FALSE, crashed |-> FALSE, told |-> FALSE,
                 holds |-> IF WithLock /\ c = FirstClient THEN 1 ELSE 0, inflight |-> 0,
-                inc |-> 1, settled |-> TRUE, kinc |-> 1, late |-> 0, stale |-> 0, rd |-> 0, floor |-> 0, nv |-> 0, heir |-> 0]]
+                inc |-> 1, settled |-> TRUE, kinc |-> 1, late |-> 0, stale |-> {}, lost |-> 0, rd |-> 0, floor |-> 0, nv |-> 0, heir |-> 0]]
     /\ rate \in [Leaders -> Rates]
     /\ run = [n \in Leaders |-> 1]
     /\ rose = [n \in Leaders |-> FALSE]
@@ -284,7 +287,7 @@ RenewNow(c) ==
             /\ cl' = [cl EXCEPT ![c].on = TRUE, ![c].age = 0,
                                 ![c].len = LeaseLen(<<rate[Leader], ClientRate>>)]
        ELSE /\ cl' = [cl EXCEPT ![c].told = TRUE, ![c].on = FALSE, ![c].holds = 0,
-                                   ![c].stale = cl[c].holds]
+                                   ![c].stale = @ \cup ({cl[c].holds} \ {0})]
             /\ UNCHANGED <<timer, meas>>
     /\ UNCHANGED <<rate, run, rose, term, lnode, holding, stalled, evicting, req, rep,
                    tableVars, storageVars, writes, lockHolder, lockGen, lockFloor, budget, hist>>
@@ -315,7 +318,7 @@ Answer(c, m) ==
        THEN UNCHANGED <<cl, hist>>
        ELSE IF m.fenced
        THEN cl' = [cl EXCEPT ![c].told = TRUE, ![c].on = FALSE, ![c].holds = 0,
-                                   ![c].stale = cl[c].holds]
+                                   ![c].stale = @ \cup ({cl[c].holds} \ {0})]
             /\ UNCHANGED hist
        ELSE IF ~m.ok
        THEN cl' = [cl EXCEPT ![c].out = -1] /\ UNCHANGED hist
@@ -380,7 +383,9 @@ CrashClient(c) ==
 \* and serves the unlock again (Release).
 \* heir is 1 while the successor knows the lock's key for its predecessor's, 2 while the state it
 \* adopted lists no such lock (StateLags), as an operator who has it adopt an older copy allows: it
-\* names no floor then, and leaves the key alone until a process asks for the lock (Find).
+\* names no floor then, and the key stands until the successor looks for it (Find). The application
+\* that took the lock relies on it still: it counts as stale (UnlistedRefused). That the successor
+\* tells which lock it lacks is one step here: the code reads the keys of each open file first.
 RestartClient(c) ==
     /\ Acting(c) /\ Live(c) /\ budget.restart > 0
     /\ \E releasing \in IF lockHolder = c /\ ~\E w \in writes : w.c = c THEN BOOLEAN ELSE {FALSE},
@@ -391,7 +396,9 @@ RestartClient(c) ==
                          ![c].floor = IF missed THEN 0 ELSE IF HandoffKeepsFloor THEN @ ELSE cl[c].nv,
                          ![c].late = IF releasing THEN cl[c].inc ELSE 0,
                          ![c].heir = IF lockHolder # c THEN 0 ELSE IF missed THEN 2 ELSE 1,
-                         ![c].holds = IF releasing \/ missed THEN 0 ELSE @]
+                         ![c].holds = IF releasing \/ missed THEN 0 ELSE @,
+                         ![c].stale = IF missed /\ UnlistedRefused THEN @ \cup ({cl[c].holds} \ {0}) ELSE @,
+                         ![c].lost = IF missed /\ ~UnlistedRefused THEN Max(@, cl[c].holds) ELSE @]
     /\ budget' = [budget EXCEPT !.restart = @ - 1]
     /\ UNCHANGED <<leaderVars, req, rep, tableVars, storageVars, writes, lockHolder, lockGen, lockFloor,
                    hist>>
@@ -436,8 +443,8 @@ Downgrade(c) ==
           lockFloor' = IF DowngradeKeepsFloor THEN Max(lockFloor, v) ELSE lockFloor
     /\ UNCHANGED <<leaderVars, req, rep, tableVars, storageVars, writes, lockGen, budget, hist>>
 
-\* A process of a settled successor asks for the lock, and the scan finds the key of a predecessor
-\* that the adopted state did not list: the successor rewrites it to name itself, reads the lock's
+\* A settled successor's scan, its own or that of a process asking for the lock, finds the key of a
+\* predecessor that the adopted state did not list: the successor rewrites it to name itself, reads the lock's
 \* floor, and knows it for its predecessor's by the daemon the key named.
 Find(c) ==
     /\ WithLock /\ lockHolder = c /\ Acting(c) /\ cl[c].settled /\ cl[c].heir = 2
@@ -675,8 +682,9 @@ Activate ==
 SameNode(c, d) == c \in OnNode <=> d \in OnNode
 
 \* The lock generations an application of c's node relies on after the session that held
-\* the lock learned of its fence; it writes under one through c until it lets go.
-Stale(c) == {cl[d].stale : d \in {d \in Clients : SameNode(c, d)}} \ {0}
+\* the lock learned of its fence, or after a restart whose adopted state lacks the lock
+\* (RestartClient); it writes under one through c until it lets go.
+Stale(c) == UNION {cl[d].stale : d \in {d \in Clients : SameNode(c, d)}}
 
 \* A client holding the lock, or the node's application still relying on a fenced session's
 \* lock, under the client's lease writes through the primary of whichever interval since the
@@ -687,7 +695,7 @@ Write(c) ==
     /\ Acting(c) /\ Leased(c) /\ cl[c].inflight < MaxInFlight
     /\ budget.w > 0
     /\ ~(RefuseWhileStale /\ Stale(c) # {})
-    /\ \E g \in ({cl[c].holds} \cup Stale(c)) \ {0}, j \in activated .. intv :
+    /\ \E g \in ({cl[c].holds, cl[c].lost} \cup Stale(c)) \ {0}, j \in activated .. intv :
        /\ Primary(j) # 0
        /\ budget' = [budget EXCEPT !.w = @ - 1]
        /\ writes' = writes \cup {[id |-> budget.w, c |-> c, gen |-> g, tag |-> j,
@@ -819,8 +827,7 @@ Read(c) ==
 \* An application relying on the lock of a session that learned of its fence lets go of it,
 \* as its close or unlock does.
 LetGo(c) ==
-    /\ cl[c].stale # 0
-    /\ cl' = [cl EXCEPT ![c].stale = 0]
+    /\ \E g \in cl[c].stale : cl' = [cl EXCEPT ![c].stale = @ \ {g}]
     /\ UNCHANGED <<leaderVars, req, rep, tableVars, storageVars, writes, lockHolder, lockGen, lockFloor,
                    budget, hist>>
 

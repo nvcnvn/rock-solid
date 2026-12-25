@@ -37,7 +37,7 @@ included, exits 64 (`EX_USAGE`), a code no command gives for anything else ([Hea
 | Flag | Default | Meaning |
 | --- | --- | --- |
 | `-admin` |  | the address of the admin port, which answers GET /facts, /rings and /recorder from this daemon's own state, and /debug/pprof/profile, its CPU profile; empty for none |
-| `-adopt-older-state` |  | on a rollback, adopt a mount whose newest state is a later release's from the copy before it, losing what that release's last write recorded (revalidations a resume dropped, files opened, locks taken); give it once, then remove it |
+| `-adopt-older-state` |  | on a rollback, adopt a mount whose newest state is a later release's from the copy before it, losing what that release's last write recorded (revalidations a resume dropped, files opened, locks taken: while the session holds a lock on an open file, changes fail until it is closed); give it once, then remove it |
 | `-class` | `ssd` | the class of the node's devices |
 | `-ctl` |  | the control-plane group's voters as node=host:port, comma-separated |
 | `-device` |  | a device of the node, by a path that names the drive at every start, such as its /dev/disk/by-id link; given once per device |

@@ -61,6 +61,8 @@ type fileLocks struct {
 	key     byte
 	foreign bool
 	adopted bool
+	// doubted is set until a scan tells whether the session holds the key (Mount.ResumeOlder).
+	doubted bool
 	refused error
 	busy    *op
 	waiting []*op
@@ -452,6 +454,9 @@ func (m *Machine) setlk(o *op, out *Output) {
 			m.floor, m.changed = f, true
 		}
 		own := slices.IndexFunc(hs, func(h meta.Holder) bool { return h.Session == o.lsess })
+		if fl.doubted && !m.decide(o, fl, own >= 0, out) {
+			return
+		}
 		var val []byte
 		was := fl.key
 		fl.key = 0
@@ -723,6 +728,7 @@ func (m *Machine) lockEnded(o *op, out *Output) {
 	if fl == nil {
 		return
 	}
+	m.undoubt(fl)
 	if fl.busy == o {
 		fl.busy = nil
 	}

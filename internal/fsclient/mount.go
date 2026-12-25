@@ -96,7 +96,9 @@ type Mount struct {
 	// resumedInc, unsettled until every storage node refuses the older incarnations' writes;
 	// resumedFloor is the predecessor's lock floor (LockFloor).
 	resumed, resumedInc, resumedFloor uint64
-	unsettled                         bool
+	// older is set by ResumeOlder, until the requests held for it are served.
+	older     bool
+	unsettled bool
 	// tab is the newest session table the node handed the mount, and entered the version of the first
 	// that showed the mount's predecessor gone, its last session or the start before this one: no Txn
 	// or Read goes before it, and each names it, so that none the predecessor sent lands after.
@@ -265,7 +267,7 @@ func (g *Mount) SetSession(ctx *core.Context, session uint64, left core.Tick, ou
 // its processing hash's order (fuse_resend), so a READ could overtake the WRITE of its bytes it
 // must wait for (Machine.read).
 func (g *Mount) replay(ctx *core.Context) {
-	if g.cfg.Pool == 0 {
+	if g.cfg.Pool == 0 || g.doubting() {
 		return
 	}
 	if !g.plant.resentUnsorted {
@@ -409,7 +411,7 @@ func (g *Mount) take(ctx *core.Context, session uint64) {
 		cfg.Session = session
 		g.m = New(cfg)
 		g.m.nextFh, g.m.lockVal, g.m.inc = g.resumedInc, binary.BigEndian.AppendUint64(nil, g.resumedInc), g.resumedInc
-		g.m.floor, g.m.gen, g.m.firstSent, g.m.plant = g.resumedFloor, g.smap.Generation(), g.resumedSent, g.plant
+		g.m.floor, g.m.gen, g.m.firstSent, g.m.plant, g.m.oldState = g.resumedFloor, g.smap.Generation(), g.resumedSent, g.plant, g.older
 		g.m.adoptAppends(g.resumedAppends)
 	}
 	g.leaves(prev)
@@ -597,6 +599,7 @@ func (g *Mount) OnEvent(ctx *core.Context, ev *core.Event, out *MountOutput) {
 			g.chunked(ctx, func(o *chunkstore.ClientOutput) { g.cl.OnEvent(ctx, ev, o) })
 		}
 	}
+	g.decided(ctx)
 }
 
 // Request serves one request frame read from the device at wall-clock time now, in nanoseconds:
@@ -614,7 +617,7 @@ func (g *Mount) Request(ctx *core.Context, now int64, frame []byte, out *MountOu
 		}
 		out.Replies = fuseproto.AppendError(out.Replies, binary.LittleEndian.Uint64(frame[8:]), errno)
 	case err != nil:
-	case g.rq.Opcode != fuseproto.OpInit && (ctx.Now >= g.until || g.cfg.Pool == 0):
+	case g.rq.Opcode != fuseproto.OpInit && (ctx.Now >= g.until || g.cfg.Pool == 0 || g.doubting()):
 		if n := len(g.waiting); n < cap(g.waiting) {
 			g.waiting = g.waiting[:n+1]
 		} else {

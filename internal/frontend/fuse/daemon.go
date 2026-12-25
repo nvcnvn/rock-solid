@@ -202,6 +202,9 @@ func (d *Daemon) Adopt(ctx *core.Context, dev Device, st *State, state int, inc 
 		return err
 	}
 	d.g.Resume(st.Session, inc, st.Params, st.Handles, st.Locks, st.Floor)
+	if st.Older {
+		d.g.ResumeOlder()
+	}
 	d.g.ResumeSleep(st.Sleep)
 	d.g.ResumeFirstSent(st.FirstSent)
 	d.g.ResumeAppends(st.Appends)

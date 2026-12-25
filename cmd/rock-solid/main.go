@@ -507,7 +507,7 @@ func parseNode(args []string) (nodeConfig, error) {
 	fs.StringVar(&cfg.Admin, "admin", "", "the address of the admin port, which answers GET /facts, /rings and /recorder from this daemon's own state, and /debug/pprof/profile, its CPU profile; empty for none")
 	mount := fs.String("mount", "", "a volume to mount through FUSE as volume:path, such as 1:/mnt/vol1")
 	fs.StringVar(&cfg.Holder, "holder", "", "the socket of the descriptor holder (rock-solid holder) that keeps the mount's descriptors across restarts; empty for none")
-	fs.BoolVar(&cfg.AdoptOlderState, "adopt-older-state", false, "on a rollback, adopt a mount whose newest state is a later release's from the copy before it, losing what that release's last write recorded (revalidations a resume dropped, files opened, locks taken); give it once, then remove it")
+	fs.BoolVar(&cfg.AdoptOlderState, "adopt-older-state", false, "on a rollback, adopt a mount whose newest state is a later release's from the copy before it, losing what that release's last write recorded (revalidations a resume dropped, files opened, locks taken: while the session holds a lock on an open file, changes fail until it is closed); give it once, then remove it")
 	cfg.Recorder.flags(fs)
 	if err := fs.Parse(args); err != nil {
 		return cfg, err

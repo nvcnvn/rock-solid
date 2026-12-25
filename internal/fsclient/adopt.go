@@ -280,6 +280,9 @@ func (m *Machine) adoptLocks(locks []Lock, out *Output) {
 	for _, l := range locks {
 		if l.Left {
 			m.leave([]Lock{l})
+			if l.Owner == unlisted && m.oldState {
+				m.doubt(&l)
+			}
 			continue
 		}
 		fl := m.fileLocks(l.Ino, l.Mode&meta.LockFlock, true)
@@ -312,10 +315,10 @@ func (m *Machine) incListed(out *Output) {
 
 // beforeListing reports whether o lowers fl's adopted key, to none or to shared, before the node
 // holds a table listing the mount's incarnation, whose version FS.Unlock and FS.Lock raise the
-// lock floor to.
+// lock floor to. A doubted key's scan waits for none.
 func (m *Machine) beforeListing(o *op, fl *fileLocks) bool {
 	switch {
-	case !fl.adopted || m.incAt != 0:
+	case !fl.adopted || fl.doubted || m.incAt != 0:
 		return false
 	case o.lmode == 0:
 		return !m.plant.releaseFloorEarly

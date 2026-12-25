@@ -233,10 +233,11 @@ type plants struct {
 	// releaseFloorEarly raises it to the node's acknowledged version as its scan returns, and
 	// downgradeFloorLost raises none when it lowers a predecessor's exclusive lock to shared, and
 	// foundKeyOwned takes a predecessor's key the adopted state did not list for the daemon's own, and
+	// unlistedTrusted takes an older state for the predecessor's last, and
 	// settleLost never lowers a key a request left stronger than its owners need, and carriesOnce
 	// lowers a key once one commit ended, without the writes other owners let go of meanwhile, and
 	// releaseForgetsLoss lets go after a failed commit with the node's claim on its writes kept.
-	lockUnacked, lockLocal, locksDropped, lockNoWriter, leftForgotten, leftSticks, flockReleaseLost, lockFloorLost, floorHandoffLost,
+	lockUnacked, lockLocal, locksDropped, lockNoWriter, leftForgotten, leftSticks, flockReleaseLost, lockFloorLost, floorHandoffLost, unlistedTrusted,
 	releaseFloorLost, releaseFloorEarly, downgradeFloorLost, foundKeyOwned, settleLost, carriesOnce, releaseForgetsLoss bool
 	// succeedsUnseen serves before the node's session table shows the mount's predecessor gone, and
 	// names no version that does.
@@ -347,6 +348,10 @@ type Machine struct {
 	// their keys, but each owner's process relies on its lock until it lets go, and may write
 	// meanwhile through a file it opens under the next session, so the mount changes nothing.
 	leftLocks []Lock
+	// oldState is set once the mount adopted an older state (Mount.ResumeOlder), and doubts counts
+	// the fileLocks doubted.
+	oldState bool
+	doubts   int
 	// firstSent are the sessions the mount left with requests in hand, lastID the highest number of
 	// a request the machine took.
 	firstSent []FirstSent
@@ -496,6 +501,9 @@ func (m *Machine) SetSession(session uint64, out *Output) {
 	}
 	m.cfg.Session, m.held, m.changed = session, m.held[:0], true
 	if left {
+		for _, fl := range m.locks {
+			m.undoubt(fl)
+		}
 		m.dropLocks(out)
 	}
 }

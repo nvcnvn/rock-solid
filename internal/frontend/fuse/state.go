@@ -37,6 +37,9 @@ type State struct {
 	Appends   []fsclient.Append
 	// Unreported is the losses no FSYNC reported (fsclient.Unreported), in statelosses.go's tail.
 	Unreported []fsclient.Unreported
+	// Older is set by ReadState, never written: a copy the predecessor wrote after this one is a
+	// later release's, so this one may lack locks (fsclient.Mount.ResumeOlder).
+	Older bool
 }
 
 // stateVersion leads a mount's state, so a successor of another release can tell its layout. A state
@@ -300,6 +303,7 @@ func ReadState(fd int) (State, error) {
 	}
 	if err == nil && newer != nil && newer.Seq > best.Seq {
 		newer.Older, newer.HasOlder = best.Seq, true
+		best.Older = true
 		return best, newer
 	}
 	return best, err

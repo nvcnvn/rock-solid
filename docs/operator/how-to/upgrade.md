@@ -107,11 +107,12 @@ and the mount's calls wait. Either:
   Kubernetes, to the `rs-mounter` DaemonSet's args, then delete that node's `rs-mounter` pod), and
   remove it once the log reads `adopted under -adopt-older-state`. That copy may lack what the newer
   daemon recorded last: files opened just before the restart, which the older daemon doesn't know are
-  open; locks taken just before it, so two programs, on this node or another, may then hold the same
-  lock and overwrite each other's data, while other nodes may wait for such a lock until the mount
-  ends; attributes the kernel was to read again; and that a waiting call was first sent under a lost
-  session, so the older daemon may do that call a second time: a create answers `File exists`, and a
-  remove or rename can take away a file another node has since put under the name. Stop the programs that
+  open; locks taken just before it, so where this node holds a lock on an open file, every change on
+  that mount fails with `Input/output error` until the programs that have the file open close it, or the
+  mount ends (`rock-solid status` shows the mount `refuses changes` and names the file); attributes the
+  kernel was to read again; and that a waiting call was first sent under a lost session, so the older
+  daemon may do that call a second time: a create answers `File exists`, and a remove or rename can take
+  away a file another node has since put under the name. To spare programs the errors, stop those that
   lock files on that node first, or take the first way ([why](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/file-frontend-ops.md#the-holder)).
   The older daemon's first write replaces the newer copy, so going back to the newer build afterwards
   doesn't bring it back. Once the newer daemon has recorded such a state twice, there is no older copy

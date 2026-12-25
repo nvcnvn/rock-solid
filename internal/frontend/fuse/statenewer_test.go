@@ -44,6 +44,9 @@ func TestReadStateRefusesAnOlderCopyBelowALaterReleasesState(t *testing.T) {
 		if errors.As(err, &n) != (c.newer != nil) || c.newer != nil && *n != *c.newer || c.newer == nil && err != nil {
 			t.Errorf("%s: err %v, want newer %+v", name, err, c.newer)
 		}
+		if got.Older != (c.newer != nil) {
+			t.Errorf("%s: marked older %v", name, got.Older)
+		}
 		if got.Seq != c.adopts || len(got.Handles) != 1 || got.Handles[0].AttrLost != 2 {
 			t.Errorf("%s: read %+v, want the copy of write %d", name, got, c.adopts)
 		}
