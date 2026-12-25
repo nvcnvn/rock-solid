@@ -396,7 +396,7 @@ epoch/neg-trim-counts-half	chunkstore.oldestInHalf	TestAWriteWaitingAcrossASplit
 epoch/neg-trim-counts-first	chunkstore.madeAsFound	TestAMountStartedAfterASplitLosesNoWriteThatWaits
 voldel/neg-ack-before-answered	chunkstore.ackBeforeAnswered	TestAListingIsAcknowledgedOnceTheWritesAndCopiesBeforeItAreAnswered
 voldel/neg-copy-landed	chunkstore.copyLanded	TestAListingIsAcknowledgedOnceTheWritesAndCopiesBeforeItAreAnswered
-voldel/neg-done-on-send	chunkstore.sweptOnSend	TestPlantedSweepBugLeavesAChunk
+voldel/neg-done-on-send	chunkstore.sweptOnSend	TestADiskIsNotSweptWhileAPunchIsUnanswered
 voldel/neg-lost-no-reset	meta.lostNoReset	TestALostDiskStartsANewRound
 voldel/neg-local-delete	none	A Sweeper has no path that deletes a disk's own copy: every chunk it finds goes to Client.Punch, which the PG's primary orders as a version above the chunk's
 voldel/neg-pass-before-own-ack	chunkstore.passBeforeOwnAck	TestASweepStartsOnceTheTableAndTheDisksOwnStoreAcknowledgeTheRound

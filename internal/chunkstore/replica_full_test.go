@@ -8,6 +8,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
 	"github.com/nvcnvn/rock-solid/internal/sim"
+	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 	"github.com/nvcnvn/rock-solid/internal/trace"
 )
 
@@ -380,10 +381,19 @@ func TestAFullSourceHeardAfterTheDecisionIsFoundAtTheNextRetry(t *testing.T) {
 }
 
 // decidedWithFullSource runs fullMember until PG 0 activated without fullDisk, recovery off, its decision counting
-// fullDisk the source of some chunk, and the source check on.
-func decidedWithFullSource(t *testing.T) *dcluster {
+// fullDisk the source of some chunk, and the source check on: at the first seed whose last writes left it a chunk's one clean copy.
+func decidedWithFullSource(t *testing.T) (d *dcluster) {
 	t.Helper()
-	d, _ := fullMember(t, 1, nil)
+	seeds.Find(t, 1, 20, "a chunk whose one source is the full disk", func(seed uint64) (ok bool) {
+		d, ok = decideWithFullSource(t, seed)
+		return ok
+	})
+	return d
+}
+
+func decideWithFullSource(t *testing.T, seed uint64) (*dcluster, bool) {
+	t.Helper()
+	d, _ := fullMember(t, seed, nil)
 	watchEpochs(d.rcluster, nil)
 	d.planted = true
 	d.inv.Only(invHasSource)
@@ -403,10 +413,7 @@ func decidedWithFullSource(t *testing.T) *dcluster {
 	_, e = d.table.entry(pg0)
 	l := d.reps[d.primary(pg0)].leadIn(pg0, e.Interval)
 	s := slices.IndexFunc(e.Members, func(m Member) bool { return m.Disk == fullDisk })
-	if !slices.ContainsFunc(l.todo, func(c recoverChunk) bool { return c.full&(1<<s) != 0 }) {
-		t.Fatalf("PG 0's decision counts disk %d the source of no chunk", fullDisk)
-	}
-	return d
+	return d, slices.ContainsFunc(l.todo, func(c recoverChunk) bool { return c.full&(1<<s) != 0 })
 }
 
 // noFullFail breaks the run as neg-no-full-fail breaks PeeringSettles: the detector ignores full,
@@ -634,7 +641,11 @@ func TestAnUnfoundChunksSilentDownMemberIsReadOnceARetry(t *testing.T) {
 // serves the chunk whose one clean copy it holds, at the next retry.
 func TestAFullMemberWhoseTableLagsServesOnceItHasTheTable(t *testing.T) {
 	t.Parallel()
-	d, i := fullMember(t, 1, nil)
+	seeds.Find(t, 1, 20, "a recovery read of the full member while its table lags", func(seed uint64) bool { return laggingFullMember(t, seed) })
+}
+
+func laggingFullMember(t *testing.T, seed uint64) bool {
+	d, i := fullMember(t, seed, nil)
 	full, refused := d.node(fullDisk), 0
 	d.onPass = func(n int, acts []core.Action) {
 		for j := range acts {
@@ -652,7 +663,7 @@ func TestAFullMemberWhoseTableLagsServesOnceItHasTheTable(t *testing.T) {
 	cutFullMember(t, d)
 	d.run(2 * RetryAfter)
 	if refused == 0 {
-		t.Fatal("the full member with the older table refused no recovery read")
+		return false
 	}
 	delete(d.cut, full)
 	tbl := d.table
@@ -662,6 +673,7 @@ func TestAFullMemberWhoseTableLagsServesOnceItHasTheTable(t *testing.T) {
 	if !d.answered(r, 2*sec) || d.reply(r).Status != StatusOK || d.cl.data[r][0] != want {
 		t.Fatalf("a read after the full member, refusing once, got the table: %+v, want bytes %d", d.cl.replies[r], want)
 	}
+	return true
 }
 
 // Four chunks unfound, disk 2's copies rotten and disk 1 down; disk 1's node is

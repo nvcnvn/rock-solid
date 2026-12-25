@@ -485,6 +485,13 @@ func tornMemberMoved(t *testing.T, seed uint64, plant func(*replicaPlants)) (*so
 	}
 	c.s.Crash(uint32(m), func(int, int, core.LBA) bool { return false })
 	r.isolated[b] = true
+	for _, o := range []uint32{a, d} {
+		for end := c.s.Time() + 1_000_000; max(c.listed(c.node(o), ch).Whole, gatedWhole(c.reps[c.node(o)].Store(), PoolChunk{testPool, ch})) <= x; {
+			if c.s.Time() > end || !c.step() {
+				t.Fatalf("disk %d never held Y whole", o)
+			}
+		}
+	}
 	r.a.edits = append(r.a.edits, Edit{PG: pg0, Disks: []uint32{d, a, b}})
 	r.publish()
 	for !c.s.Node(uint32(m)).Up() && c.step() {

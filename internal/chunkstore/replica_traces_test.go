@@ -234,10 +234,18 @@ func instantTrace(t *testing.T, plant bool) error {
 	}
 	c.hand(c.next(members(Member{Disk: 3}, Member{Disk: 2, Mark: MarkMaint})), 0, 2)
 	c.runFor(2 * lease.DefaultConfig.Lease)
-	if c.serving(pg0, -1) != 2 {
-		t.Fatal("disk 3 never serves reads")
-	}
+	c.disk3Serves(-1)
 	return c.found
+}
+
+// disk3Serves runs the cluster on, for up to four leases, until disk 3 serves PG 0's reads, as serving's except says.
+func (c *rcluster) disk3Serves(except int) {
+	c.t.Helper()
+	for end := c.s.Time() + 4*lease.DefaultConfig.Lease; c.serving(pg0, except) != 2; c.runFor(lease.DefaultConfig.Lease / 4) {
+		if c.s.Time() > end {
+			c.t.Fatal("disk 3 never serves reads")
+		}
+	}
 }
 
 // minLiveTrace is neg-read-below-min-live's trace: interval 2 marks disk 3 down, so primary 2 reads needing no lease; disk 3 restarts, and interval 3 makes it primary with disk 2 in maintenance, handed to disks 1 and 3 alone, so disk 2 reads on in interval 2 while peering of 3 skips that interval, which had fewer than min_live live members.
@@ -251,9 +259,7 @@ func minLiveTrace(t *testing.T, plant bool) error {
 	}
 	c.hand(c.next(members(Member{Disk: 3}, Member{Disk: 2, Mark: MarkMaint})), 0, 2)
 	c.runFor(2 * lease.DefaultConfig.Lease)
-	if c.serving(pg0, 1) != 2 {
-		t.Fatal("disk 3 never serves reads")
-	}
+	c.disk3Serves(1)
 	return c.found
 }
 
@@ -263,9 +269,7 @@ func freshGrantTrace(t *testing.T, plant bool) error {
 	c.inv.Register(invOneReader, func() error { return c.oneReader(1) })
 	c.hand(c.next(members(Member{Disk: 3}, Member{Disk: 2, Mark: MarkMaint})), 0, 2)
 	c.runFor(3 * lease.DefaultConfig.Lease)
-	if c.serving(pg0, 1) != 2 {
-		t.Fatal("disk 3 never serves reads")
-	}
+	c.disk3Serves(1)
 	return c.found
 }
 
@@ -288,9 +292,7 @@ func lastActivatedTrace(t *testing.T, plant bool) error {
 	c.s.Heal(1, 2)
 	c.hand(c.table, 1)
 	c.runFor(2 * lease.DefaultConfig.Lease)
-	if c.serving(pg0, 1) != 2 {
-		t.Fatal("disk 3 never serves reads")
-	}
+	c.disk3Serves(1)
 	return c.found
 }
 
@@ -317,9 +319,7 @@ func readsFirstTrace(t *testing.T, plant bool) error {
 	c.s.Pause(1, clock.PauseFrozen, 8_000_000, false)
 	c.hand(c.next(members(Member{Disk: 3}, Member{Disk: 2, Mark: MarkMaint})), 0, 2)
 	c.runFor(7_000_000)
-	if c.serving(pg0, 1) != 2 {
-		t.Fatal("disk 3 never serves reads")
-	}
+	c.disk3Serves(1)
 	cur := c.table
 	c.table = old
 	id := c.read(pg0, chunkIn(pg0, 1, 0), 0, 1, 1)

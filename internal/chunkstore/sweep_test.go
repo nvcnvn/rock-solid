@@ -22,7 +22,6 @@ const invVolumeSwept = "once every disk swept a deleted volume, none of its chun
 // itself (Store.Sweeps), and restarts one not yet swept a random time later, its client and the
 // punches it has not sent lost.
 type volSweep struct {
-	plant   sweepPlants
 	stop    core.Tick
 	started bool
 	crashAt core.Tick
@@ -62,9 +61,6 @@ func (w *clientWriter) sweep(ctx *core.Context, acts []core.Action) []core.Actio
 	}
 	if swept {
 		w.swept = true
-		if w.sw.plant.sweptOnSend {
-			w.stop = c.s.Time()
-		}
 	} else if w.sw.token == before {
 		w.idle = c.s.Time() + 50_000
 	}
@@ -76,7 +72,6 @@ func (v *volSweep) sweeper(n *clientNode, disk int, inc uint64) *clientWriter {
 	c := n.r.d.rcluster
 	i := len(n.ws)
 	sw := NewSweeper(testPool, 1, 0)
-	sw.plant = v.plant
 	w := &clientWriter{n: n, i: i, node: c.client, rng: n.r.rng.Fork(), start: c.s.Time(), stop: math.MaxInt64, ops: map[uint64]faultOp{}, left: map[uint64]uint32{},
 		parts: map[core.RequestID]clientPart{}, reissued: true, sw: sw, disk: disk}
 	w.cl = NewClient(ClientConfig{Session: SweeperSession(uint32(disk)), Incarnation: inc, IDBase: core.RequestID(i+1) * clientIDSpan})
@@ -167,14 +162,14 @@ func volumeChunks(x *Index, v core.VolumeID, pg, pgs uint32) []core.ChunkID {
 	return got
 }
 
-func runSweepRun(t *testing.T, seed uint64, plant sweepPlants) error {
-	return runDeleteRun(t, seed, plant, plants{})
+func runSweepRun(t *testing.T, seed uint64) error {
+	return runDeleteRun(t, seed, plants{})
 }
 
-// runDeleteRun is the volume sweep run with plant in each sweeper and stores in each store.
-func runDeleteRun(t *testing.T, seed uint64, plant sweepPlants, stores plants) error {
+// runDeleteRun is the volume sweep run with stores planted in each store.
+func runDeleteRun(t *testing.T, seed uint64, stores plants) error {
 	return runReadRun(t, seed, true, true, &readPlant{set: func(r *readRun) {
-		r.sweep = &volSweep{plant: plant, punched: map[core.RequestID]core.ChunkID{}}
+		r.sweep = &volSweep{punched: map[core.RequestID]core.ChunkID{}}
 		r.d.storePlants = stores
 	}})
 }
@@ -186,7 +181,7 @@ func runDeleteRun(t *testing.T, seed uint64, plant sweepPlants, stores plants) e
 func TestNoChunkOfADeletedVolumeOutlivesItsSweep(t *testing.T) {
 	t.Parallel()
 	seeds.Run(t, 0, 10, func(seed uint64) {
-		if err := runSweepRun(t, seed, sweepPlants{}); err != nil {
+		if err := runSweepRun(t, seed); err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
 	})
@@ -199,7 +194,7 @@ func TestNoChunkOfADeletedVolumeOutlivesItsSweep(t *testing.T) {
 // gated versions whole.
 func TestSweepRunSeed94GatedCopyIsASource(t *testing.T) {
 	t.Parallel()
-	if err := runSweepRun(t, 94, sweepPlants{}); err != nil {
+	if err := runSweepRun(t, 94); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -209,7 +204,7 @@ func TestSweepRunSeed94GatedCopyIsASource(t *testing.T) {
 // the first answer arrives. A read sent again is read again: only a write's answers must agree.
 func TestSweepRunSeed281ReadSentAgainIsReadAgain(t *testing.T) {
 	t.Parallel()
-	if err := runSweepRun(t, 281, sweepPlants{}); err != nil {
+	if err := runSweepRun(t, 281); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -221,7 +216,7 @@ func TestSweepRunSeed281ReadSentAgainIsReadAgain(t *testing.T) {
 // operation from its first.
 func TestSweepRunSeed3571ReadAnsweredAfterAPauseIsReadAtItsFirstSend(t *testing.T) {
 	t.Parallel()
-	if err := runSweepRun(t, 3571, sweepPlants{}); err != nil {
+	if err := runSweepRun(t, 3571); err != nil {
 		t.Fatal(err)
 	}
 }
@@ -232,19 +227,38 @@ func TestSweepRunSeed3571ReadAnsweredAfterAPauseIsReadAtItsFirstSend(t *testing.
 // sweep reports only after it rejoins; the run waits for it.
 func TestSweepRunSeed13246DampedDiskSweepsOnItsReturn(t *testing.T) {
 	t.Parallel()
-	if err := runSweepRun(t, 13246, sweepPlants{}); err != nil {
+	if err := runSweepRun(t, 13246); err != nil {
 		t.Fatal(err)
 	}
 }
 
-// Model voldel's neg-done-on-send:a disk reported swept at the end of a pass that sent its
-// punches, its sweeper stopped there, loses a punch its primary never ordered.
-func TestPlantedSweepBugLeavesAChunk(t *testing.T) {
+// A disk whose sweep punched a chunk no primary ordered the punch of holds it still, so it does not report swept, however many passes it
+// makes. Reporting at the end of the pass that sent it, model voldel's neg-done-on-send, leaves the chunk for good.
+func TestADiskIsNotSweptWhileAPunchIsUnanswered(t *testing.T) {
 	t.Parallel()
-	if n := seeds.For(13, 200); !seeds.Catch(t, nil, 92, n, func(seed uint64) (bool, error) {
-		return breaks(runSweepRun(t, seed, sweepPlants{sweptOnSend: true}), invVolumeSwept)
-	}) {
-		t.Fatalf("the planted sweep broke no %q in %d seeds from 92", invVolumeSwept, n)
+	for _, planted := range []bool{false, true} {
+		c := newRCluster(t, rtable(1, 2))
+		ch := chunkIn(pg0, 1, 0)
+		c.writeWhole(pg0, ch, 0, 1, 0x11)
+		c.settle()
+		sw := NewSweeper(testPool, 1, 0)
+		sw.plant.sweptOnSend = planted
+		cl := NewClient(ClientConfig{Session: SweeperSession(0), Incarnation: 1})
+		swept := false
+		for range 50 {
+			c.call(0, func(ctx *core.Context, rep *Replica, _ *ReplicaOutput) {
+				var out ClientOutput
+				ok, err := sw.Next(ctx, rep, cl, &out)
+				if err != nil {
+					t.Fatal(err)
+				}
+				swept = swept || ok
+			})
+			c.runFor(SweepRetry)
+		}
+		if held := volumeChunks(c.reps[0].Store().Index(), 1, 0, 1); !slices.Contains(held, ch) || swept != planted {
+			t.Errorf("planted %v: the disk holds %v of volume 1 and reported swept %v", planted, held, swept)
+		}
 	}
 }
 
@@ -254,7 +268,7 @@ func TestPlantedSweepBugLeavesAChunk(t *testing.T) {
 func TestPlantedListingBugLeavesAChunk(t *testing.T) {
 	t.Parallel()
 	if !seeds.Catch(t, nil, 0, seeds.For(99, 99), func(seed uint64) (bool, error) {
-		return breaks(runDeleteRun(t, seed, sweepPlants{}, plants{writeAfterDeleting: true}), invVolumeSwept)
+		return breaks(runDeleteRun(t, seed, plants{writeAfterDeleting: true}), invVolumeSwept)
 	}) {
 		t.Errorf("no seed broke %q with writes of a listed volume ordered", invVolumeSwept)
 	}

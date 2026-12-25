@@ -63,7 +63,6 @@ func TestPinnedSeedsDrawNoDuplicates(t *testing.T) {
 		{"TestPlantedReadBugsBreakTheReadRun", 27, readsDups},
 		{"TestPlantedReadBugsBreakTheReadRun", 65, readsDups},
 		{"TestPlantedReadAfterFailBreaksTheLockRead", 11, readsDups},
-		{"TestPlantedSweepBugLeavesAChunk", 16, readsDups},
 	} {
 		var set sim.Settings
 		if set.DrawDups(p.seed ^ p.key) {

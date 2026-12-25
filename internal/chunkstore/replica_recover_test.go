@@ -559,7 +559,7 @@ func TestARecoveryAckCarriesAFreshFill(t *testing.T) {
 	c.settle()
 	c.reps[0].plant.noRecovery = false
 	m := c.node(3)
-	for i := 0; c.listed(m, ch).ListedIn != 0; i++ {
+	for i := 0; c.listed(m, ch).ListedIn != 0 || c.reps[0].disks[3].copiedAt == 0; i++ {
 		if i == 300 {
 			t.Fatalf("disk 3 holds %+v", c.listed(m, ch))
 		}
