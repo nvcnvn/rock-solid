@@ -1,7 +1,6 @@
 package disklog
 
 import (
-	"encoding/binary"
 	"fmt"
 	"math/bits"
 	"slices"
@@ -120,16 +119,7 @@ func (l *Log) SlotAvailable(pool core.BufPool, buf core.IOBuf) bool {
 func headerLike(data []byte) bool {
 	for ; len(data) >= core.BlockSize; data = data[core.BlockSize:] {
 		if isRecordMagic(string(data[:len(recordMagic)])) || string(data[:len(segmentMagic)]) == segmentMagic ||
-			string(data[core.BlockSize-sectorSize:][:len(segmentMagic)]) == segmentMagic {
-			return true
-		}
-		var healed [len(recordMagic)]byte
-		first := uint32(0)
-		for at := sectorSize; at < core.BlockSize; at += sectorSize {
-			first ^= binary.LittleEndian.Uint32(data[at:])
-		}
-		binary.LittleEndian.PutUint32(healed[:], first)
-		if isRecordMagic(string(healed[:])) {
+			string(data[core.BlockSize-sectorSize:][:len(segmentMagic)]) == segmentMagic || rebuildsMagic(data) {
 			return true
 		}
 	}

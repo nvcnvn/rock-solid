@@ -22,9 +22,9 @@ func setParity(h []byte, used int) {
 
 // heal sets right in img the one damaged sector of the record header at its start, whose length need not read, and reports whether
 // that header checks now and names its place, with the sector's offset. The checksum and the place lie in the first sector, so a
-// header with that one damaged is rebuilt at each length img holds; img stays as it was where that gives another place's header, as
-// the remains of an older one can.
-func heal(img []byte, named func(h []byte) bool) (at int, ok bool) {
+// header with that one damaged is rebuilt at each length img holds, unless keepFirst; img stays as it was where that gives another
+// place's header, as the remains of an older one can.
+func heal(img []byte, named func(h []byte) bool, keepFirst bool) (at int, ok bool) {
 	if len(img) < core.BlockSize {
 		return 0, false
 	}
@@ -32,6 +32,9 @@ func heal(img []byte, named func(h []byte) bool) (at int, ok bool) {
 		if at, ok := healLater(img[:hlen]); ok {
 			return at, true
 		}
+	}
+	if keepFirst {
+		return 0, false
 	}
 	var first, was [sectorSize]byte
 	copy(was[:], img)
@@ -48,6 +51,17 @@ func heal(img []byte, named func(h []byte) bool) (at int, ok bool) {
 		copy(img, was[:])
 	}
 	return 0, false
+}
+
+// rebuildsMagic reports that the first sector of the block at the start of b, rebuilt from the block's others, begins as a record's header.
+func rebuildsMagic(b []byte) bool {
+	first := uint32(0)
+	for at := sectorSize; at < core.BlockSize; at += sectorSize {
+		first ^= binary.LittleEndian.Uint32(b[at:])
+	}
+	var magic [len(recordMagic)]byte
+	binary.LittleEndian.PutUint32(magic[:], first)
+	return isRecordMagic(string(magic[:]))
 }
 
 // sectorSum is the XOR of record header h's sectors, zeros unless one is damaged.

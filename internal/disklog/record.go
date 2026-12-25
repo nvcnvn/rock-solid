@@ -630,10 +630,15 @@ func (h *RecordHeader) SlotCRC(i int, b uint16) uint32 {
 // DecodeHeader verifies and decodes the header at the start of img, which must name place at and fit in blocksLeft.
 // A header with one damaged sector is set right in img (soundHeader).
 func DecodeHeader(img []byte, at Place, blocksLeft uint32, entries []Entry) (RecordHeader, error) {
-	h, err := soundHeader(img, func(h []byte) bool { return placeOf(h) == at })
+	h, err := soundHeader(img, func(h []byte) bool { return placeOf(h) == at }, false)
 	if err != nil {
 		return RecordHeader{}, err
 	}
+	return parseHeader(h, at, blocksLeft, entries)
+}
+
+// parseHeader decodes record header h, whose checksum holds.
+func parseHeader(h []byte, at Place, blocksLeft uint32, entries []Entry) (RecordHeader, error) {
 	magic, headerBlocks := string(h[:len(recordMagic)]), uint32(len(h)/core.BlockSize)
 	if binary.LittleEndian.Uint16(h[recVersion:]) != FormatVersion {
 		return RecordHeader{}, ErrBadVersion
@@ -680,11 +685,11 @@ func DecodeHeader(img []byte, at Place, blocksLeft uint32, entries []Entry) (Rec
 }
 
 // soundHeader is the record header at the start of img, whose checksum holds: as it reads, or set right in img where what lies past a
-// first sector holding all of it is damaged (clearsPastSector), or one sector of a header named says is the one to read (heal).
-func soundHeader(img []byte, named func(h []byte) bool) ([]byte, error) {
+// first sector holding all of it is damaged (clearsPastSector), or one sector of a header named says is the one to read, but for the first with keepFirst (heal).
+func soundHeader(img []byte, named func(h []byte) bool, keepFirst bool) ([]byte, error) {
 	h, err := checkedHeader(img)
 	if err != nil {
-		if _, ok := heal(img, named); ok {
+		if _, ok := heal(img, named, keepFirst); ok {
 			return checkedHeader(img)
 		}
 	}
@@ -754,7 +759,7 @@ func decodeSectorHeader(img []byte, at Place, blocksLeft uint32, entries []Entry
 	}
 	copy(c, img[:sectorSize])
 	core.PutCRC32C(c[recCRC:], recordCRC(c))
-	h, err = DecodeHeader(c, at, blocksLeft, entries)
+	h, err = parseHeader(c, at, blocksLeft, entries)
 	return h, err == nil && !h.Doubt && h.Layout.HeaderBytes <= sectorSize, ErrBadChecksum
 }
 
@@ -776,6 +781,8 @@ type DecodedRecord struct {
 	// recovery's decode leaves for the read that finds the block to repair; unread, one that
 	// failed its read, which recovery excuses only in a record a later header vouches for.
 	rot, unread bool
+	// rebuilt marks a record whose header's first sector recovery rebuilt, which nothing shows landed.
+	rebuilt bool
 }
 
 // DecodeRecord decodes the record at the start of img as DecodeHeader does and checks every data block's checksum.
@@ -884,7 +891,7 @@ func entrySize(k EntryKind) int {
 // storedCRC verifies the header as BlockCRC does, as DecodeHeader would, and returns the checksum at the index pick
 // finds from its n entries' bytes and its data block count.
 func storedCRC(img []byte, logID uint64, offset uint32, pick func(entries []byte, n, dataBlocks uint32) (uint64, bool)) (uint32, uint32, error) {
-	h, err := soundHeader(img, func(h []byte) bool { return placeOf(h) == Place{logID, binary.LittleEndian.Uint64(h[recSeq:]), offset} })
+	h, err := soundHeader(img, func(h []byte) bool { return placeOf(h) == Place{logID, binary.LittleEndian.Uint64(h[recSeq:]), offset} }, false)
 	if len(img) < preludeSize {
 		return 0, 0, ErrTruncated
 	}

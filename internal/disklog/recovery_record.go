@@ -1,6 +1,35 @@
 package disklog
 
-import "github.com/nvcnvn/rock-solid/internal/core"
+import (
+	"encoding/binary"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
+)
+
+type prelude struct {
+	headerBlocks uint32
+	logID        uint64
+	seq          uint64
+	offset       uint32
+}
+
+func peekRecord(b []byte) (prelude, bool) {
+	if len(b) < preludeSize || !isRecordMagic(string(b[:len(recordMagic)])) {
+		return prelude{}, false
+	}
+	return prelude{
+		headerBlocks: uint32(binary.LittleEndian.Uint16(b[recHeaderBlocks:])),
+		logID:        binary.LittleEndian.Uint64(b[recLogID:]),
+		seq:          binary.LittleEndian.Uint64(b[recSeq:]),
+		offset:       binary.LittleEndian.Uint32(b[recOffset:]),
+	}, true
+}
+
+func (r *Recovery) candidate(b []byte, block uint32, seq uint64, anySeq bool) (prelude, bool) {
+	p, ok := peekRecord(b)
+	ok = ok && p.logID == r.sb.LogID && p.offset == block && p.headerBlocks > 0 && p.headerBlocks <= r.maxHeader && (anySeq || p.seq == seq)
+	return p, ok
+}
 
 type readState uint8
 

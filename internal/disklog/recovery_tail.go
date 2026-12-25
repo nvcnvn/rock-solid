@@ -41,6 +41,7 @@ func (r *Recovery) take(ctx *core.Context, d *DecodedRecord, seg, block uint32, 
 	switch {
 	case torn || r.gapped:
 	case lsn == r.expected:
+		r.keepRebuilt(seg, block)
 		r.keep(d)
 		r.count(d, seg)
 		if !merge {
@@ -48,10 +49,14 @@ func (r *Recovery) take(ctx *core.Context, d *DecodedRecord, seg, block uint32, 
 		}
 		r.expected++
 		return
+	case lsn < r.expected && d.rebuilt:
+		r.disown(d, seg, block)
+		return
 	case lsn < r.expected:
 		r.fail(ctx, &CorruptError{LSN: lsn}, out)
 		return
 	case r.pastGaps:
+		r.keepRebuilt(seg, block)
 		r.keep(d)
 		r.count(d, seg)
 		if !merge {
@@ -161,9 +166,12 @@ func provenLSN(hdr []byte, depth uint64) uint64 {
 }
 
 // decodeHeader is DecodeHeader where a header that fails its checksum is judged by its first
-// sector (decodeSectorHeader); rot is its LSN when that sector rotted after it landed.
+// sector (decodeSectorHeader), which it does not rebuild; rot is its LSN when that sector rotted after it landed.
 func decodeHeader(img []byte, at Place, blocksLeft uint32, entries []Entry) (h RecordHeader, rot uint64, err error) {
-	h, err = DecodeHeader(img, at, blocksLeft, entries)
+	b, err := soundHeader(img, func(h []byte) bool { return placeOf(h) == at }, true)
+	if err == nil {
+		h, err = parseHeader(b, at, blocksLeft, entries)
+	}
 	if err == nil && slices.ContainsFunc(h.Entries, func(e Entry) bool { return e.BlobKind > BlobManifestPiece }) {
 		err = ErrBadVersion
 	}
@@ -183,7 +191,7 @@ func decodeHeader(img []byte, at Place, blocksLeft uint32, entries []Entry) (h R
 // record magic, was written for it, so a header that fails there (sectorRotted) rotted; the LSN is as it reads, which
 // rottedAt judges. One that no longer names the place rotted there if, with its magic, version, length and place
 // set back, its first block checks against the checksum it holds, which what lay there before, a header, chunk data,
-// a header of another place or a header torn past its first sector, does not; or if that block's parity rebuilds one that names it.
+// a header of another place or a header torn past its first sector, does not.
 func (r *Recovery) placeRot(img []byte, at Place, blocksLeft uint32) uint64 {
 	if r.cfg.Plants.HeaderRotUnseen || len(img) < core.BlockSize {
 		return 0
@@ -202,8 +210,10 @@ func (r *Recovery) placeRot(img []byte, at Place, blocksLeft uint32) uint64 {
 	binary.LittleEndian.PutUint32(c[recOffset:], at.Offset)
 	binary.LittleEndian.PutUint64(c[recLogID:], at.LogID)
 	binary.LittleEndian.PutUint64(c[recSeq:], at.Seq)
-	if h, err := DecodeHeader(c, at, blocksLeft, nil); err == nil {
-		return h.Record.LSN
+	if _, err := checkedHeader(c); err == nil {
+		if h, err := parseHeader(c, at, blocksLeft, nil); err == nil {
+			return h.Record.LSN
+		}
 	}
 	return 0
 }
@@ -461,20 +471,23 @@ func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
 			r.erase = append(r.erase, f)
 		}
 	}
-	heals := r.healHeaders()
+	r.healing = r.healHeaders()
 	if len(r.erase) > 0 && len(r.unproven) > 0 {
 		// Erasing before the caller's index proves a slot segment would write on a failed open.
 		r.fail(ctx, &UnreadError{Rule: RuleHeadBlocks, LBA: r.sb.LBA(r.unproven[0], 1), Err: r.unreadErr}, out)
 		return
 	}
 	r.phase = recErase
-	if len(r.erase)+len(heals) == 0 {
+	if len(r.erase)+len(r.healing) == 0 {
 		r.issue(ioEraseSync, 0, core.Action{Kind: core.ActDiskFsync}, out)
 		return
 	}
 	zero := r.hdrBufs[0]
 	clear(ctx.Pool.Bytes(zero))
-	r.eraseLeft, r.markQueue = len(r.erase)+len(heals), append(r.markQueue[:0], heals...)
+	r.eraseLeft = len(r.erase) + len(r.healing)
+	for _, w := range r.healing {
+		r.markQueue = append(r.markQueue, w.foundHeader)
+	}
 	for _, f := range r.erase {
 		if f.mark != nil {
 			r.markQueue = append(r.markQueue, f)

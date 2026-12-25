@@ -2,7 +2,6 @@ package disklog
 
 import (
 	"cmp"
-	"encoding/binary"
 	"errors"
 	"fmt"
 	"slices"
@@ -177,9 +176,9 @@ type Recovery struct {
 	win       []window
 	one       []core.IOBuf
 	markQueue []foundHeader
-	// healing is the header blocks healed set a sector right in.
-	healing []foundHeader
-	scratch []Entry
+	// healing is the header blocks to write back, rebuilt those whose first sector nothing shows landed.
+	healing, rebuilt []healing
+	scratch          []Entry
 
 	segs   []segInfo
 	pieces pieceSet
@@ -396,31 +395,6 @@ func (r *Recovery) OnEvent(ctx *core.Context, ev *core.Event, out *Output) {
 	case ioEraseSync:
 		r.finish(out)
 	}
-}
-
-type prelude struct {
-	headerBlocks uint32
-	logID        uint64
-	seq          uint64
-	offset       uint32
-}
-
-func peekRecord(b []byte) (prelude, bool) {
-	if len(b) < preludeSize || !isRecordMagic(string(b[:len(recordMagic)])) {
-		return prelude{}, false
-	}
-	return prelude{
-		headerBlocks: uint32(binary.LittleEndian.Uint16(b[recHeaderBlocks:])),
-		logID:        binary.LittleEndian.Uint64(b[recLogID:]),
-		seq:          binary.LittleEndian.Uint64(b[recSeq:]),
-		offset:       binary.LittleEndian.Uint32(b[recOffset:]),
-	}, true
-}
-
-func (r *Recovery) candidate(b []byte, block uint32, seq uint64, anySeq bool) (prelude, bool) {
-	p, ok := peekRecord(b)
-	ok = ok && p.logID == r.sb.LogID && p.offset == block && p.headerBlocks > 0 && p.headerBlocks <= r.maxHeader && (anySeq || p.seq == seq)
-	return p, ok
 }
 
 func (r *Recovery) need(ctx *core.Context, w int, seg, pos, n uint32, out *Output) ([]byte, bool) {
@@ -775,7 +749,8 @@ func (r *Recovery) pumpReplay(ctx *core.Context, out *Output) {
 			if !st.hasHead && !st.done {
 				return
 			}
-			if st.hasHead && (x == nil || st.head.Record.LSN < x.head.Record.LSN) {
+			// Of two records of one LSN, one whose first sector was rebuilt is what a start dropped and did not see.
+			if st.hasHead && (x == nil || st.head.Record.LSN < x.head.Record.LSN || st.head.Record.LSN == x.head.Record.LSN && x.head.rebuilt) {
 				x, merge = st, i > laneMeta
 			}
 		}
@@ -865,6 +840,10 @@ func (r *Recovery) advance(ctx *core.Context, s int, out *Output) {
 		if img, ok = r.need(ctx, s, seg, pos, p.headerBlocks, out); !ok {
 			return
 		}
+		damaged := sectorSum(img[:min(len(img), int(p.headerBlocks)*core.BlockSize)]) != [sectorSize]byte{}
+		if damaged && r.again(s, seg, pos) {
+			continue
+		}
 		if _, err := checkedHeader(img); err != nil {
 			if healed, ok := r.healed(ctx, s, seg, pos, seq, false, out); !ok {
 				return
@@ -887,12 +866,23 @@ func (r *Recovery) advance(ctx *core.Context, s int, out *Output) {
 			st.searching, st.pos = true, pos+1
 			continue
 		}
+		if damaged {
+			r.healPadding(seg, pos, h.raw)
+		}
 		n := uint32(h.Layout.Blocks())
 		if img, ok = r.need(ctx, s, seg, pos, n, out); !ok {
 			return
 		}
 		if h.Doubt {
+			r.keepRebuilt(seg, pos)
 			r.passMark(st, seg, pos, &h)
+			continue
+		}
+		rebuilt := r.rebuiltAt(seg, pos) != nil
+		if rebuilt && h.Record.LSN <= st.lastLSN {
+			r.noHeader(s, seg, pos, 0)
+			r.halves = append(r.halves, foundHeader{segment: seg, block: pos})
+			st.searching, st.pos = true, pos+1
 			continue
 		}
 		r.placeHoles(s, h.Record.LSN)
@@ -902,6 +892,7 @@ func (r *Recovery) advance(ctx *core.Context, s int, out *Output) {
 			err = ErrMalformed
 		}
 		err = r.claim(&d, seg, pos, h.Layout.HeaderBlocks, h.writeBlocks(), n, err)
+		d.rebuilt, d.rot = rebuilt, d.rot || rebuilt
 		lsn := h.Record.LSN
 		r.maxKnown = max(r.maxKnown, lsn)
 		st.tail = append(st.tail, tailRecord{seg: seg, lsn: lsn, end: pos + n})

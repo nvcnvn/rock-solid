@@ -1,6 +1,7 @@
 package disklog
 
 import (
+	"bytes"
 	"encoding/binary"
 	"slices"
 
@@ -62,7 +63,16 @@ func (r *Recovery) classify(ctx *core.Context, s uint32, img []byte, out *Output
 	if binary.LittleEndian.Uint64(img[sgLogID:]) == r.sb.LogID && r.later(ctx, err, s, 0, out) {
 		return
 	}
+	if c, cerr := decodeSegmentSector(img[core.BlockSize-sectorSize : core.BlockSize]); cerr == nil && c.LogID == r.sb.LogID && c.Index == s {
+		// The copy of a header whose first sector never landed over an older one, which is the one that reads.
+		r.maxSeq = max(r.maxSeq, c.Seq)
+	}
 	info := &r.segs[s]
+	if err == nil && h.LogID == r.sb.LogID && h.Index == s && !copied(img) {
+		if b, err := AppendSegmentHeader(nil, h); err == nil {
+			r.healBlock(s, 0, 0, b)
+		}
+	}
 	switch {
 	case err == nil && h.LogID == r.sb.LogID && h.Index == s:
 		*info = segInfo{state: segUsed, lane: laneOf(h.Stream, h.Lane), seq: h.Seq}
@@ -86,10 +96,6 @@ func (r *Recovery) classify(ctx *core.Context, s uint32, img []byte, out *Output
 // sequence, which would wrap the next, is rot.
 func (r *Recovery) checkFirst(ctx *core.Context, s uint32, img []byte, out *Output) {
 	p, ok := r.candidate(img, 1, 0, true)
-	if !ok {
-		r.healsAt(img[:core.BlockSize], 1, 0, true)
-		p, ok = r.candidate(img, 1, 0, true)
-	}
 	if !ok {
 		return
 	}
@@ -156,12 +162,19 @@ func (r *Recovery) noteFound(s, block uint32, f firstRecord) {
 	r.maxSeq = max(r.maxSeq, f.seq)
 }
 
+// copied reports that the segment header block at the start of b holds its header twice.
+func copied(b []byte) bool {
+	return bytes.Equal(b[:sectorSize], b[core.BlockSize-sectorSize:core.BlockSize])
+}
+
 // strayFirst reports a first block that is no segment header of this log before a record of it at
-// block 1: the header is read a second time before the rounds behind it count as dropped.
+// block 1, or one of this log's with a damaged sector: the header is read a second time before the rounds behind it count as dropped,
+// or it is written back.
 func (r *Recovery) strayFirst(img []byte) bool {
 	h, err := DecodeSegmentHeader(img)
 	_, stray := r.candidate(img[core.BlockSize:], 1, 0, true)
-	return stray && (err != nil || h.LogID != r.sb.LogID)
+	ours := err == nil && h.LogID == r.sb.LogID
+	return stray && !ours || ours && !copied(img)
 }
 
 // healed reads the longest header block pos of seg can begin into window w and reports whether it set the one there right (heal), one
@@ -171,11 +184,69 @@ func (r *Recovery) healed(ctx *core.Context, w int, seg, pos uint32, seq uint64,
 	if !ok {
 		return false, false
 	}
+	was := [sectorSize]byte(img)
 	at, healed := r.healsAt(img, pos, seq, anySeq)
-	if b := at / core.BlockSize; healed && !slices.ContainsFunc(r.healing, func(f foundHeader) bool { return f.segment == seg && f.block == pos+uint32(b) }) {
-		r.healing = append(r.healing, foundHeader{segment: seg, block: pos + uint32(b), mark: slices.Clone(img[b*core.BlockSize:][:core.BlockSize])})
+	switch b := uint32(at / core.BlockSize); {
+	case !healed:
+	case at > 0 || anySeq || r.placeRot(append(was[:], img[sectorSize:core.BlockSize]...), Place{LogID: r.sb.LogID, Seq: seq, Offset: pos}, r.sb.SegmentBlocks-pos) != 0:
+		r.healBlock(seg, pos, b, img)
+	case r.rebuiltAt(seg, pos) == nil:
+		r.rebuilt = append(r.rebuilt, healing{foundHeader: foundHeader{segment: seg, block: pos, mark: slices.Clone(img[:core.BlockSize])}, header: pos})
 	}
 	return healed, true
+}
+
+// rebuiltAt is the header at block pos of seg whose first sector was rebuilt over one that does not read as this header's rotted: that
+// sector was replaced after the header landed, or it never landed, and then an earlier start may have dropped the round without seeing
+// it. Its record replays only as one with a bad chunk block does, once a later header vouches for it, and never beside another of
+// its LSN; else its writes go in doubt and the header is marked. It is nil for any other.
+func (r *Recovery) rebuiltAt(seg, pos uint32) *healing {
+	i := slices.IndexFunc(r.rebuilt, func(w healing) bool { return w.segment == seg && w.block == pos })
+	if i < 0 {
+		return nil
+	}
+	return &r.rebuilt[i]
+}
+
+// keepRebuilt has the header at a block of seg, of a record the log keeps or a mark, written back if its first sector was rebuilt.
+func (r *Recovery) keepRebuilt(seg, block uint32) {
+	if w := r.rebuiltAt(seg, block); w != nil {
+		r.healing = append(r.healing, *w)
+	}
+}
+
+// disown takes a record with a rebuilt first sector, whose LSN the log gave out again, for what lay there before it was rebuilt.
+func (r *Recovery) disown(d *DecodedRecord, seg, block uint32) {
+	end := block + uint32(d.Layout.Blocks())
+	for i := range r.lanes {
+		r.lanes[i].tail = slices.DeleteFunc(r.lanes[i].tail, func(t tailRecord) bool { return t.seg == seg && t.end == end })
+	}
+	r.halves = append(r.halves, foundHeader{segment: seg, block: block})
+}
+
+// healing is a header block set right in memory, to be written back: its mark is the block, header the block its header starts at.
+type healing struct {
+	foundHeader
+	header uint32
+}
+
+// healBlock has block b of the header at the start of img, sound now, written back to block pos of seg.
+func (r *Recovery) healBlock(seg, pos, b uint32, img []byte) {
+	if !slices.ContainsFunc(r.healing, func(w healing) bool { return w.segment == seg && w.block == pos+b }) {
+		r.healing = append(r.healing, healing{foundHeader: foundHeader{segment: seg, block: pos + b, mark: slices.Clone(img[b*core.BlockSize:][:core.BlockSize])}, header: pos})
+	}
+}
+
+// healPadding has the header h at block pos of seg written back whole, which checks though a sector of it is damaged: its parity, or
+// ones past the end of a header that fits the first. Left so, one more damaged sector would cost the header.
+func (r *Recovery) healPadding(seg, pos uint32, h []byte) {
+	if r.cfg.Plants.HeaderRotUnseen {
+		return
+	}
+	setParity(h, len(h)-sectorSize)
+	for b := range uint32(len(h) / core.BlockSize) {
+		r.healBlock(seg, pos, b, h)
+	}
 }
 
 func (r *Recovery) healsAt(img []byte, pos uint32, seq uint64, anySeq bool) (at int, ok bool) {
@@ -185,17 +256,31 @@ func (r *Recovery) healsAt(img []byte, pos uint32, seq uint64, anySeq bool) (at 
 	return heal(img, func(h []byte) bool {
 		_, named := r.candidate(h, pos, seq, anySeq)
 		return named
-	})
+	}, false)
+}
+
+// rebuilds reports that the block at the start of b holds a header of block pos of a segment of seq but for its first sector.
+func (r *Recovery) rebuilds(b []byte, pos uint32, seq uint64) bool {
+	if !rebuildsMagic(b) {
+		return false
+	}
+	_, ok := r.healsAt(slices.Clone(b[:core.BlockSize]), pos, seq, false)
+	return ok
 }
 
 // healHeaders is the blocks of the headers set right, but for one recovery erases or marks. It writes them back: a read of a record's
 // data takes its header's length from the first sector, and one more damaged sector would cost the header. It is none while the
 // caller has yet to prove a slot segment, as a failed open writes nothing.
-func (r *Recovery) healHeaders() []foundHeader {
+func (r *Recovery) healHeaders() (heals []healing) {
 	if len(r.unproven) > 0 {
 		return nil
 	}
-	return slices.DeleteFunc(r.healing, func(f foundHeader) bool {
-		return r.segs[f.segment].state != segUsed || slices.ContainsFunc(r.erase, func(e foundHeader) bool { return e.segment == f.segment && e.block == f.block })
-	})
+	for _, w := range r.healing {
+		if r.segs[w.segment].state == segUsed && !slices.ContainsFunc(r.erase, func(e foundHeader) bool {
+			return e.segment == w.segment && (e.block == w.block || e.block == w.header && e.mark == nil)
+		}) {
+			heals = append(heals, w)
+		}
+	}
+	return heals
 }

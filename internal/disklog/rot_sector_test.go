@@ -39,32 +39,44 @@ func (h *harness) manyInARound(n int) disklog.Event {
 }
 
 // Any one sector of the header of the newest record rots, whatever it reads as: the record was acknowledged, and every start after that
-// replays it, none lost and none in doubt. The header lies in one sector, in several, in several blocks.
-func TestARottedSectorOfTheNewestHeaderCostsNothing(t *testing.T) {
+// replays it, none lost and none in doubt. The header lies in one sector, in several, in several blocks. The first sector is the one a
+// start cannot tell from one that never landed: gone, it leaves each write of the record in doubt, and never drops one with no word. Once
+// a later record names that one durable, its first sector costs nothing either.
+func TestARottedSectorOfTheNewestHeaderCostsNothingUnseen(t *testing.T) {
 	r := core.NewRand(1)
 	for _, n := range []int{1, 20, 90, 120} {
-		h := slotHarness(t, 1024, 8, testConfig(0))
-		h.twoBlockWrites(4)
-		last := h.manyInARound(n)
-		sectors := int(last.HeaderBlocks) * core.BlockSize / sim.SectorSize
-		if len(last.Entries) != n || n > 100 && sectors < 16 {
-			t.Fatalf("the newest record holds %d entries in %d header sectors, want %d entries", len(last.Entries), sectors, n)
-		}
-		h.crashLanding()
-		sound, held := h.read(last.LBA, uint64(last.HeaderBlocks)), h.record(last).Layout.HeaderBytes
-		for s := range sectors {
-			for name, damage := range sectorDamage {
-				h.damageSector(r, last.LBA, s, damage)
-				for start := range 2 {
-					if res := h.recover(disklog.ModeOpen); res.err != nil || res.durable != last.LSN || res.lost != 0 || len(res.doubted) != 0 {
-						t.Fatalf("%d entries, sector %d of %d reads %s, start %d: %v, durable %d of %d, lost %d, %d in doubt", n, s, sectors, name, start, res.err, res.durable, last.LSN, res.lost, len(res.doubted))
+		for _, vouched := range []bool{false, true} {
+			h := slotHarness(t, 1024, 8, testConfig(0))
+			h.twoBlockWrites(4)
+			last := h.manyInARound(n)
+			sectors := int(last.HeaderBlocks) * core.BlockSize / sim.SectorSize
+			if len(last.Entries) != n || n > 100 && sectors < 16 {
+				t.Fatalf("the newest record holds %d entries in %d header sectors, want %d entries", len(last.Entries), sectors, n)
+			}
+			durable := last.LSN
+			if vouched {
+				h.put(disklog.Hot, h.write(9, 1, 9))
+				durable++
+			}
+			h.crashLanding()
+			sound := h.read(last.LBA, uint64(last.HeaderBlocks))
+			for s := range sectors {
+				for name, damage := range sectorDamage {
+					h.damageSector(r, last.LBA, s, damage)
+					kept := true
+					for start := range 2 {
+						res := h.recover(disklog.ModeOpen)
+						inDoubt := res.durable == last.LSN-1 && len(res.doubted) == n
+						if kept = res.durable == durable && len(res.doubted) == 0; res.err != nil || res.lost != 0 || !kept && (s != 0 || vouched || !inDoubt) {
+							t.Fatalf("%d entries, sector %d of %d reads %s, vouched for %v, start %d: %v, durable %d of %d, lost %d, %d in doubt", n, s, sectors, name, vouched, start, res.err, res.durable, durable, res.lost, len(res.doubted))
+						}
 					}
+					h.disk.Flush()
+					if kept && !bytes.Equal(h.read(last.LBA, uint64(last.HeaderBlocks)), sound) {
+						t.Fatalf("%d entries, sector %d reads %s: not written back", n, s, name)
+					}
+					h.disk.Put(last.LBA, sound)
 				}
-				h.disk.Flush()
-				if s*sim.SectorSize < held && !bytes.Equal(h.read(last.LBA, uint64(last.HeaderBlocks)), sound) {
-					t.Fatalf("%d entries, sector %d reads %s: not written back", n, s, name)
-				}
-				h.disk.Put(last.LBA, sound)
 			}
 		}
 	}
@@ -140,7 +152,7 @@ func TestARottedSectorOfALongMarkKeepsTheDoubt(t *testing.T) {
 	}
 }
 
-// Every way a power cut can land the sectors of a header in flight, but for one that leaves a single sector out: the log opens with nothing lost.
+// Every way a power cut can land the sectors of a header in flight: the log opens with nothing lost.
 func TestATornHeaderNeverNamesALoss(t *testing.T) {
 	r := core.NewRand(3)
 	for i := range 200 {

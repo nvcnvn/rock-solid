@@ -20,14 +20,14 @@ type heldRecord struct {
 	checked int
 }
 
-// unsure reports a record next in the chain whose data may not have landed: it writes slots or
-// has a bad chunk block, and no header found so far names it durable or lies commit_depth or
+// unsure reports a record next in the chain that may not have landed whole: it writes slots, has a bad chunk block
+// or a header whose first sector was rebuilt, and no header found so far names it durable or lies commit_depth or
 // more LSNs past it, so its round may have been in flight. A slot freed after its record is
 // held until a header names that record durable, so its data is never checked against a later
 // write.
 func (r *Recovery) unsure(d *DecodedRecord) bool {
 	lsn := d.Record.LSN
-	return !r.gapped && lsn == r.expected && (d.Layout.SlotBlocks > 0 || d.rot) && lsn > r.maxDurable && lsn+uint64(r.cfg.CommitDepth) > r.maxKnown
+	return !r.gapped && lsn == r.expected && (d.Layout.SlotBlocks > 0 || d.rot) && lsn > r.maxDurable && lsn > r.manifestPos.LSN && lsn+uint64(r.cfg.CommitDepth) > r.maxKnown
 }
 
 // waits reports a record replay holds to read past it: one unsure, or one past a missing LSN no
@@ -71,7 +71,7 @@ func (r *Recovery) hold(x *laneScan, merge bool) {
 	if err != nil {
 		panic(fmt.Sprintf("disklog: a record that decoded in its window does not decode copied: %v", err))
 	}
-	d.rot, d.unread = x.head.rot, x.head.unread
+	d.rot, d.unread, d.rebuilt = x.head.rot, x.head.unread, x.head.rebuilt
 	r.held = append(r.held, heldRecord{d: d, seg: x.headSeg, block: x.headBlock, merge: merge})
 	x.hasHead = false
 }
@@ -228,6 +228,10 @@ const RuleHeadBlocks = "blocks 0 and 1 of a segment failed their reads, and noth
 // the log opens, as a later start would read it again: the disk took no write there, or no sync after.
 const RuleErase = "a record header past the end of the log, which recovery erases or marks before it opens, was not written"
 
+// RuleHeal is the UnreadError rule of a header with a damaged sector, which recovery writes back before the log opens, as one more
+// damaged sector would cost the header: the disk took no write there, or no sync after.
+const RuleHeal = "a header of the log with one damaged sector, which recovery sets right before it opens, was not written back"
+
 // UnreadError is a disk error that failed recovery, with the rule that could not pass it and the
 // block: the first that failed for a block outside any record, else the header of the record.
 type UnreadError struct {
@@ -244,13 +248,17 @@ func (e *UnreadError) Unwrap() error { return e.Err }
 
 // failedIO is the error an I/O recovery cannot pass fails it with: a segment read in full names
 // the window's first block, as a read error there may hide a record past the end of the log, and
-// an erasure the header it was to erase or mark.
+// a write the header it was to erase, mark or set right.
 func (r *Recovery) failedIO(p pendingIO, err core.DiskError) error {
 	switch {
+	case p.kind == ioErase && slices.ContainsFunc(r.healing, func(w healing) bool { return r.sb.LBA(w.segment, w.block) == p.lba }):
+		return &UnreadError{Rule: RuleHeal, LBA: p.lba, Err: err}
 	case p.kind == ioErase:
 		return &UnreadError{Rule: RuleErase, LBA: p.lba, Err: err}
 	case p.kind == ioEraseSync && len(r.erase) > 0:
 		return &UnreadError{Rule: RuleErase, LBA: r.sb.LBA(r.erase[0].segment, r.erase[0].block), Err: err}
+	case p.kind == ioEraseSync && len(r.healing) > 0:
+		return &UnreadError{Rule: RuleHeal, LBA: r.sb.LBA(r.healing[0].segment, r.healing[0].block), Err: err}
 	case p.kind != ioWindow || r.phase != recQuarantine:
 		return err
 	}
@@ -701,7 +709,8 @@ func (r *Recovery) slotSegment(s uint32) bool {
 func (r *Recovery) Replaying() bool { return r.phase >= recReplay && r.phase <= recDone }
 
 // seek finds the next record header from block pos of segment seg. A lane's search (not anySeq) also stops at a
-// header that fails to decode, or whose place rotted (placeRot), as each may hide a lost record of its own; the
+// header that fails to decode, whose place rotted (placeRot) or whose first sector of a one-block header rebuilds, as each may hide a
+// lost record of its own; the
 // quarantine scan erases one past the end of the log.
 func (r *Recovery) seek(ctx *core.Context, w int, seg, pos uint32, seq uint64, anySeq bool, ents []Entry, out *Output) (uint32, RecordHeader, seekState) {
 	for pos < r.sb.SegmentBlocks {
@@ -713,7 +722,7 @@ func (r *Recovery) seek(ctx *core.Context, w int, seg, pos uint32, seq uint64, a
 		for b := pos; b < end; b++ {
 			blk := img[(b-pos)*core.BlockSize:]
 			p, ok := r.candidate(blk, b, seq, anySeq)
-			if !ok && !anySeq && (slices.Contains(r.unread, r.sb.LBA(seg, b)) || r.placeRot(blk, Place{LogID: r.sb.LogID, Seq: seq, Offset: b}, r.sb.SegmentBlocks-b) != 0) {
+			if !ok && !anySeq && (slices.Contains(r.unread, r.sb.LBA(seg, b)) || r.placeRot(blk, Place{LogID: r.sb.LogID, Seq: seq, Offset: b}, r.sb.SegmentBlocks-b) != 0 || r.rebuilds(blk, b, seq)) {
 				return b, RecordHeader{}, seekBad
 			}
 			if !ok {

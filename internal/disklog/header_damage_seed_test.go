@@ -3,6 +3,7 @@ package disklog_test
 import (
 	"bytes"
 	"cmp"
+	"encoding/binary"
 	"maps"
 	"slices"
 	"testing"
@@ -29,8 +30,10 @@ type damageRun struct {
 	slots          map[core.LBA]uint64
 	// before is each segment's first block as it was when a round wrote a header over it last.
 	before map[uint32][]byte
-	// recs is where each acknowledged record of a segment in use lies, and wrote what recovery wrote.
+	// recs is where each acknowledged record of a segment in use lies, sent the header blocks the log wrote at each place last, and
+	// wrote what recovery wrote.
 	recs  map[core.LBA]placed
+	sent  map[core.LBA][]byte
 	wrote []core.Action
 	// opening is set while a round that opens a segment may be in flight, hurt once a header was damaged.
 	opening, hurt bool
@@ -48,7 +51,7 @@ type placed struct {
 // so, or names one further back as lost. The damage is to up to 3 of the newest segment headers (zeros, an earlier
 // content of the block, chunk data or one bit), to one record's header behind the last rounds, or to one read of a
 // header. Undamaged, the log always opens with all of them, after one bad read at the second start at the latest. No
-// dropped round comes back, and no write lands on an acknowledged record. A quarter of the seeds are a log that never
+// dropped round comes back, and no write lands on an acknowledged record, but for recovery's that sets its header right. A quarter of the seeds are a log that never
 // writes a chunk slot, a control-plane voter's.
 //
 // With the bug planted back, 2,000 seeds find a lane going on over a lost header, a record header believed after one
@@ -65,7 +68,7 @@ func TestDamagedSegmentHeadersNeverLoseARoundUnseen(t *testing.T) {
 		cfg.CommitDepth = int(r.Range(1, 4))
 		cfg.NoTrim, cfg.NoSlots = r.Chance(1, 2), r.Chance(1, 4)
 		d := &damageRun{harness: slotHarness(t, core.BlocksPerChunk, 24, cfg), seed: seed, r: r, data: data, issued: map[uint64]bool{},
-			acked: map[uint64]uint64{}, dropped: map[uint64]bool{}, freed: map[uint64]bool{}, slots: map[core.LBA]uint64{}, before: map[uint32][]byte{}, recs: map[core.LBA]placed{}}
+			acked: map[uint64]uint64{}, dropped: map[uint64]bool{}, freed: map[uint64]bool{}, slots: map[core.LBA]uint64{}, before: map[uint32][]byte{}, recs: map[core.LBA]placed{}, sent: map[core.LBA][]byte{}}
 		d.onEvent, d.onWrite = d.durable, d.noteHeader
 		for range 6 {
 			d.rounds()
@@ -131,12 +134,35 @@ func (d *damageRun) place(ev disklog.Event) {
 	d.recs[ev.LBA] = p
 }
 
-// intact fails the run if the write a lands on an acknowledged record of a segment nobody freed.
-func (d *damageRun) intact(a core.Action) {
+// noteSent keeps the header blocks of the record a round writes; the zeros behind a TRIM are no round's.
+func (d *damageRun) noteSent(a core.Action) {
+	var b []byte
+	for _, v := range a.Vec {
+		b = append(b, d.pool.Bytes(v.Buf)[:v.Len]...)
+	}
+	at := a.LBA
+	if len(b) == 0 {
+		return
+	}
+	if uint64(at)%core.BlocksPerChunk == 0 {
+		at, b = at+1, b[core.BlockSize:]
+	}
+	d.sent[at] = b[:int(binary.LittleEndian.Uint16(b[6:]))*core.BlockSize]
+}
+
+// intact fails the run if the write a lands on an acknowledged record of a segment nobody freed, but for one of recovery's that leaves
+// the record's header as the log sent it: a sector of it that a power cut kept from landing, or that was damaged, is written back.
+func (d *damageRun) intact(a core.Action, recovery bool) {
+	end := a.LBA + core.LBA(a.Len/core.BlockSize)
 	for lba, p := range d.recs {
-		if a.LBA < lba+p.blocks && lba < a.LBA+core.LBA(a.Len/core.BlockSize) {
-			d.t.Fatalf("seed %d: a write of %d bytes at block %d lands on the acknowledged record of LSN %d, at %d+%d", d.seed, a.Len, a.LBA, p.lsn, lba, p.blocks)
+		if a.LBA >= lba+p.blocks || lba >= end {
+			continue
 		}
+		sent := d.sent[lba]
+		if n := core.LBA(len(sent) / core.BlockSize); recovery && a.LBA >= lba && end <= lba+n && bytes.Equal(d.read(lba, uint64(n)), sent) {
+			continue
+		}
+		d.t.Fatalf("seed %d: a write of %d bytes at block %d lands on the acknowledged record of LSN %d, at %d+%d", d.seed, a.Len, a.LBA, p.lsn, lba, p.blocks)
 	}
 }
 
@@ -145,7 +171,10 @@ func (d *damageRun) noteHeader(a core.Action) {
 	case d.rec != nil:
 		d.wrote = append(d.wrote, a)
 	case d.log != nil:
-		d.intact(a)
+		d.intact(a, false)
+		if !isSlotWrite(a) {
+			d.noteSent(a)
+		}
 	}
 	if d.log == nil || d.rec != nil || uint64(a.LBA)%core.BlocksPerChunk != 0 || isSlotWrite(a) {
 		return
@@ -372,7 +401,7 @@ func (d *damageRun) check(res *recovered) {
 		}
 	}
 	for _, a := range d.wrote {
-		d.intact(a)
+		d.intact(a, true)
 	}
 	for lsn := floor + 1; lsn <= res.durable; lsn++ {
 		if !replayed[lsn] {
