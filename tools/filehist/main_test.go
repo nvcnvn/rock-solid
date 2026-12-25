@@ -25,7 +25,7 @@ func TestTurnsOnALocalFileSystemKeepCloseToOpen(t *testing.T) {
 		w := workload{dir: filepath.Join(dir, "d"), stop: stop, files: 2, size: 128 << 10}
 		go func() { errs <- w.run(filepath.Join(dir, fmt.Sprint(c)), c, 7) }()
 	}
-	time.Sleep(300 * time.Millisecond)
+	time.Sleep(2 * time.Second)
 	if err := os.WriteFile(stop, nil, 0o644); err != nil {
 		t.Fatal(err)
 	}
