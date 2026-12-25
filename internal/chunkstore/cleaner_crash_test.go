@@ -2,6 +2,7 @@ package chunkstore
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -97,17 +98,21 @@ func cleanerCrashLog(t *testing.T, seed uint64, plant plants, logPlant disklog.P
 	h.disk.CrashRandom(r)
 	h.crashAt = -1
 	h.cfg.CleanFree = 0
-	err := h.sliced(violated(func() {
+	var err error
+	if v := violated(func() {
 		if !h.reopen(disklog.ModeOpen) {
-			t.Fatalf("seed %d: recovery stopped: %v", seed, h.s.Err())
+			err = fmt.Errorf("recovery stopped: %v", h.s.Err())
+			return
 		}
-		h.phase("the store recovered")
-		h.rebuild()
-		h.phase("the index rebuilt")
-		h.rebuild()
-	}))
-	if err == nil {
+		for _, phase := range []string{"the store recovered", "the index rebuilt"} {
+			h.phase(phase)
+			if _, err = h.tryRebuild(); err != nil {
+				return
+			}
+		}
 		err = h.serves(cleanChunks...)
+	}); v != nil {
+		err = h.sliced(v)
 	}
 	return h, freed, err
 }

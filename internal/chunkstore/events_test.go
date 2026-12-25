@@ -454,6 +454,15 @@ func TestARunCheckFailingAfterARebuildStopsTheStore(t *testing.T) {
 // its log's own.
 func (h *harness) rebuild() [][2]string {
 	h.t.Helper()
+	x, err := h.tryRebuild()
+	if err != nil {
+		h.t.Fatal(err)
+	}
+	return x
+}
+
+// tryRebuild is rebuild, or why it did not end so, as with a planted bug.
+func (h *harness) tryRebuild() ([][2]string, error) {
 	gen := h.s.logGen
 	if len(h.queue) == 0 && len(h.held) == 0 {
 		h.expectIndex(invRebuild)
@@ -465,14 +474,14 @@ func (h *harness) rebuild() [][2]string {
 	for !h.s.Serving() && h.step() {
 	}
 	if !h.s.Serving() || h.s.logGen != gen+1 {
-		h.t.Fatalf("rebuild: serving %v after %d restarts of the log: %v", h.s.Serving(), h.s.logGen-gen, h.s.Err())
+		return nil, fmt.Errorf("rebuild: serving %v after %d restarts of the log: %v", h.s.Serving(), h.s.logGen-gen, h.s.Err())
 	}
 	rebuilt := dumpIndex(h.s.Index())
 	h.settle()
 	if held := h.pool.Live() - h.abandoned; held != h.own {
-		h.t.Fatal(h.sliced(factsf(h.storeFacts(), "rebuild: once settled the store holds %d pool buffers, want its log's %d", held, h.own)))
+		return nil, h.sliced(factsf(h.storeFacts(), "rebuild: once settled the store holds %d pool buffers, want its log's %d", held, h.own))
 	}
-	return rebuilt
+	return rebuilt, nil
 }
 
 // A rebuild that starts while the cleaner reads the blocks it copies frees their buffers.
