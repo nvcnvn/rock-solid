@@ -99,7 +99,8 @@ func TestReviewStartsCutThreeTimesOverTornAndRottedRecordsSayTheSame(t *testing.
 }
 
 // Every way to damage each of the last three acknowledged records, behind each of a few power cuts, with the first start cut at each of its
-// writes and flushes, none or all of what it wrote since the last flush landing, and the second start cut at its first.
+// writes and flushes, none or all of what it wrote since the last flush landing, and the second start cut at its first. REVIEW_SHARD=i/k runs
+// the i-th of k parts, each case once, and without it one case in 97 runs.
 func TestReviewEveryTripleOfDamagedRecordsSaysTheSameAtEveryStart(t *testing.T) {
 	t.Parallel()
 	kinds := []rotKind{rotNone, rotFirst, rotUnread, rotData, rotTwo, rotLSN}
@@ -122,7 +123,7 @@ func TestReviewEveryTripleOfDamagedRecordsSaysTheSameAtEveryStart(t *testing.T) 
 				for _, f := range flights {
 					for i := range len(kinds) * len(kinds) * len(kinds) {
 						n++
-						if n%shards != shard || testing.Short() && n%97 != 0 {
+						if n%shards != shard || shards == 1 && n%97 != 0 {
 							continue
 						}
 						d := tornDisk{depth: depth, acked: acked, together: true, flight: f.kinds, lanes: lanes, land: f.land,
