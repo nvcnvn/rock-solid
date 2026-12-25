@@ -260,3 +260,64 @@ func TestALateCommitIsRefusedOverACutAndASettle(t *testing.T) {
 		})
 	}
 }
+
+// A truncate below the node's own uncommitted writes and above the committed size leaves a purge entry. While its
+// answer is on its way the node's session is fenced and it takes the next one, which drops those writes. A write
+// past the truncate's size through a handle of the new session waits for the purge all the same, or the purge
+// zeroes it: its fsync returned 0, so the file holds it. Seed 322167608790 of the truncate run closing silently
+// found it, before the ten commits under review; with them the seed takes another path.
+func TestAWriteWaitsForThePurgeOfATruncateThatOutlivedItsSession(t *testing.T) {
+	for _, ends := range []bool{false, true} {
+		t.Run(fmt.Sprintf("the session ends %t", ends), func(t *testing.T) {
+			h, ino := othersFile(t)
+			h.entry(h.lookup(meta.RootInode, "f"))
+			fh := h.open(ino).Fh
+			h.ok(h.write(ino, fh, 3, []byte("old456")))
+			h.held = true
+			u := h.send(fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrSize, Size: 6}})
+			cut := h.until(truncates(h, ino))
+			if cut.Txn == nil {
+				t.Fatal("the truncate sent no Txn")
+			}
+			r := h.apply(cut.Txn)
+			if _, pending := h.purgeOf(ino); r.FailedCheck != -1 || !pending {
+				t.Fatalf("the truncate's Txn: %+v, a purge pending %t", r, pending)
+			}
+			if ends {
+				h.m.SetSession(h.m.cfg.Session+1, &h.out)
+				h.serve()
+			}
+			h.m.TxnDone(&h.ctx, cut.Token, &r, nil, &h.out)
+			h.serve()
+			h.held = false
+			h.reply(u)
+			fh = h.open(ino).Fh
+			h.sync(fuseproto.OpFsync, ino, fh) // Hears of the loss of "old456".
+			h.held = true
+			w := h.write(ino, fh, 6, []byte("new"))
+			for range 20 {
+				h.step()
+			}
+			if h.replied(w) {
+				t.Error("a write past the cut is acknowledged while the purge of the cut is pending")
+			}
+			h.m.Drain(&h.ctx, h.ask(ino), &h.out)
+			h.serve()
+			for range 20 {
+				h.step()
+			}
+			h.purgeNow(ino)
+			for range 20 {
+				h.step()
+			}
+			h.held = false
+			h.ok(w)
+			h.ok(h.sync(fuseproto.OpFsync, ino, fh))
+			o := otherNode(h)
+			o.entry(o.lookup(meta.RootInode, "f"))
+			if got := o.read(ino, o.open(ino).Fh, 6, 64); string(got) != "new" {
+				t.Errorf("another node reads %q of the \"new\" that was synced", got)
+			}
+		})
+	}
+}
