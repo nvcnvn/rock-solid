@@ -94,4 +94,4 @@ The first whole runs had four failures, all in tests: the three of 1a95fea84 and
 
 ## Left
 
-- **For landing:** upgrade.md says "the builds of 2026-12-25 and later". Change the date if this lands later.
+- **For landing:** upgrade.md says "the builds after 2026-12-25". Change the date if this lands later.
