@@ -16,21 +16,24 @@ import (
 // leader crashes, or its disk holds the write of a change to the pool for longer than its lease stands, twice, or it crashes just after a mount
 // that never speaks again took a session. Each new lease counts a whole write-back buffer for every mount it has not
 // heard from, more than the disks may hold, so a write waits meanwhile: it fails never, and waits no longer than until
-// the mount is heard from, or its session is fenced, and what the client's last wait between two sends adds.
+// the mount is heard from, or its session is fenced, and what the client's last wait between two sends adds, all counted
+// again from each lease a leader takes past those the fault itself costs.
 func TestNoWriteFailsForSpaceWhileAPoolWithRoomCountsMountsNotHeardFrom(t *testing.T) {
 	// A failover ends within 7.5 s (ops.Failover).
 	const failoverWithin, retry = 8 * Interval, 4 * Interval
 	for _, c := range []struct {
 		name   string
 		within core.Tick
+		// leases is how many leader leases the fault begins at most.
+		leases int
 		// fault begins the fault, and gives what goes on with it before each write.
 		fault func(w *wbRun) func()
 	}{
-		{"the leader crashes", failoverWithin + 3*Interval + retry, func(w *wbRun) func() {
+		{"the leader crashes", failoverWithin + 3*Interval + retry, 1, func(w *wbRun) func() {
 			w.s.CrashFor(uint32(w.nodesRun.leader())+firstVoter, 30*Interval)
 			return func() {}
 		}},
-		{"the leader's disk hangs", 2*failoverWithin + 3*Interval + retry, func(w *wbRun) func() {
+		{"the leader's disk hangs", 2*failoverWithin + 3*Interval + retry, 2, func(w *wbRun) func() {
 			var d *sim.Disk
 			var next core.Tick
 			hangs := 0
@@ -41,22 +44,12 @@ func TestNoWriteFailsForSpaceWhileAPoolWithRoomCountsMountsNotHeardFrom(t *testi
 					d.Hang(false)
 					d, next = nil, w.s.Time()+3*Interval
 				case l >= 0 && hangs < 2:
-					w.onCtl(func(_ *core.Context, c *meta.Control) {
-						disks := c.AppendDisks(nil)
-						for i := range disks {
-							disks[i].Node = c.Disks()[disks[i].ID-1].Node
-						}
-						if err := c.SetPool(runPool, chunkstore.PoolSpec{FlickerLimit: new(uint8(10 + hangs))}, disks); err != nil {
-							t.Fatal(err)
-						}
-						d, next = w.s.Node(uint32(l)+firstVoter).Disk(0), w.s.Time()+2*Interval
-						d.Hang(true)
-						hangs++
-					})
+					d, next = w.hangLeader(t, uint8(11+hangs)), w.s.Time()+2*Interval
+					hangs++
 				}
 			}
 		}},
-		{"a mount died before", failoverWithin + meta.DeadWait + 3*Interval + retry, func(w *wbRun) func() {
+		{"a mount died before", failoverWithin + meta.DeadWait + 3*Interval + retry, 1, func(w *wbRun) func() {
 			w.crashLeaderAfterADeadMount(t)
 			return func() {}
 		}},
@@ -75,12 +68,13 @@ func TestNoWriteFailsForSpaceWhileAPoolWithRoomCountsMountsNotHeardFrom(t *testi
 						t.Fatalf("seed %d: a write before the fault failed with errno %d", seed, e)
 					}
 				}
+				w.leaseStarts = nil
 				goOn, waited := c.fault(w), core.Tick(0)
 				counted = false
 				for end := w.s.Time() + c.within + 5*Interval; w.s.Time() < end; {
 					goOn()
 					e, d := write()
-					waited = max(waited, d)
+					waited = max(waited, waitOf(w.s.Time(), d, w.leaseStarts, c.leases))
 					if e != 0 {
 						t.Fatalf("seed %d: at %d a write to a pool with room failed with errno %d after %d ms", seed, w.s.Time(), e, d/1000)
 					}
@@ -98,6 +92,81 @@ func TestNoWriteFailsForSpaceWhileAPoolWithRoomCountsMountsNotHeardFrom(t *testi
 				t.Errorf("no write waited: the longest took %d ms", longest/1000)
 			}
 		})
+	}
+}
+
+// hangLeader has the disk of the control plane's leader hold the write of a change to the pool, its flicker limit, which
+// is 10 before and so must be another for a write to be made, and gives that disk: held for 2 s, it costs the leader its lease.
+func (w *wbRun) hangLeader(t *testing.T, limit uint8) *sim.Disk {
+	t.Helper()
+	d := w.s.Node(uint32(w.nodesRun.leader()) + firstVoter).Disk(0)
+	w.onCtl(func(_ *core.Context, c *meta.Control) {
+		disks := c.AppendDisks(nil)
+		for i := range disks {
+			disks[i].Node = c.Disks()[disks[i].ID-1].Node
+		}
+		if err := c.SetPool(runPool, chunkstore.PoolSpec{FlickerLimit: &limit}, disks); err != nil {
+			t.Fatal(err)
+		}
+		d.Hang(true)
+	})
+	return d
+}
+
+// seeLease notes when node 4 first hears from a leader under another lease.
+func (w *wbRun) seeLease() {
+	if w.issuer != w.leaseOf {
+		if w.leaseOf != (meta.Issuer{}) {
+			w.leaseStarts = append(w.leaseStarts, w.s.Time())
+		}
+		w.leaseOf = w.issuer
+	}
+}
+
+// waitOf is how long a call that took d and ended at end waited, as its bound counts it: from the last of the leases the
+// leaders took since the fault, if they are more than allowed, as each starts the count of the mounts over.
+func waitOf(end, d core.Tick, leases []core.Tick, allowed int) core.Tick {
+	if len(leases) <= allowed {
+		return d
+	}
+	return min(d, end-min(end, leases[len(leases)-1]))
+}
+
+// A mount died with the control plane's leader, and 15 s into its session's count the new leader loses its lease, as
+// its disk holds a write for 2 s. The count starts over with its next lease, so a program's write waits longer than one
+// failover explains, and within a failover's bound from that lease. It does not fail.
+func TestAWriteWaitsFromTheLastLeaseTheLeaderTook(t *testing.T) {
+	const once = 8*Interval + meta.DeadWait + 7*Interval
+	w := newWbRun(t, 0)
+	w.sr.nl.WriteBack = 0
+	var hung *sim.Disk
+	at := core.Tick(0)
+	write := w.writer(t, func() {
+		switch {
+		case at == 0 && len(w.leaseStarts) == 1:
+			at = w.s.Time() + 15*Interval
+		case at == 0 || w.s.Time() < at:
+		case hung == nil:
+			hung, at = w.hangLeader(t, 11), at+2*Interval
+		default:
+			hung.Hang(false)
+		}
+	})
+	if e, _ := write(); e != 0 {
+		t.Fatalf("a write before the fault failed with errno %d", e)
+	}
+	w.leaseStarts = nil
+	w.crashLeaderAfterADeadMount(t)
+	var longest, counted core.Tick
+	for end := w.s.Time() + 2*once; w.s.Time() < end; {
+		e, d := write()
+		if e != 0 {
+			t.Fatalf("at %d a write to a pool with room failed with errno %d", w.s.Time(), e)
+		}
+		longest, counted = max(longest, d), max(counted, waitOf(w.s.Time(), d, w.leaseStarts, 1))
+	}
+	if longest <= once || counted > once {
+		t.Errorf("leases at %d: a write waited %d ms, %d from the last one's start: want more than %d in all and at most that from there", w.leaseStarts, longest/1000, counted/1000, once/1000)
 	}
 }
 
@@ -273,7 +342,7 @@ func (w *wbRun) writer(t *testing.T, look func()) func() (int32, core.Tick) {
 		from := w.s.Time()
 		f()
 		w.drain()
-		if !w.until(2*meta.DeadWait, func() bool { look(); return !p.Busy() }) {
+		if !w.until(4*meta.DeadWait, func() bool { w.seeLease(); look(); return !p.Busy() }) {
 			t.Fatalf("at %d a call hangs", w.s.Time())
 		}
 		return p.Errno, w.s.Time() - from
