@@ -113,12 +113,12 @@ func (r *Replica) failedInStore(id uint64) bool {
 	return slices.ContainsFunc(r.sout.Logged, func(g Reply) bool { return g.ID == id && g.Err != nil })
 }
 
-// commit has the store commit version v. A recovery copy of an interval that ended counts from then on, though this disk may have
-// named its chunk as lacking in the next interval's peering already, so its answers are numbered anew.
+// commit has the store commit version v. A recovery copy of an interval that ended, or whose PG a split ended, counts from then on, though this
+// disk may have named its chunk as lacking in the next interval's peering already, so its answers are numbered anew.
 func (r *Replica) commit(ctx *core.Context, v *version) {
 	v.commit = true
 	r.st.Commit(ctx, v.u.PG.PG.Pool, v.u.Chunk, v.req, &r.sout)
-	if _, e := r.table.entry(v.u.PG.PG); v.recover && e != nil && e.Interval != v.interval && !r.plant.silentAnswer {
+	if _, e := r.table.named(v.u.PG); v.recover && (e == nil || e.Interval != v.interval) && !r.plant.silentAnswer {
 		r.pager.answerNo++
 	}
 }
