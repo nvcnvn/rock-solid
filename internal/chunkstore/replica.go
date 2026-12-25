@@ -267,7 +267,7 @@ type Replica struct {
 	shared          []core.NodeID
 	holders         []core.NodeID
 	undecoded       Undecoded
-	leaseID         uint64
+	leaseID, peerID uint64
 	leaseAt, beatAt core.Tick
 	// answers is the peering requests this disk has yet to answer as a member, peerAt when PeerTimer is armed for, seen the table epoch each holder last reported, persists the missing lists its store persists, drops the chunks it drops for give-ups; peerID numbers peering's requests, persists and drops.
 	answers  []peerAsk
@@ -275,10 +275,10 @@ type Replica struct {
 	seen     []seenEpoch
 	persists []persistReq
 	drops    []giveUpDrop
-	peerID   uint64
-	// run names the store's run in its answers to peering, one more as it rebuilds its index, and joined is the newest interval of each PG whose list it persisted in it, by PG.
+	// run names the store's run in its answers to peering, one more as it rebuilds its index, and joined is the newest interval of each PG whose list it persisted in it, by PG; heard is the peerings it heard asks of.
 	run        uint64
-	joined     []pgInterval
+	joined     []joined
+	heard      []heardPeerings
 	peerDisks  []uint32
 	peerChunks []ChunkPeer
 	peerImages []ChunkVersion
