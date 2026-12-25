@@ -184,4 +184,9 @@ CopyStaleOrder ==
     /\ run'[2] = run[2] \/ rot[2] # {}
     /\ run'[1] = run[1] \/ (run[2] > 1 /\ run[1] = 1)
 SpecFormerCopyStale == Init /\ [][Next /\ CopyStaleOrder]_vars
+
+\* ci-full-late: ci-full-source's PG, whose primary, disk 1, filled and is marked down holding the one clean copy. Once the next interval
+\* activated, disk 3 restarts and asks for another, while the new primary may hold its own copy of the read from disk 1 gated.
+FullLatePlans == {[x EXCEPT !.f = {"fill", "restart", "stop2", "late"}, !.k = 2, !.s = 3] : x \in FillSourcePlans}
+SpecFullLate == Init /\ [][Next /\ full' \subseteq {1} /\ (run' = run \/ \E x \in act : x.k = 2)]_vars
 =============================================================================

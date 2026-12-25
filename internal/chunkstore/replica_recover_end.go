@@ -8,8 +8,9 @@ import (
 
 // dropRecoveries drops the recoveries, lists and covers of the PGs whose interval this disk no
 // longer leads in, as a table changes, and the covers of gone, the leads of pools that split: the
-// next interval peers and lists again. The store maps this disk's own copies of them (LandCopy). It follows dropWaiting, whose store calls may order a
-// recovery write the store held, which must find its chunk's cover.
+// next interval peers and lists again. The store maps this disk's own copies of them (LandCopy). It
+// follows dropWaiting, whose store calls may order a recovery write the store held, which must
+// find its chunk's cover.
 func (r *Replica) dropRecoveries(ctx *core.Context, old, gone []lead) {
 	uncover := func(l lead) {
 		for _, t := range l.todo {
@@ -38,8 +39,8 @@ func (r *Replica) dropRecoveries(ctx *core.Context, old, gone []lead) {
 }
 
 // LandCopy maps this disk's own copy of chunk c, recovery write id, once its records are durable, for a primary whose
-// interval ended first: whatever later intervals decide, a restart's replay maps it. One logged under a version of its own
-// interval stays gated, as a decision may drop that version and the copied blocks with it.
+// interval ended first: whatever later intervals decide, a restart's replay maps it. Only the plants that let a lister order
+// writes log one under a version of its own interval, which a decision may drop.
 func (s *Store) LandCopy(ctx *core.Context, pool core.PoolID, c core.ChunkID, id uint64, out *Output) {
 	ci, ok := s.chunkOf[PoolChunk{pool, c}]
 	if !ok {

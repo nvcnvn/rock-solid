@@ -31,6 +31,7 @@ epoch	OpenLapse	-	needs Clocks off, which the epoch traces have, but they record
 epoch	Persist	peer	compressed into Peer
 epoch	RateStep	-	needs a rate step; the holder's clocks run exact
 epoch	Reboot	-	needs a restart in a lease trace
+epoch	RecoverOver	-	only under LateCopyListed: a primary's own copy lands before its disk answers the next peering
 epoch	RecvGrant	-	needs a stopped grantor or a slow pair; the lease traces fault only the holder
 epoch	Refuse	-	has no record
 epoch	RotHeader	-	no traced run damages a record's first sector

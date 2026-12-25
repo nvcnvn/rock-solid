@@ -184,8 +184,9 @@ OwnRecovery(l) ==
         /\ IF x.kept[l.c] = 0 THEN l.s = 0 ELSE l.s \in UpIn(x.p, l.iv) \/ \E r \in ReadBy(l) : r.m.d = l.s
 
 \* A primary's gated recovery write settled by a later interval's peering of the
-\* same primary: Recover did not happen for it, and onto a disk that peering left
-\* unlisted the copy changes nothing.
+\* same primary: one that went to the members alone (Relayed), or onto a disk
+\* that peering left unlisted, changes nothing there. No copy the disk lists the
+\* chunk for may land so late: it lands before the disk answers that peering.
 RecoveryOver(l) ==
     /\ OwnRecovery(l)
     /\ l.l = l.n
@@ -199,11 +200,9 @@ RecoveryOrdered(l) ==
         /\ Trace[i].k = "recoverorder"
         /\ Trace[i].c = l.c /\ Trace[i].iv = l.iv /\ Trace[i].s = l.s
 
-\* A primary's record of its own copy of a recovery write that landed after it
-\* took its own reply for a later interval and before that interval activated:
-\* the decision, made or to come, reads the reply and lists the chunk again, so
-\* the line leaves the listing as it is once the primary left the interval. A
-\* copy a decision its disk persisted since keeps is mapped (RecoverOver).
+\* A primary's record of a recovery write that landed after it left the interval:
+\* its own copy lands before its disk persists a later decision (RecoverReplay,
+\* RecoverLate), and one that went to the members alone changes nothing.
 RecoveredLate(l) ==
     /\ RecoveryOrdered(l)
     /\ OwnRecovery(l)
@@ -216,7 +215,7 @@ OwnDec(l) == {x \in dec : x.n = l.n /\ x.p = ChunkPG[l.c] /\ x.k = l.iv}
 \* Whether l's write went to the members alone: the activation it was ordered
 \* under listed nothing of the chunk on the primary's disk, so the store logged
 \* none of it there. However late its record comes, and whatever a later decision
-\* listed by then, the disk is as it was. RecoverLate and RecoverOver are for the
+\* listed by then, the disk is as it was. RecoverLate and RecoverReplay are for the
 \* copy that a listed disk logs.
 Relayed(l) == \E x \in OwnDec(l) : l.c \notin x.ol
 
@@ -373,9 +372,8 @@ Line(l) ==
     \/ /\ l.k = "recovered"
        /\ RecoveryOrdered(l)
        /\ IF RecoveryOver(l)
-          THEN IF ~Relayed(l) /\ miss[ddisk[l.n]][l.c] # NoMiss /\ \E x \in OwnDec(l) : CopyKept(l.n, l.c, x, l.v)
-               THEN \E x \in OwnDec(l) : \E m \in CopyRead(l, x) : RecoverOver(l.n, l.c, x, l.v, m)
-               ELSE UNCHANGED vars
+          THEN /\ Relayed(l) \/ miss[ddisk[l.n]][l.c] = NoMiss
+               /\ UNCHANGED vars
           ELSE IF ~Lacks(ddisk[l.n], l.c)
           THEN /\ OwnRecovery(l)
                /\ \E d \in Disk : Lacks(d, l.c) \/ [c |-> l.c, v |-> l.v] \in healed
@@ -388,9 +386,7 @@ Line(l) ==
        /\ RecoveredLate(l)
        /\ IF Relayed(l) THEN UNCHANGED vars
           ELSE IF l.v = 0 THEN \E x \in OwnDec(l) : RecoverLate(l.n, l.c, x)
-          ELSE IF \E x \in OwnDec(l) : CopyKept(l.n, l.c, x, l.v)
-          THEN \E x \in OwnDec(l) : \E m \in CopyRead(l, x) : RecoverOver(l.n, l.c, x, l.v, m)
-          ELSE UNCHANGED vars
+          ELSE \E x \in OwnDec(l) : l.v = x.kept[l.c] /\ \E m \in CopyRead(l, x) : RecoverReplay(l.n, l.c, x, m)
     \/ /\ l.k = "mayrecover"
        /\ RecoveryOrdered(l)
        /\ \/ UNCHANGED vars

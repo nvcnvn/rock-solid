@@ -70,7 +70,7 @@ kinds() {
 	epoch)
 		echo "fold Fold foldrec FoldRecovered renew AnswerAsk adopt Adopt send Send order Order logged Deliver ownlogged OwnLogged committed Answer maydeliver Deliver unready UnheardRefuses" \
 			"gone GoneRefuses pastrefused PastRefuses gonerecover GoneRefusesRecovery unreadyrecover GoneRefusesRecovery mayfail OwnFail ownfail OwnFail full FullRefuses" \
-			"fill Fill failfull FailFull fullread FullLate restart Restart format Format recovered Recover recoveredlate RecoverOver recoveredlate.none RecoverLate" \
+			"fill Fill failfull FailFull fullread FullLate restart Restart format Format recovered Recover recoveredlate RecoverReplay recoveredlate.none RecoverLate" \
 			"mayrecover Recover mayreplay RecoverReplay reported ReportRecovered ask AskNext restartask RestartAsk peer Peer activate Activate plan.mark MarkDisk" \
 			"plan.replace Replace plan.rotate Rotate plan.add Add plan.remove Remove plan.stay Stay plan.drop Drop plan.refill Refill" \
 			"plan.minlive SetMinLive plan.edit Edit lost LostPlanned committed.lost LoseAnswer reanswer Reanswer reanswer.lost LoseReanswer" \
@@ -676,6 +676,7 @@ if [ "${1:-}" = plants ]; then
 		scripted $p TestConformScriptedLostAnswer scripted-$p-base scripted-$p
 	done
 	scripted sourceUnproven TestConformScriptedLateRefill scripted-late-refill-base scripted-late-refill-unproven
+	scripted lateCopyListed TestConformScriptedLateRefill scripted-late-refill-base scripted-late-refill-listed
 	for p in imageOverMarker leftOverMarker leftDropBesidePersist; do
 		scripted $p TestConformScriptedMarker scripted-$p-base scripted-$p
 	done
