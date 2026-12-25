@@ -390,7 +390,7 @@ func (r *Recovery) Headerless() (lsn uint64) {
 // replay cannot miss a record of a segment the table lists without ending before it.
 func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
 	r.dropPastBlanks()
-	for g := r.expected; (r.rotted(g) || r.markDurable >= g) && r.fillHoles(g, g+1); g++ {
+	for g := r.expected; (r.rotted(g) || r.markDurable >= g && !r.deafToMarks) && r.fillHoles(g, g+1); g++ {
 		r.lose(g, g+1)
 		r.expected++
 	}

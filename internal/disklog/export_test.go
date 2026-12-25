@@ -197,6 +197,12 @@ func StopEarly(r *Recovery) { r.stopEarly = true }
 // ReplayPastGaps plants the bug of delivering a record past a missing LSN instead of ending the log there.
 func ReplayPastGaps(r *Recovery) { r.pastGaps = true }
 
+// TrustTorn plants the bug of never asking a record behind a lost one whether its data landed.
+func TrustTorn(r *Recovery) { r.trustTorn = true }
+
+// DeafToMarks plants the bug of taking no mark's word that the log's last record is lost.
+func DeafToMarks(r *Recovery) { r.deafToMarks = true }
+
 // ZeroesASegment reports whether io, a write, is the write of zeros over a freed slot segment's first block.
 func ZeroesASegment(l *Log, io core.IOID) bool {
 	return slices.ContainsFunc(l.slots.trims, func(t trimIO) bool { return t.io == io })
