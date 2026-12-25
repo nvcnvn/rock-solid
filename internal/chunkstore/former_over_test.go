@@ -37,10 +37,29 @@ var formerOvers = map[string]formerOver{
 		c.loseTop(3, c.top(3, c.ch))
 		c.restart(3)
 		c.onto(4, both...)
-	}, 0},
+	}, 8},
 	"source-cut-off": {func(c unfoundRig) {
 		c.cutOff3()
 		c.onto(4, both...)
+	}, 8},
+	"source-cut-off-other-primary": {func(c unfoundRig) {
+		c.cutOff3()
+		c.onto(4, Member{Disk: 2}, Member{Disk: 1})
+	}, 8},
+	"source-cut-off-and-restarted": {func(c unfoundRig) {
+		c.cutOff3()
+		c.onto(4, both...)
+		c.runFor(3 * RetryAfter)
+		c.restart(1)
+		c.onto(5, both...)
+	}, 8},
+	"the-copy-lost-too": {func(c unfoundRig) {
+		c.cutOff3()
+		c.plant(func(p *replicaPlants) { p.noRecovery = true })
+		c.onto(4, both...)
+		c.loseTop(1, c.top(1, c.ch))
+		c.restart(1)
+		c.onto(5, both...)
 	}, 0},
 	"primary-restarts": {func(c unfoundRig) {
 		c.crash(1)
@@ -74,15 +93,15 @@ var formerOvers = map[string]formerOver{
 	"given-up": {func(c unfoundRig) {
 		c.cutOff3()
 		c.giveUpGated(4)
-	}, 7},
+	}, 8},
 	"given-up-and-restarted": {func(c unfoundRig) {
 		c.cutOff3()
 		c.giveUpGated(4)
-		// Disk 1 meets its lost record again, so its copy of X counts no more: disk 2 needs its own by then.
+		// Disk 1 meets its lost record again, so its copy counts no more: disk 2 needs its own by then.
 		c.runFor(3 * RetryAfter)
 		c.restart(1)
 		c.onto(5, both...)
-	}, 7},
+	}, 8},
 	"twice": {func(c unfoundRig) {
 		c.onto(4, both...)
 		c.onto(5, Member{Disk: 2}, Member{Disk: 1})
@@ -178,9 +197,9 @@ func (c unfoundRig) untilGated(n int) {
 	}
 }
 
-// A primary's refill read from a disk the PG left maps, or is dropped, only once a later interval decided. Whatever happens in between,
-// no read returns bytes older than the last write acknowledged, or than X once an operator gave Y up (#520). With sourceUnproven and a
-// source that missed Y, X is read in Y's place.
+// A primary's refill read from a disk the PG left is on its own log as the interval ends. Whatever happens then, to that disk too, reads
+// return the last write acknowledged, as the primary's disk holds Y whole, or the chunk is unfound once that disk lost it (#520, #524). With sourceUnproven and a source that missed Y,
+// X is read in Y's place. With lateCopyListed, once disk 3 is cut off, the chunk is unfound though disk 1 holds Y.
 func TestARefillFromADiskThePGLeftThatMapsAnIntervalLateServesNothingOlder(t *testing.T) {
 	t.Parallel()
 	for name, x := range formerOvers {
@@ -200,6 +219,12 @@ func TestARefillFromADiskThePGLeftThatMapsAnIntervalLateServesNothingOlder(t *te
 	c.runFor(6 * RetryAfter)
 	if st, b := readBlock(c.rcluster, c.ch); st != StatusOK || b[0] != 7 {
 		t.Errorf("with sourceUnproven the chunk reads as status %v, byte %v, not X", st, b[:min(1, len(b))])
+	}
+	c = formerOverRun(t, false, func(p *replicaPlants) { p.lateCopyListed = true })
+	formerOvers["source-cut-off"].run(c)
+	c.runFor(6 * RetryAfter)
+	if st, _ := readBlock(c.rcluster, c.ch); st != StatusUnfound {
+		t.Errorf("with lateCopyListed and disk 3 cut off the chunk reads as status %v", st)
 	}
 }
 
