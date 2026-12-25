@@ -14,7 +14,8 @@ for f in glob.glob(os.path.expanduser("~/.claude/projects/**/*.jsonl"), recursiv
             except ValueError: continue
             if m.get("usage") and m.get("id"): got[m["id"]] = m["usage"]
 n = lambda *k: sum(u.get(x) or 0 for u in got.values() for x in k)
-print(f"Tokens: fresh={n('input_tokens', 'cache_creation_input_tokens')} cached={n('cache_read_input_tokens')} out={n('output_tokens')}")
+sid = os.path.basename(max(glob.glob(os.path.expanduser("~/.claude/projects/*/*.jsonl")), key=os.path.getmtime, default="none.jsonl"))[:-6]
+print(f"Tokens: session={sid} fresh={n('input_tokens', 'cache_creation_input_tokens')} cached={n('cache_read_input_tokens')} out={n('output_tokens')}")
 P
 ```
 
