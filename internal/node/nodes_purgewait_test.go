@@ -273,21 +273,22 @@ func (r *purgeRun) groupOf(i int, x uint32) (pg uint32, node uint32) {
 func TestASlowChunkOfAPlacementGroupThatServesIsFreed(t *testing.T) {
 	t.Parallel()
 	r := newPurgeRunOf(t, 0, purgePlants{}, runDisk{replicas: 1})
-	r.files = 120
+	r.files = 180
 	if err := r.prepare(); err != nil {
 		t.Fatal(err)
 	}
 	r.afterGrace(r.files - 1)
 	lead := r.leads()
-	slow := r.files - 2
-	at, pg := uint32(fileChunks), uint32(0)
-	for x := range uint32(fileChunks) {
-		if g, node := r.groupOf(slow, x); node != lead.sr.id {
-			at, pg = x, g
+	slow, at, pg := r.files, uint32(fileChunks), uint32(0)
+	for at == fileChunks {
+		if slow -= 2; slow < 0 {
+			t.Fatal("every file is on the leader's node, whose answers the run can't change")
 		}
-	}
-	if at == fileChunks {
-		t.Fatal("every chunk of the file is on the leader's node, whose answers the run can't change")
+		for x := range uint32(fileChunks) {
+			if g, node := r.groupOf(slow, x); node != lead.sr.id {
+				at, pg = x, g
+			}
+		}
 	}
 	var beside []int
 	for i := 0; i < slow; i += 2 {
