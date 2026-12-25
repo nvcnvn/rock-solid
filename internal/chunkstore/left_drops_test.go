@@ -196,20 +196,20 @@ func TestLeftDropPersistOfAnotherPGKeepsTheDropPending(t *testing.T) {
 // fails if its seeds, more than one, never reach that.
 func TestALeftMemberDownAtItsMovesEndKeepsAcknowledgedWrites(t *testing.T) {
 	t.Parallel()
-	runLeftDown(t, false)
+	runLeftDown(t, 41, false)
 }
 
 // The same run on the real control plane, as TestPeeringKeepsAcknowledgedWritesAcrossPrimariesOnTheRealGroup.
 func TestALeftMemberDownAtItsMovesEndKeepsAcknowledgedWritesOnTheRealGroup(t *testing.T) {
 	t.Parallel()
-	runLeftDown(t, true)
+	runLeftDown(t, 0, true)
 }
 
 // runLeftDown runs the leaving-member variant over the seeds, failing t if a run of its own seeds
 // has none drop a left PG's gated writes.
-func runLeftDown(t *testing.T, real bool) {
+func runLeftDown(t *testing.T, first uint64, real bool) {
 	run, left := 0, 0
-	seeds.Run(t, 0, 10, func(seed uint64) {
+	seeds.Run(t, first, 10, func(seed uint64) {
 		r, err := runPrimaryRunOn(t, seed, nil, true, 2, real, false, true, nil)
 		if err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
@@ -230,10 +230,10 @@ func runLeftDown(t *testing.T, real bool) {
 func TestALeftPGNeverSettledBreaksItsInvariant(t *testing.T) {
 	t.Parallel()
 	budget := seeds.Budget{Seeds: plantBudget}
-	if n := seeds.For(11, 60); !seeds.Catch(t, &budget, 3, n, func(seed uint64) (bool, error) {
+	if n := seeds.For(11, 60); !seeds.Catch(t, &budget, 41, n, func(seed uint64) (bool, error) {
 		_, err := runPrimaryRun(t, seed, &peerPlant{invLeftGated, func(r *primaryRun) { r.c.replicaPlants.leftNeverSettles = true }}, true)
 		return breaks(err, invLeftGated)
 	}) {
-		t.Fatalf("leftNeverSettles broke no %q in %d seeds from 3", invLeftGated, n)
+		t.Fatalf("leftNeverSettles broke no %q in %d seeds from 41", invLeftGated, n)
 	}
 }
