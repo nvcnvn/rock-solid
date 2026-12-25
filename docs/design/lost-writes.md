@@ -54,6 +54,7 @@ An `fsync` under way as the session ends fails and counts as the report.
 | SQLite in WAL mode, started again | Shut: it reads its log before it would sync it. With `synchronous=NORMAL`, whose commits do not sync the log, this is the usual outcome of a crash of daemon and program together; with `FULL` it takes a crash between a write and its `fsync`. Its `-shm` file is never synced at all, so a loss there keeps the database shut in the same way |
 | `cp`, `tar` | The `close` fails; run again they succeed |
 | A log nobody syncs | Its writer goes on; readers get `EIO` for as long as nobody syncs it |
+| A log that processes of one node append to under its lock | A record that died in the buffer leaves zeros when the next process's append was already placed behind it: the kernel sends that append again, and the next daemon stores it at the same offset. The lost record's writer hears `EIO`; a reader on another node sees the zeros with no error, as on NFS. A log whose readers must not meet that syncs each record before it lets go of the lock |
 | A file its program repaired on another node | Reads `EIO` on this node, though every byte is good |
 
 A SQLite that starts again would be safe with the old bytes of its log, as it checks each frame by a checksum, but the daemon cannot tell its files from PostgreSQL's.

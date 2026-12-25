@@ -72,17 +72,17 @@ type swarmRun struct {
 }
 
 // swarmCounts is what a run did: its calls, those excused for failing EIO, the log's locks granted,
-// those granted after another mount's process held it, the log's reads checked and those left out as the kernel dropped an
+// those granted after another mount's process held it, the log's reads checked, the lost records that left a hole in it and the reads left out as the kernel dropped an
 // attribute answer, its appends let go of, the names job's calls placed, the file job's reads held to an earlier close,
 // the commit job's fsyncs that succeeded, its reads checked against them, those of what a dead machine's had and the
 // synced pages read back at the end, the chunk versions acknowledged, and each fault and each pair of faults within pairWithin that took effect.
 type swarmCounts struct {
-	calls, excused, locks, handed, logReads, dropped, appends, names int
-	closeReads, syncsKept, syncReads, deadReads, readBack, versions  int
-	adopted, lapsed                                                  int
-	fired                                                            [swarmFaults]int
-	pairs                                                            [swarmFaults][swarmFaults]int
-	skipped                                                          map[int]int
+	calls, excused, locks, handed, logReads, logHoles, dropped, appends, names int
+	closeReads, syncsKept, syncReads, deadReads, readBack, versions            int
+	adopted, lapsed                                                            int
+	fired                                                                      [swarmFaults]int
+	pairs                                                                      [swarmFaults][swarmFaults]int
+	skipped                                                                    map[int]int
 }
 
 func newSwarmRun(t testing.TB, seed uint64, d swarmDraw, plant func(w *swarmRun)) *swarmRun {
@@ -320,7 +320,7 @@ type namedCount struct {
 // each is c's plain counts by name.
 func (c *swarmCounts) each() []namedCount {
 	return []namedCount{{"calls", &c.calls}, {"excused", &c.excused}, {"locks", &c.locks}, {"handed", &c.handed},
-		{"logReads", &c.logReads}, {"dropped", &c.dropped}, {"appends", &c.appends}, {"names", &c.names}, {"closeReads", &c.closeReads},
+		{"logReads", &c.logReads}, {"logHoles", &c.logHoles}, {"dropped", &c.dropped}, {"appends", &c.appends}, {"names", &c.names}, {"closeReads", &c.closeReads},
 		{"syncsKept", &c.syncsKept}, {"syncReads", &c.syncReads}, {"deadReads", &c.deadReads}, {"readBack", &c.readBack}, {"versions", &c.versions}, {"adopted", &c.adopted}, {"lapsed", &c.lapsed}}
 }
 
@@ -328,8 +328,8 @@ func (c *swarmCounts) each() []namedCount {
 func (c *swarmCounts) short() []string {
 	var s []string
 	for _, n := range c.each() {
-		// The kernel drops an attribute answer only as calls race on one file.
-		if *n.n == 0 && n.name != "dropped" {
+		// The kernel drops an attribute answer only as calls race on one file, and a hole takes a kill within a few ms.
+		if *n.n == 0 && n.name != "dropped" && n.name != "logHoles" {
 			s = append(s, n.name)
 		}
 	}
