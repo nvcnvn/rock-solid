@@ -539,6 +539,42 @@ func unansweredSync(t *testing.T, cut bool) *fileTrace {
 	return f
 }
 
+// syncBeside is a daemon that dies with a synced WRITE landed beside a call of its node that stored the end of an answered write past it,
+// an fsync or with own the node's truncate, after another node cut the file lower and before the drain. Its successor tells no loss, as
+// the answered write was stored before the cut, and an fsync that comes before the WRITE is sent again leaves the size be.
+func syncBeside(t *testing.T, own bool) *fileTrace {
+	f := &fileTrace{}
+	h := newMount(t, Config{Trace: f.on(1)})
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, pattern(4096)))
+	h.ok(h.sync(fuseproto.OpFsync, ino, fh))
+	o := otherNode(h)
+	o.m.cfg.Trace = f.on(2)
+	o.entry(o.lookup(meta.RootInode, "f"))
+	o.open(ino)
+	h.ok(h.write(ino, fh, 4096, pattern(4096)))
+	h.held = true
+	store := fuseproto.Request{Opcode: fuseproto.OpFsync, NodeID: ino, Fh: fh}
+	if own {
+		store = fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrSize, Size: 9000}}
+	}
+	u := h.send(store)
+	h.settleToTxn()
+	txn := h.takeSent()[0]
+	h.dsyncWrite(ino, fh, 2000, pattern(1000))
+	h.chunksLand()
+	h.answerTxn(txn)
+	h.serve()
+	h.ok(u)
+	o.resize(ino, 1000)
+	h.sent, h.reads, h.held = nil, nil, false
+	h.crash()
+	if h.ok(h.datasync(ino, fh)); h.attr(ino).Size != 1000 {
+		t.Fatalf("the file has %d bytes", h.attr(ino).Size)
+	}
+	return f
+}
+
 // forgetsAnswered is unansweredSync whose write beside it lies past the size too: a program was told that it worked, and the
 // successor tells no loss of it and commits none.
 func forgetsAnswered() *fileTrace {
@@ -546,6 +582,16 @@ func forgetsAnswered() *fileTrace {
 		{7, stepOpening, 0, 0}, {7, stepOpened, 0, 0}, {7, stepSent, 64, 0}, {7, stepWrote, 64, 1},
 		{7, stepSent, 128, 64 << 1}, {7, stepWrote, 128, 64<<1 | 1}, {7, uint64(trace.FileSync), 40, 3},
 		{7, uint64(trace.FileAdopted), 0, 1}, {7, stepCommit, 0, 0},
+	})
+}
+
+// forgetsBeside is forgetsAnswered whose answered write came while a commit of an earlier one was on its way, which did not store it.
+func forgetsBeside() *fileTrace {
+	return written([][4]uint64{
+		{7, stepOpening, 0, 0}, {7, stepOpened, 0, 0}, {7, stepSent, 64, 0}, {7, stepWrote, 64, 1}, {7, stepCommit, 64, 0},
+		{7, stepSent, 128, 64 << 1}, {7, stepWrote, 128, 64<<1 | 1}, {7, stepCommitted, 64, 1},
+		{7, stepSent, 192, 128 << 1}, {7, stepWrote, 192, 128<<1 | 1}, {7, uint64(trace.FileSync), 40, 3},
+		{7, uint64(trace.FileAdopted), 0, 1}, {7, stepCommit, 64, 64},
 	})
 }
 
@@ -673,6 +719,8 @@ func TestConformScriptedRecall(t *testing.T) {
 	cutToCut(t).write(t, "recall-scripted-cut-to-cut")
 	cutPastCommit(t, plants{}).write(t, "recall-scripted-cut-past-commit")
 	lateCut().write(t, "recall-scripted-late-cut")
+	syncBeside(t, false).write(t, "recall-scripted-sync-beside-commit")
+	syncBeside(t, true).write(t, "recall-scripted-sync-beside-truncate")
 	lateWriter(t).write(t, "recall-scripted-late-writer")
 	settleScript(t, plants{}).write(t, "recall-scripted-settle")
 	commits, _, _, _ := commitTwice(t)
@@ -730,6 +778,7 @@ func TestRecallPlantsKeepTraces(t *testing.T) {
 	settleScript(t, plants{unsettled: true}).write(t, "recall-plant-unsettled")
 	settleScript(t, plants{extendOverPurge: true}).write(t, "recall-plant-extendOverPurge")
 	forgetsAnswered().write(t, "recall-plant-forgetsAnswered")
+	forgetsBeside().write(t, "recall-plant-forgetsBeside")
 	forgetsOwed().write(t, "recall-plant-forgetsOwed")
 }
 
