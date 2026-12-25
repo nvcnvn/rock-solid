@@ -1776,19 +1776,19 @@ GiveUpPlanned ==
 \* restart may (FullServes). Nor does it serve a copy of a given-up chunk that
 \* it cannot say was chosen (KnowsChoice). With FullNoSource recovery reads from
 \* no such member.
-FullServes(n, p, k, e, c) ==
+FullServes(t, n, p, k, e, c) ==
     /\ St(p, k, e) = "down"
     /\ e \in full
     /\ dnode[e] # 0
     /\ Newest(Held(e, c)) = TheDec(n, p, k).kept[c]
-    /\ KnowsChoice(ep[n], e, c, TheDec(n, p, k).kept[c])
+    /\ KnowsChoice(t, e, c, TheDec(n, p, k).kept[c])
     /\ ~Unproven(e, c)
     /\ GatedOn(dnode[e], e, c) = {}
 
 FullSources(n, p, c) ==
     LET k == IvAt(n, p)
     IN IF Bug("FullNoSource") \/ ~Decided(n, p, k) THEN {}
-       ELSE {e \in Mem(p, k) : c \notin TheDec(n, p, k).unf /\ FullServes(n, p, k, e, c)}
+       ELSE {e \in Mem(p, k) : c \notin TheDec(n, p, k).unf /\ FullServes(ep[n], n, p, k, e, c)}
 
 \* A chunk the decision left unfound is read, at every retry, from the disks
 \* the PG left that the decision's table names (Left, FormerSources),
@@ -1834,7 +1834,7 @@ FullLate(n, p, c, d) ==
        /\ Leads(n, p)
        /\ Decided(n, p, k)
        /\ c \in x.unf
-       /\ \/ ~Bug("FullOnlyAtDecision") /\ d \in Mem(p, k) /\ FullServes(n, p, k, d, c)
+       /\ \/ ~Bug("FullOnlyAtDecision") /\ d \in Mem(p, k) /\ FullServes(ep[n], n, p, k, d, c)
           \/ d \in FormerSources(n, p, c)
        /\ Running(dnode[d])
        /\ dec' = (dec \ {x}) \cup {[x EXCEPT !.unf = @ \ {c}]}
@@ -1945,7 +1945,8 @@ OwnCopy(n, c, x) ==
     /\ ddisk[n] = PrimDisk(x.p, x.k)
     /\ c \in x.ol
     /\ rcv[ddisk[n]][c].k # x.k
-    /\ miss[ddisk[n]][c] # NoMiss
+    /\ \/ miss[ddisk[n]][c] # NoMiss
+       \/ Bug("LateCopyListed") /\ GivenUpAt(ep[n], c) >= x.k /\ rcv[ddisk[n]][c].k < x.k
 
 \* A copy to version 0, of a chunk x kept nothing of, landing after the primary
 \* took its disk's reply for a later interval still punches the chunk: the disk
@@ -1985,12 +1986,12 @@ Image(s, c) ==
 \* Whether disk e, no up member of x.k, serves the read of c that x's primary
 \* sends it: one down for a full log (FullServes), or one the PG left, asked for
 \* the kept version (FormerServes). With SourceUnproven whatever a disk the PG
-\* left holds is taken for that version. After a give-up of c the disk knows of no
-\* choice (KnowsChoice), and so serves no late copy either: a store ends its gated
-\* copy as it adopts the give-up, before it answers peering.
+\* left holds is taken for that version. The disk goes by the give-ups its table
+\* held in x.k (ReadUnder), whatever was given up by the time the copy maps.
+ReadUnder(x) == CHOOSE e \in 1..Len(tbl) : tbl[e][x.p].iv = x.k
 LeftServes(x, c, e) ==
-    \/ e \in Mem(x.p, x.k) /\ FullServes(x.n, x.p, x.k, e, c)
-    \/ e \in x.fs[c] /\ (FormerServes(ep[x.n], e, c, x.kept[c]) \/ (Bug("SourceUnproven") /\ dnode[e] # 0))
+    \/ e \in Mem(x.p, x.k) /\ FullServes(ReadUnder(x), x.n, x.p, x.k, e, c)
+    \/ e \in x.fs[c] /\ (FormerServes(ReadUnder(x), e, c, x.kept[c]) \/ (Bug("SourceUnproven") /\ dnode[e] # 0))
 
 \* The images a copy of x may hold: the source is an up member of x.k holding
 \* the kept version, never the primary's own disk, or a disk that served the
@@ -2006,7 +2007,9 @@ CopyImages(x, c) ==
 \* A copy to version v of image m, mapped as RecoverFrom writes it, over the
 \* disk's versions of x.k and later. Of those, what a later decision dropped
 \* stays dropped: Store.Settle never maps a write it dropped, and replay drops
-\* it again at the marker.
+\* it again at the marker. Only a decision that lists the chunk takes a mapped
+\* copy back (RcvDropped), so on a disk a give-up left unlisted (LateCopyListed)
+\* it stays as if made in the disk's newest decision.
 CopyMaps(n, c, x, v, m) ==
     LET d == ddisk[n]
         p == x.p
@@ -2019,7 +2022,7 @@ CopyMaps(n, c, x, v, m) ==
                                         \cup {u \in @ : IvOfV(u) >= x.k}]
        /\ wm' = [wm EXCEPT ![d] = W]
        /\ ids' = [ids EXCEPT ![d] = {g \in {u \in @ : u.c # c \/ u.v \in dlog'[d][c]} \cup E : g.w \notin W}]
-       /\ rcv' = [rcv EXCEPT ![d][c] = [v |-> v, k |-> x.k,
+       /\ rcv' = [rcv EXCEPT ![d][c] = [v |-> v, k |-> IF miss[d][c] = NoMiss THEN persIv[d][p] ELSE x.k,
                                         cut |-> IF s # d \/ \A u \in dlog'[d][c] : IvOfV(u) >= x.k THEN x.k ELSE @.cut]]
        /\ drp' = [drp EXCEPT ![d] = {g \in @ : g.c # c \/ IvOfV(g.v) >= x.k}]
        /\ rdrp' = [rdrp EXCEPT ![d] = {g \in @ : g.c # c \/ IvOfV(g.v) >= x.k}]
@@ -2032,27 +2035,34 @@ CopyMaps(n, c, x, v, m) ==
 
 \* A copy that CopyKept maps at that decision: the disk stays listed, the
 \* decision's listing being of a later interval than the copy. A copy the
-\* decision drops stays gated and goes.
+\* decision drops stays gated and goes. Only a copy logged under a version of x.k
+\* waits so, as a decision may drop that version: one of the kept version is
+\* the disk's before it answers the next peering (RecoverReplay).
 RecoverOver(n, c, x, v, m) ==
+    /\ v # x.kept[c] \/ Bug("LateCopyListed")
     /\ CopyKept(n, c, x, v)
     /\ CopyMaps(n, c, x, v, m)
     /\ UNCHANGED miss
 
-\* A copy of x's kept version still gated, the PG having left x.k, when its node
-\* restarts: replay maps a version of an interval before the disk's persisted
-\* decision, and the copy's recovered entry clears a listing no later than x.k,
-\* so a disk whose newest decision is x.k's holds the kept version clean. One
-\* that persisted a later decision since holds it too, though the running store
-\* dropped the copy there, but stays listed by that decision: it serves nothing
-\* until recovery rewrites it. Only traces and plans that set "replaylater" take
-\* that step, ci-replay-keeps-later-list's, as "late" is set for the time budget.
-\* The code maps it only at replay; the step stands for it while the node may
-\* still restart or reboot. With ReplayClearsLaterList it also clears a later
+\* A copy of x's kept version still gated as the PG left x.k. Whatever a later
+\* interval decides, a replay maps it, as its version is of an interval before
+\* the disk's persisted decision. So the running store maps it too as its table
+\* ends the interval, once the copy's records are durable, before the disk
+\* answers the next peering or takes a give-up. The copy's recovered entry
+\* clears a listing no later than x.k, so the disk then holds the kept version
+\* clean and is a source of it, whatever became of the disk it was read from
+\* (#524). With LateCopyListed the copy stays gated until the next decision,
+\* which lists the disk again, and a give-up drops it in memory alone
+\* (OwnCopy), though a replay still maps it. On a disk that persisted a later
+\* decision since, as in a log of such a store, a replay maps the copy and the
+\* disk stays listed by that decision: only traces and plans that set
+\* "replaylater" take that step, ci-replay-keeps-later-list's, as "late" is set
+\* for the time budget. With ReplayClearsLaterList it also clears a later
 \* decision's listing.
 RecoverReplay(n, c, x, m) ==
     LET d == ddisk[n]
-    IN /\ (FaultLeft("restart") \/ FaultLeft("reboot")) /\ run[n] < MaxRestart
-       /\ Cur(x.p) > x.k
+    IN /\ \/ (FaultLeft("restart") \/ FaultLeft("reboot")) /\ run[n] < MaxRestart /\ Cur(x.p) > x.k
+          \/ IvAt(n, x.p) > x.k /\ persIv[d][x.p] = x.k /\ ~Bug("LateCopyListed")
        /\ \/ persIv[d][x.p] = x.k
           \/ persIv[d][x.p] > x.k /\ ("replaylater" \in plan.f \/ Bug("ReplayClearsLaterList"))
        /\ x.kept[c] # 0
@@ -4095,6 +4105,17 @@ SameCopies ==
           (miss[d][c] = NoMiss /\ miss[e][c] = NoMiss /\ Newest(Held(d, c)) = Newest(Held(e, c)))
              => Content(c, Held(d, c)) = Content(c, Held(e, c))
 
+\* 34. An unfound chunk is not whole at the kept version on an up member by a
+\* recovery's copy that member made in an earlier interval, listed there or not:
+\* the member said so before the decision (RecoverReplay). Claimed only where no
+\* restart passes a lost record, after which a member cannot prove such a copy.
+LateCopyServes ==
+    \A x \in ActDecs : x.k = Cur(x.p) => \A c \in x.unf, d \in UpIn(x.p, x.k) :
+       ~(/\ rcv[d][c].k \in 1..x.k - 1
+         /\ rcv[d][c].v = x.kept[c]
+         /\ Newest(Held(d, c)) = x.kept[c]
+         /\ miss[d][c] # NoMiss)
+
 \* 32. The copy of a chunk given up as unfound is chosen once. Where an
 \* activated decision made after the give-up took one (took), every up member of
 \* the PG's activated interval that lists nothing of the chunk, and holds it at
@@ -4142,7 +4163,7 @@ FoundRecovered ==
             /\ Decided(n, p, IvAt(n, p))
             /\ ~AskUnanswered(p))
            => LET k == IvAt(n, p)
-                  found == {c \in ChunksOf(p) : c \notin TheDec(n, p, k).unf \/ \E e \in Mem(p, k) : FullServes(n, p, k, e, c)}
+                  found == {c \in ChunksOf(p) : c \notin TheDec(n, p, k).unf \/ \E e \in Mem(p, k) : FullServes(ep[n], n, p, k, e, c)}
               IN \A c \in found : \A d \in UpIn(p, k) : miss[d][c] = NoMiss)
 
 \* A chunk leaves the decision's unfound set only for a read recovery takes: a
