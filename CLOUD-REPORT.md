@@ -1,7 +1,5 @@
 DO NOT LAND: the last commit, 8025d09e3, opens a way to cut bytes another node has fsynced, which its base does not have. It needs one more condition in one line. The eleven commits below it can land.
 
-(RUNNING: 5 of 23 seeded runs are not through their 1,000 seeds yet.)
-
 Reviewed: the last twelve commits of origin/cloud/base-attrjoin (5d522e527 to 8025d09e3, over #556's b59affd87). "The base" is 2f9c456e1, below #556. No mailbox note was found.
 Every test named here without another place is in `internal/fsclient/reviewattrjoin_test.go`, which stays out of what lands until its fixes are in.
 
@@ -80,7 +78,7 @@ On 8025d09e3 plus this review's tests. 4 CPUs, most of it side by side.
 | All 62 negative recall configurations | each fails as it should |
 | `pathcost.sh --check recall purge`, `fault-cost.sh` | pass, 18 s and 168 s |
 | `lint.sh`, `MODEL_GATE_BASE` at the base | pass, 333 s |
-| 1,000 fresh seeds each from 437604615 of 18 runs: the truncate run in its 4 forms, the crash run in 4, the adoption run in 4, the lapse, mixed clients, sized, lock and hand-on runs, and the undoing of direct calls | 18,000 pass |
+| 1,000 fresh seeds each from 437604615 of 23 runs: the truncate run in its 4 forms, the crash run in 4, the adoption run in 4, the lapse, mixed clients, sized, lock and hand-on runs, the undoing of direct calls, the two runs of racing names, moving directories, every call resent after a restart, and late copies of a Txn | 23,000 pass |
 
 # Not checked
 
@@ -88,3 +86,5 @@ On 8025d09e3 plus this review's tests. 4 CPUs, most of it side by side.
 - Findings 1 and 2 end to end on a real mount: the daemon's side is scripted, the kernel's side was seen with the small server.
 - `heard` across a rollback to an older release, only read.
 - The changes of the simulated kernel (22be1c927) were not taken out one by one.
+
+Tokens: session=8bc759db-380c-5c44-a7b9-97b990e2a2da fresh=336567 cached=20157914 out=88711
