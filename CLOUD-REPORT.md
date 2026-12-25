@@ -42,7 +42,7 @@ The first read that the first commit adds comes at 31,516,752, on another file. 
    To see it: `deep-late-commit` with regions {0, 1}, 3 writes, no lock, Tier 1 alone, over the history: a writes 1 and commits, writes 0 and sends the commit, is fenced; b truncates to 0, the purge runs, b writes 1 and commits.
 2. **`hist.back` takes in writes that were never lost** (same lines, run). A commit lands, its answer is lost, it is sent again, and the node is fenced: the second landing puts a committed write into `back`, and `Newest` no longer asks it of any reader. It needs `MaxLost` 1 beside a fence and `SplitCommit`, which no configuration has, so nothing is hidden today. `back \cap hist.failed` closes it in the 645,224 states I ran, unfinished; without it TLC fails at 46,508.
 3. **`Grant` ends more than the code refuses** (`recall.tla:1420`, `FencedRefused`, run). The code refuses a fenced node's commit under the next lock only if that node held the lock, as the key carries the table. One that held none lands under another node's lock while the leader has not heard of the fence: `TestAFencedWritersLateCommitUnderAnotherNodesLock`. A lock promises nothing against a writer outside it, so the comment and the rule are wrong, not the code.
-4. **Three parts have no `ci` configuration that fails without them** (run):
+4. **Five parts have no positive `ci` configuration that fails without them** (run):
 
 | Removed from the spec | `ci-gap-settle-fence` | `ci-late-commit` | Elsewhere |
 |---|---|---|---|
