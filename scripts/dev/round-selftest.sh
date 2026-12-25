@@ -37,7 +37,7 @@ cat >scripts/dev/tryrun.sh <<'S'
 echo "${JOBS:-} ${RUNNER:-} ${TRY_SUFFIX:-} $*" >>"$T/tried"; echo "$(basename "$PWD") $(git rev-parse HEAD)" >>"$T/at"
 [ ! -e "$T/moves" ] || (cd "$T/r" && git commit -q --allow-empty -m moved)
 n=$(grep -c . "$T/tried")
-[ ! -e "$T/hangs" ] || { trap 'echo "$TRY_SUFFIX" >>"$T/stopped"; exit 130' TERM; while :; do /bin/sleep 0.1; done; }
+[ ! -e "$T/hangs" ] || { trap 'echo "$TRY_SUFFIX" >>"$T/stopped"; exit 130' TERM; echo >>"$T/hanging"; while :; do /bin/sleep 0.1; done; }
 echo "tryrun: run 7$n on try/x-$TRY_SUFFIX at abc in $JOBS jobs on hosted: x" >&2
 exit "$(cat "$T/answer.$n" 2>/dev/null || echo 0)"
 S
@@ -165,7 +165,7 @@ for n in 1 2 3; do echo 255 >"$T/answer.$n"; done; round; [ $rc = 1 ] && [ "$(gr
 for n in 1 2; do echo 255 >"$T/answer.$n"; done; round; [ $rc = 0 ] && [ -n "$(recorded)" ] || bad "a run lost twice and then passed: exit $rc"
 # A round that is stopped stops the runs it placed, which cancel theirs at GitHub, starts none of them again and records nothing.
 touch "$T/hangs"; rm -f "$T/tried"; scripts/dev/round.sh --scale 5 >"$T/out" 2>&1 & pid=$!
-until [ "$(grep -c . "$T/tried" 2>/dev/null)" = 2 ]; do /bin/sleep 0.1; done; kill $pid; wait $pid; rc=$?; rm "$T/hangs"
+until [ "$(grep -c '' "$T/hanging" 2>/dev/null)" = 2 ]; do /bin/sleep 0.1; done; kill $pid; wait $pid; rc=$?; rm "$T/hangs"
 [ $rc = 130 ] && [ "$(sort "$T/stopped" | paste -s -d' ' -)" = "r1 r2" ] && [ "$(grep -c . "$T/tried")" = 2 ] && [ -z "$(recorded)" ] || bad "a stopped round: exit $rc, stopped $(cat "$T/stopped"), or it is recorded"
 [ "$(git worktree list | grep -c .)" = 1 ] || bad "a stopped round leaves its worktree"
 # On a cloud machine the groups go one after another under one name, as its branches stay.
