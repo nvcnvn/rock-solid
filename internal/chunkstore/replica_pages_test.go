@@ -27,9 +27,10 @@ func TestAMembersAnswerIsWholeAndOfOneMoment(t *testing.T) {
 		p.ID, p.Run = max(p.ID, id), max(p.Run, run)
 		return p
 	}
-	old := page(Peering{Page: 1, Last: true, Chunks: chunkPeers(0, 1)})
+	one := chunkPeers(1)[0].Chunk
+	old := page(Peering{Page: 1, After: one, Last: true, Chunks: chunkPeers(0, 1)})
 	old.ID, old.PG.Interval = id-1, interval-1
-	before := page(Peering{Page: 1, Last: true, Chunks: chunkPeers(0, 1)})
+	before := page(Peering{Page: 1, After: one, Last: true, Chunks: chunkPeers(0, 1)})
 	before.ID = id - 1
 	first := page(Peering{Chunks: chunkPeers(1)})
 	for _, tc := range []struct {
@@ -38,14 +39,15 @@ func TestAMembersAnswerIsWholeAndOfOneMoment(t *testing.T) {
 		want  []ChunkPeer
 		plant func(*replicaPlants)
 	}{
-		{"restarted between pages", []Peering{first, page(Peering{Page: 1, Run: run + 1, Last: true, Chunks: chunkPeers(0, 2)})}, nil, func(p *replicaPlants) { p.mixAnswers = true }},
-		{"changed between pages", []Peering{first, page(Peering{Page: 1, Answer: 1, Last: true, Chunks: chunkPeers(0, 2)})}, nil, func(p *replicaPlants) { p.mixAnswers = true }},
+		{"restarted between pages", []Peering{first, page(Peering{Page: 1, After: one, Run: run + 1, Last: true, Chunks: chunkPeers(0, 2)})}, nil, func(p *replicaPlants) { p.mixAnswers = true }},
+		{"changed between pages", []Peering{first, page(Peering{Page: 1, After: one, Answer: 1, Last: true, Chunks: chunkPeers(0, 2)})}, nil, func(p *replicaPlants) { p.mixAnswers = true }},
 		{"page of the peering before", []Peering{first, old}, nil, func(p *replicaPlants) { p.pageOfAnyPeering = true }},
 		{"page of a peering before it in the interval", []Peering{first, before}, nil, func(p *replicaPlants) { p.pageOfAnyPeering = true }},
 		{"silent after a page", []Peering{first}, nil, func(p *replicaPlants) { p.halfAnswers = true }},
-		{"a page twice", []Peering{first, first, page(Peering{Page: 1, Last: true, Chunks: chunkPeers(0, 2)})}, chunkPeers(1, 2), nil},
-		{"started again after a restart", []Peering{first, page(Peering{Page: 1, Run: run + 1, Last: true, Chunks: chunkPeers(0, 2)}),
-			page(Peering{Run: run + 1, Chunks: chunkPeers(3)}), page(Peering{Page: 1, Run: run + 1, Last: true, Chunks: chunkPeers(0, 2)})}, chunkPeers(3, 2), nil},
+		{"a page twice", []Peering{first, first, page(Peering{Page: 1, After: one, Last: true, Chunks: chunkPeers(0, 2)})}, chunkPeers(1, 2), nil},
+		{"page behind another chunk", []Peering{first, page(Peering{Page: 1, After: chunkPeers(0, 1)[0].Chunk, Last: true, Chunks: chunkPeers(0, 0, 1)})}, nil, func(p *replicaPlants) { p.pageAnywhere = true }},
+		{"started again after a restart", []Peering{first, page(Peering{Page: 1, After: one, Run: run + 1, Last: true, Chunks: chunkPeers(0, 2)}),
+			page(Peering{Run: run + 1, Chunks: chunkPeers(3)}), page(Peering{Page: 1, After: one, Run: run + 1, Last: true, Chunks: chunkPeers(0, 2)})}, chunkPeers(3, 2), nil},
 	} {
 		answer := func(plant func(*replicaPlants)) []ChunkPeer {
 			tbl := rtable(1, 2)
