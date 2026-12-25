@@ -217,6 +217,15 @@ for c in "$old 0 300" "$dead 0 0" "$old 2 0"; do
 		check "a $what run behind the line's $c" "$? $(($(cut -d' ' -f1 "$T/dispatched") - C0 >= waits && $(cut -d' ' -f1 "$T/dispatched") - C0 <= waits + 120))" "0 1"
 	done
 done
+# Nothing free and an older tryrun of 3 in line: a younger run cancels the sweep only when the sweep holds enough for both.
+for c in "2 behind" "4 sweep"; do
+	read -r holds word <<<"$c"
+	reset; mkdir -p "$line"; echo "3 hosted" >"$line/$((C0 - 1200))-$old"
+	run 80 try main m in_progress: "try try/y s"; jq -n '{jobs: [range(15) | {name: "try (\(.))", status: "in_progress"}]}' >"$T/runs/80.jobs"
+	run 81 sqlite main m in_progress:; jq -n --argjson n $((25 - holds)) '{jobs: [range($n) | {name: "tlc (\(.))", status: "in_progress"}]}' >"$T/runs/81.jobs"
+	run 82 sweep main m in_progress:; jq -n --argjson n "$holds" '{jobs: [range($n) | {name: "seeds (\(.))", status: "in_progress"}]}' >"$T/runs/82.jobs"; polled
+	check "a run behind an older one, the sweep holding $holds" "$(python3 scripts/dev/ci-supply.py --hosted 1 "$((C0 - 1200))-$old" | cut -d' ' -f1,2)" "$word 0"
+done
 for t in tryrun boxrun; do
 	reset; polled; RUNNER=hosted BOXRUN_RUNNER=hosted scripts/dev/$t.sh --help >"$T/out" 2>&1 </dev/null
 	check "$t.sh --help prints its use and runs nothing" "$? $(grep -c "^# $t.sh <command" "$T/out") $(ls "$T/dispatched" 2>/dev/null)" "0 1 "
@@ -232,6 +241,14 @@ rc=$? t=$(($(cut -d' ' -f1 "$T/dispatched") - C0)); check "a boxrun that starts 
 reset; run 80 try main m in_progress: "try try/y s"; jq -n '{jobs: [range(30) | {name: "try (\(.))", status: "in_progress"}]}' >"$T/runs/80.jobs"; polled
 BOXRUN_RUNNER="rs-ci hosted local" scripts/dev/boxrun.sh true >"$T/out" 2>&1 </dev/null
 rc=$? t=$(($(head -1 "$T/onmac") - C0)); check "and, hosted full, to the Mac once the VM had its time" "$rc $((t >= 120 && t <= 180))" "0 1"
+# Its hosted run cancelled for a gate within those 2 minutes, and no room on the box: the Mac takes it.
+reset; rm -f "$T/onmac"; echo cancelled >"$T/conclusion"; echo "box dev@box.example" >"$T/hosts"; polled
+printf '#!/bin/bash\ncase "$*" in *"; kb="*) echo 0 ;; *"res run --now"*) exit 75 ;; esac\n' >"$T/bin/ssh"
+printf '#!/bin/bash\n[[ "$*" != *receive-pack* ]] || exit 0\nexec "%s" "$@"\n' "$(command -v git)" >"$T/bin/git"; chmod +x "$T/bin/ssh" "$T/bin/git"
+echo '[ ! -e "$T/dispatched" ] || [ -e "$T/onmac" ] || { mkdir -p "$T/state/runs/preempt-held"; touch "$T/state/runs/preempt-held/900"; }; (($(cat "$T/clock") < C0 + 1500)) || kill $PPID' >"$T/onsleep"
+RS_DEV_HOSTS=$T/hosts QUEUED=0 ENDS=1 BOXRUN_RUNNER="rs-ci box hosted local" scripts/dev/boxrun.sh true >"$T/out" 2>&1 </dev/null
+check "a run preempted while the VM starts goes to the Mac" "$? $(grep -c 'placing it again' "$T/out") $(grep -c '' "$T/onmac")" "0 1 1"
+rm "$T/bin/ssh" "$T/bin/git"
 cp "$T/rs-ci.sh" scripts/dev/rs-ci.sh; rm "$HOME/.claude/bin/res"
 
 # A tryrun that waits for hosted, here for a gate's queued job, goes to an rs-mac runner once the plan counts one free; a second one that

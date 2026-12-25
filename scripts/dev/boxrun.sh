@@ -272,13 +272,14 @@ runners() {
 # prepare pushes the commit, origin/main for lint's model gate, and the ledger to the runner, and clears
 # worktrees a killed run left.
 # pushc: pushes to one host take turns there, as runs started together pushing one sha race in receive-pack
-# ("reference already exists", "unable to migrate objects to permanent storage"); it retries a dropped push, not one to a machine that is away.
+# ("reference already exists", "unable to migrate objects to permanent storage"); it retries a dropped push,
+# and one to a machine that seems away only when the run may go nowhere else.
 pushc() {
 	local try
 	for try in 1 2 3; do
 		GIT_SSH_COMMAND="$(sshcmd "$1")" git push -q --receive-pack='flock ~/.boxrun-push.lock git-receive-pack' "$(dev_host "$1"):rock-solid" "+$sha:refs/boxrun/$sha" "+refs/remotes/origin/main:refs/remotes/origin/main" 2>"$runout.push" && return 0
 		cat "$runout.push" >&2
-		! grep -qE 'connect to host|Could not resolve hostname' "$runout.push" || return 1
+		! grep -qE 'connect to host|Could not resolve hostname' "$runout.push" || [ "$(runners | xargs)" = "$1" ] || return 1
 		sleep $((try * 3))
 	done
 	return 1
@@ -605,7 +606,7 @@ while :; do
 		# After a loss there another machine is tried, if one was reached at all.
 		if { [ -z "$preempted" ] || [ "$ready" = " " ]; } && (($(date +%s) >= hosted_at)); then
 			# The Mac itself takes the run only once the VM had its 2 minutes to come up.
-			{ book hosted && hosted "$@"; } || (($(date +%s) < ${vmup:-0})) || spill=1
+			{ book hosted && hosted "$@"; } || { [ -z "$preempted" ] && (($(date +%s) < ${vmup:-0})); } || spill=1
 			hosted_at=$(($(date +%s) + ${BOXRUN_HOSTED_RETRY:-30}))
 		fi ;;
 	*" local "*) [ "$ready" != " " ] && (($(date +%s) < start + 30)) || spill=1 ;;

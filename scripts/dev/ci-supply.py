@@ -161,7 +161,7 @@ if HOSTED:
                 return "yes" if own_hosted + taken + ahead + n <= CLOUD_JOBS and (room >= n or jobs <= TRY_BUSY) else "no"
             if room >= n:
                 return "yes"
-            if sweep_hosted and (not queued["hosted"] or queue and jobs <= TRY_BUSY):
+            if sweep_hosted and (not ahead or room + sweep_hosted >= n) and (not queued["hosted"] or queue and jobs <= TRY_BUSY):
                 return "sweep"
             return "yes" if queue and jobs <= TRY_BUSY else "no"
 
