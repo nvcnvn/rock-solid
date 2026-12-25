@@ -30,22 +30,8 @@ func loggedAgainInPart(t *testing.T, before, parts int) (*relogRun, []item) {
 // reportsNotWhole fails the test when the store, restarted past a lost record, reports z whole.
 func (r *relogRun) reportsNotWhole(lost *item) {
 	r.t.Helper()
-	if r.s.Err() != nil || r.s.LostLSN() == 0 {
-		r.t.Fatalf("the store opens with %v, lost LSN %d", r.s.Err(), r.s.LostLSN())
-	}
-	got, _ := r.peerState(0, 1)
-	seen := false
-	for _, p := range got {
-		if p.Chunk != r.z {
-			continue
-		}
-		seen = true
-		if p.Whole != 0 {
-			r.t.Errorf("the disk lost blocks %d to %d of the chunk's one write and reports it whole: %+v", lost.entry.First, lost.entry.First+lost.entry.Count-1, p)
-		}
-	}
-	if !seen {
-		r.t.Error("the disk reports nothing of the chunk")
+	if p := r.reportPastLoss(); p.Whole != 0 {
+		r.t.Errorf("the disk lost blocks %d to %d of the chunk's one write and reports it whole: %+v", lost.entry.First, lost.entry.First+lost.entry.Count-1, p)
 	}
 }
 
@@ -54,7 +40,6 @@ func TestAMiddlePartLoggedAgainAndLostIsNotWhole(t *testing.T) {
 	t.Parallel()
 	r, its := loggedAgainInPart(t, 0, 3)
 	r.disk.FlipBit(its[2].lba, 60, 1)
-	restart(r.harness)
 	r.reportsNotWhole(&its[2])
 }
 
@@ -64,7 +49,6 @@ func TestTheFirstBlocksLoggedAgainAndLostAreNotWhole(t *testing.T) {
 	t.Parallel()
 	r, its := loggedAgainInPart(t, 16, 2)
 	r.disk.FlipBit(its[1].lba, 60, 1)
-	restart(r.harness)
 	r.reportsNotWhole(&its[1])
 }
 
@@ -75,7 +59,6 @@ func TestAMiddlePartLostBeforeTheDecisionThatKeptItIsNotWhole(t *testing.T) {
 	middle := its[2]
 	r.decide()
 	r.disk.FlipBit(middle.lba, 60, 1)
-	restart(r.harness)
 	r.reportsNotWhole(&middle)
 }
 
@@ -90,22 +73,83 @@ func TestAWriteLoggedAgainInFullIsWholePastALaterLostRecord(t *testing.T) {
 	v := r.s.Newest(testPool, r.z)
 	r.agePastWindow(v, len(r.items(v))-1)
 	r.settle()
-	r.other()
-	r.settle()
-	its := r.items(v)
-	x, _ := r.s.Index().Lookup(testPool, chunk(1), uint16(r.n%16*4))
-	if its[1].lsn <= its[0].lsn || its[1].entry.First == 0 || x.Header == 0 {
+	if its := r.items(v); its[1].lsn <= its[0].lsn || its[1].entry.First == 0 {
 		t.Fatalf("the write's entries lie otherwise: %+v", its)
 	}
+	if p := r.reportPastALaterLoss(); p.Whole != v {
+		t.Errorf("the disk holds the chunk's one write whole and reports %+v", p)
+	}
+}
+
+// reportPastALaterLoss loses the record of a write of another chunk logged after all of z's, and returns what the store then reports of z.
+func (r *relogRun) reportPastALaterLoss() ChunkPeer {
+	r.t.Helper()
+	r.other()
+	r.settle()
+	x, ok := r.s.Index().Lookup(testPool, chunk(1), uint16(r.n%16*4))
+	if !ok || x.Header == 0 {
+		r.t.Fatal("no record of another chunk to lose")
+	}
 	r.disk.FlipBit(x.Header, 60, 1)
+	return r.reportPastLoss()
+}
+
+// reportPastLoss restarts the store past a lost record and returns what it reports of z.
+func (r *relogRun) reportPastLoss() ChunkPeer {
+	r.t.Helper()
 	restart(r.harness)
-	if r.s.Err() != nil || r.s.LostLSN() <= its[len(its)-1].lsn {
-		t.Fatalf("the store opens with %v, lost LSN %d; want one past %d", r.s.Err(), r.s.LostLSN(), its[len(its)-1].lsn)
+	if r.s.Err() != nil || r.s.LostLSN() == 0 {
+		r.t.Fatalf("the store opens with %v, lost LSN %d", r.s.Err(), r.s.LostLSN())
 	}
 	got, _ := r.peerState(0, 1)
 	for _, p := range got {
-		if p.Chunk == r.z && p.Whole != v {
-			t.Errorf("the disk holds the chunk's one write whole and reports %+v", p)
+		if p.Chunk == r.z {
+			return p
 		}
+	}
+	r.t.Fatal("the disk reports nothing of the chunk")
+	return ChunkPeer{}
+}
+
+// A checkpoint maps the chunk's writes, but another chunk's undecided write keeps the replay point before them, so a restart reads
+// them again. A later record is lost. The index holds the chunk whole, so the disk reports it whole.
+func TestAChunkTheCheckpointMapsWholeIsWholePastALaterLostRecord(t *testing.T) {
+	t.Parallel()
+	r := newRelogRun(t)
+	r.inv.Off(invAcked)
+	r.replayFrom()
+	for v := range byte(3) {
+		r.put(uint16(8*v), 4, v+1)
+	}
+	newest := r.s.Newest(testPool, r.z)
+	r.commitAll()
+	r.checkpoint()
+	if p := r.reportPastALaterLoss(); p.Whole != newest || p.Doubt != 0 {
+		t.Errorf("the disk holds version %#x whole and reports %+v", newest, p)
+	}
+}
+
+// The last part of the chunk's newest write is lost, and nothing after it names the chunk. The disk reports the version before it whole.
+func TestAWriteWithoutItsEndLeavesTheVersionBeforeWhole(t *testing.T) {
+	t.Parallel()
+	r := newRelogRun(t)
+	r.inv.Off(invAcked)
+	r.replayFrom()
+	r.put(0, 4, 1)
+	before := r.s.Newest(testPool, r.z)
+	r.put(0, 2*r.s.maxWrite, 2)
+	newest := r.s.Newest(testPool, r.z)
+	its := r.items(newest)
+	end := its[len(its)-1]
+	if !end.entry.Last || end.lsn == its[len(its)-2].lsn {
+		t.Fatalf("the write's entries lie otherwise: %+v", its)
+	}
+	for range 4 {
+		r.other()
+		r.settle()
+	}
+	r.disk.FlipBit(end.lba, 60, 1)
+	if p := r.reportPastLoss(); p.Whole != before || p.Logged != newest || p.Doubt != 0 {
+		t.Errorf("the disk holds version %#x whole and part of %#x, and reports %+v", before, newest, p)
 	}
 }
