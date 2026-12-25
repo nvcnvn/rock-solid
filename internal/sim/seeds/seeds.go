@@ -20,6 +20,7 @@ var (
 	count = flag.Int("seeds", 0, "seeds each seeded test runs, in place of its own count")
 	from  = flag.Int64("seeds.first", -1, "the first seed each seeded test runs, in place of its own")
 	shard = flag.String("seeds.shard", "", "i/k: run only the i-th of k equal contiguous parts of the seeds")
+	rate  = flag.Int("seeds.rate", 0, "have each scan for a planted bug run this many seeds from its first and log how many caught it, to size it by")
 	dump  = flag.Uint64("seeds.dump-at", 0, "log the state of a run that dumps it once its scheduler has taken this many steps")
 )
 
@@ -144,9 +145,20 @@ func For(caught, seeds int) int {
 // reads at a disk's start, moves the seed that catches it, and the scan follows rather than failing.
 // Each seed past first takes one from b, and once b is spent a scan runs first alone. A catch past
 // first is logged, to move first there; a scan that catches nothing logs first's error, how many
-// seeds it ran and where to move first to scan on.
+// seeds it ran and where to move first to scan on. Under -seeds.rate it runs that many seeds and logs how many
+// caught the plant, for For.
 func Catch(t testing.TB, b *Budget, first uint64, n int, caught func(seed uint64) (bool, error)) bool {
 	t.Helper()
+	if *rate > 0 {
+		k := 0
+		for i := range uint64(*rate) {
+			if ok, _ := caught(first + i); ok {
+				k++
+			}
+		}
+		t.Logf("rate: caught at %d of %d seeds from %d", k, *rate, first)
+		return k > 0
+	}
 	var firstErr error
 	for i := range uint64(n) {
 		if i > 0 && b.Seeds == 0 {
