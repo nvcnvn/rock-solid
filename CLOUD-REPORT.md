@@ -1,1 +1,1 @@
-RUNNING
+RUNNING. So far DO NOT LAND: `TestEveryFreedChunkIsInAStoppedDisksList` fails on the tip and passes on the base (its 5 fixed seeds now show nothing; test only, 8 seeds would do). The rules themselves hold.
