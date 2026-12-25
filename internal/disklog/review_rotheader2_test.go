@@ -191,3 +191,27 @@ func TestReviewAFollowingMarkWithoutItsParityStaysAMark(t *testing.T) {
 		}
 	}
 }
+
+// At commit_depth 1, over chunk data an earlier pass left: a round of one small write is cut with its header lacking the first sector and an
+// empty one, and the start drops it. The next round at its place is cut landing that empty sector alone, which completes the dropped header
+// but for one sector: the dropped write does not come back.
+func TestReviewALaterRoundsPaddingCompletesNoDroppedHeader(t *testing.T) {
+	h := slotHarness(t, 1024, 8, testConfig(0))
+	old := make([]byte, 40*core.BlockSize)
+	core.NewRand(8).Fill(old)
+	h.put(disklog.Hot, h.write(1, 1, 1))
+	at := h.lastHeader() + 2
+	h.disk.Put(at, old)
+	h.crashLanding()
+	if got := h.cutRound(h.write(2, 1, 2), func(b core.LBA, s int) bool { return b != 0 || s != 0 && s != 5 }); got != at {
+		t.Fatalf("the round went to %d, not %d", got, at)
+	}
+	if res := h.reopen(); res.durable != 1 {
+		t.Fatalf("durable %d, want 1", res.durable)
+	}
+	h.cutRound(h.write(3, 1, 3), func(b core.LBA, s int) bool { return b == 0 && s == 5 })
+	res := h.recover(disklog.ModeOpen)
+	if res.err != nil || res.durable != 1 {
+		t.Fatalf("%v, durable %d, want 1; replayed chunk %d, whose write an earlier start dropped", res.err, res.durable, res.replayed[len(res.replayed)-1].Entries[0].Chunk.Index)
+	}
+}

@@ -7,7 +7,6 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
-	"github.com/nvcnvn/rock-solid/internal/sim"
 )
 
 // Two rounds are in flight at commit_depth 2 when the power goes: nothing of the first lands, and of the second all but its header's
@@ -157,5 +156,4 @@ func TestReviewASegmentHeaderSetRightIsWrittenBack(t *testing.T) {
 	if !bytes.Equal(h.read(at, 1), sound) {
 		t.Errorf("the header's first sector is not written back")
 	}
-	_ = sim.SectorSize
 }
