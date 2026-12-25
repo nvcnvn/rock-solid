@@ -180,6 +180,18 @@ func (m *midRun) crash() bool {
 	return m.s.Err() == nil
 }
 
+// pass writes a manifest and other chunks until it is the one a restart replays from, or gives up, as past a held record that reads no more.
+func (m *midRun) pass() {
+	m.s.beginCheckpoint(&m.ctx, true, &m.out)
+	m.take()
+	m.settle()
+	for i := 0; i < 1000 && m.s.Log().ReplayFloor() < m.s.replayLSN; i++ {
+		m.other()
+		m.settle()
+	}
+	m.note("checkpoint")
+}
+
 // decide has the next decision keep of each chunk what the disk reports whole, or list it for its newest version and refill it,
 // as peering does for a chunk in doubt, and checks the blocks of what was reported whole.
 func (m *midRun) decide() string {
@@ -340,8 +352,7 @@ func midHistory(t *testing.T, seed uint64, st *midStats) (bad string) {
 			if m.s.checkpointing {
 				continue
 			}
-			m.checkpoint()
-			m.note("checkpoint")
+			m.pass()
 		case k == 12:
 			m.lose()
 		case k == 13:
@@ -369,8 +380,7 @@ func midHistory(t *testing.T, seed uint64, st *midStats) (bad string) {
 		m.stall(false)
 		m.settle()
 		if !m.s.checkpointing && m.r.IntN(4) > 0 {
-			m.checkpoint()
-			m.note("checkpoint")
+			m.pass()
 		}
 		if m.r.IntN(3) == 0 {
 			if bad := m.decide(); bad != "" {
