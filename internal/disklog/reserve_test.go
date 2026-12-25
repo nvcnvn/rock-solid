@@ -540,3 +540,46 @@ func TestNamingPastTheLentSegmentsLeavesWritesAppending(t *testing.T) {
 		}
 	}
 }
+
+// Two manifests in turn are named from the two lent segments with none free outside the reserve. While the
+// header naming the second is on its way to the disk, a record of the other lane that fits no open segment waits for
+// it rather than for room, since the replay floor then passes segments a cleaner can free; an owner told of a stall
+// would fail it. Once the header is durable and nothing was freed, the record waits for room.
+func TestARecordWaitsForTheHeaderNamedFromTheLastLentSegment(t *testing.T) {
+	cfg := disklog.DefaultConfig()
+	cfg.MaxReplayBytes, cfg.CompactionStepBytes = 8*core.BlockSize, core.BlockSize
+	h := formatted(t, 72*core.BlockSize, cfg)
+	for i := range 6 {
+		h.put(disklog.Hot, h.write(uint32(i), 1, uint64(i)))
+	}
+	for n := range 2 {
+		if err := h.log.BeginCheckpoint([]disklog.CheckpointIndex{{Owner: runOwner, ReplayLSN: h.log.DurableLSN()}}); err != nil {
+			t.Fatal(err)
+		}
+		if err := h.log.EndCheckpoint(&h.ctx, &h.out); err != nil {
+			t.Fatal(err)
+		}
+		h.absorb()
+		h.run()
+		h.log.NameNewestIfRoom()
+		if n == 0 {
+			h.put(disklog.Hot, h.write(6, 1, 6))
+		}
+	}
+	h.victim = true
+	h.submit(disklog.Hot, h.write(7, 1, 7))
+	h.submit(disklog.Cold, h.write(8, 1, 8))
+	if sp := h.log.Space(); sp.Lent != 2 || sp.Naming == 0 || h.log.FreeOutsideReserve() > 0 {
+		t.Fatalf("no header naming the manifest is on its way from the last lent segment: %+v", sp)
+	}
+	if h.log.Stalled() {
+		t.Fatal("the log reports a record waiting for room while the header that lets the replay floor pass is on its way")
+	}
+	h.run()
+	if !h.log.Stalled() {
+		t.Fatal("the header is durable and no segment free outside the reserve, and the log reports no record waiting for room")
+	}
+	h.log.FailStalled(&h.ctx, &h.out)
+	h.absorb()
+	h.close()
+}
