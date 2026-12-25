@@ -200,6 +200,11 @@
 - **Why:** builds before #501's fix could put one for a file cut to nothing under a settle, and refused to read it, which left the file stuck. Reading it lets a truncate or an unlink go through and the purger remove it.
 - **Remove when:** no supported upgrade starts from a build without `ErrSettled` (`internal/meta/settle.go`); then such an entry is damage as any other.
 
+## Workaround: the held-disk swarm test passes over runs that meet #514
+- **Where:** `meets514` in `internal/node/swarm_held_test.go`
+- **Why:** a disk held down by flap damping can veto a write an up member holds whole, and a call at that chunk waits for the disk. About 1 seed in 10 of `TestTheSwarmRunWaitsOutADiskHeldDown` meets it, so the test takes the next seed when a run ends in just that state; any other call that does not return fails it.
+- **Remove when:** #514 is fixed; then no run may end so.
+
 ## Workaround: CSI DeleteVolume leaves the volume's chunks and record
 - **Where:** `Controller.DeleteVolume` in `internal/csi/controller.go`
 - **Why:** DeleteVolume marks the record deleting and removes the volume's `fs/{volume}/` range (`FS.DeleteVolume`), but no storage node runs a `chunkstore.Sweeper` or drops the record yet, so a deleted volume's chunks keep their space and its record stays, deleting, for good.
