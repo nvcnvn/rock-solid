@@ -110,3 +110,46 @@ func TestALinkAnsweredFromItsRecordBesideAnFsyncLeavesNoClaim(t *testing.T) {
 		}
 	}
 }
+
+// The rules of claim that no test held: each passes here, and fails with its rule taken out.
+
+// The mount's session ends between a commit's landing and its answer, with a write counted meanwhile past the size it stored. That write is lost
+// and its handle told, so the answer leaves the node no claim on it (cutTo's cut of since): a commit of the next session would grow the file.
+func TestAnAnswerAfterTheSessionsEndBringsBackNoClaim(t *testing.T) {
+	h, _, ino, fh := writtenPast(t)
+	h.held = true
+	h.sync(fuseproto.OpFsync, ino, fh)
+	h.settleToTxn()
+	commit := h.takeSent()[0]
+	w := h.write(ino, fh, 8192, pattern(1000))
+	h.landChunks()
+	h.ok(w)
+	var landed meta.Result
+	if err := h.s.Apply(commit.Txn, &landed); err != nil {
+		t.Fatal(err)
+	}
+	h.m.SetSession(8, &h.out)
+	h.serve()
+	h.m.TxnDone(&h.ctx, commit.Token, &landed, nil, &h.out)
+	h.serve()
+	h.held = false
+	fh = h.open(ino).Fh
+	if size := h.sizeAnswered(ino); size != 8192 {
+		t.Errorf("the node shows %d bytes of a file of 8192, after its session took the write past them", size)
+	}
+	h.errno(h.datasync(ino, fh), EIO)
+	h.ok(h.write(ino, fh, 0, pattern(100)))
+	h.ok(h.datasync(ino, fh))
+	if size := h.attr(ino).Size; size != 8192 {
+		t.Errorf("an fsync of the next session makes the file %d bytes, not 8192", size)
+	}
+}
+
+// A size stored covers the answered writes but not the end of a synced one, whose commit is to come: a lower size since leaves a crash no answered
+// write to lose.
+func TestASizeThatCoversTheAnsweredWritesEndsTheirClaimAlone(t *testing.T) {
+	c := claim{written: 200, acked: 100, wctime: 3}
+	if got := c.past(150); got != (claim{written: 200, wctime: 3}) {
+		t.Errorf("a stored size of 150 leaves %+v of %+v", got, c)
+	}
+}
