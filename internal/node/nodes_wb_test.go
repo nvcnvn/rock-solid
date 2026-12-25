@@ -97,6 +97,9 @@ type wbRun struct {
 	grant, base, charged, answeredReq, beatSession uint64
 	poolBeats                                      int
 	issuer                                         meta.Issuer
+	// leaseOf is the issuer seeLease saw last, and leaseStarts when it saw each new one since the test cleared it.
+	leaseOf     meta.Issuer
+	leaseStarts []core.Tick
 	// cut is the reads that returned less than they asked, with no error, when a page past those
 	// bytes may have failed EIO (cutShort): the kernel returns what it copied first.
 	cut []int
