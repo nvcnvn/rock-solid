@@ -189,6 +189,44 @@ var landOrders = map[string]struct {
 		c.restart(1)
 		c.onto(5, both...)
 	}, 8},
+	"punch-held": {func(c unfoundRig) {
+		c.untilGated(0)
+		id := c.update(c.pgFields(pg0), c.ch, core.BlockSize, nil, core.BlockSize, nil)
+		c.runFor(RetryAfter / 2)
+		c.cutOff3()
+		c.onto(4, both...)
+		c.until(id)
+		c.runFor(3 * RetryAfter)
+		c.restart(1)
+		c.onto(5, both...)
+	}, 8},
+	"punched-after": {func(c unfoundRig) {
+		c.untilGated(0)
+		c.cutOff3()
+		c.onto(4, both...)
+		c.until(c.update(c.pgFields(pg0), c.ch, 0, nil, core.ChunkSize, nil))
+		c.settle()
+		c.overwrite()
+		c.restart(1)
+		c.onto(5, both...)
+	}, 9},
+	"snapshot-after": {func(c unfoundRig) {
+		c.untilGated(0)
+		c.cutOff3()
+		c.onto(4, both...)
+		c.runFor(3 * RetryAfter)
+		y := c.newest(0, c.ch)
+		c.until(c.update(c.pgFields(pg0), c.ch, 0, bytes.Repeat([]byte{9}, core.BlockSize), 0, func(u *Update) { u.Snapshot = 5 }))
+		c.settle()
+		c.restart(1)
+		c.onto(5, both...)
+		c.runFor(3 * RetryAfter)
+		for d := range 2 {
+			if e, ok := c.reps[d].Store().Index().LookupAt(testPool, c.ch, 0, 4); !ok || e.Version != y {
+				c.t.Errorf("disk %d: the snapshot maps block 0 at %+v, not at Y %#x", d+1, e, y)
+			}
+		}
+	}, 9},
 	"stale-primary-back-after-a-write": {func(c unfoundRig) {
 		c.untilGated(0)
 		c.s.Partition(0, 1, false)
@@ -332,4 +370,124 @@ func TestReviewALogOfAnOlderBuildAfterAGiveUp(t *testing.T) {
 			t.Errorf("checkpoint %v: block 0 reads %d with disk 1 leading, %d with disk 2", checkpoint, first, second)
 		}
 	}
+}
+
+// A failover with a hundred chunks still to refill takes no longer than with the copies left held: the interval after waits for the
+// records on their way alone, which are one chunk's a target.
+func TestReviewAFailoverAmongAHundredRefills(t *testing.T) {
+	t.Parallel()
+	run := func(late bool, primary uint32) (took core.Tick, flying int) {
+		tbl := rtable(1, 1)
+		tbl.Pools[0].Replicas = 2
+		tbl.Pools[0].PGs[0].Members = []Member{{Disk: 2}, {Disk: 3}}
+		c := unfoundRig{rcluster: newRCluster(t, tbl), ch: chunkIn(pg0, 1, 0)}
+		c.plant(func(p *replicaPlants) { p.lateCopyListed = late })
+		for i := range uint32(100) {
+			c.writeWhole(pg0, chunkIn(pg0, 1, i), 0, 16, 7)
+		}
+		c.loseCopies()
+		heldReplyTable(c.rcluster, 2, false, Member{Disk: 1}, Member{Disk: 2})
+		st := c.reps[0]
+		for i := 0; len(st.recs) == 0 || st.recs[0].req == 0; i++ {
+			if i > 1_000_000 || !c.step() {
+				t.Fatal("no refill is ordered")
+			}
+		}
+		flying = len(st.recs)
+		c.drop = nil
+		at := c.s.Time()
+		heldReplyTable(c.rcluster, 3, false, Member{Disk: primary}, Member{Disk: 3 - primary})
+		c.untilActive()
+		return c.s.Time() - at, flying
+	}
+	for _, primary := range []uint32{1, 2} {
+		now, n := run(false, primary)
+		was, _ := run(true, primary)
+		t.Logf("disk %d leading: active after %d us with %d refills under way, %d us with their copies left held", primary, now, n, was)
+		if now > was+was/10 {
+			t.Errorf("landing the copies makes the interval start after %d us, not %d", now, was)
+		}
+	}
+}
+
+// The landed copy of a whole chunk lies in several records of disk 1, and one of them is lost at a restart: before the interval after
+// decided, or after it, with a write since or not. Disk 1 then proves nothing of the chunk, and no block reads as X, 7, whichever disk
+// leads. Without a write since, disk 2 was not refilled.
+func TestReviewALandedCopyThatLostAPartServesNothingOld(t *testing.T) {
+	t.Parallel()
+	served, refused := 0, 0
+	for _, b := range []uint16{0, 300, 600, 1023, core.BlocksPerChunk} {
+		none := b == core.BlocksPerChunk
+		for mode := range 4 {
+			decided, written := mode&1 != 0, mode&2 != 0
+			if written && !decided {
+				continue
+			}
+			tbl := rtable(1, 1)
+			tbl.Pools[0].Replicas = 2
+			tbl.Pools[0].PGs[0].Members = []Member{{Disk: 1}, {Disk: 2}, {Disk: 3, Leaving: true}}
+			c := unfoundRig{rcluster: newRCluster(t, tbl), ch: chunkIn(pg0, 1, 0)}
+			whole := func(fill byte) {
+				for i := range 4 {
+					c.writeWhole(pg0, c.ch, uint16(i)*256, 256, fill)
+				}
+			}
+			noRecovery := func(on bool) { c.plant(func(p *replicaPlants) { p.noRecovery = on }) }
+			whole(7)
+			noRecovery(true)
+			c.onto(2, Member{Disk: 1, Mark: MarkDown}, Member{Disk: 2}, Member{Disk: 3, Leaving: true})
+			whole(8)
+			c.loseTop(2, c.top(2, c.ch))
+			c.restart(2)
+			noRecovery(false)
+			c.loseCopies()
+			heldReplyTable(c.rcluster, 3, false, both...)
+			c.untilGated(0)
+			if x := c.listed(0, c.ch); x.ListedIn == 0 {
+				t.Fatalf("disk 1 lacks nothing: %+v", x)
+			}
+			c.cutOff3()
+			k := uint32(4)
+			noRecovery(true)
+			if decided {
+				c.onto(k, both...)
+				k++
+			} else {
+				heldReplyTable(c.rcluster, k, false, both...)
+				k++
+			}
+			if written {
+				noRecovery(false)
+				c.until(c.write(pg0, c.ch, 5*core.BlockSize, bytes.Repeat([]byte{9}, core.BlockSize)))
+				c.settle()
+			}
+			if !none {
+				e, ok := c.reps[0].Store().Index().Lookup(testPool, c.ch, b)
+				if !ok || e.Header == 0 {
+					t.Fatalf("mode %d: disk 1 maps no block %d", mode, b)
+				}
+				c.loseTop(1, e)
+			}
+			c.restart(1)
+			for _, lead := range [][]Member{both, {{Disk: 2}, {Disk: 1}}} {
+				c.onto(k, lead...)
+				k++
+				noRecovery(false)
+				c.runFor(6 * RetryAfter)
+				for _, rb := range []uint32{0, 299, 300, 600, 1023} {
+					id := c.read(pg0, c.ch, rb*core.BlockSize, core.BlockSize, c.primary(pg0))
+					c.until(id)
+					if rp := c.reply(id); rp.Status != StatusOK {
+						refused++
+						if none {
+							t.Errorf("nothing lost, decided %v, written %v: block %d is refused as status %v", decided, written, rb, rp.Status)
+						}
+					} else if served++; c.cl.data[id][0] != 8 {
+						t.Errorf("record of block %d lost, decided %v, written %v: block %d reads %d with no error", b, decided, written, rb, c.cl.data[id][0])
+					}
+				}
+			}
+		}
+	}
+	t.Logf("%d reads served, %d refused", served, refused)
 }
