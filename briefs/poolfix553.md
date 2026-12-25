@@ -1,0 +1,10 @@
+# Repair #553's fix after its review (lane poolfix553)
+Read briefs/common.md on origin/cloud/briefs first (`git show origin/cloud/briefs:briefs/common.md`): it holds the rules for every session. Your NAME is poolfix553. Start your branch cloud/poolfix553 at the top of origin/cloud/base-pool553; its last commit is the fix (a new pool waits for every drive its nodes have yet to open), the rest is a stack reviewed already. The review said LAND, with follow-ups that are cheaper now than later: `git show origin/cloud/review-pool553:CLOUD-REPORT.md`, its tests one commit below that report. Do, folded into the one commit:
+1. F1: go through /proc once for all held drives, not once a drive, and never hold up the node's loops: a node whose drives are held must answer and report as soon as on main. Keep the review's test, with a limit that a slow CI runner meets.
+2. F3: take in the review's green tests of parts that nothing covered. A file of tests in the package's own style and names, no "review" in names.
+3. F4, F6, F7: the text for a holder that the daemon cannot see (a mount or a process of the host, swap, another container, a killed daemon's last I/O), printable names, mount points an operator can paste. The operator's page says the same words.
+4. F2, only if it is a small change: a leader does not size a pool while a node with a disk in the record has not been heard from by it, for as long as node_down_after from its lead. If it grows past some 30 lines, or needs a change of a spec, leave it and write the text of an issue in your report. Correct the page's sentence at its line 76 either way.
+Leave F5 and F8.
+Not yours: `TestEveryFreedChunkIsInAStoppedDisksList` is repaired in this base.
+CHECKS: lint with MODEL_GATE_BASE at the base; internal/meta, internal/ops, internal/node and cmd/rock-solid whole; each new rule taken out once fails a test; the daemon on loop devices, killed with `kill -9` and started at once. No round, no TLC.
+REPORT: first line `READY: <what>` or `STUCK: <why>`; then what changed by finding, what you left out and why, and what you did not check.
