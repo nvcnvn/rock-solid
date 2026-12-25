@@ -297,7 +297,8 @@ func (r *fsRun) opened(pr *runProc) {
 // excuses it, and reports whether it did. In a run writing back, ENOSPC from a flush refused since
 // the adoption stands for the EIO: a handle keeps only its latest loss to report. A write that syncs may
 // return the error of a WRITE of its call answered before the adoption, which reports any flush refused
-// since the handle's open or last report (excused), and one that failed for a reason of its own, as of a
+// since the handle's open or last report (excused), or of one a full disk refused, while another WRITE of the call
+// reports the loss, and one that failed for a reason of its own, as of a
 // file its owner freed, leaves the loss to the next.
 func (r *fsRun) lostCall(pr *runProc) bool {
 	if pr.lostBy != 0 {
@@ -314,7 +315,7 @@ func (r *fsRun) lostCall(pr *runProc) bool {
 	if pr.op < pr.lostFrom {
 		return false
 	}
-	if e := pr.p.Errno; e == int32(EIO) || r.writeBack && e == int32(ENOSPC) && (within(r.refusedAt[pr.d.k][pr.ino], pr.lostAt, op.Complete) || sim.Syncs(op) && r.excused(pr, op, e)) {
+	if e := pr.p.Errno; e == int32(EIO) || e == int32(ENOSPC) && (r.writeBack && (within(r.refusedAt[pr.d.k][pr.ino], pr.lostAt, op.Complete) || sim.Syncs(op) && r.excused(pr, op, e)) || r.refusedThrough(pr.d.k, op)) {
 		pr.lostBy = pr.op + 1
 		if r.adopt.failedAt == nil {
 			r.adopt.failedAt = map[int]bool{}

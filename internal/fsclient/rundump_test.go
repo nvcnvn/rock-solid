@@ -39,6 +39,8 @@ func (r *fsRun) dump(b []byte) []byte {
 				b = strconv.AppendInt(append(b, "  device "...), int64(dv.i), 10)
 				b = appendFlag(b, " opened", dv.opened)
 				b = strconv.AppendUint(append(b, " table "...), dv.table, 10)
+				b = strconv.AppendUint(append(b, " blocks "...), dv.blocks, 10)
+				b = appendFlag(b, " at-write-limit", dv.fl.full)
 				b = append(b, '\n')
 			}
 		}
