@@ -394,7 +394,7 @@ func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
 		r.lose(g, g+1)
 		r.expected++
 	}
-	if len(r.unread) > 0 && len(r.lost) == 0 {
+	if len(r.unread) > 0 && !r.lostUnknown() {
 		r.fail(ctx, r.unreadError(), out)
 		return
 	}
@@ -434,7 +434,7 @@ func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
 		r.durable--
 	}
 	r.doubtLater()
-	if i := r.dropsUnread(); len(r.lost) == 0 && i >= 0 {
+	if i := r.dropsUnread(); i >= 0 && !r.lostUnknown() {
 		f := r.found[i]
 		r.fail(ctx, &UnreadError{Rule: "a block of a record past the end of the log, which no doubt covers, failed its read", LBA: r.sb.LBA(f.segment, f.block), Err: r.unreadErr}, out)
 		return
