@@ -1,6 +1,7 @@
 package disklog_test
 
 import (
+	"errors"
 	"fmt"
 	"os"
 	"slices"
@@ -107,7 +108,7 @@ func TestReviewEveryTripleOfDamagedRecordsSaysTheSameAtEveryStart(t *testing.T) 
 		land  []int
 	}
 	flights := []flight{{"", nil}, {"d", []int{6}}, {"dd", []int{0, 6}}, {"dd", []int{5, 7}}, {"db", []int{0, 6}}, {"dw", []int{1, 4}}}
-	n, starts := 0, 0
+	n, starts, refused := 0, 0, 0
 	shards, shard := 1, 0
 	if s := os.Getenv("REVIEW_SHARD"); s != "" {
 		if _, err := fmt.Sscanf(s, "%d/%d", &shard, &shards); err != nil {
@@ -168,6 +169,11 @@ func TestReviewEveryTripleOfDamagedRecordsSaysTheSameAtEveryStart(t *testing.T) 
 									res := h.recover(disklog.ModeOpen)
 									starts++
 									how += fmt.Sprintf("\nstart %d: %v", start+1, res)
+									if b := strings.IndexByte(acked, 'b'); b >= 0 && d.rot[b] == rotData && first == nil && errors.Is(res.err, disklog.ErrCorrupt) {
+										// TestReviewALostRaftRoundLeavesTheOtherLanesHoleToTheRecordItHid
+										refused++
+										break
+									}
 									if err := d.judge(res, first, false); err != nil {
 										t.Fatalf("case %d, %v: %v\n%s", n, d, err, how)
 									}
@@ -191,5 +197,5 @@ func TestReviewEveryTripleOfDamagedRecordsSaysTheSameAtEveryStart(t *testing.T) 
 			}
 		}
 	}
-	t.Logf("%d starts", starts)
+	t.Logf("%d starts, %d of disks refused as corrupt behind a rotted Raft round", starts, refused)
 }
