@@ -1,6 +1,7 @@
 package chunkstore
 
 import (
+	"cmp"
 	"fmt"
 	"math/rand/v2"
 	"slices"
@@ -21,6 +22,7 @@ type midRun struct {
 	base    map[core.ChunkID]uint64
 	was     map[core.ChunkID]uint64
 	in      uint32
+	req     uint64
 	fresh   bool // no restart since the newest decision, so the chunks take writes
 	fill    byte
 	stalled bool // checkpoints are kept from starting
@@ -28,7 +30,7 @@ type midRun struct {
 	st      *midStats
 }
 
-type midStats struct{ reports, lost, whole, doubted, needless, refills, listed, again, slots int }
+type midStats struct{ reports, lost, whole, doubted, unread, refills, again int }
 
 func (m *midRun) note(f string, a ...any) { m.log += " " + fmt.Sprintf(f, a...) }
 
@@ -65,12 +67,13 @@ func (m *midRun) put(c core.ChunkID) bool {
 	im, f := m.content[c][m.base[c]], m.fill
 	m.was[c] = m.s.Newest(testPool, c)
 	m.changed = true
+	m.req++
 	if r.IntN(5) == 0 && m.was[c] != 0 {
 		f = 0
-		m.s.Punch(&m.ctx, Request{Pool: testPool, ID: m.id(), Chunk: c, Off: uint32(first) * core.BlockSize, Len: uint32(n) * core.BlockSize, Buf: core.NoBuf, Interval: m.in, Gated: true}, &m.out)
+		m.s.Punch(&m.ctx, Request{Pool: testPool, ID: m.id(), Chunk: c, Off: uint32(first) * core.BlockSize, Len: uint32(n) * core.BlockSize, Buf: core.NoBuf, Interval: m.in, Gated: true, PGs: 1, Session: 1, Incarnation: 1, Request: m.req, Oldest: m.req}, &m.out)
 		m.take()
 	} else {
-		m.gated(c, uint32(first)*core.BlockSize, fill(n*core.BlockSize, f), m.in)
+		m.writeReq(c, uint32(first)*core.BlockSize, fill(n*core.BlockSize, f), Request{Interval: m.in, Gated: true, PGs: 1, Session: 1, Incarnation: 1, Request: m.req, Oldest: m.req})
 	}
 	for b := first; b < first+n; b++ {
 		im[b] = f
@@ -140,7 +143,12 @@ func (m *midRun) lose() {
 		}
 		return
 	}
-	if len(its) == 0 {
+	if len(its) == 0 || m.r.IntN(4) == 0 {
+		// The record of a mapped block, as a checkpoint may name one past the replay point.
+		if e, ok := m.s.Index().Lookup(testPool, c, uint16(m.r.IntN(midBlocks))); ok && e.Header != 0 {
+			m.disk.FlipBit(e.Header, 60, 1)
+			m.note("LOSE%d mapped [%d,%d)@%x", c.Index, e.First, e.First+e.Count, e.Version)
+		}
 		return
 	}
 	it := its[m.r.IntN(len(its))]
@@ -275,6 +283,7 @@ func (m *midRun) compare(c core.ChunkID, v uint64) string {
 		id := m.read(c, uint32(b)*core.BlockSize, core.BlockSize)
 		m.settle()
 		if r, ok := m.replies[id]; !ok || r.Err != nil {
+			m.st.unread++
 			continue
 		}
 		if got := m.bytesOf(id, uint32(b)*core.BlockSize, core.BlockSize)[0]; got != want[b] {
@@ -296,9 +305,14 @@ func midHistory(t *testing.T, seed uint64, st *midStats) (bad string) {
 	if m.r.IntN(3) > 0 {
 		x.replayFrom()
 	}
+	focus := m.r.IntN(2) == 0
 	for range 5 + m.r.IntN(14) {
 		c := m.chunks[m.r.IntN(2)]
-		switch k := m.r.IntN(16); {
+		k := m.r.IntN(16)
+		if focus && k >= 12 && k < 15 {
+			k = 9 // no loss before the last start
+		}
+		switch {
 		case k < 5 && m.fresh:
 			if !m.put(c) {
 				return "" // the log is full
@@ -349,7 +363,25 @@ func midHistory(t *testing.T, seed uint64, st *midStats) (bad string) {
 			}
 		}
 	}
-	m.lose()
+	if its := m.items(m.chunks[m.r.IntN(2)]); focus && len(its) > 0 {
+		// The part logged again last is lost, with a decision between or none.
+		it := slices.MaxFunc(its, func(a, b item) int { return cmp.Compare(a.lsn, b.lsn) })
+		m.stall(false)
+		m.settle()
+		if !m.s.checkpointing && m.r.IntN(4) > 0 {
+			m.checkpoint()
+			m.note("checkpoint")
+		}
+		if m.r.IntN(3) == 0 {
+			if bad := m.decide(); bad != "" {
+				return ""
+			}
+		}
+		m.disk.FlipBit(it.lba, 60, 1)
+		m.note("LOSE lsn%d %v first%d @%x", it.lsn, it.entry.Kind, it.entry.First, it.entry.Version)
+	} else {
+		m.lose()
+	}
 	if !m.crash() {
 		return ""
 	}
