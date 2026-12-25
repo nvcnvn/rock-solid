@@ -302,7 +302,7 @@ func TestAReportIsItsOwnHandlesAndAnEndedSessionLoses(t *testing.T) {
 			t.Errorf("planted %v: a read of the other handle answered errno %d", planted, e)
 		}
 
-		h, ino, fh = losing(t)
+		h, ino, _ = losing(t)
 		h.m.plant.leftForgetsLoss = planted
 		h.m.SetSession(9, &h.out)
 		h.serve()
