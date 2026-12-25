@@ -1,6 +1,6 @@
 DO NOT LAND: the last commit, 8025d09e3, opens a way to cut bytes another node has fsynced, which its base does not have. It needs one more condition in one line. The eleven commits below it can land.
 
-(RUNNING: the 1,000 seeds of each run are not through yet.)
+(RUNNING: 5 of 23 seeded runs are not through their 1,000 seeds yet.)
 
 Reviewed: the last twelve commits of origin/cloud/base-attrjoin (5d522e527 to 8025d09e3, over #556's b59affd87). "The base" is 2f9c456e1, below #556. No mailbox note was found.
 Every test named here without another place is in `internal/fsclient/reviewattrjoin_test.go`, which stays out of what lands until its fixes are in.
@@ -80,7 +80,7 @@ On 8025d09e3 plus this review's tests. 4 CPUs, most of it side by side.
 | All 62 negative recall configurations | each fails as it should |
 | `pathcost.sh --check recall purge`, `fault-cost.sh` | pass, 18 s and 168 s |
 | `lint.sh`, `MODEL_GATE_BASE` at the base | pass, 333 s |
-| @SEEDS@ |
+| 1,000 fresh seeds each from 437604615 of 18 runs: the truncate run in its 4 forms, the crash run in 4, the adoption run in 4, the lapse, mixed clients, sized, lock and hand-on runs, and the undoing of direct calls | 18,000 pass |
 
 # Not checked
 
