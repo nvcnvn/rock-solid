@@ -7,6 +7,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/meta"
 	"github.com/nvcnvn/rock-solid/internal/ops"
 )
 
@@ -27,12 +28,10 @@ func twoDisksDownSweep(t *testing.T, seed uint64, p purgePlants) (left int, err 
 	}) {
 		return 0, fmt.Errorf("at %d the pool never had three copies: %s", r.s.Time(), r.unsettled())
 	}
-	down := []uint32{1, 2}
-	for i, n := range []uint32{r.ns[0].id, r.ns[1].id} {
-		if got := c.Disks()[down[i]-1].Node; got != n {
-			return 0, fmt.Errorf("disk %d is node %d's, not node %d's", down[i], got, n)
-		}
+	diskOf := func(node uint32) uint32 {
+		return uint32(slices.IndexFunc(c.Disks(), func(d meta.DiskEntry) bool { return d.Node == node })) + 1
 	}
+	down := []uint32{diskOf(r.ns[0].id), diskOf(r.ns[1].id)}
 	pgs := c.Table().Pools[0].PGs
 	stops := func(id core.ChunkID) bool {
 		ms := pgs[core.PGIndexOf(id.Hash(), uint32(len(pgs)))].Members
@@ -69,7 +68,6 @@ func twoDisksDownSweep(t *testing.T, seed uint64, p purgePlants) (left int, err 
 	const away = 60 * Interval
 	back := r.s.Time() + away
 	r.s.CrashFor(r.ns[0].id, away)
-	// Which of its two drives is disk 2 is the order their formats ended in.
 	silent := r.ns[1].dms[slices.IndexFunc(r.ns[1].dms, func(dm *devMachine) bool { return dm.dl.D.Replica().Disk() == down[1] })]
 	r.hold = func(dm *devMachine, _ *core.Action) bool { return dm == silent }
 	r.until(away/3, func() bool { return false })

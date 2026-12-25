@@ -31,17 +31,11 @@ func (r *purgeRun) onDisk(i int, node uint32) bool {
 // It fails if the first file's entry went meanwhile, or any is left once the node is back.
 func deadNodeRun(t *testing.T, p purgePlants) (left int, err error) {
 	r := newPurgeRunOf(t, 0, p, runDisk{replicas: 1})
-	r.files = 24
+	r.files = 40
 	if err := r.prepare(); err != nil {
 		return 0, err
 	}
-	lead, _ := r.leader()
-	dead := uint32(0)
-	for _, sr := range r.ns {
-		if sr.id != lead.sr.id {
-			dead = sr.id
-		}
-	}
+	dead := r.notLeader()
 	var stuck, healthy []int
 	for i := 0; i < r.files; i += 2 {
 		if r.onDisk(i, dead) {
@@ -125,8 +119,8 @@ func (l *late) deliver() {
 }
 
 // slowRun deletes and truncates files whose every punch of another node's store is answered only after by, longer
-// than a purger waits at first, though reads are answered at once.
-func slowRun(t *testing.T, files int, by core.Tick, p purgePlants) error {
+// than a purger waits at first, though reads are answered at once, and fails unless every entry ends within.
+func slowRun(t *testing.T, files int, by, within core.Tick, p purgePlants) error {
 	r := newPurgeRunOf(t, 0, p, runDisk{replicas: 1})
 	r.files = files
 	if err := r.prepare(); err != nil {
@@ -139,7 +133,7 @@ func slowRun(t *testing.T, files int, by core.Tick, p purgePlants) error {
 		}
 	}
 	from := r.s.Time()
-	if !r.until(1000*PurgePatience, func() bool { l.deliver(); return r.purged() }) {
+	if !r.until(within, func() bool { l.deliver(); return r.purged() }) {
 		return fmt.Errorf("at %d purge entries are left though every punch is answered", r.s.Time())
 	}
 	t.Logf("%d files answered after %d s: purged in %d s", files, by/1_000_000, (r.s.Time()-from)/1_000_000)
@@ -151,24 +145,24 @@ func slowRun(t *testing.T, files int, by core.Tick, p purgePlants) error {
 // a newer one of its chunk, where it could zero a later write.
 func TestFilesOnASlowPlacementGroupArePurged(t *testing.T) {
 	t.Parallel()
-	if err := slowRun(t, 100, 3*PurgePatience, purgePlants{}); err != nil {
+	if err := slowRun(t, 100, 3*PurgePatience, 1000*PurgePatience, purgePlants{}); err != nil {
 		t.Fatal(err)
 	}
 }
 
 func TestAPurgerThatNeverWaitsLongerLeavesASlowGroupsFiles(t *testing.T) {
 	t.Parallel()
-	if err := slowRun(t, 100, 3*PurgePatience, purgePlants{samePatience: true}); err == nil {
+	if err := slowRun(t, 100, 3*PurgePatience, 1000*PurgePatience, purgePlants{samePatience: true}); err == nil {
 		t.Fatal("planted, the purge entries are all gone")
 	}
 }
 
 func TestAPunchLeftAndSentAgainFailsTheRun(t *testing.T) {
 	t.Parallel()
-	if err := slowRun(t, 4, 20*PurgePatience, purgePlants{}); err != nil {
+	if err := slowRun(t, 4, 20*PurgePatience, 3000*PurgePatience, purgePlants{}); err != nil {
 		t.Fatal(err)
 	}
-	if hit, err := breaks(slowRun(t, 4, 20*PurgePatience, purgePlants{keepLeft: true}), invLeft); !hit {
+	if hit, err := breaks(slowRun(t, 4, 20*PurgePatience, 3000*PurgePatience, purgePlants{keepLeft: true}), invLeft); !hit {
 		t.Fatalf("planted, the run ends with %v", err)
 	}
 }

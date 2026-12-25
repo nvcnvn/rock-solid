@@ -13,6 +13,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/meta"
 	"github.com/nvcnvn/rock-solid/internal/ops"
 	"github.com/nvcnvn/rock-solid/internal/sim"
+	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
 
 // writingDevice is a device whose replica, disk 5, is the active primary of PG 1.0, a member of
@@ -291,17 +292,13 @@ func TestLeaderFactsAllocateNothing(t *testing.T) {
 	}
 }
 
-// A leader that a comparison halted has its next commit refused at once, reads the record again and watches no disk until its next
-// event: its facts answer all the same, as an operator asks for them then.
-func TestAHaltedLeaderThatWatchesNoDiskAnswers(t *testing.T) {
-	r := newNodesRunOf(t, 0, loopPlants{}, compareOften)
+// refusedCommit halts r's first leader and drains a disk there, and returns its voter once the commit is refused, or none.
+func refusedCommit(t *testing.T, r *nodesRun) (id uint32, v *voterRep) {
 	if err := r.setup(); err != nil {
 		t.Fatal(err)
 	}
 	haltVoter(r, 0, false)
-	var v *voterRep
 	var c *meta.Control
-	id := uint32(0)
 	if !r.until(setupWithin, func() bool {
 		i := slices.IndexFunc(r.vs[:], func(v *voterRep) bool {
 			return v.h != nil && v.h.Control() != nil && v.h.Shard().Halted() != 0
@@ -318,8 +315,22 @@ func TestAHaltedLeaderThatWatchesNoDiskAnswers(t *testing.T) {
 		}
 		return c.Detector() == nil
 	}) {
-		t.Fatal("no halted leader had a commit refused")
+		return 0, nil
 	}
+	return id, v
+}
+
+// A leader that a comparison halted has its next commit refused at once, reads the record again and watches no disk until its next
+// event: its facts answer all the same, as an operator asks for them then.
+func TestAHaltedLeaderThatWatchesNoDiskAnswers(t *testing.T) {
+	var r *nodesRun
+	var v *voterRep
+	id := uint32(0)
+	seeds.Find(t, 0, 20, "a halted leader that has a commit refused", func(seed uint64) bool {
+		r = newNodesRunOf(t, seed, loopPlants{}, compareOften)
+		id, v = refusedCommit(t, r)
+		return v != nil
+	})
 	ctx := r.s.Node(id).Context()
 	var rep CtlReport
 	var f ops.Facts

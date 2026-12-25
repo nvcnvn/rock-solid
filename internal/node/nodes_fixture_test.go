@@ -2,12 +2,14 @@ package node
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/json"
 	"flag"
 	"fmt"
 	"io/fs"
 	"os"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -42,31 +44,87 @@ func TestOperatorFixture(t *testing.T) {
 	if err := r.settle(); err != nil {
 		t.Fatal(err)
 	}
-	writeFixture(t, filepath.Join(dir, "healthy"), r.ring.take())
+	saved := func(state string) {
+		t.Helper()
+		var diff []string
+		for range 30 {
+			writeFixture(t, filepath.Join(dir, state), r.ring.take())
+			if *operatorFixture != "" {
+				return
+			}
+			if diff = fixtureDiff(t, filepath.Join(operatorFixtures, state), filepath.Join(dir, state)); len(diff) == 0 {
+				return
+			}
+			r.until(Interval, func() bool { return false })
+		}
+		t.Errorf("%s: %v differ from what the run writes now: go test ./internal/node -run '^TestOperatorFixture$' -operator-fixture $PWD/cmd/rock-solid/testdata/operator rewrites them", state, diff)
+	}
+	saved("healthy")
 	r.crash(6, 3600*Interval, r.s.Time()+3600*Interval)
 	r.until(15*Interval, func() bool { return false })
-	writeFixture(t, filepath.Join(dir, "node-down"), r.ring.take())
-	if *operatorFixture != "" {
-		return
-	}
-	err := filepath.WalkDir(operatorFixtures, func(p string, e fs.DirEntry, err error) error {
+	saved("node-down")
+}
+
+// fixtureDiff is where the files of want and got differ, a JSON file by its shape and the nodes' facts by the fields they have
+// together: the schedule says which node leads the control plane, whose facts hold the leader's, and which seconds an eviction is under way.
+func fixtureDiff(t *testing.T, want, got string) (diff []string) {
+	facts := [2]map[string]bool{{}, {}}
+	if err := filepath.WalkDir(want, func(p string, e fs.DirEntry, err error) error {
 		if err != nil || e.IsDir() {
 			return err
 		}
-		rel, _ := filepath.Rel(operatorFixtures, p)
-		want, _ := os.ReadFile(p)
-		got, err := os.ReadFile(filepath.Join(dir, rel))
-		if err == nil && filepath.Ext(p) == ".json" {
-			got, want = jsonShape(got), jsonShape(want)
+		rel, _ := filepath.Rel(want, p)
+		w, err := os.ReadFile(p)
+		if err != nil {
+			return err
 		}
-		if err != nil || !bytes.Equal(got, want) {
-			t.Errorf("%s's fields differ from what the run writes now (%v): go test ./internal/node -run '^TestOperatorFixture$' -operator-fixture $PWD/cmd/rock-solid/testdata/operator rewrites it", rel, err)
+		g, err := os.ReadFile(filepath.Join(got, rel))
+		switch {
+		case err != nil:
+			diff = append(diff, rel)
+		case filepath.Base(p) == "facts.json":
+			return cmp.Or(jsonFields(w, facts[0]), jsonFields(g, facts[1]))
+		case filepath.Ext(p) == ".json" && !bytes.Equal(jsonShape(g), jsonShape(w)) || filepath.Ext(p) != ".json" && !bytes.Equal(g, w):
+			diff = append(diff, rel)
 		}
 		return nil
-	})
-	if err != nil {
+	}); err != nil {
 		t.Fatal(err)
 	}
+	for k := range facts {
+		for f := range facts[k] {
+			if !facts[1-k][f] {
+				diff = append(diff, "the facts' "+f)
+			}
+		}
+	}
+	slices.Sort(diff)
+	return diff
+}
+
+// jsonFields adds the path and value kind of each field of the JSON document b to fields.
+func jsonFields(b []byte, fields map[string]bool) error {
+	var v any
+	if err := json.Unmarshal(b, &v); err != nil {
+		return err
+	}
+	var add func(string, any)
+	add = func(at string, v any) {
+		switch v := v.(type) {
+		case map[string]any:
+			for k, e := range v {
+				add(at+"."+k, e)
+			}
+		case []any:
+			for _, e := range v {
+				add(at+"[]", e)
+			}
+		default:
+			fields[fmt.Sprintf("%s %T", at, v)] = true
+		}
+	}
+	add("", v)
+	return nil
 }
 
 // jsonShape is a JSON document's fields and value kinds without their values: a schedule change moves

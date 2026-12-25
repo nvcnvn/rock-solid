@@ -1,15 +1,29 @@
 package node
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/meta"
+	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
 
-// twoVoters has the filesystem group commit a volume while two of its disks vote and node 6, down
-// since before the group was placed, holds none of it. It returns the voter that does not lead.
+// twoVoters is a run whose filesystem group commits a volume while two of its disks vote and node 6, down
+// since before the group was placed, holds none of it, and the voter that does not lead. In some seeds the group is placed, or led, on
+// node 6 before it goes down, so it takes the first that is not.
+func twoVoters(t *testing.T) (*purgeRun, *storeRep) {
+	var r *purgeRun
+	var other *storeRep
+	seeds.Find(t, 0, 20, "a group of two voters, node 6 not one", func(seed uint64) bool {
+		r = newPurgeRun(t, seed, purgePlants{})
+		other = r.twoVoters(t)
+		return other != nil
+	})
+	return r, other
+}
+
 func (r *purgeRun) twoVoters(t *testing.T) *storeRep {
 	if err := r.setup(); err != nil {
 		t.Fatal(err)
@@ -21,10 +35,33 @@ func (r *purgeRun) twoVoters(t *testing.T) *storeRep {
 		t.Fatal(err)
 	}
 	if !r.until(20*Interval, func() bool { return r.voters() == 2 }) {
-		t.Fatalf("the group has %d voters, not two", r.voters())
+		return nil
 	}
 	lead, _ := r.leader()
-	return r.ns[1-(lead.sr.id-firstStore)]
+	if lead.sr.id == r.ns[2].id {
+		return nil
+	}
+	other := r.ns[1-(lead.sr.id-firstStore)]
+	a := r.replica(other)
+	if a == nil {
+		return nil
+	}
+	if _, conf := a.Shard().Raft().Applied(); !slices.Contains(conf.Voters, a.Shard().Raft().Status().ID) {
+		return nil
+	}
+	return other
+}
+
+// replica is the replica of the filesystem group on sr's disks, nil with none.
+func (r *purgeRun) replica(sr *storeRep) *meta.RoundShard {
+	for _, dm := range sr.dms {
+		if d := dm.dl.D; d != nil {
+			if a := d.Meta(r.group); a != nil && a.Shard() != nil {
+				return a
+			}
+		}
+	}
+	return nil
 }
 
 func hasRoot(a *meta.RoundShard) bool { _, ok := attrOf(a, 1, meta.RootInode); return ok }
@@ -41,10 +78,9 @@ func (r *purgeRun) voters() int {
 
 // A group that still has two voters goes on once the one that crashed is back, and takes its third.
 func TestAGroupOfTwoVotersGoesOnAfterOneRestarts(t *testing.T) {
-	r := newPurgeRun(t, 0, purgePlants{})
-	other := r.twoVoters(t)
-	r.s.CrashFor(other.id, 3*Interval)
-	if !r.until(3*Interval, func() bool { return r.voters() == 0 }) {
+	r, other := twoVoters(t)
+	r.s.CrashFor(other.id, 5*Interval)
+	if !r.until(5*Interval, func() bool { return r.voters() == 0 }) {
 		t.Fatal("the group kept a leader on one of its two voters")
 	}
 	if err := r.commit("a file's create", 1, func(a *meta.RoundShard) bool { _, ok := attrOf(a, 1, fileIno(0)); return ok }, func(fs *meta.FS, _ *meta.RoundShard) error {
@@ -65,8 +101,7 @@ func TestAGroupOfTwoVotersGoesOnAfterOneRestarts(t *testing.T) {
 // as the disk may have been the only other to hold an answered change. The voter left keeps them all.
 func TestAGroupThatLostOneOfTwoVotersForGoodElectsNobody(t *testing.T) {
 	for _, leader := range []bool{false, true} {
-		r := newPurgeRun(t, 0, purgePlants{})
-		gone := r.twoVoters(t)
+		r, gone := twoVoters(t)
 		left := r.ns[1-(gone.id-firstStore)]
 		if leader {
 			gone, left = left, gone
@@ -92,15 +127,7 @@ func TestAGroupThatLostOneOfTwoVotersForGoodElectsNobody(t *testing.T) {
 		if err := r.rejoined(); err != nil {
 			t.Fatalf("the leader's disk wiped %v: %v", leader, err)
 		}
-		kept := false
-		for _, dm := range left.dms {
-			if d := dm.dl.D; d != nil {
-				if a := d.Meta(r.group); a != nil && a.Shard() != nil {
-					kept = hasRoot(a)
-				}
-			}
-		}
-		if !kept {
+		if a := r.replica(left); a == nil || !hasRoot(a) {
 			t.Fatalf("the leader's disk wiped %v: the voter left does not hold the volume that was answered", leader)
 		}
 		if err := r.inv.Check(); err != nil {

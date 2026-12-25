@@ -5,14 +5,21 @@ import (
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
 
 // latePunch truncates a file whose first punch the network keeps, has mid happen once the purger gave that punch up and
 // another one freed the chunk, writes the file again, has late happen, and then delivers the kept punch to every
 // storage node, as a copy sent to any primary would arrive. It returns whether the write is gone.
 func latePunch(t *testing.T, plant purgePlants, replicas int, mid, late func(r *purgeTap, primary uint32) error) (lost bool, err error) {
-	r := newPurgeTapOf(t, plant, runDisk{replicas: replicas})
-	file, primary := r.away()
+	var r *purgeTap
+	var file int
+	var primary uint32
+	seeds.Find(t, 0, 20, "a placement group whose primary is not on the leader's node", func(seed uint64) (ok bool) {
+		r = newPurgeTapOf(t, seed, plant, runDisk{replicas: replicas})
+		file, primary, ok = r.away()
+		return ok
+	})
 	if err := r.put(file); err != nil {
 		return false, err
 	}
@@ -46,7 +53,8 @@ func latePunch(t *testing.T, plant purgePlants, replicas int, mid, late func(r *
 		}
 	}
 	r.late = false
-	if !r.holds(file) {
+	// A store that restarted holds the write back until its placement group is active again.
+	if !r.until(settleWithin, func() bool { return r.holds(file) }) {
 		return false, fmt.Errorf("the write is gone before the late punch")
 	}
 	for _, h := range r.kept {
@@ -68,19 +76,18 @@ func latePunch(t *testing.T, plant purgePlants, replicas int, mid, late func(r *
 	return !r.holds(file), nil
 }
 
-// away is a file whose chunk's primary is not on the leader's node, and that primary's node.
-func (r *purgeTap) away() (file int, node uint32) {
+// away is a file whose chunk's primary is not on the leader's node, and that primary's node, if there is one.
+func (r *purgeTap) away() (file int, node uint32, ok bool) {
 	lead, _ := r.leader()
 	c := r.vs[r.nodesRun.leader()].h.Control()
 	pgs, disks := c.Table().Pools[0].PGs, c.Disks()
 	for i := range 1000 {
 		id := core.ChunkID{Volume: 1, Inode: core.InodeID(fileIno(i))}
 		if n := disks[pgs[core.PGIndexOf(id.Hash(), uint32(len(pgs)))].Members[0].Disk-1].Node; n != lead.sr.id {
-			return i, n
+			return i, n, true
 		}
 	}
-	r.t.Fatal("every placement group's primary is on the leader's node")
-	return 0, 0
+	return 0, 0, false
 }
 
 func crashFor(d core.Tick) func(*purgeTap, uint32) error {

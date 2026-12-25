@@ -245,7 +245,7 @@ var auditPlants = []struct {
 	// drive is the scripted run that brings the plant to its check, nil for the nodes run's rounds.
 	drive func(r *nodesRun) error
 }{
-	{"AtMostOneLeader", "raftshard voteEveryone", 1, 1, runDisk{}, func(r *nodesRun) {
+	{"AtMostOneLeader", "raftshard voteEveryone", 1, seeds.For(25, 25), runDisk{}, func(r *nodesRun) {
 		plantEvery(r, func(h *meta.CtlHost) {
 			if s := h.Shard(); s != nil && s.Raft() != nil {
 				s.Raft().PlantVoteEveryone()
@@ -260,8 +260,8 @@ var auditPlants = []struct {
 		})
 	}, nil},
 	{"NamedHalted", "meta applyPastHalt", 0, seeds.For(60, 60), compareOften, func(r *nodesRun) { haltVoter(r, 1, true) }, nil},
-	{"OneReader", "chunkstore freshGrantNoCheck", 1, 1, runDisk{}, plantFreshGrant, staleReader},
-	{"NoFencedWriteApplied", "meta ackReachableOnly", 1, 1, runDisk{}, plantAckReachableOnly, earlyAck},
+	{"OneReader", "chunkstore freshGrantNoCheck", 1, seeds.For(12, 25), runDisk{}, plantFreshGrant, staleReader},
+	{"NoFencedWriteApplied", "meta ackReachableOnly", 1, seeds.For(25, 25), runDisk{}, plantAckReachableOnly, earlyAck},
 }
 
 // A leader or a follower halted by a comparison reports its state machine's applied index, short

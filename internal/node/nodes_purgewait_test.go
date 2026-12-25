@@ -123,10 +123,11 @@ func (r *purgeRun) awayFrom(node uint32) (on, off []int) {
 	return on, off
 }
 
+// notLeader is a node of one disk that does not lead the group, so that files enough have a chunk there and none.
 func (r *purgeRun) notLeader() (node uint32) {
 	lead, _ := r.leader()
 	for _, sr := range r.ns {
-		if sr.id != lead.sr.id {
+		if sr.id != lead.sr.id && len(sr.dms) == 1 {
 			node = sr.id
 		}
 	}
@@ -335,7 +336,7 @@ func TestASlowChunkOfAPlacementGroupThatServesIsFreed(t *testing.T) {
 func TestATryOfAFileOnADeadNodeSendsNoPunchBehindItsChunk(t *testing.T) {
 	t.Parallel()
 	r := newPurgeRunOf(t, 0, purgePlants{}, runDisk{replicas: 1})
-	r.files = 40
+	r.files = 120
 	if err := r.prepare(); err != nil {
 		t.Fatal(err)
 	}
