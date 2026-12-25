@@ -1,11 +1,13 @@
 package node
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/meta"
 	"github.com/nvcnvn/rock-solid/internal/ops"
 	"github.com/nvcnvn/rock-solid/internal/sim"
 )
@@ -224,4 +226,49 @@ func TestTheHeartbeatCountsTheDrivesUnderFormat(t *testing.T) {
 		}
 		r.pagesBack()
 	}
+}
+
+// A node's heartbeat names each drive of it that is neither under format, opened nor failed, from its first one on: before its
+// format starts nothing else tells the control plane that a new drive is about to join.
+func TestTheHeartbeatNamesTheDrivesYetToOpen(t *testing.T) {
+	const held = "/dev/b, which is mounted at /mnt"
+	n, r := newRun(t, 1), newDevRun(t, sim.NewDisk(devBlocks))
+	n.n = New(Config{Node: 4, Release: 1, Ctls: []core.NodeID{ctl}, Group: group, Seed: 1, Devices: []meta.PendingDrive{{Device: 7}, {Device: 8, Held: held}}})
+	r.start(1)
+	type counts struct {
+		Pending            []meta.PendingDrive
+		Formatting, Opened int
+	}
+	was := ""
+	for {
+		nr, state := n.report(), diskFacts(r).State
+		want := counts{Pending: []meta.PendingDrive{{Device: 7}, {Device: 8, Held: held}}}
+		switch {
+		case r.opened != nil:
+			want = counts{Pending: want.Pending[1:], Opened: 1}
+		case state == "formatting":
+			want = counts{Pending: want.Pending[1:], Formatting: 1}
+		}
+		if state != was && (!slices.Equal(nr.Pending, want.Pending) || int(nr.Formatting) != want.Formatting || len(nr.Opened) != want.Opened) {
+			t.Fatalf("with the drive %s the node reports %+v, want %+v", state, nr, want)
+		}
+		if was = state; r.opened != nil {
+			break
+		}
+		if !r.step() {
+			t.Fatal("the drive never opened")
+		}
+		if o, ok := r.out.Clone(); ok {
+			n.n.Take(&n.ctx, 7, &o, &n.out)
+		}
+	}
+	n.n.Take(&n.ctx, 8, &DeviceOutput{Claimed: true}, &n.out)
+	if nr := n.report(); !slices.Equal(nr.Pending, []meta.PendingDrive{{Device: 8}}) {
+		t.Errorf("once the held drive is let go of the node reports %+v", nr.Pending)
+	}
+	n.n.Take(&n.ctx, 8, &DeviceOutput{Claimed: true, Failed: true}, &n.out)
+	if nr := n.report(); len(nr.Pending) != 0 || !slices.Equal(nr.Failed, []uint64{8}) {
+		t.Errorf("once it failed the node reports %+v", nr)
+	}
+	r.pagesBack()
 }

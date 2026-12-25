@@ -16,6 +16,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/driver/tcp"
 	"github.com/nvcnvn/rock-solid/internal/driver/uring"
 	"github.com/nvcnvn/rock-solid/internal/loop"
+	"github.com/nvcnvn/rock-solid/internal/meta"
 	"github.com/nvcnvn/rock-solid/internal/node"
 	"github.com/nvcnvn/rock-solid/internal/ops"
 	"golang.org/x/sys/unix"
@@ -69,6 +70,12 @@ func newNode(cfg nodeConfig) (_ *storageNode, err error) {
 		if err := p.add(dm, path); err != nil {
 			return nil, err
 		}
+		d := meta.PendingDrive{Device: deviceID(path)}
+		if dm.claim != nil {
+			d.Held = heldDrive(path)
+			log.Printf("device %s", d.Held)
+		}
+		p.nm.nl.Cfg.Devices = append(p.nm.nl.Cfg.Devices, d)
 	}
 	if err := p.limit.check(int64(len(cfg.Devices)) * pageRegion); err != nil {
 		return nil, err
