@@ -62,6 +62,7 @@ type replicaPlants struct {
 	writeOnUnfound bool
 	neverUnfound   bool
 	giveUpPlants
+	listPlants
 	forgetImage                                          bool
 	listImageHolder                                      bool
 	listPastRestart, writePastRestart, joinAcrossRebuild bool

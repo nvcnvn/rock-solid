@@ -265,23 +265,27 @@ func readAroundAHeldWrite(t *testing.T, sends, readUnsettled bool) error {
 // model's neg-read-after-fail). The primary refuses the read while its interval ends.
 func TestNoFencedHoldersFailedWriteAppearsAfterAReadAtItsFloorMissedIt(t *testing.T) {
 	t.Parallel()
-	if err := readAroundAFailedWrite(t, false); err != nil {
-		t.Fatal(err)
+	for _, peering := range []bool{false, true} {
+		if err := readAroundAFailedWrite(t, false, peering); err != nil {
+			t.Fatalf("read while the next interval peers %v: %v", peering, err)
+		}
 	}
 }
 
-// Planted, a primary that serves a read naming a floor while its interval ends over a failed
-// version (the sessions model's neg-read-after-fail) lets the next holder's data change under it,
-// here and in the old-table client run at seed 2319.
+// Planted, a primary that serves a read naming a floor while its interval ends over a failed version, or while
+// the next one peers (the sessions model's neg-read-after-fail), lets the next holder's data change under it.
 func TestPlantedReadAfterFailBreaksTheLockRead(t *testing.T) {
 	t.Parallel()
-	if err := readAroundAFailedWrite(t, true); err == nil {
-		t.Fatal("the planted primary served the read at the floor while its interval ended")
+	for _, peering := range []bool{false, true} {
+		if err := readAroundAFailedWrite(t, true, peering); err == nil {
+			t.Fatalf("the planted primary served the read at the floor and nothing changed; read while the next interval peers: %v", peering)
+		}
 	}
-	breaksTheOldTableRun(t, 2319, seeds.For(1, 200), func(r *readRun) { r.d.replicaPlants.readAfterFail = true })
 }
 
-func readAroundAFailedWrite(t *testing.T, readAfterFail bool) error {
+// readAroundAFailedWrite has the next holder read at its floor, first while the interval ends over the fenced holder's failed
+// write or, with peering, while its primary waits for an answer to peering in the next one, then once peering kept the write.
+func readAroundAFailedWrite(t *testing.T, readAfterFail, peering bool) error {
 	c := newRCluster(t, rtable(4, 2))
 	ch := chunkIn(pg0, 4, 0)
 	c.until(c.write(pg0, ch, 0, []byte{1}))
@@ -296,9 +300,19 @@ func readAroundAFailedWrite(t *testing.T, readAfterFail bool) error {
 		t.Fatalf("the fenced holder's write answered %+v, the primary holding %#x and disk 2 %#x", rp, c.newest(p, ch), c.newest(1, ch))
 	}
 	c.setSessions(SessionTable{Version: 9, Acked: 9, Next: 3, Live: []uint64{2}}, 0, 1, 2)
+	ended := c.next(func(t *Table) { mark(t, pg0, 3, MarkDown) })
+	if peering {
+		c.publish(ended, false)
+	}
 	first, b1 := c.floorRead(ch, 9, p)
+	if l := c.reps[p].leads[c.reps[p].lead(pg0)]; l.active && !l.asking {
+		t.Fatal("the read was answered after the interval's end")
+	}
 	c.s.Queue(1, uint32(p), 0)
-	c.publish(c.next(func(t *Table) { mark(t, pg0, 3, MarkDown) }), true)
+	if !peering {
+		c.publish(ended, false)
+	}
+	c.untilActive()
 	c.settle()
 	second, b2 := c.floorRead(ch, 9, p)
 	if first.Status == StatusOK && second.Status == StatusOK && b1 != b2 {

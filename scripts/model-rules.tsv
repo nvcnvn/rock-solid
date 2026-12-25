@@ -151,8 +151,10 @@ epoch/neg-abort-keeps-term	raftshard.abortKeepsTerm	TestALateMsgTimeoutNowElects
 epoch/neg-widen-past-two-drift	lease.widenLate	TestPlantedLeaseBugsBreakThePair
 peerpages/neg-first-part-logs	open	Peering's answers in pages
 peerpages/neg-half-member	open	Peering's answers in pages
+peerpages/neg-list-twice	chunkstore.listTwice	TestACopyOfAListThatWaitedForATableIsNotLoggedBehindAWrite
 peerpages/neg-old-interval	open	Peering's answers in pages
 peerpages/neg-old-run-list	chunkstore.listPastRestart	TestAListPastARestartDropsAnAckedWrite
+peerpages/neg-older-list	chunkstore.olderList	TestAListOfAnEarlierDecisionIsNotLoggedBehindAWrite
 peerpages/neg-silent-change	open	Peering's answers in pages
 peerpages/neg-silent-list	open	Peering's answers in pages
 peerpages/neg-two-answers	open	Peering's answers in pages
