@@ -166,13 +166,13 @@ func TestAChunkMappedInPartIsNotUnbroken(t *testing.T) {
 	b := core.ChunkID{Volume: 1, Inode: 7, Index: 2}
 	h.sync(h.persist(0, 1, 3, nil))
 	h.sync(h.numbered(b, 0, 1, MakeVersion(3, 1), 2))
-	if !h.s.unbroken(testPool, b) {
+	if !h.s.unbroken(testPool, b, true) {
 		t.Fatal("a chunk of one whole write is broken")
 	}
 	ch, _ := h.s.ix.Chunk(testPool, b)
 	ch.Whole = 0
 	h.s.ix.putChunk(testPool, b, ch)
-	if h.s.unbroken(testPool, b) {
+	if h.s.unbroken(testPool, b, true) {
 		t.Error("a chunk mapped in part is unbroken")
 	}
 }
