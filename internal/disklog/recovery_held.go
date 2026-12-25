@@ -261,7 +261,7 @@ func (r *Recovery) failedIO(p pendingIO, err core.DiskError) error {
 	switch {
 	case p.kind == ioErase:
 		return &UnreadError{Rule: RuleErase, LBA: p.lba, Err: err}
-	case p.kind == ioEraseSync && len(r.erase)+len(r.dead) > 0:
+	case (p.kind == ioMarkSync || p.kind == ioEraseSync) && len(r.erase)+len(r.dead) > 0:
 		f := slices.Concat(r.erase, r.dead)[0]
 		return &UnreadError{Rule: RuleErase, LBA: r.sb.LBA(f.segment, f.block), Err: err}
 	case p.kind != ioWindow || r.phase != recQuarantine:
@@ -435,14 +435,21 @@ func (r *Recovery) marking(t tailRecord) bool {
 	})
 }
 
-// erased counts an erase done, slot 1 being a header marked in doubt: the next such header goes
-// out once the one before it has, through window 0's one-block buffer, which replay no longer
-// reads into, so marks take no buffer of their own; the sync follows the last erase.
+// erased takes a mark or dead header written (slot 1) or an erase done (slot 0). The next mark goes out once the one before
+// it has, through window 0's one-block buffer, which replay no longer reads into, so marks take no buffer of their
+// own; a sync follows the last of them, before the erases if there are any, and the last erase.
 func (r *Recovery) erased(ctx *core.Context, slot int, out *Output) {
-	if r.eraseLeft--; r.eraseLeft == 0 {
-		r.issue(ioEraseSync, 0, core.Action{Kind: core.ActDiskFsync}, out)
-	} else if slot == 1 && len(r.markQueue) > 0 {
+	switch {
+	case slot == 0:
+		if r.eraseLeft--; r.eraseLeft == 0 {
+			r.issue(ioEraseSync, 0, core.Action{Kind: core.ActDiskFsync}, out)
+		}
+	case len(r.markQueue) > 0:
 		r.writeMark(ctx, out)
+	case r.eraseLeft > 0:
+		r.issue(ioMarkSync, 0, core.Action{Kind: core.ActDiskFsync}, out)
+	default:
+		r.issue(ioEraseSync, 0, core.Action{Kind: core.ActDiskFsync}, out)
 	}
 }
 

@@ -168,10 +168,29 @@ func (r *Recovery) PassLost(ctx *core.Context, after uint64, out *Output) error 
 	return nil
 }
 
-// settle writes what recovery changes past the end of the log and over lost records, then syncs it.
+// settle writes what recovery changes past the end of the log and over lost records: first the marks in doubt and the dead
+// headers, and once they are flushed the erasures, then syncs it. A dropped record that failed a block puts those after
+// it in doubt at every start while its header lies there, so a power cut may not land its erasure and not their marks.
 func (r *Recovery) settle(ctx *core.Context, out *Output) {
 	r.phase = recErase
-	r.eraseLeft, r.markQueue = len(r.erase)+len(r.dead), append(r.markQueue[:0], r.dead...)
+	r.markQueue = append(r.markQueue[:0], r.dead...)
+	r.eraseLeft = 0
+	for _, f := range r.erase {
+		if f.mark != nil {
+			r.markQueue = append(r.markQueue, f)
+		} else {
+			r.eraseLeft++
+		}
+	}
+	if len(r.markQueue) > 0 {
+		r.writeMark(ctx, out)
+		return
+	}
+	r.eraseRest(ctx, out)
+}
+
+// eraseRest erases each header that takes no mark, then syncs the log.
+func (r *Recovery) eraseRest(ctx *core.Context, out *Output) {
 	if r.eraseLeft == 0 {
 		r.issue(ioEraseSync, 0, core.Action{Kind: core.ActDiskFsync}, out)
 		return
@@ -179,15 +198,15 @@ func (r *Recovery) settle(ctx *core.Context, out *Output) {
 	zero := r.hdrBufs[0]
 	clear(ctx.Pool.Bytes(zero))
 	for _, f := range r.erase {
-		if f.mark != nil {
-			r.markQueue = append(r.markQueue, f)
-			continue
+		if f.mark == nil {
+			r.issue(ioErase, 0, core.Action{Kind: core.ActDiskWrite, LBA: r.sb.LBA(f.segment, f.block), Buf: zero, Len: core.BlockSize}, out)
 		}
-		r.issue(ioErase, 0, core.Action{Kind: core.ActDiskWrite, LBA: r.sb.LBA(f.segment, f.block), Buf: zero, Len: core.BlockSize}, out)
 	}
-	if len(r.markQueue) > 0 {
-		r.writeMark(ctx, out)
-	}
+}
+
+func (r *Recovery) finish(out *Output) {
+	r.phase = recDone
+	out.Events = append(out.Events, Event{Kind: Recovered, LSN: r.durable})
 }
 
 // Overwritten is the first block of each lost record PassLost wrote over, with the record's LSN.
