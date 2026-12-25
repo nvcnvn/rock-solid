@@ -81,3 +81,40 @@ func TestAttributesALaterRequestOvertookAreNotAnswered(t *testing.T) {
 		}
 	}
 }
+
+// The last close of a file with a flock frees its key.
+func TestTheLastCloseOfAFlocksFileFreesItsKey(t *testing.T) {
+	for _, p := range []plants{{}, {flockReleaseLost: true}} {
+		h := newMount(t, Config{})
+		h.m.plant = p
+		ino, fh := h.create(meta.RootInode, "f")
+		h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 3, 0, wholeFile, fuseproto.LockWrite, true)))
+		h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: ino, Fh: fh, LockOwner: 3, OpFlags: fuseproto.ReleaseFlockUnlock}))
+		if ks := lockKeys(h, ino); (len(ks) != 0) != p.flockReleaseLost {
+			t.Errorf("plant %v: the close left keys %+v", p.flockReleaseLost, ks)
+		}
+	}
+}
+
+// A successor answers the downgrade of an adopted lock at once, its key still exclusive, and lowers the key once its node's table lists
+// the daemon's incarnation.
+func TestAKeyADowngradeLeftExclusiveIsLoweredOnceTheTableComes(t *testing.T) {
+	for _, flock := range []bool{false, true} {
+		for _, p := range []plants{{}, {settleLost: true}} {
+			a := newMount(t, Config{})
+			ino, fh := a.create(meta.RootInode, "f")
+			a.ok(a.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockWrite, flock)))
+			restartUnlisted(a)
+			a.m.plant = p
+			a.ok(a.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockRead, flock)))
+			listInc(a)
+			if n := a.m.Pending(); n != 0 {
+				t.Fatalf("%d pending", n)
+			}
+			b := sessionNode(a, 8, incUnlisted)
+			if e, _ := b.reply(b.send(lk(fuseproto.OpSetlk, ino, b.open(ino).Fh, 3, 0, wholeFile, fuseproto.LockRead, flock))); (e == int32(EAGAIN)) != p.settleLost {
+				t.Errorf("flock %v, plant %v: another session's shared lock is answered %d", flock, p.settleLost, e)
+			}
+		}
+	}
+}

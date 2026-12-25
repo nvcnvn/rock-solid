@@ -167,7 +167,7 @@ sessions/neg-evict-at-once	meta.evictAtOnce	TestPlantedSessionBugsFenceEarly
 sessions/neg-two-holders	meta.evictAtOnce	TestPlantedLockBugsBreakTheLockInvariants
 sessions/neg-release-on-commit	meta.releaseOnCommit	TestPlantedLockBugsBreakTheLockInvariants
 sessions/neg-answer-on-commit	meta.answerOnCommit	TestPlantedAnswerOnCommitNamesAnUnacknowledgedIncarnation
-sessions/neg-late-unlock	fsclient.lockNoWriter	TestPlantedLockBugsFailTheLockRun
+sessions/neg-late-unlock	fsclient.lockNoWriter	TestAKeyNamingNoDaemonIsFreedByALateUnlock
 sessions/neg-stale-lock-write	fsclient.leftForgotten	TestPlantedLockBugsFailTheLockRun
 sessions/neg-check-on-arrival	chunkstore.fenceOnArrival	TestPlantedReadBugsBreakTheReadRun
 sessions/neg-replica-no-check	chunkstore.memberNoFence	TestPlantedReadBugsBreakTheReadRun

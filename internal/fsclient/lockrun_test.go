@@ -809,54 +809,36 @@ func TestTheLockRunKeepsItsInvariants(t *testing.T) {
 	}
 }
 
-// Each planted bug breaks its invariant within the first 50 seeds: a key taken from a fenced
-// session before its fence is acknowledged, a lock granted over a conflicting owner of the node,
-// whole or by range,
-// a successor that adopts no lock, a mount that keeps no lock of a session it left, and a
-// successor's release of its predecessor's lock raising the floor to its node's acknowledged
-// version, not waiting for a table listing its incarnation, or not at all; within the first 300
-// (about one seed in 50), a RELEASE that lets go of no flock, whose key outlives its owners; within
-// the first 400 (about one seed in 170), a key a
-// request left stronger than its owners need that no settle lowers, fcntl or flock; and within
-// the first 3000, keys that name no daemon, so a
-// dead one's late unlock frees its successor's (seeds 343, 617 and 1215 among the first, so a
-// change to the run's draws still finds one).
+// Each planted bug breaks its invariant: a key taken from a fenced session before its fence is acknowledged, a lock granted over a
+// conflicting owner of the node, whole or by range, a successor that adopts no lock, a mount that keeps no lock of a session it left, and a
+// successor's release of its predecessor's lock raising the floor to its node's acknowledged version, not waiting for a table listing its
+// incarnation, or not at all. The bugs that show in fewer than 1 seed in 20 have scripted tests:
+// TestTheLastCloseOfAFlocksFileFreesItsKey, TestAKeyADowngradeLeftExclusiveIsLoweredOnceTheTableComes and TestAKeyNamingNoDaemonIsFreedByALateUnlock.
 func TestPlantedLockBugsFailTheLockRun(t *testing.T) {
 	for i, c := range []struct {
-		p              plants
-		inv            string
-		seeds          uint64
-		ranged, flocks bool
-		// also, when set, must be in the error too.
-		also string
+		p      plants
+		inv    string
+		seeds  int
+		ranged bool
 	}{
-		{plants{lockUnacked: true}, invLockOrder, 50, false, false, ""},
-		{plants{lockLocal: true}, invLockHolder, 50, false, false, ""},
-		{plants{lockLocal: true}, invLockHolder, 50, true, false, ""},
-		{plants{locksDropped: true}, invLockHolder, 50, false, false, ""},
-		{plants{lockNoWriter: true}, invLockHolder, 3000, false, false, ""},
-		{plants{leftForgotten: true}, invLeftLock, 50, false, false, ""},
-		{plants{flockReleaseLost: true}, keyLeft, 300, false, true, ""},
-		{plants{releaseFloorEarly: true}, invLockFloor, 50, false, false, ""},
-		{plants{releaseFloorLost: true}, invLockFloor, 50, false, false, ""},
-		{plants{downgradeFloorLost: true}, invLockFloor, 50, false, false, ""},
-		{plants{settleLost: true}, invKeyNeed, 400, false, false, ""},
-		{plants{settleLost: true}, invKeyNeed, 400, false, true, "kind 16"},
+		{plants{lockUnacked: true}, invLockOrder, seeds.For(45, 150), false},
+		{plants{lockLocal: true}, invLockHolder, seeds.For(130, 150), false},
+		{plants{lockLocal: true}, invLockHolder, seeds.For(128, 150), true},
+		{plants{locksDropped: true}, invLockHolder, seeds.For(47, 150), false},
+		{plants{leftForgotten: true}, invLeftLock, seeds.For(145, 150), false},
+		{plants{releaseFloorEarly: true}, invLockFloor, seeds.For(135, 150), false},
+		{plants{releaseFloorLost: true}, invLockFloor, seeds.For(131, 150), false},
+		{plants{downgradeFloorLost: true}, invLockFloor, seeds.For(25, 150), false},
 	} {
-		found := false
-		for seed := uint64(1); seed <= c.seeds && !found; seed++ {
+		if !seeds.Catch(t, nil, 1, c.seeds, func(seed uint64) (bool, error) {
 			r := newLockRun(t, seed, c.p)
 			if c.ranged {
 				r.ranges = rand.New(rand.NewPCG(sim.Salted(seed), 0x5a9e))
 			}
-			if c.flocks {
-				r.takeFlocks(seed)
-			}
 			r.inv.Only(c.inv)
 			err := r.runLocks()
-			found = err != nil && strings.Contains(err.Error(), c.inv) && strings.Contains(err.Error(), c.also)
-		}
-		if !found {
+			return err != nil && strings.Contains(err.Error(), c.inv), nil
+		}) {
 			t.Errorf("plant %d: no seed broke %q", i, c.inv)
 		}
 	}
