@@ -24,7 +24,7 @@ func TestAPunchEndedBetweenTwoPagesOfAnAnswerFreesNothing(t *testing.T) {
 	}{{"in the page given", 0}, {"in a page to come", len(chunks) - 1}} {
 		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			c, _ := punchedAway(t, 2, 1, PurgerSession(3), chunks, tc.punched, false)
+			c, _ := punchedAway(t, 2, 1, PurgerSession(3), chunks, tc.punched, false, nil)
 			next := c.next(func(t *Table) { mark(t, pg0, 2, MarkDown) })
 			c.noteTable(&next)
 			c.hand(next, 0)
@@ -70,7 +70,7 @@ func TestAListMadeFromAnAnswerTakenBackIsRefused(t *testing.T) {
 	t.Parallel()
 	for _, planted := range []bool{false, true} {
 		ch := chunkIn(pg0, 1, 0)
-		c, _ := punchedAway(t, 3, 2, PurgerSession(3), []core.ChunkID{ch}, 0, false)
+		c, _ := punchedAway(t, 3, 2, PurgerSession(3), []core.ChunkID{ch}, 0, false, nil)
 		c.reps[0].plant.listTakenBack = planted
 		h := c.holdLists(0)
 		next := c.next(func(t *Table) { ledBy(2)(t); mark(t, pg0, 3, MarkDown) })

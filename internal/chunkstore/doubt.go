@@ -66,12 +66,18 @@ func (x *Index) kept(under core.PoolID, dst []disklog.Entry) []disklog.Entry {
 // decideDoubt applies decision marker e, which also ends the doubt and lostness of its PG's chunks:
 // the decision kept such a version and lists the chunk for it, or dropped it. One it lists as never served stays in doubt (Unserved). One logged before the
 // start that found the disk lost, and replayed again since, knew of no lost record and ends no lostness.
-// It may end the doubt of a torn tail: the mark that tail left on the disk brings it back when replay ends.
+// It may end the doubt of a torn tail: the mark that tail left on the disk brings it back when replay ends. A stood entry, which no PG's decision ended
+// yet, it marks.
 func (x *Index) decideDoubt(e *disklog.Entry, lsn uint64) {
+	if e.Kind == disklog.EntryStood {
+		x.markSince(StoodPool, lsn)
+		return
+	}
 	x.decide(e, lsn)
+	x.decidedSince(StoodPool, e, lsn)
 	var gone [][]byte
 	for _, under := range []core.PoolID{DoubtPool, LostPool} {
-		if found, ok := x.lostAt(); under == LostPool && ok && lsn <= found {
+		if found, ok := x.markedAt(LostPool); under == LostPool && ok && lsn <= found {
 			continue
 		}
 		x.lo = binary.BigEndian.AppendUint32(binary.BigEndian.AppendUint32(x.lo[:0], uint32(under)), uint32(e.Pool))
@@ -100,9 +106,9 @@ func (x *Index) Unserved(pool core.PoolID, c core.ChunkID, ch Chunk) bool {
 	return ok && binary.LittleEndian.Uint64(v) == ch.Listed
 }
 
-// lostAt is the newest LSN applied by the replay that last found the disk lost, false if none did.
-func (x *Index) lostAt() (uint64, bool) {
-	x.lo = binary.BigEndian.AppendUint32(x.lo[:0], uint32(LostPool))
+// markedAt is the LSN markSince last kept under pool ID under, false if it kept none.
+func (x *Index) markedAt(under core.PoolID) (uint64, bool) {
+	x.lo = binary.BigEndian.AppendUint32(x.lo[:0], uint32(under))
 	v, ok := x.tree.Get(x.lo)
 	if !ok {
 		return 0, false
@@ -112,8 +118,11 @@ func (x *Index) lostAt() (uint64, bool) {
 
 // MarkLost keeps that a replay passed a lost record and applied records up to LSN lsn: every PG of
 // the disk is lost until it logs a decision past lsn, whatever restarts come first.
-func (x *Index) MarkLost(lsn uint64) {
-	x.lo = binary.BigEndian.AppendUint32(x.lo[:0], uint32(LostPool))
+func (x *Index) MarkLost(lsn uint64) { x.markSince(LostPool, lsn) }
+
+// markSince keeps under pool ID under that each PG of the disk has decided nothing since LSN lsn.
+func (x *Index) markSince(under core.PoolID, lsn uint64) {
+	x.lo = binary.BigEndian.AppendUint32(x.lo[:0], uint32(under))
 	var gone [][]byte
 	x.tree.Iter(&x.it)
 	for ok := x.it.SeekGE(x.lo); ok && bytes.HasPrefix(x.it.Key(), x.lo); ok = x.it.Next() {
@@ -130,22 +139,31 @@ func (x *Index) MarkLost(lsn uint64) {
 
 // LostDecided keeps that decision marker e, logged at LSN lsn, ends its PG's lostness, if the disk
 // is lost and lsn is past the replay that found it so.
-func (x *Index) LostDecided(e *disklog.Entry, lsn uint64) {
-	if found, ok := x.lostAt(); !ok || lsn <= found {
+func (x *Index) LostDecided(e *disklog.Entry, lsn uint64) { x.decidedSince(LostPool, e, lsn) }
+
+// decidedSince keeps under pool ID under decision marker e, logged at LSN lsn, if that is past what markSince kept.
+func (x *Index) decidedSince(under core.PoolID, e *disklog.Entry, lsn uint64) {
+	if at, ok := x.markedAt(under); !ok || lsn <= at {
 		return
 	}
 	x.val = binary.LittleEndian.AppendUint32(x.val[:0], e.Interval)
-	x.must(x.tree.Put(x.lostPGKey(e.Pool, e.Owner, uint32(e.Length)), x.val))
+	x.must(x.tree.Put(x.pgKeyUnder(under, e.Pool, e.Owner, uint32(e.Length)), x.val))
 }
 
 // LostPG reports whether the disk is lost and has logged no decision since of PG pg of the pool's
 // pgs PGs, or of the PG it split from.
 func (x *Index) LostPG(pool core.PoolID, pg, pgs uint32) bool {
-	if _, ok := x.lostAt(); !ok {
+	return x.undecidedSince(LostPool, pool, pg, pgs)
+}
+
+// undecidedSince reports whether markSince kept a mark under pool ID under, and the disk has logged no decision since of PG
+// pg of the pool's pgs PGs, or of the PG it split from.
+func (x *Index) undecidedSince(under, pool core.PoolID, pg, pgs uint32) bool {
+	if _, ok := x.markedAt(under); !ok {
 		return false
 	}
 	for {
-		if _, ok := x.tree.Get(x.lostPGKey(pool, pg, pgs)); ok {
+		if _, ok := x.tree.Get(x.pgKeyUnder(under, pool, pg, pgs)); ok {
 			return false
 		}
 		if pgs <= 1 {
@@ -155,20 +173,22 @@ func (x *Index) LostPG(pool core.PoolID, pg, pgs uint32) bool {
 	}
 }
 
-func (x *Index) lostPGKey(pool core.PoolID, pg, pgs uint32) []byte {
+func (x *Index) pgKeyUnder(under, pool core.PoolID, pg, pgs uint32) []byte {
 	k := x.decisionKey(pool, pg, pgs)
-	binary.BigEndian.PutUint32(k, uint32(LostPool))
+	binary.BigEndian.PutUint32(k, uint32(under))
 	return k
 }
 
-// lostOrDoubtKey reports whether k, v is a key and value the index keeps under DoubtPool or LostPool.
+// lostOrDoubtKey reports whether k, v is a key and value the index keeps under DoubtPool, LostPool or StoodPool.
 func lostOrDoubtKey(k, v []byte) bool {
 	switch {
 	case len(k) < 4:
 		return false
 	case core.PoolID(binary.BigEndian.Uint32(k)) == DoubtPool:
 		return len(k) == doubtKeySize && len(v) == 8
-	case core.PoolID(binary.BigEndian.Uint32(k)) != LostPool:
+	case core.PoolID(binary.BigEndian.Uint32(k)) == StoodPool && len(k) == doubtKeySize:
+		return false
+	case core.PoolID(binary.BigEndian.Uint32(k)) != LostPool && core.PoolID(binary.BigEndian.Uint32(k)) != StoodPool:
 		return false
 	case len(k) == decisionSize:
 		return len(v) == 4 && k[8] <= 31 && binary.BigEndian.Uint32(k[9:]) < 1<<k[8]

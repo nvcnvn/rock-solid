@@ -247,7 +247,7 @@ func (r *Replica) answerPeers(ctx *core.Context, out *ReplicaOutput) {
 		r.peerImages = r.st.Images(a.pg.Pool, a.pg.Index, uint32(len(p.PGs)), chunks, r.peerImages[:0])
 		r.noteMapped(a.pg.Pool, a.interval, chunks, out)
 		m := &Peering{Kind: KindPeerReply, ID: a.id, PG: PGFields{Epoch: r.table.Epoch, PG: a.pg, Interval: a.interval}, Disk: a.disk, Decided: decided, Run: r.run, Answer: r.answerOf(a.pg), Page: a.page, After: a.after,
-			Lost: r.st.LostPG(a.pg.Pool, a.pg.Index, uint32(len(p.PGs))), Last: !more, Chunks: chunks, Images: r.peerImages}
+			Lost: r.st.LostPG(a.pg.Pool, a.pg.Index, uint32(len(p.PGs))), Stood: r.stood(a.pg, uint32(len(p.PGs)), decided), Last: !more, Chunks: chunks, Images: r.peerImages}
 		if a.local {
 			r.takePage(ctx, r.cfg.Disk, m, out)
 			r.armPeer(ctx, ctx.Now+1, out)
@@ -356,7 +356,8 @@ func (r *Replica) peerReply(i int, rp peerReply, out *ReplicaOutput) {
 // judge has the replica's table say which of the lead's answers vouch and whether peering may decide from them, at each answer and, until it
 // decides, at each new table: one may record active an interval whose decision a disk that answered before has lost. Peering may decide once every up
 // member of the interval answered and a member up in each past interval that could have taken writes did, not answering lost: those since the last
-// activated one with min_live live members and one up. After a give-up of a stopped PG it waits for the disks left too (heardLeft).
+// activated one with min_live live members and one up. After a give-up of a stopped PG it waits for the disks left too (heardLeft), and after a metadata restore a disk's node stood still through for the members that
+// say which of its punches anyone was answered (held).
 func (r *Replica) judge(l *lead) {
 	pr := l.peer
 	pl, e := r.table.entry(l.pg)
@@ -385,7 +386,7 @@ func (r *Replica) judge(l *lead) {
 		}
 		_, up := x.primary()
 		return r.peers(e, past.Interval) && up && x.live() >= int(past.MinLive) && !answered(past.Members, false)
-	})
+	}) && len(r.held(e, pr.replies, r.peerDisks[:0])) == 0
 }
 
 // setLeads makes kept the replica's leads by its new table, which judges the answers each peering among them holds, and returns those before.

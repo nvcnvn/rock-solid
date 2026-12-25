@@ -2,15 +2,16 @@ package chunkstore
 
 import "github.com/nvcnvn/rock-solid/internal/core"
 
-// peeringLost, peeringLast and peeringMore are a Peering's flags, in the byte that carried Lost alone.
+// peeringLost, peeringLast and peeringMore are a Peering's flags, in the byte that carried Lost alone, and its Stood from bit peeringStood up.
 const (
 	peeringLost = 1 << iota
 	peeringLast
 	peeringMore
+	peeringStood = iota
 )
 
 func peeringFlags(p *Peering) byte {
-	var f byte
+	f := byte(p.Stood) << peeringStood
 	if p.Lost {
 		f |= peeringLost
 	}
@@ -72,8 +73,8 @@ func DecodePeering(b []byte, data int, p *Peering) error {
 		p.Answer = r.u64()
 	}
 	f := r.u8()
-	p.Lost, p.Last, p.More = f&peeringLost != 0, f&peeringLast != 0, f&peeringMore != 0
-	r.bad = r.bad || f > peeringLost|peeringLast|peeringMore || p.Last && p.Kind != KindPeerReply && p.Kind != KindPersist || p.More && (p.Kind != KindPersistAck || p.Decided != 0)
+	p.Lost, p.Last, p.More, p.Stood = f&peeringLost != 0, f&peeringLast != 0, f&peeringMore != 0, stood(f>>peeringStood)
+	r.bad = r.bad || p.Stood > stoodLed || p.Last && p.Kind != KindPeerReply && p.Kind != KindPersist || p.More && (p.Kind != KindPersistAck || p.Decided != 0)
 	p.Chunks = p.Chunks[:0]
 	for n := r.count(chunkPeerSize); n > 0; n-- {
 		c := ChunkPeer{Chunk: r.chunk(), Whole: r.u64(), Logged: r.u64()}
@@ -86,7 +87,7 @@ func DecodePeering(b []byte, data int, p *Peering) error {
 	}
 	p.Missing = r.chunkVersions(p.Missing[:0])
 	p.Images = r.chunkVersions(p.Images[:0])
-	if p.Disk == 0 || p.Kind != KindPeerReply && (len(p.Chunks) > 0 || p.Lost) || p.Kind != KindPersist && len(p.Missing) > 0 ||
+	if p.Disk == 0 || p.Kind != KindPeerReply && (len(p.Chunks) > 0 || p.Lost || p.Stood != 0) || p.Kind != KindPersist && len(p.Missing) > 0 ||
 		p.Kind != KindPeerReply && p.Kind != KindPersist && len(p.Images) > 0 ||
 		p.Decided != 0 && p.Kind != KindPeerReply && p.Kind != KindPersistAck {
 		r.bad = true

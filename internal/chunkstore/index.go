@@ -363,7 +363,7 @@ func (x *Index) Apply(ev *disklog.Event) error {
 			x.freeze(e.Pool, e.Chunk, e.Version, e.Epoch)
 		case disklog.EntryMissing, disklog.EntryAhead, disklog.EntryImage:
 			x.unmarked = append(x.unmarked, *e)
-		case disklog.EntryDecision:
+		case disklog.EntryDecision, disklog.EntryStood:
 			x.decideDoubt(e, ev.LSN)
 		case disklog.EntryWriter:
 			x.waitWhole(e)

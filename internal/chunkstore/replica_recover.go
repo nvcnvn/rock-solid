@@ -642,6 +642,7 @@ func (r *Replica) SetSessions(ctx *core.Context, t SessionTable, answers uint64,
 	if answers == 0 && r.st.fence.Next == 0 {
 		return
 	}
+	r.stands(ctx, &t)
 	r.setSessions(t, answers)
 	r.wantSessions = false
 	r.unpark(ctx, out)

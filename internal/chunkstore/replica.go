@@ -259,30 +259,29 @@ type Replica struct {
 	wantSessions, expiring         bool
 	sessionAsk, answered, unparked uint64
 	// holder is the leases this disk holds as a primary, from the loops in grantors, which also holds the loops in shared; grantor the grants it gives; leaseAt when LeaseTimer is armed for, 0 when it is not; beatAt when the next heartbeat to its holders is due.
-	holder          *lease.Holder
-	grantor         *lease.Grantor
-	lcfg            lease.Config
-	rng             *core.Rand
-	grantors        []core.NodeID
-	shared          []core.NodeID
-	holders         []core.NodeID
-	undecoded       Undecoded
-	leaseID, peerID uint64
-	leaseAt, beatAt core.Tick
+	holder                    *lease.Holder
+	grantor                   *lease.Grantor
+	lcfg                      lease.Config
+	rng                       *core.Rand
+	grantors, shared, holders []core.NodeID
+	undecoded                 Undecoded
+	leaseID, peerID           uint64
+	leaseAt, beatAt           core.Tick
 	// answers is the peering requests this disk has yet to answer as a member, peerAt when PeerTimer is armed for, seen the table epoch each holder last reported, persists the missing lists its store persists, drops the chunks it drops for give-ups; peerID numbers peering's requests, persists and drops.
 	pager    pager
 	peerAt   core.Tick
 	seen     []seenEpoch
 	persists []persistReq
 	drops    []giveUpDrop
-	// run names the store's run in its answers to peering, one more as it rebuilds its index, and joined is the newest interval of each PG whose list it persisted in it, by PG; heard is the peerings it heard asks of.
-	run        uint64
-	joined     []joined
-	heard      []heardPeerings
-	peerDisks  []uint32
-	peerChunks []ChunkPeer
-	peerImages []ChunkVersion
-	peerMsg    Peering
+	// run names the store's run in its answers to peering, one more as it rebuilds its index, and joined is the newest interval of each PG whose list it persisted in it, by PG; heard is the peerings it heard asks of; led is the intervals it led as it heard, in run ledRun, of a metadata restore its node stood still through.
+	run, ledRun uint64
+	led         []pgInterval
+	joined      []joined
+	heard       []heardPeerings
+	peerDisks   []uint32
+	peerChunks  []ChunkPeer
+	peerImages  []ChunkVersion
+	peerMsg     Peering
 	// recs is the recoveries under way, released the held writes a recovery lets go.
 	recs     []recovery
 	released []heldMsg
