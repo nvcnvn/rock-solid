@@ -60,6 +60,10 @@ brief() { echo "$2" >"$T/brief"; out=$("$T/repo/scripts/dev/cloudbrief.sh" "$1" 
 there() { git -C "$T/origin.git" show "cloud/briefs:$1" 2>&1; }
 brief b1 "do this" || bad "a brief was not pushed"; has "where it is" '^origin/cloud/briefs:briefs/b1.md$'; brief b1 "read this" notes || bad "a note was not pushed"
 [ "$(there briefs/b1.md) $(there notes/b1.md)" = "do this read this" ] || bad "the briefs: $(there briefs/b1.md) $(there notes/b1.md)"
+brief b1 "and this" notes; [ "$(there notes/b1.md)" = "read this
+
+and this" ] || bad "a second note does not stand behind the first: $(there notes/b1.md)"
+brief b1 "do that"; [ "$(there briefs/b1.md)" = "do that" ] || bad "a new brief does not take the place of the old one: $(there briefs/b1.md)"
 brief b2 "ask shed.example" && bad "a private value went out"; [[ $(there briefs/b2.md) == fatal* ]] || bad "it is on the branch"
 brief ../b3 x && bad "a name with a path is taken"
 
