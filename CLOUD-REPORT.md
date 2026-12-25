@@ -1,4 +1,4 @@
-RUNNING: all checks but the fresh seeds are done, and nothing in them stands against landing
+RUNNING: all checks but the fresh seeds are done, and nothing in them stands against landing; the seeds need until about 11:00 UTC on 2026-12-25
 
 # keepjoin2: the kept buffers (#497) on `base-batch1225h-2`
 
@@ -71,7 +71,7 @@ On `9e79337ce` unless named; 4 CPUs, several side by side, so the times are long
 
 | Check | Result |
 | --- | --- |
-| Fresh seeds from 851909445 of each of the 30 seeded tests of `internal/fsclient`, 500 as is and 500 with `-kept`; the three runs that keep their buffers anyway once | running, in rounds of 25 seeds over all tests: 675 of 28,500 passed so far, 0 parts failed |
+| Fresh seeds from 851909445 of each of the 30 seeded tests of `internal/fsclient`, 500 as is and 500 with `-kept`; the three runs that keep their buffers anyway once | running, in rounds of 25 seeds over all tests: 6,300 of 28,500 passed so far, 0 parts failed |
 | `internal/fsclient` whole, 929 tests, as is and with `-kept` | none failed. As is, the slow 81 ran before the last seeds moved: only the plants' scan failed, and it passes since |
 | `internal/node` (219 tests), `cmd/rock-solid` (232) | passed |
 | Every other package of `internal/` and `tools/`, `internal/sim` among them | passed |
@@ -81,7 +81,7 @@ On `9e79337ce` unless named; 4 CPUs, several side by side, so the times are long
 | `scripts/conform.sh plants recall`, `plants purge` | passed. `keepbuf` and `loss` have no trace check yet, which is the item **Conformance** |
 | `scripts/pathcost.sh --check`, every model with a path; `scripts/fault-cost.sh` | passed |
 | `scripts/fuse-review.sh kernel`, real `/dev/fuse`, kernel 6.18 | passed, no test skipped |
-| `scripts/lint.sh`, `MODEL_GATE_BASE` at the base | passed, 13m49.052s |
+| `scripts/lint.sh`, `MODEL_GATE_BASE` at the base | passed, 13 min 49 s |
 
 **The refused recording:** `CONFORM_DIR=<dir> go test ./internal/fsclient -run '^TestConformPurgeTruncate$' -seed 587399339 -seeds.first=587399322`, then `scripts/conform.sh <dir>/purge-truncate-587399339.trace`: no step for line 339 of 406, a settle put while another
 node writes past the size. `syncjoin-c`'s `purgedata` refuses it too. I did not look for the cause.
@@ -90,7 +90,7 @@ node writes past the size. `syncjoin-c`'s `purgedata` refuses it too. I did not 
 
 - A real memfd, arm64, the `deep` configurations.
 - TLC on the recordings of seeds 0 to 39, as they are the base's bytes.
-- Each commit by itself: only the tip was built and tested.
+- Each commit by itself: each is formatted and passes `go vet`, tests too; the tests ran on the tip alone.
 
 ## Meeting `attrfix-b`
 
