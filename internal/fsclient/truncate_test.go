@@ -590,34 +590,63 @@ const invPurgeMisses = "a purge never misses a chunk written before a crash"
 // scanner reads at most limit keys of [start, end) from a MetaStore state.
 type scanner func(start, end []byte, limit int, r *meta.ScanResult) error
 
+// stored is the attributes of ino in a MetaStore state, if it holds them, and ino's purge entry if one is pending.
+func stored(scan scanner, ino uint64) (a meta.Attr, e meta.Purge, pending, ok bool, err error) {
+	k, _ := meta.AppendKey(nil, &meta.Key{Space: meta.SpaceFS, Volume: vol, Inode: ino, Tag: meta.InodeAttr})
+	var r meta.ScanResult
+	if err = scan(k, append(bytes.Clone(k), 0), 1, &r); err != nil {
+		return
+	}
+	ok = len(r.KVs) == 1 && meta.DecodeAttr(r.KVs[0].Value, &a) == nil
+	k, _ = meta.AppendKey(nil, &meta.Key{Space: meta.SpaceFS, Volume: vol, Inode: ino >> meta.SeqBits << meta.SeqBits, Tag: meta.SlotPurge, ID: ino})
+	if err = scan(k, append(bytes.Clone(k), 0), 1, &r); err != nil || len(r.KVs) == 0 {
+		return
+	}
+	e, derr := meta.DecodePurge(r.KVs[0].Value)
+	return a, e, derr == nil, ok, nil
+}
+
+// purges reports whether entry e has its purge free chunk.
+func purges(e *meta.Purge, chunk uint64) bool {
+	return e.Start == 0 && e.End > chunk && (chunk < e.HoleLo || chunk >= e.HoleHi)
+}
+
+// notePurges notes what the purge entries pending in a state cover, before the purges run and remove them: of a file
+// removed, the entry, in freed; of one that is still there, as the kernel's own truncate after a failed direct write
+// leaves it, it takes from wrote the chunks the truncate cut, which a later write must raise the allocation over again.
+// Not newest, the state is behind another, so a write may have come since its cuts, and it notes none of them.
+func notePurges(scan scanner, newest bool, wrote map[uint64]map[uint64]bool, freed map[uint64]meta.Purge) error {
+	for ino, chunks := range wrote {
+		if _, noted := freed[ino]; noted {
+			continue
+		}
+		a, e, pending, ok, err := stored(scan, ino)
+		switch {
+		case err != nil:
+			return err
+		case pending && !ok:
+			freed[ino] = e
+		case pending && newest:
+			maps.DeleteFunc(chunks, func(chunk uint64, _ bool) bool { return purges(&e, chunk) && !a.Holds(chunk, chunk) })
+		}
+	}
+	return nil
+}
+
 // purgeMisses checks that every chunk wrote names as holding data of an inode lies in the
 // inode's allocation, or, once the inode is removed, within its purge entry, freed's once the purger
 // removed it.
 func purgeMisses(scan scanner, wrote map[uint64]map[uint64]bool, freed map[uint64]meta.Purge) error {
 	for _, ino := range slices.Sorted(maps.Keys(wrote)) {
-		k, _ := meta.AppendKey(nil, &meta.Key{Space: meta.SpaceFS, Volume: vol, Inode: ino, Tag: meta.InodeAttr})
-		var r meta.ScanResult
-		if err := scan(k, append(bytes.Clone(k), 0), 1, &r); err != nil {
+		a, e, entry, attr, err := stored(scan, ino)
+		if err != nil {
 			return err
-		}
-		var a meta.Attr
-		attr := len(r.KVs) == 1 && meta.DecodeAttr(r.KVs[0].Value, &a) == nil
-		p, _ := meta.AppendKey(nil, &meta.Key{Space: meta.SpaceFS, Volume: vol, Inode: ino >> meta.SeqBits << meta.SeqBits, Tag: meta.SlotPurge, ID: ino})
-		if err := scan(p, append(bytes.Clone(p), 0), 1, &r); err != nil {
-			return err
-		}
-		var e meta.Purge
-		entry := len(r.KVs) == 1
-		if entry {
-			var err error
-			e, err = meta.DecodePurge(r.KVs[0].Value)
-			entry = err == nil
 		}
 		if f, ok := freed[ino]; ok && !attr {
 			e, entry = f, true
 		}
 		for _, chunk := range slices.Sorted(maps.Keys(wrote[ino])) {
-			if attr && a.Holds(chunk, chunk) || entry && e.Start == 0 && e.End > chunk && (chunk < e.HoleLo || chunk >= e.HoleHi) {
+			if attr && a.Holds(chunk, chunk) || entry && purges(&e, chunk) {
 				continue
 			}
 			return fmt.Errorf("chunk %d of inode %#x lies outside its allocation and its purge entry", chunk, ino)

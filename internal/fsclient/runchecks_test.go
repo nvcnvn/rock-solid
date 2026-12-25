@@ -44,22 +44,17 @@ func (r *fsRun) purged() error {
 	return purgeMisses(s.Scan, r.last, r.freed)
 }
 
-// noteFreed notes the purge entry of each file the daemons wrote that s holds no more, before the
-// purger that is about to run on s removes it.
-func (r *fsRun) noteFreed(s *meta.Shard) {
-	for ino := range r.last {
-		if _, noted := r.freed[ino]; noted {
-			continue
-		}
-		if _, p, pending, ok := r.look(s, ino); !ok && pending {
-			r.freed[ino] = p
-		}
+// notePurges is notePurges of s, on which the purger is about to run.
+func (r *fsRun) notePurges(s *meta.Shard) {
+	idx, _ := s.Applied()
+	if err := notePurges(s.Scan, idx >= r.maxApplied, r.last, r.freed); err != nil && r.purgeErr == nil {
+		r.purgeErr = err
 	}
 }
 
 // settles notes that a daemon settles a file, from which on the shard's leader runs its purger.
 // Before that a run without truncates keeps every purge entry, so that purged sees what each one
-// covers; after it, noteFreed notes the deleted files'.
+// covers; after it, notePurges notes that.
 func (d *daemon) settles() {
 	d.r.purging = d.r.purging || slices.ContainsFunc(d.g.m.ops, func(o *op) bool { return o.look.settling })
 }
