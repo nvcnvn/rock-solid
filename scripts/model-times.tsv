@@ -146,6 +146,8 @@ epoch/ci-refills-stay-none.cfg	357
 epoch/ci-refills-together.cfg	67
 epoch/ci-refills-two.cfg	119
 epoch/ci-refills.cfg	351
+epoch/ci-renew.cfg	15
+epoch/ci-renew-faults.cfg	70
 epoch/ci-replay-keeps-later-list.cfg	139
 epoch/ci-resend-faults.cfg	250
 epoch/ci-resend-fence-trim.cfg	506
@@ -304,6 +306,8 @@ epoch/neg-refill-sole-holder.cfg	49
 epoch/neg-remove-before-recovered.cfg	4
 epoch/neg-remove-before-ask-heard.cfg	17
 epoch/neg-remove-past-ask.cfg	31
+epoch/neg-renew-resent.cfg	15
+epoch/neg-renew-taken.cfg	9
 epoch/neg-reorder-after-other-primary.cfg	78
 epoch/neg-repair-any-version.cfg	4
 epoch/neg-repair-late.cfg	4
