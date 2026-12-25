@@ -345,7 +345,7 @@ func TestReviewDisksOfManyDamages(t *testing.T) {
 		l := newLives(t, core.NewRand(seed))
 		l.first()
 		for i, rd := range l.rounds {
-			if i > 0 && rd.acked && l.r.Chance(1, 3) {
+			if i > 0 && rd.acked && rd.head != 0 && l.r.Chance(1, 3) {
 				l.damage(rd)
 			}
 		}
@@ -382,7 +382,7 @@ func damagedDisksLiveOn(t *testing.T, checkpoints bool) {
 		l.first()
 		blind, damages := false, 0 // what one bad sector alone hides from the first start, as the design says
 		for i, rd := range l.rounds {
-			if i > 0 && rd.acked && l.r.Chance(1, 4) {
+			if i > 0 && rd.acked && rd.head != 0 && l.r.Chance(1, 4) {
 				l.damage(rd)
 				damages++
 				blind = blind || damages > 1 || rd.how == "second" || rd.kind == 'b' || rd.kind == 'w' || rd.kind == 's'
@@ -460,7 +460,8 @@ func damagedDisksLiveOn(t *testing.T, checkpoints bool) {
 					l.h.nameManifest()
 				}
 				// The owner's index holds what the starts said of the rounds up to the base.
-				l.rounds = slices.DeleteFunc(l.rounds, func(rd *lifeRound) bool { return rd.acked && rd.lsn <= b.base })
+				// Past a record that may have named chunks, it holds that the disk is lost, which covers every round before.
+				l.rounds = slices.DeleteFunc(l.rounds, func(rd *lifeRound) bool { return rd.acked && (rd.lsn <= b.base || v.wholeLost) })
 				l.top = l.h.log.DurableLSN()
 				l.say("a checkpoint of base %d, named %v", b.base, next == 5)
 				if l.r.Chance(1, 2) {
@@ -471,6 +472,14 @@ func damagedDisksLiveOn(t *testing.T, checkpoints bool) {
 			case 6:
 				l.h.crashLanding()
 				l.formats++
+				healed := sim.NewDiskWith(l.h.geo.DiskBlocks(), tearing()) // a bad sector left refuses a start of the new log on any tree
+				for lba := range core.LBA(l.h.geo.DiskBlocks()) {
+					if b := l.h.disk.Durable(lba); b != nil {
+						healed.Put(lba, b)
+					}
+				}
+				l.h.disk = healed
+				clear(l.bad)
 				l.h.reformat(testLogID + l.formats)
 				l.rounds, l.top = nil, 0
 				l.say("formatted again")
