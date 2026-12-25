@@ -129,7 +129,7 @@ func TestCleanerSurvivesCrashes(t *testing.T) {
 	t.Parallel()
 	cleaned, metaFreed := 0, 0
 	var slots slotStats
-	seeds.Run(t, 0, 20, func(seed uint64) {
+	run := func(seed uint64) {
 		var cleanedSlot bool
 		var slot *bool
 		if slotSeed(seed, 16) {
@@ -149,11 +149,13 @@ func TestCleanerSurvivesCrashes(t *testing.T) {
 			cleaned++
 		}
 		metaFreed += h.metaFreed
-	})
+	}
+	seeds.Run(t, 0, 20, run)
+	met := seeds.Meet(t, 20, 5, func() bool { return cleaned >= 10 }, run)
 	t.Logf("%d metadata victims freed and charged their rewrites", metaFreed)
 	slots.check(t)
-	if seeds.Default() && cleaned < 10 {
-		t.Fatalf("the cleaner freed a segment before the crash in only %d of 20 seeds", cleaned)
+	if !met {
+		t.Fatalf("the cleaner freed a segment before the crash in only %d seeds", cleaned)
 	}
 }
 

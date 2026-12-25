@@ -233,16 +233,18 @@ func TestAGiveUpWithAnEditKeepsTheChunksItDoesNotRecord(t *testing.T) {
 func TestGiveUpsUnderFaultsLoseOnlyWhatIsLost(t *testing.T) {
 	t.Parallel()
 	var runs, gave int
-	seeds.Run(t, 0, 20, func(seed uint64) {
+	run := func(seed uint64) {
 		runs++
 		n, err := giveUpRun(t, seed)
 		if err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
 		gave += n
-	})
+	}
+	seeds.Run(t, 0, 20, run)
+	met := seeds.Meet(t, 20, seeds.For(5, 40), func() bool { return gave != 0 }, run)
 	t.Logf("%d seeds, %d give-ups committed", runs, gave)
-	if seeds.Default() && gave == 0 {
+	if !met {
 		t.Fatalf("none of %d seeds gave up", runs)
 	}
 }

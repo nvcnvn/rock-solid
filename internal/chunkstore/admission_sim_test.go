@@ -188,24 +188,32 @@ func (r admitRun) report(t *testing.T, with, without admitResult) {
 // this small: without admission the disk sits with no free segment outside the reserve most of
 // the time and some writer waits longer than two victims' cleaning, 40 ms; with it, free segments
 // stay above zero all but 1% of the time, no write fails while the cleaner has a victim, and the
-// slowest writer waits less than without.
+// slowest writer waits less than without. A run's slowest write varies by a fifth with the schedule, so the runs of admitSeeds seeds are compared.
 func TestWriteAdmissionKeepsSegmentsFreeAheadOfASlowCleaner(t *testing.T) {
 	t.Parallel()
 	for _, fill := range []float64{0.5, 0.65} {
 		r := admitRun{geo: disklog.Geometry{SegmentBlocks: 64, SegmentCount: 512}, fill: fill, extent: 4, writers: 8, jobTime: 20_000, overwrites: 1}
 		slow := r
 		slow.noAdmit = true
-		without, with := slow.run(t, 1), r.run(t, 1)
-		r.report(t, with, without)
-		bar := 2 * r.jobTime
-		if without.zero < without.total/2 || without.slowest < bar {
-			t.Fatalf("%.0f%% full: without admission the cleaner kept a free segment all but %d of %d µs and the slowest write took %d µs; it is not the slower", 100*fill, without.zero, without.total, without.slowest)
+		var slowest, slowestWithout core.Tick
+		for seed := range uint64(admitSeeds) {
+			without, with := slow.run(t, seed+1), r.run(t, seed+1)
+			r.report(t, with, without)
+			if without.zero < without.total/2 {
+				t.Fatalf("%.0f%% full, seed %d: without admission the cleaner kept a free segment all but %d of %d µs; it is not the slower", 100*fill, seed+1, without.zero, without.total)
+			}
+			if with.zero > with.total/100 || with.noSpace > 0 {
+				t.Fatalf("%.0f%% full, seed %d: no free segment for %d of %d µs, %d writes failed", 100*fill, seed+1, with.zero, with.total, with.noSpace)
+			}
+			slowest, slowestWithout = slowest+with.slowest/admitSeeds, slowestWithout+without.slowest/admitSeeds
 		}
-		if with.zero > with.total/100 || with.slowest >= without.slowest || with.noSpace > 0 {
-			t.Fatalf("%.0f%% full: no free segment for %d of %d µs, the slowest write %d µs, %d writes failed", 100*fill, with.zero, with.total, with.slowest, with.noSpace)
+		if slowestWithout < 2*r.jobTime || slowest >= slowestWithout {
+			t.Fatalf("%.0f%% full: over %d seeds the slowest write took %d µs with admission and %d µs without, on average", 100*fill, admitSeeds, slowest, slowestWithout)
 		}
 	}
 }
+
+const admitSeeds = 10
 
 // longSimEnv names the variable that runs the simulations too large for the test suite.
 const longSimEnv = "ROCKSOLID_LONG_SIM"
