@@ -345,6 +345,9 @@ func (s *Store) recoveredLog(ctx *core.Context) (*disklog.Log, error) {
 // whose replayed decision ended its lostness, and opens with all the index keeps so: once a
 // checkpoint passes the record, the next replay no longer finds it.
 func (s *Store) keepLost() {
+	if s.lost.lsn != 0 {
+		s.noteGaps(nil)
+	}
 	// doubted is whether each chunk named after the record may rest on it, as one with an entry there that is no write or
 	// punch, whose versions tell nothing.
 	doubted := map[PoolChunk]bool{}
@@ -357,7 +360,7 @@ func (s *Store) keepLost() {
 		c := PoolChunk{e.Pool, e.Chunk}
 		d, ok := doubted[c]
 		if !ok {
-			d = s.plant.proofIgnored || !s.unbroken(e.Pool, e.Chunk)
+			d = s.plant.proofIgnored || !s.unbroken(e.Pool, e.Chunk, true)
 			doubted[c] = d
 		}
 		if !d {
@@ -370,14 +373,21 @@ func (s *Store) keepLost() {
 	s.lost.after = s.ix.Lost(s.lost.after[:0])
 }
 
-// unbroken reports whether chunk c, only written and punched after a lost record, had nothing in the record, so that the disk
-// holds the chunk whole all the same. The PG's newest decision was logged before the record, so at it the disk held the kept
-// version or listed the chunk, and it still lists nothing. A disk takes a chunk's versions of that interval without a gap,
-// so those it holds are all when each has the number after the one before, starting at the interval's first or after the
-// one the index maps, and each write is there in full, from the entry naming its writer to its last. That entry does not say
-// where the write begins, so its first blocks must lie in the same record. The next one is not enough: once a restart left the lost
-// blocks out, the store may log the writer and the blocks after them again in two records that follow each other.
-func (s *Store) unbroken(pool core.PoolID, c core.ChunkID) bool {
+// unbroken reports whether chunk c, only written and punched since the PG's newest decision, had nothing in a lost record that
+// the disk would miss, so that it holds the chunk whole all the same. The decision was logged before the record, so at it the disk
+// held the kept version or listed the chunk, and it still lists nothing. A disk takes a chunk's versions of that interval without a
+// gap, so those it holds are all when each has the number after the one before, starting at the interval's first or after the
+// one the index maps, and each write is there in full, from the entry naming its writer to its last. Entries of versions the index
+// replay started from maps whole count for nothing, as replay leaves them out (unindexed).
+//
+// A writer's entry does not say where the write begins, so unless the first blocks found start the chunk, where they lie must tell
+// that none came before them.
+// For a chunk named after a lost record (after), they must lie in the writer's own record. The next one is not enough: once a restart
+// left the lost blocks out, the store may log the writer and the blocks after them again in two records that follow each other.
+// A chunk with no entry after a lost record misses only what was logged again and lost past all that is left of it. The store logs
+// a write's entries again from the writer on, so the writer then lies past the blocks left: found before them, it misses nothing.
+// Such a chunk's newest write may also lack its end, as the disk reports that one not whole in any case.
+func (s *Store) unbroken(pool core.PoolID, c core.ChunkID, after bool) bool {
 	const finest = 1 << 31
 	pg := core.PGIndexOf(c.Hash(), finest)
 	in := s.ix.Decided(pool, pg, finest)
@@ -393,10 +403,13 @@ func (s *Store) unbroken(pool core.PoolID, c core.ChunkID) bool {
 	var at uint64
 	for _, i := range s.heldOf(PoolChunk{pool, c}) {
 		e, lsn := &s.held[i].entry, s.held[i].lsn
+		if e.Version <= s.indexed[PoolChunk{pool, c}] {
+			continue
+		}
 		switch {
 		case open == nil && (e.Kind != disklog.EntryWriter || e.Version != last+1):
 			return false
-		case open != nil && open.Kind == disklog.EntryWriter && lsn != at:
+		case open != nil && open.Kind == disklog.EntryWriter && e.First > 0 && (lsn < at || after && lsn != at):
 			return false
 		case open != nil && (e.Version != open.Version || e.Kind == disklog.EntryWriter || open.Kind != disklog.EntryWriter && e.First != open.First+open.Count):
 			return false
@@ -405,7 +418,7 @@ func (s *Store) unbroken(pool core.PoolID, c core.ChunkID) bool {
 			last, open = e.Version, nil
 		}
 	}
-	return open == nil
+	return open == nil || !after
 }
 
 func ofPG(e *disklog.Entry, pool core.PoolID, pg, pgs uint32) bool {
@@ -474,6 +487,7 @@ func (s *Store) noteLost(ev *disklog.Event) {
 		case e.Kind == disklog.EntryDecision:
 			s.ix.LostDecided(e, ev.LSN)
 			if past {
+				s.noteGaps(e)
 				s.lost.marks = append(s.lost.marks, *e)
 				s.keepDoubts(e)
 			}
@@ -481,6 +495,22 @@ func (s *Store) noteLost(ev *disklog.Event) {
 				s.lost.decided = append(s.lost.decided, *e)
 			}
 		case past && e.Kind != disklog.EntryBlob:
+			s.lost.after = append(s.lost.after, *e)
+		}
+	}
+}
+
+// noteGaps takes for named after the lost record each chunk replay holds entries of that is not unbroken: of decision marker d's PG,
+// before the marker settles them, or with a nil d of all. The lost record may have held an entry logged again whose chunk has
+// no entry after it: what is left are parts of the write not logged again yet, or newer writes.
+func (s *Store) noteGaps(d *disklog.Entry) {
+	if s.plant.gapsUnseen {
+		return
+	}
+	for i := range s.held {
+		e := &s.held[i].entry
+		at := s.heldOf(PoolChunk{e.Pool, e.Chunk})
+		if at[len(at)-1] == int32(i) && (d == nil || ofPG(e, d.Pool, d.Owner, uint32(d.Length))) && !s.unbroken(e.Pool, e.Chunk, false) {
 			s.lost.after = append(s.lost.after, *e)
 		}
 	}
