@@ -185,3 +185,37 @@ func TestReview508LeadersThatChange(t *testing.T) {
 		t.Logf("a new leader every %d s: a mount not heard from in %3d of 120 s, %d s on end; in %d of them the pool's figures are not ready, so writes_wait is false", every, unheard, longest, notReady)
 	}
 }
+
+// Once a mount echoed a grant of this leader nothing it is counted at stands for an earlier one's, though the count is above
+// its last grant and the one it says it holds: an answer that raised its grant was lost, and the next lowered it. What a mount
+// not heard from says it buffers is known too. No test of the change fails with either rule taken out of Control.assumed.
+func TestReview508WhatAMountSaidIsNotUnheard(t *testing.T) {
+	r := newGrantRun(t, mib(4096), 0, 90, 2, mib(1024))
+	r.rounds(3, []uint64{mib(20), mib(20)}, []uint64{0, 0})
+	r.failover()
+	r.hearAll()
+	r.opened()
+	r.tick(FillCover)
+	r.fills()
+	r.tick(FillCover)
+	r.fills()
+	unheard := func(when string, mounts int, want uint64) {
+		t.Helper()
+		if n, blocks := r.ctl.Unheard(1); n != mounts || blocks != want {
+			t.Errorf("%s: %d mounts not heard from hold back %d blocks, want %d and %d", when, n, blocks, mounts, want)
+		}
+	}
+	r.beat(1, PoolBeat{Buffered: mib(30), Held: mib(20)})
+	unheard("one mount's first heartbeat, 30 MiB buffered", 2, 2*WritebackBuffer-mib(30))
+	r.beat(1, PoolBeat{Held: r.beat(1, PoolBeat{})})
+	var g uint64
+	for range 3 {
+		g = r.beat(0, PoolBeat{Ask: mib(10), Held: g})
+	}
+	unheard("both echoed", 0, 0)
+	if up := r.beat(0, PoolBeat{Ask: mib(20), Held: g}); up <= g {
+		t.Fatalf("no raise: %d to %d", g, up)
+	}
+	r.beat(0, PoolBeat{Ask: mib(5), Held: g})
+	unheard("a raise lost, then a cut", 0, 0)
+}
