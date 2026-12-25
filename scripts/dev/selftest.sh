@@ -21,8 +21,9 @@ for f in ./*-selftest.sh; do
 done
 [ -z "$failed" ]
 python3 preempt.py --selftest >"$t/out"
+python3 flow.py --selftest
 for f in *.py; do python3 -c 'import sys; compile(open(sys.argv[1]).read(), sys.argv[1], "exec")' "$f"; done
 sc=no
 ! command -v shellcheck >/dev/null || { shellcheck -S warning ./*.sh; sc=; }
 [ -z "$skip" ] || echo "selftest: NOT RUN: $skip: $(git --version) has no cherry-pick --empty; the gate runs it"
-echo "selftest: $(ls ./*-selftest.sh | wc -l | tr -d " ") shell tests, preempt.py, ${sc:+$sc }shellcheck: ok"
+echo "selftest: $(ls ./*-selftest.sh | wc -l | tr -d " ") shell tests, preempt.py, flow.py, ${sc:+$sc }shellcheck: ok"

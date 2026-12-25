@@ -55,6 +55,8 @@ def agents():
                            "RunAtLoad": True, "StandardErrorPath": f"{HOME}/Library/Logs/rs-night-dispatch.err"},
         "health": {"ProgramArguments": ["/opt/homebrew/bin/python3", f"{TOOLS}/health.py", "--hours", "6"], **path(BREW),
                    "StartCalendarInterval": [{"Hour": h, "Minute": 43} for h in (1, 7, 13, 19)], **log("rs-health")},
+        "flow": {"ProgramArguments": ["/opt/homebrew/bin/python3", f"{TOOLS}/flow.py"], **path(BREW),
+                 "StartCalendarInterval": {"Hour": 20, "Minute": 0}, "StandardOutPath": f"{STATE}/runs/flow-daily.log", "StandardErrorPath": f"{STATE}/runs/flow-daily.log"},
         # rs-ci.sh says what its two do.
         "rs-ci": {"ProgramArguments": ["/bin/bash", f"{TOOLS}/rs-ci.sh", "tick"], **path(system), "RunAtLoad": True,
                   "StartInterval": 60, "AbandonProcessGroup": True, "ProcessType": "Background", **log("rs-ci")},

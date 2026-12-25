@@ -51,6 +51,9 @@
   unticked checklist item that owes them.
 
 ## Gate
+- A commit that fixes a bug says `Fixes #N` and, in a line of its own, `Introduced-by: <commit>`, the one that brought the bug to
+  main, when a run of the failing test or the history shows it; leave the line out rather than guess. `scripts/dev/flow.py`
+  counts from it how often a landed change causes a bug, and how long until it is found.
 - A change reaches main only through `scripts/land.sh <name>` after pushing it as `gate/<name>`
   (`git push origin HEAD:gate/<name>`): it lands only when the `gate` workflow and every workflow whose
   paths the change touches (`posix`, `maelstrom`, `getting-started`) passed on that exact commit, and no run there failed.
