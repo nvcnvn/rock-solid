@@ -368,6 +368,9 @@ func walkCases(rounds int) []walkCase {
 	return cs
 }
 
+// TestReviewWalk writes to WALK_OUT the outcome of each start of each disk of WALK_ROUNDS rounds in flight, the first
+// WALK_CUTS starts cut at each of their writes. WALK_CASE names one disk; WALK_NOHEAD lands no header of a segment a
+// round in flight opened.
 func TestReviewWalk(t *testing.T) {
 	out := os.Getenv("WALK_OUT")
 	if out == "" {
@@ -387,7 +390,7 @@ func TestReviewWalk(t *testing.T) {
 	w := bufio.NewWriter(f)
 	n := 0
 	for i, c := range walkCases(rounds) {
-		if i%stride != 0 || i/stride%shards != shard {
+		if i%stride != 0 || i/stride%shards != shard || os.Getenv("WALK_CASE") != "" && os.Getenv("WALK_CASE") != c.String() {
 			continue
 		}
 		n++
