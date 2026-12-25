@@ -1,6 +1,6 @@
-RUNNING, verdict so far: DO NOT LAND: after a fence, the mount refuses every change while any file open at the adoption stays open, though nobody ever locked one
+DO NOT LAND: after a fence, the mount refuses every change while any file open at the adoption stays open, though nobody ever locked one
 
-Under review: 456e6e624 (#454) on cloud/base-adoptfloor. No mailbox note so far. Tests: `internal/fsclient/olderstate_review_test.go`.
+Under review: 456e6e624 (#454) on cloud/base-adoptfloor. No mailbox note was there at any fetch. Tests: `internal/fsclient/olderstate_review_test.go`.
 "Worse than main" was run by planting the commit's rule off (`unlistedTrusted`), which leaves the older behaviour.
 
 The rule itself holds where I attacked it: no write got through under an unlisted lock.
@@ -54,3 +54,34 @@ The rule itself holds where I attacked it: no write got through under an unliste
    held is a version committed before its successor started, so it is lower. With chunk writes and reads naming `max(g.floor, g.entered)` the handed floor adds nothing, and the state needs no version 7, which removes one of the four
    triggers of this whole case. It cannot go at once: the previous release still reads it. The spec needs the change first (`HandoffKeepsFloor`).
 7. Findings 2, 6 and 7. That programs get errors is told plainly.
+
+## Checks
+
+All on 456e6e624 itself, 4 CPUs shared between them, so the times are long. No failure in any.
+
+| Check | Result |
+| --- | --- |
+| Whole packages: fsclient and chunkstore (four parts each), frontend/fuse | pass; the longest part 1,929 s |
+| Dependents: cmd/rock-solid, meta, node, ops, csi, driver/tcp, driver/uring, loop and its two test packages, storetest, tools/fuselayers, tools/recalldata | pass; node 1,308 s |
+| Seeds: all 27 seeded tests of fsclient, 200 seeds each from 443025418 | pass, 5,400 seeds in 12,365 s. None of them adopts an older state (read), so they check only that nothing else moved |
+| Sessions model: every ci and neg configuration, 63, one TLC worker | pass; each neg breaks the invariant its first line names. Here the limit was 20,000 s, not the 600 s budget |
+| Scripted conformance, every `TestConformScripted*` | 62 traces, all accepted. `scripted-full-late`, `-next` and `-pending` reached their end but met the 400 s limit while TLC printed |
+| Rules taken out once | 19, 12 caught (finding 8) |
+| `scripts/lint.sh` on this branch over the reviewed tip; the model gate on the reviewed commit | pass |
+
+My first run of the fsclient and chunkstore packages hit Go's 10-minute limit beside other work; the runs in the table replace it.
+
+**Model against its base** (question 5). Distinct states are the same before and after for ci-read (425,848), ci-bye-lease (65,497), ci-bye-lock (62,186), ci-bye-txn (161,892), ci-txn-restart (1,504,844),
+ci-evict (4,355,364), ci-restart (7,449,047) and ci-faults (6,289,828): the new constant changes nothing there. ci-unlock-restart fell from 24,680,919 states (2,333 s here) to 8,786,689 (1,015 s).
+**NIT:** ci-unlock, with 38,511,995 states, is within the budget at 548 s in `scripts/model-times.tsv`, so the smaller configuration looks well under it: one with the unlock and a smaller other bound might fit (not tried).
+
+## Not checked
+
+- `deep-unlock-restart`: not run, as the brief says; nobody has shown here that it fits the deep budget.
+- That the neg configurations fail by the same trace as before: only the invariant was compared.
+- The commit message's claim that the model breaks through the floor alone once the scan is taken out.
+- A real FUSE mount, a real kernel's mmap or write-back, and a real rollback between two releases: the findings are from the mount's machine with a simulated kernel and metadata.
+- The way out in finding 1: read in `internal/meta/fsops.go`, not built or modelled.
+- The seeded tests of chunkstore beyond their default seeds; the seeded conformance traces; `pathcost.sh` and `fault-cost.sh`.
+
+Tokens: session=b49d8c36-5609-5e83-b0bf-288fb875355b fresh=492774 cached=7772853 out=59293
