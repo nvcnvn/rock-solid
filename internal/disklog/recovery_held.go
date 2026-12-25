@@ -41,7 +41,7 @@ func (r *Recovery) waits(d *DecodedRecord) bool {
 func (r *Recovery) passes(lsn uint64) bool {
 	for g := max(r.expected, lsn-min(lsn, uint64(r.cfg.CommitDepth)-1)); g < lsn; g++ {
 		if !r.vouched(g) {
-			return false
+			return r.oneWord && r.vouched(r.expected)
 		}
 	}
 	return true
@@ -475,6 +475,8 @@ func (r *Recovery) erased(ctx *core.Context, slot int, out *Output) {
 		}
 	case len(r.markQueue) > 0:
 		r.writeMark(ctx, out)
+	case r.eraseLeft > 0 && r.erasesAtOnce:
+		r.eraseRest(ctx, out)
 	case r.eraseLeft > 0:
 		r.issue(ioMarkSync, 0, core.Action{Kind: core.ActDiskFsync}, out)
 	default:
