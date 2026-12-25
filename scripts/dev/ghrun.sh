@@ -85,33 +85,33 @@ ghrun_delete() {
 
 # The line of waiting tryruns, first come, first served: a file each, <when it asked>-<pid>, holding "<jobs> <the runners it would
 # take>". ghrun_line <jobs> <runners> <asked> joins it, and again at each look, as a file 10 minutes old is taken for a dead one's;
-# ghrun_ahead <runner> <asked> [free] prints how many older ones wait for that runner, of those whose jobs fit free.
+# ghrun_ahead <runner> <asked> [free] prints the files' names, oldest first, of the older ones that wait for that runner, of those whose jobs fit free.
 ghrun_line() {
 	mkdir -p "$dev_state/runs/try-line"
 	ghrun_ticket=$dev_state/runs/try-line/$3-$$
 	echo "$1 $2" >"$ghrun_ticket"
 }
 ghrun_ahead() {
-	local f n=0 jobs on
+	local f jobs on
 	for f in "$dev_state/runs/try-line"/*; do
 		[ "$f" != "${ghrun_ticket:-}" ] && [ -n "$(find "$f" -mmin -10 2>/dev/null)" ] && kill -0 "${f##*-}" 2>/dev/null && read -r jobs on <"$f" 2>/dev/null || continue
 		[[ " $on " == *" $1 "* && $(basename "$f") < "$2-$$" ]] && ((jobs <= ${3:-jobs})) || continue
-		n=$((n + 1))
+		basename "$f"
 	done
-	echo $n
 }
 
 # ghrun_hosted <jobs> <asked> [queue] takes that many of the hosted slots try jobs may have now (ci-supply.py --hosted), cancelling
-# the seed sweep for them if need be; else it fails and sets refused to why.
+# the seed sweep for them if need be; else it fails and sets refused to why. Older tryruns in line come first, as ci-supply.py says.
 # shellcheck disable=SC2034 # refused is the caller's
 ghrun_hosted() {
-	local n got free queued tries cap gates
-	n=$(ghrun_ahead hosted "$2")
-	((n == 0)) || { refused="hosted has $n older tryruns waiting"; return 1; }
-	read -r got free queued _ tries cap gates <<<"$(python3 "$(dirname "${BASH_SOURCE[0]}")/ci-supply.py" --hosted "$1" ${3:+"$3"} 2>/dev/null)" || true
+	local older got free queued tries cap gates
+	older=$(ghrun_ahead hosted "$2")
+	# shellcheck disable=SC2086 # a word each
+	read -r got free queued _ tries cap gates <<<"$(python3 "$(dirname "${BASH_SOURCE[0]}")/ci-supply.py" --hosted "$1" ${3:+"$3"} ${ghrun_ticket:+"mine=${ghrun_ticket##*/}"} $older 2>/dev/null)" || true
 	case $got in
 	yes) ghrun_jobs=$1; return 0 ;;
 	sweep) echo "$prog: cancelling the seed sweep for $1 hosted slots" >&2; ghrun_cancel_sweep; return 0 ;;
+	behind) refused="hosted has $(wc -w <<<"$older" | tr -d ' ') older tryruns waiting" ;;
 	'') refused="hosted: no answer from GitHub in 3 minutes" ;;
 	*)
 		if ((gates > 0)); then refused="hosted has $gates gate runs waiting for runners"

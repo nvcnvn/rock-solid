@@ -14,7 +14,7 @@
 #                                                       scripts/model-times.tsv; one job unless JOBS asks for more. A job
 #                                                       ends at 60 minutes, and all of epoch's take about 17 hours
 # Any other command runs in one job. It pushes HEAD to try/<worktree name> (force), dispatches main's try
-# workflow to check it out, waits in line, first come, first served, while a gate run has a job waiting for a runner or the account's try jobs would
+# workflow to check it out, waits in line, older ones first (README.md, "Who gets a hosted runner"), while a gate run has a job waiting for a runner or the account's try jobs would
 # pass their cap (ci-supply.py --hosted: 15 while a gate needs the account's other runners, else 30), cancels the seed sweep when it
 # holds the slots it needs, watches the run, prints each job's result and the tail of each failed job's log,
 # and deletes the branch. Stopped here (TERM, INT, HUP), it cancels its run, which nobody waits for then. JOBS=n asks for fewer jobs. A newer run on the same branch cancels the older; TRY_SUFFIX=x
@@ -88,7 +88,7 @@ choose() {
 	for r in $suits; do
 		n=${BASH_REMATCH[1]}
 		[ $r = rs-mac ] || n=${BASH_REMATCH[2]}
-		((n >= jobs)) && [ "$(ghrun_ahead $r "$asked" "$n")" = 0 ] || continue
+		((n >= jobs)) && [ -z "$(ghrun_ahead $r "$asked" "$n")" ] || continue
 		# A job shows at GitHub some seconds after its run was sent.
 		dev_github -e --argjson t "$(cat "$dev_state/runs/took-$r" 2>/dev/null || echo 0)" '.at - 45 > $t' >/dev/null || continue
 		date +%s >"$dev_state/runs/took-$r"

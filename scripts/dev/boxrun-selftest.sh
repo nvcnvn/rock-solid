@@ -85,6 +85,22 @@ fresh "$one" "$g changes:in_progress:sys2-gate"; check "a gate still planning ke
 fresh "$one" "$g first:completed:sys2-gate plan:completed:sys2-gate test:in_progress:ubuntu-latest"; check "a gate whose jobs all run does not" "$(asks)" "14 no 4 0 0 15 15 0"
 fresh "$one" "4 sweep main 5 a:in_progress:ubuntu-latest b:in_progress:ubuntu-latest $(printf 'c%s:in_progress:ubuntu-latest ' $(seq 17) | sed 's/ $//')"
 check "the sweep yields" "$("$py" "$here/ci-supply.py" --hosted 1) $("$py" "$here/ci-supply.py" --hosted 1 | cut -d' ' -f1-4)" "sweep 0 0 19 1 15 0 yes 18 0 0"
+# The line: supply N JOBS:MINUTES-WAITED... is the answer to N jobs behind those tryruns, with 40 hosted jobs of which 28 are try jobs, so 2 are left.
+supply() {
+	local n=$1 t; shift; rm -rf "$T/H/runs/try-line"; mkdir "$T/H/runs/try-line"
+	# shellcheck disable=SC2046 # a word each
+	set -- $(for t in "$@"; do f=$(($(date +%s) - ${t#*:} * 60))-1; echo "${t%:*} hosted" >"$T/H/runs/try-line/$f"; echo "$f"; done)
+	HOSTED_JOBS=40 "$py" "$here/ci-supply.py" --hosted "$n" queue mine=me "$@" | cut -d' ' -f1,5; }
+busy="1 try try/x 5 $(printf 'c%s:in_progress:ubuntu-latest ' $(seq 28) | sed 's/ $//')"
+fresh "$busy"; check "an older run of 2 is left the last 2 slots" "$(supply 1 2:1)" "behind 28"
+fresh "$busy"; check "an older run of 1 leaves one" "$(supply 1 1:1)" "yes 28"
+fresh "$busy"; check "an older run of 3 that cannot go is passed" "$(supply 1 3:9)" "yes 28"
+fresh "$busy"; check "but not once it asked 10 minutes ago" "$(supply 1 3:11)" "behind 28"
+fresh "$busy"; check "nor when a younger one waits too" "$(supply 1 3:11 3:1)" "behind 28"
+fresh "$busy"; check "of those behind one that is passed, the older comes first" "$(supply 1 3:9 2:8)" "behind 28"
+fresh "$busy"; check "with no slot left anyway it is the cap that refuses" "$(supply 3 3:9)" "no 28"
+fresh "$busy"; touch "$T/H/runs/try-line/me"; HOSTED_JOBS=40 "$py" "$here/ci-supply.py" --hosted 2 queue mine=me gone-1 >/dev/null
+check "a run given slots leaves the line with them" "$(ls "$T/H/runs/try-line/me" 2>/dev/null) $(HOSTED_JOBS=40 "$py" "$here/ci-supply.py" --hosted 1 queue me | cut -d' ' -f1,5)" " no 30"
 AGO=200 fresh "$one"; check "no slot, and no request, from an old file" "$(asks | cut -c1-47) $(cat "$T/calls")" "0 ci-supply: runs/github.json is 3 min old: is  "
 rm -f "$T/bin/pgrep"
 printf '#!/bin/bash\ncase "$*" in *"; kb="*) echo "$PEAK" ;; esac\n' >"$T/bin/ssh"

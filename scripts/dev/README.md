@@ -290,8 +290,10 @@ takes no hosted slot; none asks by itself, as all of them doing so is what used 
 `scripts/dev/hosted-jobs` holds how many hosted jobs run at once for the account (`gate-plan.sh`, `ci-supply.py` and `preempt.py` read it), and gates come first. `ci-supply.py --hosted N` gives slots to agents' runs: at most 3/8
 of them (15 of 40) queued or running while a gate's jobs wait or are about to come, 3/4 (30) otherwise, and none while a gate has a hosted job
 queued. It counts by `runs/github.json`, less the slots given out since that was asked (`runs/hosted-claims.json`), under a lock, so forty
-waiters asking at one moment share what is free rather than each take all of it. Waiting tryruns stand in line in `runs/try-line/`, first come, first served, and a boxrun
-younger than one of them leaves it the slots; boxruns have no line among themselves, as each may start on another machine first.
+waiters asking at one moment share what is free rather than each take all of it. Waiting tryruns stand in line in `runs/try-line/`, first come, first served: a tryrun
+or boxrun goes as soon as there are slots for it beside those its older ones in line could take now. An older one whose jobs do not all fit yet is passed, but by nobody once it asked 10 minutes
+ago: from then on the slots that end are kept for it, so it waits at most an hour more, a try job's limit, beside what gates, runs that asked before it and cloud sessions, which do not see the line, take. Boxruns have no line among
+themselves, as each may start on another machine first.
 `preempt.py` cancels a try run for a gate only in its first 15 minutes, and reruns the jobs it cut off.
 
 ## Logs and state

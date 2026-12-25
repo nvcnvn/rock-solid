@@ -25,7 +25,7 @@ echo $(($(cat "$T/clock") + $1)) >"$T/clock"
 (($(cat "$T/clock") - $(cat "$T/polled" 2>/dev/null || echo 0) < 60)) || polled
 S
 # polled: a pass of poll.py, whose own test is poll-selftest.sh: it writes what GitHub says now, unless refused. sleep calls it each minute.
-# The clock starts at the true time, as the Python tools read that.
+# The clock starts at the true time, at each reset again, as the Python tools read that and call a file of 3 minutes ago old.
 polled() {
 	cat "$T/clock" >"$T/polled"
 	[ "$(cat "$T/mode" 2>/dev/null)" != refused ] || { echo "API rate limit exceeded" >"$T/state/runs/github.json.err"; return; }
@@ -91,8 +91,10 @@ esac
 S
 chmod +x "$T/bin/"*
 export PATH=$T/bin:$PATH QUEUED=120 ENDS=300
-C0=$(/bin/date +%s); export C0
-reset() { rm -rf "$T/runs" "$T/calls" "$T/mode" "$T/dispatched" "$T/onsleep" "$T/cancels" "$T/hanging" "$T/state"; mkdir -p "$T/runs" "$T/state/runs"; echo $C0 >"$T/clock"; rm -f "$T/polled"; echo success >"$T/conclusion"; : >"$T/calls"; }
+export C0
+# No lane.py runs here, whatever this machine or the test beside this one does: ci-supply.py halves the cap for one that ships.
+printf '#!/bin/bash\nexit 1\n' >"$T/bin/pgrep"; chmod +x "$T/bin/pgrep"
+reset() { C0=$(/bin/date +%s); rm -rf "$T/runs" "$T/calls" "$T/mode" "$T/dispatched" "$T/onsleep" "$T/cancels" "$T/hanging" "$T/state"; mkdir -p "$T/runs" "$T/state/runs"; echo $C0 >"$T/clock"; rm -f "$T/polled"; echo success >"$T/conclusion"; : >"$T/calls"; }
 run() { echo "{\"id\":$1,\"path\":\".github/workflows/$2.yml\",\"head_branch\":\"$3\",\"display_title\":\"${6:-x}\",\"head_sha\":\"$4\",\"status\":\"${5%:*}\",\"conclusion\":\"${5#*:}\"}" >"$T/runs/$1"; }
 pass() { echo $(($(cat "$T/clock") + $1)) >"$T/clock"; }
 reset
@@ -187,13 +189,29 @@ for when in "as it waits" "at its dispatch"; do
 	check "a tryrun stopped $when cancels its run" "$? $(cat "$T/cancels" 2>/dev/null) $(ls "$T/state/runs/preempt-held")" "130 900 "
 done
 rm -f "$T/ondispatch"
-# First come, first served: an older tryrun in the line holds back a tryrun, and a boxrun from hosted, until it is gone; one whose process
-# is gone, or a younger one, holds back nobody.
-/bin/sleep 100 & old=$!; (:) & dead=$!; wait $dead
-for c in "$old $C0 300" "$dead $C0 0" "$old $((C0 + 2)) 0"; do
-	read -r pid at waits <<<"$c"
+# Twenty runs that ask at one moment, four of 3 jobs and the rest of one, with 30 slots free: all go at their first look. $old stands for each one's process.
+/bin/sleep 300 & old=$!
+line=$T/state/runs/try-line
+reset; polled; mkdir -p "$line"
+for i in $(seq 20); do echo "$((i % 5 ? 1 : 3)) hosted" >"$line/$((C0 + i))-$old"; done
+looks=0 asking=
+while [ -n "$(ls "$line")" ] && ((looks < 40)); do
+	looks=$((looks + 1))
+	for f in "$line"/*; do
+		(ghrun_ticket=$f; read -r n _ <"$f"; i=${f##*/}; ! ghrun_hosted "$n" "${i%-*}" queue || rm -f "$f") &
+		asking+=" $!"
+	done
+	wait $asking; asking=
+done
+check "looks until twenty runs that asked at once have gone, 30 slots free" $looks 1
+# First come, first served: an older tryrun in the line holds back a tryrun, and a boxrun from hosted, while its 3 jobs need the last 3 slots; one
+# whose process is gone, or a younger one, holds back nobody.
+(:) & dead=$!; wait $dead
+for c in "$old 0 300" "$dead 0 0" "$old 2 0"; do
+	read -r pid after waits <<<"$c"
 	for what in try box; do
-		reset; pass 1; mkdir -p "$T/state/runs/try-line"; echo "3 hosted" >"$T/state/runs/try-line/$at-$pid"
+		reset; pass 1; at=$((C0 + after)); mkdir -p "$T/state/runs/try-line"; echo "3 hosted" >"$T/state/runs/try-line/$at-$pid"
+		run 80 try main m in_progress: "try try/y s"; jq -n '{jobs: [range(27) | {name: "try (\(.))", status: "in_progress"}]}' >"$T/runs/80.jobs"
 		echo '(($(cat "$T/clock") < C0 + 300)) || rm -f "$T/state/runs/try-line/"*-'"$old" >"$T/onsleep"
 		if [ $what = try ]; then polled; RUNNER=hosted scripts/dev/tryrun.sh true >"$T/out" 2>&1 </dev/null; else box; fi
 		check "a $what run behind the line's $c" "$? $(($(cut -d' ' -f1 "$T/dispatched") - C0 >= waits && $(cut -d' ' -f1 "$T/dispatched") - C0 <= waits + 120))" "0 1"

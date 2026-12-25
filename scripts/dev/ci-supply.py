@@ -1,11 +1,13 @@
 #!/usr/bin/env python3
-"""ci-supply.py [--advice|--advice-keys|--hosted N [queue]]: runner supply and job demand for rock-solid's CI, plus the box's heavy lock and the Mac's
+"""ci-supply.py [--advice|--advice-keys|--hosted N [queue] [mine=TICKET] [TICKET...]]: runner supply and job demand for rock-solid's CI, plus the box's heavy lock and the Mac's
 ledger, boxrun's queue times, then ADVICE lines for work that could be placed better. --advice prints only the ADVICE lines
-(for polling), --advice-keys the same as "key<TAB>text" for the watchdog (opscheck.py); --hosted N says whether N try jobs may go to hosted now, and prints only "yes|sweep|no free queued sweep tries cap gates":
+(for polling), --advice-keys the same as "key<TAB>text" for the watchdog (opscheck.py); --hosted N says whether N try jobs may go to hosted now, and prints only "yes|sweep|behind|no free queued sweep tries cap gates":
 sweep is yes once the seed sweep is cancelled; then hosted slots free, hosted jobs queued, hosted jobs the sweep holds, try jobs
 queued or running on hosted, the cap on those, and gate runs with a hosted job queued, while which it says no. The cap is TRY_BUSY while a
 gate's jobs wait or are to come (its second stage is not planned yet, or lane.py's lint before its push is under way), else TRY_IDLE; with queue, N jobs within TRY_BUSY may go though no slot is
-free, to wait at GitHub. It counts from poll.py's file, as everything here does, less the slots given out since (runs/hosted-claims.json),
+free, to wait at GitHub. The TICKETs are the older tryruns in line (ghrun.sh's ghrun_line), oldest first: each that could go now is left its slots, "behind" being the
+answer when those are what is missing; one that could not, as its jobs do not all fit, is passed until it asked PATIENCE seconds ago, and by nobody after. Its own TICKET leaves the line with
+the slots it is given. It counts from poll.py's file, as everything here does, less the slots given out since (runs/hosted-claims.json),
 under a lock: every waiting boxrun and tryrun asks it, twenty at one moment. While that file is old it prints only why.
 On a cloud machine it counts what GitHub shows that session, which is no runner but hosted; N jobs may go, if need be to wait at GitHub, while no gate waits, the caps above hold and
 the machine's own runs (runs/own-runs.tsv) have at most CLOUD_JOBS with them; the sweep is never cancelled, and there is no ADVICE: that is the coordinator's.
@@ -23,6 +25,8 @@ R = ENV["repo"]
 KEYS = sys.argv[1:] == ["--advice-keys"]
 ONLY = KEYS or sys.argv[1:] == ["--advice"]
 HOSTED = int(sys.argv[2]) if sys.argv[1:2] == ["--hosted"] else 0
+# From then on the slots that end are kept for the oldest until its jobs fit: at the most an hour more, a try job's limit, beside what gates, older runs and cloud sessions take.
+PATIENCE = 600
 # 15 and 30 of 40: a gate has about 21 hosted jobs, so one that comes to an idle account finds half of its runners free, and preempt.py makes it more.
 CLOUD_JOBS = 3
 TRY_BUSY, TRY_IDLE = poll.HOSTED_JOBS * 3 // 8, poll.HOSTED_JOBS * 3 // 4
@@ -145,18 +149,50 @@ if HOSTED:
         free, tries = poll.HOSTED_JOBS - running["hosted"] - queued["hosted"] - taken + swept * sweep_hosted, try_hosted + taken
         sweep_hosted *= not swept
         cap = TRY_BUSY if gates_wait or gates_come or pushing else TRY_IDLE
-        fits = not gates_wait and tries + HOSTED <= cap
-        word = "yes" if fits and free >= HOSTED else "sweep" if fits and sweep_hosted and not queued["hosted"] else "no"
+
+        def answer(n, ahead, queue):
+            """answer says whether n jobs may go when ahead slots are left to others."""
+            room, jobs = free - ahead, tries + ahead + n
+            if gates_wait or jobs > cap:
+                return "no"
+            if ENV["cloud"]:
+                # With no slot free its few jobs queue at GitHub, a boxrun's too: agents' runs and the nightlies leave none free for hours. The
+                # sweep's slots are not a cloud session's to take: the Mac's preempt.py takes them for a try job that stays queued.
+                return "yes" if own_hosted + taken + ahead + n <= CLOUD_JOBS and (room >= n or jobs <= TRY_BUSY) else "no"
+            if room >= n:
+                return "yes"
+            if sweep_hosted and (not queued["hosted"] or queue and jobs <= TRY_BUSY):
+                return "sweep"
+            return "yes" if queue and jobs <= TRY_BUSY else "no"
+
+        queue, line = "queue" in sys.argv[3:], f"{ENV['state']}/runs/try-line/"
+        mine = [a[5:] for a in sys.argv[3:] if a.startswith("mine=")]
+        ahead = 0
+        for ticket in sys.argv[3:]:
+            if ticket == "queue" or ticket.startswith("mine="):
+                continue
+            try:
+                with open(line + ticket) as f:
+                    n = int(f.read().split()[0])
+            except (OSError, ValueError, IndexError):
+                continue  # it went since the caller looked
+            if answer(n, ahead, True) != "no":
+                ahead += n
+            elif time.time() - int(ticket.split("-")[0]) > PATIENCE:
+                ahead = float("inf")
+                break
+        word = answer(HOSTED, ahead, queue)
+        if word == "no" and ahead and answer(HOSTED, 0, queue) != "no":
+            word = "behind"
         if ENV["cloud"]:
+            sweep_hosted = 0
             if own_hosted + taken + HOSTED > CLOUD_JOBS:
-                fits, tries, cap = False, own_hosted + taken, CLOUD_JOBS
-            # With no slot free its few jobs queue at GitHub, a boxrun's too: agents' runs and the nightlies leave none free for hours. The
-            # sweep's slots are not a cloud session's to take: the Mac's preempt.py takes them for a try job that stays queued.
-            word, sweep_hosted = "yes" if fits and (free >= HOSTED or tries + HOSTED <= TRY_BUSY) else "no", 0
-        if word == "no" and fits and sys.argv[3:] == ["queue"] and tries + HOSTED <= TRY_BUSY:
-            word = "sweep" if sweep_hosted else "yes"
-        if word != "no":
+                tries, cap = own_hosted + taken, CLOUD_JOBS
+        if word in ("yes", "sweep"):
             poll.save(claims, given + [[time.time(), HOSTED, word == "sweep"]])
+            for ticket in mine:
+                if os.path.exists(line + ticket):
+                    os.remove(line + ticket)
     # In one write, as twenty answers go to one file in the tests: print makes one a word under PYTHONUNBUFFERED.
     sys.stdout.write(" ".join(map(str, (word, free, queued["hosted"], sweep_hosted, tries, cap, gates_wait))) + "\n")
     sys.exit(0)
