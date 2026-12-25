@@ -108,6 +108,7 @@ func newSwarmRun(t testing.TB, seed uint64, d swarmDraw, plant func(w *swarmRun)
 	w.boots = append(w.boots, make([]uint64, swarmMounts)...)
 	sr := &storeRep{r: w.nodesRun, ctls: w.ns[1].ctls, session: true, wb: w.mounts[1]}
 	w.s.AddNode(runClock, nil, sr.boot).Unlist()
+	w.client = sr
 	w.inv.Record(invSwarmCalls, &w.err)
 	w.inv.Record(invSwarmDecided, &w.decidedErr)
 	w.inv.Register(invSwarmKernel, func() error {
