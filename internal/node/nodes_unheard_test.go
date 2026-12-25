@@ -1,11 +1,13 @@
 package node
 
 import (
+	"slices"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/meta"
+	"github.com/nvcnvn/rock-solid/internal/ops"
 	"github.com/nvcnvn/rock-solid/internal/sim"
 	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
@@ -55,21 +57,7 @@ func TestNoWriteFailsForSpaceWhileAPoolWithRoomCountsMountsNotHeardFrom(t *testi
 			}
 		}},
 		{"a mount died before", failoverWithin + meta.DeadWait + 3*Interval + retry, func(w *wbRun) func() {
-			started := 0
-			w.onCtl(func(_ *core.Context, c *meta.Control) {
-				started = len(c.SessionTable().Sessions)
-				if !c.StartSession(firstStore+1, 508) {
-					t.Fatal("no session started")
-				}
-			})
-			if !w.until(setupWithin, func() bool {
-				n := 0
-				w.onCtl(func(_ *core.Context, c *meta.Control) { n = len(c.SessionTable().Sessions) })
-				return n > started
-			}) {
-				t.Fatal("the session did not commit")
-			}
-			w.s.CrashFor(uint32(w.nodesRun.leader())+firstVoter, 30*Interval)
+			w.crashLeaderAfterADeadMount(t)
 			return func() {}
 		}},
 	} {
@@ -109,6 +97,89 @@ func TestNoWriteFailsForSpaceWhileAPoolWithRoomCountsMountsNotHeardFrom(t *testi
 				t.Errorf("no write waited: the longest took %d ms", longest/1000)
 			}
 		})
+	}
+}
+
+// crashLeaderAfterADeadMount has a mount that never speaks again take a session, and then crashes the control plane's leader for 30 s.
+func (w *wbRun) crashLeaderAfterADeadMount(t *testing.T) {
+	t.Helper()
+	sessions := func() (n int) {
+		w.onCtl(func(_ *core.Context, c *meta.Control) { n = len(c.SessionTable().Sessions) })
+		return n
+	}
+	started := sessions()
+	w.onCtl(func(_ *core.Context, c *meta.Control) {
+		if !c.StartSession(firstStore+1, 508) {
+			t.Fatal("no session started")
+		}
+	})
+	if !w.until(setupWithin, func() bool { return sessions() > started }) {
+		t.Fatal("the session did not commit")
+	}
+	w.s.CrashFor(uint32(w.nodesRun.leader())+firstVoter, 30*Interval)
+}
+
+// While a write to a pool with room waits for a mount that died with the control plane's leader, status says so, from the
+// new leader's facts: how many mounts it waits for and, in the facts, how much they hold back, not that the pool is full.
+// It stops saying so once the dead mount's session is fenced and the write went through.
+func TestStatusSaysWhatWritesWaitForAfterAFailover(t *testing.T) {
+	w := newWbRun(t, 0)
+	w.sr.nl.WriteBack = 0
+	var rules []string
+	var pool ops.PoolState
+	read := func() {
+		in := ops.Input{Cluster: "sim"}
+		for id := uint32(firstVoter); id < firstStore+uint32(len(devicesOn)); id++ {
+			in.Reads = append(in.Reads, w.read(id))
+		}
+		st := ops.Assess(&in)
+		rules = nil
+		for _, it := range st.Now {
+			if it.Rule == "writes_wait" || it.Rule == "pool_full" {
+				rules = append(rules, it.Rule+": "+it.Text)
+			}
+		}
+		pool = ops.PoolState{}
+		if len(st.Pools) == 1 {
+			pool = st.Pools[0]
+		}
+	}
+	var next core.Tick
+	said, watching := 0, false
+	const waits = "writes_wait: pool 1 has room; its writes wait for 1 mount the control plane has not heard from yet"
+	write := w.writer(t, func() {
+		if !watching || w.s.Time() < next {
+			return
+		}
+		next = w.s.Time() + Interval/2
+		if read(); slices.Contains(rules, waits) && pool.WritesWait && pool.UnheardMounts == 1 && pool.Unheard == meta.WritebackBuffer && !pool.Full {
+			said++
+		}
+	})
+	ok := func() core.Tick {
+		e, d := write()
+		if e != 0 {
+			t.Fatalf("at %d a write to a pool with room failed with errno %d", w.s.Time(), e)
+		}
+		return d
+	}
+	for end := w.s.Time() + 5*Interval; w.s.Time() < end; {
+		ok()
+	}
+	if read(); pool.Pool != 1 || pool.WritesWait || pool.UnheardMounts != 0 || pool.Unheard != 0 {
+		t.Fatalf("before the failover status gives %+v and %q", pool, rules)
+	}
+	w.crashLeaderAfterADeadMount(t)
+	watching = true
+	var longest core.Tick
+	for end := w.s.Time() + meta.DeadWait + 20*Interval; w.s.Time() < end; {
+		longest = max(longest, ok())
+	}
+	if longest < meta.DeadWait/2 || said < int(meta.DeadWait/2/(Interval/2)) {
+		t.Errorf("a write waited %d ms, and %d reads of status in it, %d ms apart, said why", longest/1000, said, Interval/2/1000)
+	}
+	if read(); pool.Pool != 1 || pool.WritesWait || pool.UnheardMounts != 0 || pool.Unheard != 0 || len(rules) > 0 {
+		t.Errorf("once the writes go on status gives %+v and %q", pool, rules)
 	}
 }
 
