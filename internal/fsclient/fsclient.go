@@ -195,6 +195,10 @@ type plants struct {
 	// lateReadServed reads a file with a loss no FSYNC reported, and reportTellsAll reads through a handle opened before another's FSYNC reported the loss.
 	// leftForgetsLoss notes no loss as the mount's session ends.
 	lossToOwnOnly, lossToAll, lossKept, flushDropped, lateFsyncClean, lateReadServed, reportTellsAll, leftForgetsLoss bool
+	// refusedAcked answers a WRITE sent through that a disk refused for space as done, and
+	// refusedCounted fails it but counts it for the size the next commit sets.
+	// refusedSyncAcked is refusedAcked for a WRITE that syncs alone.
+	refusedAcked, refusedCounted, refusedSyncAcked bool
 	// answerClearsLater has a commit's answer clear the mark of the writes acknowledged since it
 	// was sent too, and timesLeaveWrites a utimes leave the writes before it to a later commit.
 	answerClearsLater, timesLeaveWrites bool
