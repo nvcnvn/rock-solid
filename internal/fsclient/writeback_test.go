@@ -232,15 +232,20 @@ func TestAFailedFlushReachesEachHandleOnce(t *testing.T) {
 
 // The mounts' run with their WRITEs buffered keeps its invariants: a flush the chunk client
 // refuses for want of pool is sent again, and one a device refuses for space fails its handles'
-// next FLUSH or FSYNC as the processes expect of a lost write.
+// next FLUSH or FSYNC as the processes expect of a lost write. While a disk of a seed that draws small
+// ones is full, the pool grants nothing, so writes go through and the disk refuses those that add data.
 func TestAMountsHistoriesKeepTheirInvariantsWritingBack(t *testing.T) {
-	seeds.Run(t, 1, 20, func(seed uint64) {
-		r := newFSRun(t, seed, plants{})
+	var full fullTally
+	run := func(seed uint64) {
+		r := newDrawnRun(t, seed, plants{})
 		r.writeBack = true
 		if err := r.run(); err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
-	})
+		full.add(r)
+	}
+	seeds.Run(t, 1, 20, run)
+	full.meet(t, 21, 4500, 5, 0, run)
 }
 
 // The write-back run's found seeds, kept as regression runs.
@@ -396,7 +401,8 @@ func (r *fsRun) lossReported(pr *runProc) {
 // refuseOdds is the odds against a device refusing a flush for space in a run writing back.
 const refuseOdds = 20
 
-// truncRefuseOdds is refuseOdds in the truncate run.
+// truncRefuseOdds is refuseOdds in the truncate run, and in one with small disks, which buffers less, as no write is
+// granted while they are full.
 const truncRefuseOdds = 10
 
 // refuse answers ev, if a flush from a daemon whose node injects faults, with no space one time in
@@ -419,7 +425,7 @@ func (r *fsRun) refuse(ctx *core.Context, ev *core.Event) (core.Action, bool) {
 	refused, seen := r.refusing[k][u.ID]
 	if r.injects(ev.Peer.Node) {
 		odds := uint64(refuseOdds)
-		if r.truncating {
+		if r.truncating || r.fillRng != nil {
 			odds = truncRefuseOdds
 		}
 		if chance := r.rng.Chance(1, odds); !seen {

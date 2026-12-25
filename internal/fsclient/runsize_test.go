@@ -78,7 +78,7 @@ type roomAt struct {
 // newSizedRun is the mount run over a volume of startSize, which its daemons read from the
 // volume's record as a node's mount does, and the run grows.
 func newSizedRun(t testing.TB, seed uint64, p plants) *fsRun {
-	r := newFSRunOn(t, seed, p, 0, drawKernel, startSize)
+	r := newFSRunOn(t, seed, p, 0, drawKernel, startSize, bigDisks)
 	r.resizeAt = core.Tick(r.rng.Below(uint64(resizeGap)))
 	r.inv.Register(invSizeKept, func() error { return r.sizeErr })
 	r.inv.Register(invSizeTaken, func() error { return r.takenErr })
