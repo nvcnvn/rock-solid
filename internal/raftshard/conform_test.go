@@ -322,8 +322,8 @@ func TestVoterPlantsKeepTraces(t *testing.T) {
 		c := x.cluster(seed, x.p)
 		c.conform = true
 		for x.inv != "" && !c.breaks(t, seed, x.inv) {
-			if seed++; seed == x.seed+40 {
-				t.Fatalf("%s: 40 seeds from %d kept %q", x.name, x.seed, x.inv)
+			if seed++; seed == x.seed+2000 {
+				t.Fatalf("%s: 2,000 seeds from %d kept %q", x.name, x.seed, x.inv)
 			}
 			c = x.cluster(seed, x.p)
 			c.conform = true

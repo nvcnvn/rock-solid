@@ -96,7 +96,7 @@ epoch/neg-merge-before-kept	chunkstore.mergeWhileLacking,listerOrders	TestPlante
 epoch/neg-merge-on-dropped	chunkstore.mergeOnDropped,listerOrders	TestPlantedPeeringBugsBreakTheOracle
 epoch/neg-no-degraded-hold	chunkstore.noDegradedHold	TestPlantedPeeringBugsBreakTheOracle
 epoch/neg-no-end-on-resume	lease.noResumedEnd	TestPlantedLeaseBugsBreakThePair
-epoch/neg-no-epoch-bump	raftshard.noEpochBump	TestPlantedLeaseBugsBreakTheLeaseReaderInvariant
+epoch/neg-no-epoch-bump	raftshard.noEpochBump	TestALeaderWhoseLeasesLapsedAndCameBackReadsNothingBesideTheNext
 epoch/neg-no-full-fail	chunkstore.noFullFail	TestPlantedFullDiskBugsBreakTheRun
 epoch/neg-no-full-fail-bound	chunkstore.noFullFail	TestPlantedFullDiskBugsBreakTheRun
 epoch/neg-full-no-source	chunkstore.fullNoSource	TestPlantedFullDiskBugsBreakTheRun
@@ -146,7 +146,7 @@ epoch/neg-stay-sole-holder	chunkstore.refillSoleHolder	TestPlantedPeeringBugsBre
 epoch/neg-park-unpaired	chunkstore.parkUnpaired	TestPlantedPeeringBugsBreakTheOracle
 epoch/neg-swap-full	chunkstore.swapFull	TestPlantedPeeringBugsBreakTheOracle
 epoch/neg-stop-previous-only	chunkstore.stopPreviousOnly	TestPlantedBugsBreakTheirTraces
-epoch/neg-transfer-keeps-lease	raftshard.transferKeepsLease	TestPlantedLeaseBugsBreakTheLeaseReaderInvariant
+epoch/neg-transfer-keeps-lease	raftshard.transferKeepsLease	TestALeaderInMaintenanceHandsOffToAVoterNotInIt
 epoch/neg-abort-keeps-term	raftshard.abortKeepsTerm	TestALateMsgTimeoutNowElectsNoSecondLeaseReader
 epoch/neg-widen-past-two-drift	lease.widenLate	TestPlantedLeaseBugsBreakThePair
 peerpages/neg-first-part-logs	open	Peering's answers in pages
@@ -350,7 +350,7 @@ voters/neg-restored-runs	meta.restoredRuns	TestAFencedVotersOldLogRunsOnWithoutT
 voters/neg-restart-commit-at-base	raftshard.restartCommitAtBase	TestARestartAtItsBasesCommitElectsTwoLeaders
 voters/neg-halted-keeps-leading	raftshard.haltedKeepsLeading	TestAHaltedLeaderThatKeepsLeadingLeavesNoLeader
 voters/neg-removed-deletes-at-once	raftshard.deletesAtOnce	TestARemovedVoterDeletedAtOnceLeavesNoLeader
-voters/neg-removed-applies-removal	raftshard.appliesRemoval	TestARemovedVoterThatAppliesItsRemovalLeavesNoLeader
+voters/neg-removed-applies-removal	raftshard.appliesRemoval	TestARemovedVoterThatHoldsTheOutgoingHalfsNewestEntryLeadsAndHandsOff
 voters/neg-halted-silent	raftshard.notLeadingSilent	TestAHaltedLeaderThatStepsDownAndKeepsSilentLeavesNoLeader
 voters/neg-hung-silent	raftshard.hungSilent	TestAHungLeaderThatAnswersNoAskLeavesNoLeader
 voters/neg-hung-follower-silent	raftshard.notLeadingSilent	TestAFollowerStillSupportingALeaderThatSteppedDownAndHungLetsAnotherLead
@@ -359,7 +359,7 @@ voters/neg-conf-commit-not-durable	raftshard.noConfRound	TestAConfigurationChang
 voters/neg-hard-state-old	raftshard.oldHardState	TestRoundsThatLeaveTheCommitOfASwapBehindElectTwoLeaders
 voters/neg-stale-plan	raftshard.stalePlan	TestALeaderActingOnAStalePlanAddsBackARemovedReplica
 voters/neg-remove-first	raftshard.removeFirst	TestRemovingADroppedLearnerFirstLetsAnOlderPlanAddItBack
-voters/neg-reset-forgets-support	raftshard.restartForgetsSupport	TestARestartThatForgetsItsSupportBreaksAnInvariant
+voters/neg-reset-forgets-support	raftshard.restartForgetsSupport	TestAFollowerRestartedBelowTheTermItFortifiedRefusesVotes
 voters/neg-joint-report-counts	meta.jointCounts	TestCountingJointReportsDeletesWhileAVoterAppliedOnlyTheJointConfiguration
 voters/neg-ask-newest	meta.newestAnswers	TestAVoterOnItsNewestAnswersStartsOnOneTakenBeforeAPeerHeardANoLogVoter
 voters/neg-lost-log-rejoins	meta.lostLogRejoins	TestAVoterThatSkipsTheAskAfterItVotedElectsTwoLeaders

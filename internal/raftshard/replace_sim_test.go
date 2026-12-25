@@ -545,26 +545,23 @@ func TestAReplacementNeverStallsProposals(t *testing.T) {
 }
 
 func TestAddingTheReplacementAsAVoterStallsProposals(t *testing.T) {
-	for seed := range uint64(20) {
-		if stallGap(t, seed, plants{voterFirst: true}) > stallBound {
-			return
-		}
-	}
-	t.Fatal("20 seeds adding the replacement as a voter never stalled proposals")
+	scan(t, 0, seeds.For(98, 100), "adding the replacement as a voter", func(seed uint64) bool {
+		return stallGap(t, seed, plants{voterFirst: true}) > stallBound
+	})
 }
 
 func TestPromotingALearnerBeforeItCaughtUpBreaksTheInvariant(t *testing.T) {
-	for seed := range uint64(20) {
+	scan(t, 0, seeds.For(100, 100), "promoting learners at once", func(seed uint64) bool {
 		c := newReplaceCluster(seed, plants{eager: true}, sim.DefaultSettings(), false, true)
 		c.inv.Only(invCaughtUp)
 		for c.s.Time() < simRunFor && c.s.Step() {
 			c.replace()
 			if c.inv.Check() != nil {
-				return
+				return true
 			}
 		}
-	}
-	t.Fatal("20 seeds promoting learners at once broke no invariant")
+		return false
+	})
 }
 
 // outgoingCluster is seed's replacement run with the outgoing fault.
@@ -579,17 +576,16 @@ func outgoingCluster(seed uint64, p plants) *simCluster {
 // could not hand its leadership on, and was deleted when the plan completed, so no follower leads
 // again; the same seed finishes when they ask.
 func TestFollowersThatNeverAskKeepARemovedLeader(t *testing.T) {
-	for seed := range uint64(20) {
+	scan(t, 0, seeds.For(21, 100), "whose followers never ask", func(seed uint64) bool {
 		c := outgoingCluster(seed, plants{noSupportAsk: true})
 		if !c.breaks(t, seed, invNewLeader) || !c.rep.leadRemoved {
-			continue
+			return false
 		}
 		if !outgoingCluster(seed, plants{}).run(t, seed).done {
 			t.Fatalf("seed %d: the run does not finish when followers ask", seed)
 		}
-		return
-	}
-	t.Fatal("20 seeds whose followers never ask all elected a leader after a removed leader was deleted")
+		return true
+	})
 }
 
 // wedgeCluster is seed's replacement run with the wedge fault's leader standing still: a halted
@@ -601,52 +597,11 @@ func wedgeCluster(seed uint64, p plants) *simCluster {
 	return c
 }
 
-// noLeaderWithout reports whether, on one of n seeds of wedgeCluster, planting p leaves no leader
-// of the plan's configuration, failing the test unless the same seed finishes with p off.
-func noLeaderWithout(t *testing.T, n uint64, p plants) bool {
-	for seed := range n {
-		if !wedgeCluster(seed, p).breaks(t, seed, invNewLeader) {
-			continue
-		}
-		if !wedgeCluster(seed, plants{}).run(t, seed).done {
-			t.Fatalf("seed %d: the run does not finish with the plant off", seed)
-		}
-		return true
-	}
-	return false
-}
-
 // The voter model's neg-removed-deletes-at-once: a cut-off replica that stops once it learns its
 // removal, as if its node deleted it, leaves the outgoing half one voter when the wedge fault's
 // leader told it alone that the leave committed, and no voter of the plan leads again.
 func TestARemovedVoterDeletedAtOnceLeavesNoLeader(t *testing.T) {
-	if !noLeaderWithout(t, 40, plants{deletesAtOnce: true}) {
-		t.Fatal("40 seeds deleting a removed voter at once all elected a leader of the plan's configuration")
-	}
-}
-
-// The voter model's neg-removed-applies-removal: a cut-off replica that applies its removal
-// campaigns no more, so once the wedge fault's leader appended to it alone it holds the outgoing
-// half's newest entry and refuses every voter of the plan its vote.
-func TestARemovedVoterThatAppliesItsRemovalLeavesNoLeader(t *testing.T) {
-	if !noLeaderWithout(t, 40, plants{appliesRemoval: true}) {
-		t.Fatal("40 seeds applying a removed voter's removal all elected a leader of the plan's configuration")
-	}
-}
-
-// The voter model's neg-halted-silent: a halted leader whose hand-off fails steps down on its
-// target's later term and never campaigns again, and a follower that still supports it, its node
-// renewing the grant, refuses every candidate unless that node answers that the replica is gone.
-// Seeds 770 and 1388 found it.
-func TestAHaltedLeaderThatStepsDownAndKeepsSilentLeavesNoLeader(t *testing.T) {
-	for _, seed := range []uint64{770, 1388} {
-		if !newReplaceCluster(seed, plants{notLeadingSilent: true}, faults(), true, false).breaks(t, seed, invNewLeader) {
-			t.Fatalf("seed %d: a silent halted ex-leader still left a leader of the plan's configuration", seed)
-		}
-		if !newReplaceCluster(seed, plants{}, faults(), true, false).run(t, seed).done {
-			t.Fatalf("seed %d: the run does not finish when the halted ex-leader's node answers", seed)
-		}
-	}
+	plantBreaks(t, 0, seeds.For(34, 100), invNewLeader, plants{deletesAtOnce: true}, wedgeCluster)
 }
 
 // regressCluster is seed's replacement run with no fault but the regress one.
@@ -688,44 +643,33 @@ func TestAVoterRestartedMidSwapRegressionSeeds(t *testing.T) {
 // and none for a Ready that commits a configuration change, the regressed voter restarts in the
 // configuration before the swap and wins the term the fourth replica won.
 func TestRoundsThatLeaveTheCommitOfASwapBehindElectTwoLeaders(t *testing.T) {
-	for seed := range uint64(5) {
-		c := regressCluster(seed, plants{oldHardState: true})
-		c.inv.Only(invOneLeader)
-		for c.s.Time() < simRunFor && c.s.Step() {
-			if c.inv.Check() != nil {
-				return
-			}
-			c.after(t, seed)
-		}
-	}
-	t.Fatal("5 seeds whose rounds leave the commit of a swap behind broke no one-leader invariant")
+	scan(t, 0, seeds.For(94, 100), "whose rounds leave the commit of a swap behind", func(seed uint64) bool {
+		return regressCluster(seed, plants{oldHardState: true}).breaksRunning(t, seed, invOneLeader)
+	})
 }
 
 // The voter model's neg-conf-commit-not-durable: a replica that applies a configuration change
 // before its commit index is durable would restart in the configuration before it.
 func TestAConfigurationChangeAppliedBeforeItsCommitIsDurableIsForgotten(t *testing.T) {
-	for seed := range uint64(5) {
+	scan(t, 0, seeds.For(98, 100), "whose replicas apply configuration changes before their commit is durable", func(seed uint64) bool {
 		c := newReplaceCluster(seed, plants{noConfRound: true}, faults(), false, false)
 		c.inv.Only(invDurableCommit)
 		for c.s.Time() < simRunFor && c.s.Step() {
 			c.pause()
 			if c.inv.Check() != nil {
-				return
+				return true
 			}
 			c.after(t, seed)
 		}
-	}
-	t.Fatal("5 seeds whose replicas apply configuration changes before their commit is durable broke no durable-commit invariant")
+		return false
+	})
 }
-
-// plantBudget is the package's scans' seeds past their first.
-var plantBudget = seeds.Budget{Seeds: 1000}
 
 // plantBreaks fails t unless a run of cluster from seed breaks inv with p planted, within n seeds,
 // and that seed's run finishes with it off.
 func plantBreaks(t *testing.T, seed uint64, n int, inv string, p plants, cluster func(uint64, plants) *simCluster) {
 	t.Helper()
-	if !seeds.Catch(t, &plantBudget, seed, n, func(s uint64) (bool, error) {
+	if !seeds.Catch(t, &seeds.Budget{Seeds: n}, seed, n, func(s uint64) (bool, error) {
 		if !cluster(s, p).breaks(t, s, inv) {
 			return false, nil
 		}

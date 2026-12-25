@@ -268,41 +268,14 @@ func TestCommittedEntriesSurviveRoundsFailedForRoom(t *testing.T) {
 	}
 }
 
-// A restart in place that forgets the fortification its replica gave lets two followers that
-// restart in turn elect a leader while the one they fortified still reads on its lease.
-func TestARestartThatForgetsItsSupportBreaksAnInvariant(t *testing.T) {
-	for seed := range uint64(600) {
-		if newCluster(seed, plants{restartForgetsSupport: true}, faultSettings(), nil, &diskRun{failRounds: true}).breaks(t, seed, invOneLeaseReader) {
-			return
-		}
-	}
-	t.Fatal("600 seeds restarting replicas that forget their support broke no invariant")
-}
-
 func TestARestartThatReplaysNothingLosesCommittedEntries(t *testing.T) {
-	for seed := range uint64(20) {
-		c := newDiskCluster(seed, &diskRun{skipReplay: true})
-		c.inv.Only(invNeverLost)
-		for c.s.Time() < simRunFor && c.s.Step() {
-			if c.inv.Check() != nil {
-				return
-			}
-			c.after(t, seed)
-		}
-	}
-	t.Fatal("20 seeds restarting replicas that replay nothing broke no invariant")
+	scan(t, 0, seeds.For(100, 100), "restarting replicas that replay nothing", func(seed uint64) bool {
+		return newDiskCluster(seed, &diskRun{skipReplay: true}).breaksRunning(t, seed, invNeverLost)
+	})
 }
 
 func TestARestartThatForgetsItsVoteBreaksAnInvariant(t *testing.T) {
-	for seed := range uint64(20) {
-		c := newDiskCluster(seed, &diskRun{dropVote: true})
-		c.inv.Only(invKeepsVote)
-		for c.s.Time() < simRunFor && c.s.Step() {
-			if c.inv.Check() != nil {
-				return
-			}
-			c.after(t, seed)
-		}
-	}
-	t.Fatal("20 seeds restarting replicas that forget their vote broke no invariant")
+	scan(t, 0, seeds.For(100, 100), "restarting replicas that forget their vote", func(seed uint64) bool {
+		return newDiskCluster(seed, &diskRun{dropVote: true}).breaksRunning(t, seed, invKeepsVote)
+	})
 }

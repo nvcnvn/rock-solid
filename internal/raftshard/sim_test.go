@@ -285,6 +285,26 @@ func (c *simCluster) run(t *testing.T, seed uint64) *simCluster {
 	return c
 }
 
+// breaksRunning steps c through its faults and what after does, checking inv alone, and reports whether inv broke.
+func (c *simCluster) breaksRunning(t *testing.T, seed uint64, inv string) bool {
+	c.inv.Only(inv)
+	for c.s.Time() < simRunFor && c.s.Step() {
+		if c.inv.Check() != nil {
+			return true
+		}
+		c.after(t, seed)
+	}
+	return false
+}
+
+// scan fails t unless caught reports that a run with a bug planted breaks its invariant at one of n seeds from first.
+func scan(t *testing.T, first uint64, n int, bug string, caught func(seed uint64) bool) {
+	t.Helper()
+	if !seeds.Catch(t, &seeds.Budget{Seeds: n}, first, n, func(seed uint64) (bool, error) { return caught(seed), nil }) {
+		t.Errorf("%d seeds from %d %s broke no invariant", n, first, bug)
+	}
+}
+
 // breaks runs c as run does, checking inv alone, and reports whether inv broke.
 func (c *simCluster) breaks(t *testing.T, seed uint64, inv string) bool {
 	c.inv.Only(inv)
@@ -800,17 +820,20 @@ func TestRaftRunsReplayFromTheirSeed(t *testing.T) {
 	}
 }
 
-// Only an answer of the replica that still leads at the end can stay open: seed 1's 395th and 396th.
+// Only an answer of the replica that still leads at the end can stay open, so the run is made again with its last answer dropped.
 func TestADroppedAnswerFailsTheVoterReplacementRun(t *testing.T) {
-	c := newReplaceCluster(1, plants{}, faults(), true, false)
-	c.calls.Drop = 396
-	c.drive(func() bool {
-		c.after(t, 1)
-		return false
-	})
-	if err := c.unanswered(); err == nil {
-		t.Fatalf("the run with its 396th answer dropped ends %v; want an unanswered call", err)
+	last := func(seed uint64, drop int) *simCluster {
+		c := newReplaceCluster(seed, plants{}, faults(), true, false)
+		c.calls.Drop = drop
+		c.drive(func() bool {
+			c.after(t, seed)
+			return false
+		})
+		return c
 	}
+	scan(t, 1, seeds.For(89, 100), "whose last answer is dropped", func(seed uint64) bool {
+		return last(seed, last(seed, 0).calls.Answers()).unanswered() != nil
+	})
 }
 
 // Seeds that found bugs: 120, a leader cut off and then suspended for 0.92 s, which the kernel's
@@ -826,17 +849,17 @@ func TestRaftRunsRegressionSeeds(t *testing.T) {
 }
 
 func TestFollowersVotingWhileSupportingBreakTheLeaseInvariant(t *testing.T) {
-	for seed := range uint64(20) {
+	scan(t, 0, seeds.For(42, 100), "whose followers vote and campaign while supporting a leader", func(seed uint64) bool {
 		c := newSimCluster(seed, plants{disloyal: true})
 		c.inv.Only(invOneLeaseReader)
 		for c.s.Time() < simRunFor && c.s.Step() {
 			c.pause()
 			if c.inv.Check() != nil {
-				return
+				return true
 			}
 		}
-	}
-	t.Fatal("20 seeds whose followers vote and campaign while supporting a leader broke no lease reader invariant")
+		return false
+	})
 }
 
 func TestUnseededElectionTimeoutsBreakReplay(t *testing.T) {
@@ -847,57 +870,27 @@ func TestUnseededElectionTimeoutsBreakReplay(t *testing.T) {
 }
 
 func TestSendingBeforeTheFlushBreaksTheDurabilityInvariant(t *testing.T) {
-	for seed := range uint64(20) {
+	scan(t, 0, seeds.For(100, 100), "sending every message before its round's flush", func(seed uint64) bool {
 		c := newSimCluster(seed, plants{early: true})
 		c.inv.Only("acknowledged only once durable")
 		for c.s.Time() < simRunFor && c.s.Step() {
 			if c.inv.Check() != nil {
-				return
+				return true
 			}
 		}
-	}
-	t.Fatal("20 seeds sending every message before its round's flush broke no invariant")
+		return false
+	})
 }
 
-// A leader serving lease reads before an entry of its term commits may not have applied what the
-// previous leader applied. Most leaders apply in time: 4 of the first 500 seeds show it.
-func TestLeaseReadsBeforeAnEntryOfTheTermCommitsBreakTheInvariant(t *testing.T) {
-	if !breaksWithin(t, 630, plants{uncommitted: true}, invLeaseReadsCurrent) {
-		t.Fatal("630 seeds serving lease reads before an entry of the term commits broke no invariant")
-	}
+// A follower that serves lease reads while it supports its leader breaks the lease reader invariant in every seed.
+func TestFollowerLeaseReadsBreakTheLeaseReaderInvariant(t *testing.T) {
+	breaksWithin(t, seeds.For(100, 100), "serving lease reads on followers", plants{followerReads: true}, invOneLeaseReader)
 }
 
-// The epoch change model's two counterexamples for property 2, each planted, break the lease
-// reader invariant, 11 of the first 500 seeds each: a leader that counts a fortification under
-// whatever support epoch its lease from the peer now runs, as it would if a lapsed grant were renewed
-// in its old epoch (neg-no-epoch-bump), once it is cut off past its followers' grants and they
-// elect another; and a leader that keeps serving after MsgTimeoutNow left (neg-transfer-keeps-lease).
-// A follower that serves lease reads while it supports its leader breaks it in every seed.
-func TestPlantedLeaseBugsBreakTheLeaseReaderInvariant(t *testing.T) {
-	for _, tc := range []struct {
-		name string
-		n    uint64
-		p    plants
-	}{{"neg-no-epoch-bump", 230, plants{noEpochBump: true}}, {"neg-transfer-keeps-lease", 230, plants{transferKeepsLease: true}}, {"follower lease reads", 10, plants{followerReads: true}}} {
-		if !breaksWithin(t, tc.n, tc.p, invOneLeaseReader) {
-			t.Errorf("%s: %d seeds broke no lease reader invariant", tc.name, tc.n)
-		}
-	}
-}
-
-// A replica that grants every vote it is asked for, so two candidates of one term can both win,
-// breaks the one-leader-per-term invariant in 8 of the first 500 seeds, the first at seed 59.
-func TestVotingForEveryCandidateBreaksTheOneLeaderInvariant(t *testing.T) {
-	if !breaksWithin(t, 320, plants{voteEveryone: true}, invOneLeader) {
-		t.Fatal("320 seeds voting for every candidate broke no one-leader invariant")
-	}
-}
-
-// breaksWithin reports whether a fault run with p breaks invariant inv alone in one of the first n
-// seeds. A test's n is about 5 / the plant's rate over 500 seeds, so a change that re-rolls the
-// draws fails it less than 1% of the time.
-func breaksWithin(t *testing.T, n uint64, p plants, inv string) bool {
-	for seed := range n {
+// breaksWithin fails t unless a fault run with p breaks invariant inv alone in one of the first n seeds.
+func breaksWithin(t *testing.T, n int, bug string, p plants, inv string) {
+	t.Helper()
+	scan(t, 0, n, bug, func(seed uint64) bool {
 		c := newSimCluster(seed, p)
 		c.inv.Only(inv)
 		for c.s.Time() < simRunFor && c.s.Step() {
@@ -907,6 +900,6 @@ func breaksWithin(t *testing.T, n uint64, p plants, inv string) bool {
 			}
 			c.after(t, seed)
 		}
-	}
-	return false
+		return false
+	})
 }

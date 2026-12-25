@@ -12,7 +12,14 @@ import (
 // flight; the round fails and the follower starts again in place at the lower term its storage
 // holds. Kept by Restarted, its support still refuses a challenger's vote while the leader reads
 // on its lease: its node's grant backs that lease whatever term the follower is back at.
+// One whose support a restart in place forgets grants it (the voter model's neg-reset-forgets-support).
 func TestAFollowerRestartedBelowTheTermItFortifiedRefusesVotes(t *testing.T) {
+	for _, forgets := range []bool{false, true} {
+		restartedBelow(t, forgets)
+	}
+}
+
+func restartedBelow(t *testing.T, forgets bool) {
 	n := newNet(t, 3, 1)
 	n.leases(0, 1, 2)
 	durable := n.r[1].st.HardState().Term
@@ -39,7 +46,7 @@ func TestAFollowerRestartedBelowTheTermItFortifiedRefusesVotes(t *testing.T) {
 	old := r.s
 	cfg := testConfig(len(n.r), 1, r.st, n.seed)
 	cfg.Holder, cfg.Grantor = r.holder, r.grantor
-	s, err := New(cfg)
+	s, err := newShard(cfg, plants{restartForgetsSupport: forgets})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -53,7 +60,17 @@ func TestAFollowerRestartedBelowTheTermItFortifiedRefusesVotes(t *testing.T) {
 	}
 	m := n.challenge(raftpb.MsgVote, 2, 1, "")
 	m.Term = n.term(0) + 1
-	if sent := n.recv(1, 2, m); len(sent) != 0 || r.flush != 0 || n.term(1) != durable {
+	sent := n.recv(1, 2, m)
+	if forgets {
+		if r.flush != 0 {
+			sent = append(sent, n.durable(1)...)
+		}
+		if count(sent, raftpb.MsgVoteResp) != 1 || !n.leaseRead(0) {
+			t.Fatalf("its support forgotten, a vote for term %d: sent %v; the leader reads on its lease %v: want the vote granted beside it", m.Term, types(sent), n.leaseRead(0))
+		}
+		return
+	}
+	if len(sent) != 0 || r.flush != 0 || n.term(1) != durable {
 		t.Fatalf("a vote for term %d: sent %v, round %d, term %d", m.Term, types(sent), r.flush, n.term(1))
 	}
 }

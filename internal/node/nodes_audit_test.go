@@ -234,7 +234,7 @@ func applied(h *meta.CtlHost) uint64 {
 
 // auditPlants are each check's planted bug, each set through its package's setter, the first seed
 // whose run the auditor confirms it on, and the seeds its scan takes. raftshard's
-// TestVotingForEveryCandidateBreaksTheOneLeaderInvariant has the plant break the one-leader
+// TestTwoCandidatesOfOneTermAreNotBothElected has the plant break the one-leader
 // invariant, and ops' TestAuditChecksFireOnTheirViolations has AtMostOneLeader fire on two leaders.
 var auditPlants = []struct {
 	check, plant string
