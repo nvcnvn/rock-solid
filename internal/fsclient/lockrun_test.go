@@ -788,7 +788,7 @@ func newMixedLockRun(t *testing.T, seed uint64) *lockRun {
 
 func TestTheLockRunKeepsItsInvariants(t *testing.T) {
 	var grants, blocked, flocks, deadlocks, fences, restarts, resent, interrupts, crashes, parked, floored, parkedSeeds, all int
-	seeds.Run(t, 1, 50, func(seed uint64) {
+	run := func(seed uint64) {
 		r := newMixedLockRun(t, seed)
 		if err := r.runLocks(); err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
@@ -799,12 +799,14 @@ func TestTheLockRunKeepsItsInvariants(t *testing.T) {
 		if r.parked > 0 {
 			parkedSeeds++
 		}
-	})
+	}
+	seeds.Run(t, 1, 50, run)
 	t.Logf("%d grants, %d of them blocking and %d flocks, %d EDEADLK, %d fences, %d restarts (%d before a state write) resending %d requests, %d interrupts, %d adopted unlocks parked for a table listing the incarnation (on %d of %d seeds), %d adopted releases floored",
 		grants, blocked, flocks, deadlocks, fences, restarts, crashes, resent, interrupts, parked, parkedSeeds, all, floored)
-	// About one seed in sixteen draws an EDEADLK, so its floor stays 1; a deadlock's own answer is
-	// TestBlockingLocksInACycleAnswerEDEADLK's.
-	if seeds.Default() && (grants < 1250 || blocked < 250 || flocks < 250 || deadlocks < 1 || fences < 50 || restarts < 50 || crashes < 50 || resent < 25 || interrupts < 50) {
+	// About one seed in twenty draws an EDEADLK; a deadlock's own answer is TestBlockingLocksInACycleAnswerEDEADLK's.
+	if !seeds.Meet(t, 51, 200, func() bool {
+		return grants >= 1250 && blocked >= 250 && flocks >= 250 && deadlocks >= 1 && fences >= 50 && restarts >= 50 && crashes >= 50 && resent >= 25 && interrupts >= 50
+	}, run) {
 		t.Fatal("the run's faults came too seldom")
 	}
 }

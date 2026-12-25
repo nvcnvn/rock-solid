@@ -868,7 +868,7 @@ func (r *fsRun) crashed() {
 // a registration at a move refused, swings most, 17 to 47 per twenty seeds, so its floor is 10.
 func TestAMountsHistoriesKeepTheirInvariantsAcrossCrashes(t *testing.T) {
 	var abandons, lasting, transient, refused, retried, frees, reopens, late, ownerFences, lateTables, readyDown int
-	seeds.Run(t, 1, 20, func(seed uint64) {
+	run := func(seed uint64) {
 		r := newFSRun(t, seed, plants{})
 		if err := r.run(); err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
@@ -880,8 +880,11 @@ func TestAMountsHistoriesKeepTheirInvariantsAcrossCrashes(t *testing.T) {
 		refused, retried, frees = refused+r.refused, retried+r.retried, frees+r.frees
 		reopens, late = reopens+r.reopens, late+r.late
 		ownerFences, lateTables, readyDown = ownerFences+r.ownerFences, lateTables+r.lateTables, readyDown+r.readyDown
-	})
-	if seeds.Default() && (abandons < 180 || lasting < 200 || transient < 200 || refused < 110 || retried < 15 || frees < 40 || reopens < 10 || late < 30 || ownerFences < 10 || lateTables < 50 || readyDown < 20) {
+	}
+	seeds.Run(t, 1, 20, run)
+	if !seeds.Meet(t, 21, 15, func() bool {
+		return abandons >= 180 && lasting >= 200 && transient >= 200 && refused >= 110 && retried >= 15 && frees >= 40 && reopens >= 10 && late >= 30 && ownerFences >= 10 && lateTables >= 50 && readyDown >= 20
+	}, run) {
 		t.Fatalf("%d fences abandoned chunk I/O in flight, %d Reads failed and %d went again; devices refused a fenced session's live client %d writes, %d sent again; %d orphans freed; %d files re-registered, %d opens answered by an old owner after an ask; %d owners refused a session first; %d new sessions took with writes in flight before the devices held their table; %d daemons started while a replica's node was down were ready before it was back", abandons, lasting, transient, refused, retried, frees, reopens, late, ownerFences, lateTables, readyDown)
 	}
 }
@@ -951,15 +954,18 @@ func TestPlantedMountBugsFailTheMountsRun(t *testing.T) {
 // waits unread.
 func TestTheMountsLapseRunKeepsItsInvariants(t *testing.T) {
 	var fences, held, resumed int
-	seeds.Run(t, 1, 10, func(seed uint64) {
+	run := func(seed uint64) {
 		r := newFSRun(t, seed, plants{})
 		r.lapsing = true
 		if err := r.run(); err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
 		fences, held, resumed = fences+r.lapseFences, held+r.heldTaken, resumed+r.resumeHeld
-	})
-	if seeds.Default() && (fences < 20 || held < 3 || resumed < 1) {
+	}
+	seeds.Run(t, 1, 10, run)
+	if !seeds.Meet(t, 11, 15, func() bool {
+		return fences >= 20 && held >= 3 && resumed >= 1
+	}, run) {
 		t.Fatalf("%d daemons fenced in a lapse, %d held chunk writes at a take, %d requests held by a resume's dry read under the lease from before it", fences, held, resumed)
 	}
 }

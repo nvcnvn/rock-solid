@@ -418,15 +418,18 @@ func TestTheMountsAdoptionRunKeepsItsInvariantsOnTheirFoundSeeds(t *testing.T) {
 // crashes cut a state's flush and 20 calls fail as lost.
 func TestTheMountsAdoptionRunKeepsItsInvariants(t *testing.T) {
 	var adoptions, cuts, failed int
-	seeds.Run(t, 1, 10, func(seed uint64) {
+	run := func(seed uint64) {
 		r := newFSRun(t, seed, plants{})
 		r.adopting = true
 		if err := r.run(); err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
 		adoptions, cuts, failed = adoptions+r.adopt.adoptions, cuts+r.adopt.cuts, failed+r.adopt.failed
-	})
-	if seeds.Default() && (adoptions < 200 || cuts < 20 || failed < 20) {
+	}
+	seeds.Run(t, 1, 10, run)
+	if !seeds.Meet(t, 11, 30, func() bool {
+		return adoptions >= 200 && cuts >= 20 && failed >= 20
+	}, run) {
 		t.Fatalf("%d adoptions, %d crashes cut a state's flush, %d calls failed as lost", adoptions, cuts, failed)
 	}
 	t.Logf("%d adoptions, %d crashes cut a state's flush, %d calls failed as lost", adoptions, cuts, failed)

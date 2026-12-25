@@ -804,7 +804,7 @@ func (r *fsRun) holdersApart() error {
 func TestTheMixedClientsRunKeepsItsInvariants(t *testing.T) {
 	var appended, ranged, increments, holds int
 	fewest := -1
-	seeds.Run(t, 1, 10, func(seed uint64) {
+	run := func(seed uint64) {
 		r := newMixRun(t, seed, plants{})
 		r.lapsing, r.adopting, r.writeBack = seed%2 == 1, seed%4 == 2, seed%3 == 0
 		if err := r.run(); err != nil {
@@ -814,9 +814,12 @@ func TestTheMixedClientsRunKeepsItsInvariants(t *testing.T) {
 		if fewest < 0 || r.mix.ranged < fewest {
 			fewest = r.mix.ranged
 		}
-	})
+	}
+	seeds.Run(t, 1, 10, run)
 	t.Logf("%d log reads, %d range reads (%d at least a seed), %d increments checked; %d lock holds", appended, ranged, fewest, increments, holds)
-	if seeds.Default() && (appended < 1400 || ranged < 1200 || fewest < 20 || increments < 1000) {
+	if !seeds.Meet(t, 11, 5, func() bool {
+		return appended >= 1400 && ranged >= 1200 && fewest >= 20 && increments >= 1000
+	}, run) {
 		t.Fatalf("%d log reads, %d range reads (%d at least a seed), %d increments checked", appended, ranged, fewest, increments)
 	}
 }

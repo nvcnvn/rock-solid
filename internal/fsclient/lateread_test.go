@@ -289,28 +289,25 @@ func TestALateReadOfTheBytesBeforeALossFailsTheMountsRun(t *testing.T) {
 	}
 }
 
-// Planted, an fsync that tells every handle of the file of a loss, not its own alone, fails the mounts' run.
-func TestAReportThatTellsEveryHandleFailsTheMountsRun(t *testing.T) {
-	budget := seeds.Budget{Seeds: plantBudget}
-	if !seeds.Catch(t, &budget, 24, seeds.For(20, 80), func(seed uint64) (bool, error) {
-		r := newFSRun(t, seed, plants{reportTellsAll: true})
-		r.writeBack, r.adopting = true, true
-		r.inv.Only(invLossUnread)
-		return breaks(r.run(), invLossUnread)
-	}) {
-		t.Errorf("the scan from seed 24 broke no %q", invLossUnread)
-	}
-}
+// An fsync that reports a loss ends no reads failing through another handle opened before it, and a session's end that loses a write
+// is a loss the next handle hears of: planted, the first lets the other handle read and the second has that handle's fsync answer clean.
+func TestAReportIsItsOwnHandlesAndAnEndedSessionLoses(t *testing.T) {
+	for _, planted := range []bool{false, true} {
+		h, ino, fh := losing(t)
+		h.crash()
+		h.m.plant.reportTellsAll = planted
+		other := h.openAs(ino, rdwr).Fh
+		h.errno(h.sync(fuseproto.OpFsync, ino, fh), EIO)
+		if e := h.readErrno(ino, other); (e == 0) != planted {
+			t.Errorf("planted %v: a read of the other handle answered errno %d", planted, e)
+		}
 
-// Planted, a session's end that notes no loss fails the mounts' runs: what the run knows of the fence does not excuse it.
-func TestALossNotedByNobodyFailsTheMountsRuns(t *testing.T) {
-	budget := seeds.Budget{Seeds: plantBudget}
-	if !seeds.Catch(t, &budget, 58, seeds.For(20, 80), func(seed uint64) (bool, error) {
-		r := newFSRun(t, seed, plants{leftForgetsLoss: true})
-		r.writeBack, r.adopting = true, true
-		r.inv.Only(invLossReported)
-		return breaks(r.run(), invLossReported)
-	}) {
-		t.Errorf("the scan from seed 58 broke no %q", invLossReported)
+		h, ino, fh = losing(t)
+		h.m.plant.leftForgetsLoss = planted
+		h.m.SetSession(9, &h.out)
+		h.serve()
+		if e, _ := h.reply(h.sync(fuseproto.OpFsync, ino, h.openAs(ino, rdwr).Fh)); (e == 0) != planted {
+			t.Errorf("planted %v: the fsync of a handle opened after the session's end answered errno %d", planted, e)
+		}
 	}
 }
