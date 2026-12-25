@@ -58,8 +58,9 @@ type runProc struct {
 	lost                  bool
 	lostFrom, lostBy      int
 	crashMtime, lostMtime int64
-	// lostAt is when an adoption, or the open after one, listed its handle Lost.
-	lostAt core.Tick
+	// lostAt is when an adoption, or the open after one, listed its handle Lost, and shortAt when a write of its whose
+	// error the kernel dropped last returned (dropsError).
+	lostAt, shortAt core.Tick
 
 	// copied is its last copy that returned since its open, which a read back checks, and copying
 	// and backing are set while its last call is a copy or that read. untrusted is set once a call
@@ -112,6 +113,7 @@ func (pr *runProc) next() {
 	if pr.silent {
 		pr.lost, pr.owed, pr.told = false, 0, 0
 	}
+	pr.noteShort()
 	lostEIO := pr.lost && r.lostCall(pr)
 	// A process holding no file idles on the call it last took, which next takes again: that
 	// call was checked, and its handle's inode is gone.
@@ -201,6 +203,21 @@ func (pr *runProc) next() {
 	default:
 		pr.closed = p.Fh()
 		pr.close()
+	}
+}
+
+// dropsError reports whether op, a call of pr's, may have hidden an error: a write that syncs through a direct handle and
+// returned fewer bytes than it was given. The kernel sends its WRITEs one by one and drops the error of one that follows
+// others (fuse_direct_io). A loss that error reports counts as told to a close, so the next sync tells of it again
+// (lostToWrite), and a close need not.
+func (pr *runProc) dropsError(op sim.Op) bool {
+	return pr.direct && sim.Syncs(op) && op.Output[0] == 0 && op.Output[1] < op.Input[2]
+}
+
+// noteShort notes pr's last call in shortAt if it may have hidden an error.
+func (pr *runProc) noteShort() {
+	if ops := pr.d.r.hist.Ops(); pr.op < len(ops) && ops[pr.op].Client == pr.client && pr.dropsError(ops[pr.op]) {
+		pr.shortAt = ops[pr.op].Complete
 	}
 }
 
