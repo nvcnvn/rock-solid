@@ -21,8 +21,8 @@ type heardPeerings struct {
 	ids   []peeringID
 }
 
-// listPlants remove the rules on which missing lists a member logs (the peerpages model's negative configurations): listTwice logs a copy of the last list again, and olderList takes the list of a peering older than the newest heard.
-type listPlants struct{ listTwice, olderList bool }
+// listPlants remove the rules on which missing lists a member logs (the peerpages model's negative configurations): listTwice logs a copy of the last list again, olderList takes the list of a peering older than the newest heard, and listTakenBack one made from an answer of which the member dropped something since.
+type listPlants struct{ listTwice, olderList, listTakenBack bool }
 
 // hears notes the peering an ask is of, and reports whether it is the newest one heard of its PG's interval.
 func (r *Replica) hears(peer core.NodeID, p *Peering) bool {
