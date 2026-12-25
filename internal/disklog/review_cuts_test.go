@@ -72,6 +72,9 @@ func cutTornDisk(t *testing.T, seed uint64, plant func(*harness), cuts *int) err
 			if err := d.judge(res, first, first != nil); err != nil {
 				return fmt.Errorf("try %d, %v: %w%s", try, d, err, how)
 			}
+			if res.err != nil {
+				break
+			}
 			if first == nil {
 				first = res
 			}

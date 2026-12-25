@@ -174,7 +174,7 @@ func (l *livesRun) misread(f int) error {
 		l.disk.Put(at, sound)
 		l.said = append(l.said, "it reads well again")
 	}
-	if (errors.Is(err, core.DiskIO) || errors.Is(err, disklog.ErrCorrupt)) && how == 0 {
+	if errors.Is(err, core.DiskIO) && how == 0 || errors.Is(err, disklog.ErrCorrupt) && (how == 0 || uint32(at)%l.geo.SegmentBlocks == 0) {
 		// It refuses the disk, which costs nothing once the block reads well.
 		l.failWhen = nil
 		return l.start(f)
