@@ -1344,8 +1344,9 @@ def jobs(lanes, procs):
 
 
 def watch(dry):
+    from next import cases
     lanes, procs, found, unread = read()["lanes"], processes(), {}, {}
-    for case in hung, ledger, away, gates, reported, quiet, requests, jobs, *opscheck.cases(ENV, dry):
+    for case in hung, ledger, away, gates, reported, quiet, requests, jobs, *opscheck.cases(ENV, dry), *cases(dry):
         try:
             for who, text in case(lanes, procs, *[False] * (dry and case is gates)):
                 found[f"{case.__name__}\t{who}"] = text
@@ -1359,7 +1360,7 @@ def watch(dry):
         lines = []
         for key, text in found.items():
             f = w["open"].setdefault(key, {"since": now, "told": 0})
-            if now - f["told"] > 24 * HOUR:
+            if now - f["told"] > (1 if key.startswith("room\t") else 24) * HOUR:
                 lines.append((key, text if f["since"] == now else f"still, since {ago(f['since'])}: {text}"))
                 f["told"] = now
             f["text"] = text

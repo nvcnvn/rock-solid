@@ -96,8 +96,7 @@ for run in runs:
             continue
         c = cls(j["labels"])
         if j["status"] == "queued":
-            # These workflows' hosted jobs past their max-parallel wait on the run, not for a runner.
-            rq[c] += 1; queued[c] += not (wf in ("models", "sqlite", "sweep", "sweep-night") and c == "hosted")
+            rq[c] += 1; queued[c] += not (wf in poll.HELD_BACK and c == "hosted")
             if wf == "gate" and c == "rs-mac" and time.time() - calendar.timegm(time.strptime(j["created_at"], "%Y-%m-%dT%H:%M:%SZ")) > 600:
                 mac_stuck[rid] = br
             mq += c == "hosted" and j["name"].startswith("models")

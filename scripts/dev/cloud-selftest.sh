@@ -177,6 +177,7 @@ dev/rs-test.sh up
 dev/install.py agents
 dev/preempt.py --act
 dev/health.py
+dev/next.py
 dev/waits.py
 dev/opscheck.py checked land.sh
 dev/ci-supply.py --advice

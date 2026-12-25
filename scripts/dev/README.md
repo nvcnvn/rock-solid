@@ -18,6 +18,7 @@ your own worktree, whose committed HEAD they check.
 | `cancel.sh` | cancels a GitHub run by hand, logged |
 | `ci-supply.py`, `health.py`, `report.py` | runners free and jobs waiting now; the test pipeline over the last hours; open items, issues and tests |
 | `flow.py` | how well work flows to main: time from start to main, landings, the bugs that landed changes cause, bugs found and how long their fix takes, and what explains them, the model's tokens in each stage among it; every evening at 20:00 into `runs/flow-daily.log`. `flow.py sql` asks its tables (DuckDB, `brew install duckdb`) anything else, `flow.py note` keeps what no log shows: conflicts, false alarms, work done again |
+| `next.py` | what to start next: room at GitHub and until when, what is owed (reports to read, reviews, reviewed lanes in no stack, rounds, pregates, gates) with its cost, its command and why it has to wait, what was put off; the watchdog says it when runners stand idle. `next.py later WHEN TEXT` puts something off, `next.py done N` closes it |
 | `gatecause.py` | why a gate's run failed, in a line: the first job with a failed step (fail-fast makes it read `cancelled`), its FAIL line and the replay, or who cancelled the run; in the watchdog's finding and the lander's log, and by hand with a run's id |
 | `opscheck.py`, `waits.py`, `workflow-check.md` | the tools checked by themselves: cases of the watchdog; the numbers of a check; the brief of the session that makes one every 3 days |
 | `machines` (`machines.py`) | the list of machines, which every tool reads |
@@ -71,7 +72,7 @@ goes to a hosted runner once there was no room for 30 s.
 | `selftest.sh` | whole | leaves out `batch-selftest.sh` where git is older than 2.45, and says so |
 | `cloud-setup.sh`, `cloud-push.sh` | setup refuses; the push takes a `cloud/` branch anywhere, but `cloud/base-*` and `cloud/briefs` | whole |
 | `../lint.sh` | whole | says `skipping the vulnerability check` in the middle of its log and passes where the environment's network does not allow `vuln.go.dev`; the gate runs it |
-| `../land.sh`, `land-after.sh`, `cloudwait.sh`, `cloudbrief.sh`, `loops.sh`, `preempt-loop.sh`, `preempt.py`, `night-dispatch.sh`, `install.py`, `health.py`, `flow.py`, `waits.py`, `opscheck.py`, `rs-ci.sh`, `rs-test.sh`, `../mac-runners.sh` | the coordinator's | refuse, and do nothing |
+| `../land.sh`, `land-after.sh`, `cloudwait.sh`, `cloudbrief.sh`, `loops.sh`, `preempt-loop.sh`, `preempt.py`, `night-dispatch.sh`, `install.py`, `health.py`, `flow.py`, `next.py`, `waits.py`, `opscheck.py`, `rs-ci.sh`, `rs-test.sh`, `../mac-runners.sh` | the coordinator's | refuse, and do nothing |
 
 **Hosted runners.** One cloud machine has at most 3 hosted jobs queued or running, however many of its scripts ask, and starts none while a gate has a
 job queued for hosted. It goes by what GitHub's API shows, as the Mac's line of waiting runs (`runs/try-line/`) is a file there. It never cancels the seed
@@ -184,7 +185,8 @@ left queued with no job for 30 minutes, with the command that starts another, wh
 1,000 GitHub requests left, or no answer from GitHub in 3 minutes; a launchd job that is not loaded or makes no pass; advice of
 `ci-supply.py` that stands for 30 minutes; a machine that has not answered for a day, refuses our logins on two passes, or answers and got no boxrun for a day while runs
 that fit it waited; a machine or a GitHub runner the list of machines does not have; a workflow check that is due; a workflow's run on main, on a schedule or for a release's tag that
-failed, until one passes (a rerun gets its chance first; `opscheck.py` lists the workflows left out, with who tells of theirs). A new finding is a line of `findings.tsv` in the state folder (time, case, lane or program, what
+failed, until one passes (a rerun gets its chance first; `opscheck.py` lists the workflows left out, with who tells of theirs); under half of GitHub's hosted jobs in use and none queued for 10 minutes while
+something owed fits, again after an hour or once something else does; the date of something put off (both by `next.py`). A new finding is a line of `findings.tsv` in the state folder (time, case, lane or program, what
 to look at), repeated after a day, with one more line when it clears. The table shows the
 open ones, what the watchdog had no way to read, and when it last ran, as does `loops.sh status`.
 
