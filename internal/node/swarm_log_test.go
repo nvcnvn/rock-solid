@@ -114,6 +114,9 @@ func (p *swarmProc) logTook(op sim.Op) {
 	w, l := p.w, &p.log
 	lg := &w.log
 	kind := op.Input[0] & 0xff
+	if l.id != 0 && (op.Output[0] != 0 || l.letGo) {
+		w.holeWhy[l.id] = append(w.holeWhy[l.id], fmt.Sprintf("%s errno %d", swarmCall(op), op.Output[0]))
+	}
 	if op.Output[0] != 0 {
 		l.lost, p.failed = true, true
 		lg.failed(l.id)
@@ -144,6 +147,7 @@ func (p *swarmProc) logTook(op sim.Op) {
 			l.lost = true
 			return
 		}
+		w.plantHole(l.from, p.p.Data, l.id)
 		if err := lg.read(l.from, p.p.Data, l.id, p.m.k); err != nil {
 			w.fail(fmt.Errorf("client %d on mount %d, holding the log's lock since %d: %w", p.client, p.m.k, l.granted, err))
 			return
