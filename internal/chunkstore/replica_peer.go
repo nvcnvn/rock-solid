@@ -238,7 +238,7 @@ func (r *Replica) answerPeers(ctx *core.Context, out *ReplicaOutput) {
 		r.pager.stepAt = ctx.Now
 		r.peerImages = r.st.Images(a.pg.Pool, a.pg.Index, uint32(len(p.PGs)), chunks, r.peerImages[:0])
 		r.noteMapped(a.pg.Pool, a.interval, chunks, out)
-		m := &Peering{Kind: KindPeerReply, ID: a.id, PG: PGFields{Epoch: r.table.Epoch, PG: a.pg, Interval: a.interval}, Disk: a.disk, Decided: decided, Run: r.run, Answer: r.answerOf(a.pg), Page: a.page,
+		m := &Peering{Kind: KindPeerReply, ID: a.id, PG: PGFields{Epoch: r.table.Epoch, PG: a.pg, Interval: a.interval}, Disk: a.disk, Decided: decided, Run: r.run, Answer: r.answerOf(a.pg), Page: a.page, After: a.after,
 			Lost: r.st.LostPG(a.pg.Pool, a.pg.Index, uint32(len(p.PGs))), Last: !more, Chunks: chunks, Images: r.peerImages}
 		if a.local {
 			r.takePage(ctx, r.cfg.Disk, m, out)
