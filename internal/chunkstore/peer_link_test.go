@@ -22,7 +22,7 @@ func TestPGsPeerThoughTheirAnswersOrListsTogetherPassALinksQueue(t *testing.T) {
 		replace bool
 		stays   bool
 	}{
-		{"restart, answers whole and short", 500, peerSizes{whole, whole, whole, whole}, false, false},
+		{"restart, answers whole and short", 450, peerSizes{whole, whole, whole, whole}, false, false},
 		{"restart, answers whole", 1200, peerSizes{whole, whole, whole, whole}, false, true},
 		{"restart, in pages", 1200, cut, false, false},
 		{"replaced disk, lists whole", 4800, peerSizes{cut.page, whole, whole, whole}, true, true},

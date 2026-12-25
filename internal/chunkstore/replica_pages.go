@@ -32,10 +32,10 @@ type pager struct {
 
 // pagePlants remove one rule each of peering in pages (the peerpages model's negative configurations): mixAnswers puts pages of two
 // runs or answer numbers together, pageOfAnyPeering takes a page of an earlier peering or interval, silentAnswer leaves
-// the number as it was when a left disk dropped versions, the disk an ended punch or a primary's own copy of an earlier interval came to count, and silentList when a list was logged, halfAnswers counts a member from its first page, mixLists puts parts of two lists together, and
-// firstPartLogs persists a list at its first part.
+// the number as it was when a left disk dropped versions, the disk an ended punch or a primary's own copy of an earlier interval came to count, and silentList when a list was logged, halfAnswers counts a member from its first page, mixLists puts parts of two lists together,
+// firstPartLogs persists a list at its first part, and pageAnywhere takes a page whichever chunk it goes on behind.
 type pagePlants struct {
-	mixAnswers, pageOfAnyPeering, silentAnswer, silentList, halfAnswers, mixLists, firstPartLogs bool
+	mixAnswers, pageOfAnyPeering, silentAnswer, silentList, halfAnswers, mixLists, firstPartLogs, pageAnywhere bool
 }
 
 // gather is what a peering holds of disk's answer until it has the last page: the run and the answer number the pages
@@ -51,7 +51,7 @@ type gather struct {
 }
 
 // takePage adds a member's page to what the lead's peering holds of its answer, and the whole answer to the peering once it is
-// the last. A page of another run or answer number than those before it was made from another state: the answer starts again.
+// the last. A page of another run or answer number than those before it was made from another state: the answer starts again. One that goes on behind another chunk than the last here is no part of it.
 func (r *Replica) takePage(ctx *core.Context, disk uint32, p *Peering, out *ReplicaOutput) {
 	i := r.lead(p.PG.PG)
 	if i < 0 {
@@ -67,11 +67,15 @@ func (r *Replica) takePage(ctx *core.Context, disk uint32, p *Peering, out *Repl
 		return
 	}
 	g := &l.peer.gathers[j]
-	g.out, g.late = false, false
 	if g.page > 0 && (g.run != p.Run || g.answer != p.Answer) && !r.plant.mixAnswers {
 		*g = gather{disk: disk}
 		return
 	}
+	if g.after() != p.After && !r.plant.pageAnywhere {
+		// Of an answer this one was started again after: its first page may have ended at another chunk.
+		return
+	}
+	g.out, g.late = false, false
 	g.run, g.answer, g.page = p.Run, p.Answer, g.page+1
 	g.chunks, g.images = append(g.chunks, p.Chunks...), append(g.images, p.Images...)
 	if p.Last || r.plant.halfAnswers {
@@ -188,6 +192,14 @@ func (g *gather) turn() int {
 	return 0
 }
 
+// after is the chunk the next page of the answer goes on behind, none before the first.
+func (g *gather) after() core.ChunkID {
+	if n := len(g.chunks); n > 0 {
+		return g.chunks[n-1].Chunk
+	}
+	return core.ChunkID{}
+}
+
 // diskWindow is the pages and parts under way with a disk.
 type diskWindow struct {
 	disk uint32
@@ -195,10 +207,7 @@ type diskWindow struct {
 }
 
 func (r *Replica) askPage(l *lead, g *gather, out *ReplicaOutput) {
-	var after core.ChunkID
-	if n := len(g.chunks); n > 0 {
-		after = g.chunks[n-1].Chunk
-	}
+	after := g.after()
 	if g.disk == r.cfg.Disk {
 		r.queueAsk(peerAsk{id: l.peer.id, epoch: r.table.Epoch, pg: l.pg, interval: l.interval, local: true, page: g.page, after: after})
 		return

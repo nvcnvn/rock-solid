@@ -29,10 +29,11 @@ func AppendPeering(dst []byte, p *Peering) []byte {
 	if p.Kind == KindPeerReply || p.Kind == KindPersist {
 		dst = le.AppendUint64(dst, p.Run)
 	}
-	switch dst = le.AppendUint32(dst, p.Page); p.Kind {
-	case KindPeer:
+	dst = le.AppendUint32(dst, p.Page)
+	if p.Kind == KindPeer || p.Kind == KindPeerReply {
 		dst = p.After.AppendTo(dst)
-	case KindPeerReply:
+	}
+	if p.Kind == KindPeerReply {
 		dst = le.AppendUint64(dst, p.Answer)
 	}
 	dst = le.AppendUint32(append(dst, peeringFlags(p)), uint32(len(p.Chunks)))
@@ -64,10 +65,10 @@ func DecodePeering(b []byte, data int, p *Peering) error {
 		r.bad = r.bad || p.Run == 0
 	}
 	p.Page, p.After, p.Answer = r.u32(), core.ChunkID{}, 0
-	switch p.Kind {
-	case KindPeer:
+	if p.Kind == KindPeer || p.Kind == KindPeerReply {
 		p.After = r.chunk()
-	case KindPeerReply:
+	}
+	if p.Kind == KindPeerReply {
 		p.Answer = r.u64()
 	}
 	f := r.u8()
