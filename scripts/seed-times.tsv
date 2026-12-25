@@ -57,6 +57,7 @@ internal/chunkstore/storetest	TestFaultsOnTheSimulatedDisk	401
 internal/core	TestPoolIsFirstFit	1
 internal/disklog	TestABitFlipInARecordFailsItsChecksum	4
 internal/disklog	TestAFailedWriteOrFlushIsFinalForTheOpenLog	8
+internal/disklog	TestATornAndRottedDiskOpensAtEveryStart	60
 internal/disklog	TestAnythingSubmitAcceptsDecodes	484
 internal/disklog	TestDamagedSegmentHeadersNeverLoseARoundUnseen	88
 internal/disklog	TestEveryAcceptedItemDecodes	996
