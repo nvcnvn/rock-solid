@@ -355,7 +355,8 @@ func BenchmarkABufferedWrite(b *testing.B) {
 // lossReported checks pr's last call, an fsync, a close or a write that syncs, in a run writing back: one invoked after a
 // refused flush of its file, which loses acknowledged writes, that returned without reporting a
 // loss since breaks invLossReported. The close of a handle opened read-only waits for no flush, so it
-// owes the report only of a refusal its daemon had the answer of.
+// owes the report only of a refusal its daemon had the answer of, and one after a write that may have hidden the report
+// (dropsError) owes none.
 func (r *fsRun) lossReported(pr *runProc) {
 	if pr.op >= len(r.hist.Ops()) {
 		return
@@ -369,6 +370,9 @@ func (r *fsRun) lossReported(pr *runProc) {
 		owed := pr.owed
 		if kind == sim.FileClose && pr.reader {
 			owed = pr.told
+		}
+		if pr.dropsError(op) || kind == sim.FileClose && pr.shortAt >= owed {
+			return
 		}
 		if owed != 0 && op.Invoke >= owed && r.lossErr == nil {
 			r.lossErr = r.inodeErrorf(pr.ino, "client %d's %s returned though a flush of its file was refused at %d", pr.client, appendOp(nil, pr.op, op), owed)

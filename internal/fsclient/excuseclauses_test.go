@@ -2,6 +2,7 @@ package fsclient
 
 import (
 	"encoding/binary"
+	"errors"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -324,6 +325,86 @@ func TestADeadClientsBytesAreExcusedUnderASyncedWriteThatDidNotSucceed(t *testin
 		r.tg.byIno = map[uint64][]*ghostWrite{ino: {dead, later}}
 		if got := r.stale(dead, c.at, r.s.Time()+10); got != c.stale {
 			t.Errorf("%s: the dead client's bytes at %d fail the run %v, want %v", c.name, c.at, got, c.stale)
+		}
+	}
+}
+
+// A daemon answers the first WRITE of a synced write through a direct handle, and before the second a program's
+// acknowledged bytes are lost: the daemon dies, or a disk refuses their flush. The second fails with the loss, whose error
+// the kernel drops: the write returns the first one's bytes. The close after it may return 0; the next call to sync
+// must report the loss. A write that returned whole, one through a cached handle, whose call fails with any of
+// its WRITEs, and a close with no such write since the loss passed over it.
+func TestAShortSyncedWriteLeavesTheLossToTheNextSync(t *testing.T) {
+	const ino, asked = 0x103, 4264
+	write := [sim.OpWords]uint64{sim.FileWrite | ino<<8, 65368, asked}
+	fsync, closes := [sim.OpWords]uint64{sim.FileFsync | ino<<8}, [sim.OpWords]uint64{sim.FileClose | ino<<8}
+	for _, c := range []struct {
+		name   string
+		cached bool
+		// wrote is what the write in hand at the loss returned, 0 for none in hand, and before whether a short one returned
+		// before the loss.
+		wrote  uint64
+		before bool
+		next   [sim.OpWords]uint64
+		errno  int32
+		ok     bool
+	}{
+		{"short, then a close", false, 4096, false, closes, 0, true},
+		{"short, then a close that fails", false, 4096, false, closes, int32(EIO), true},
+		{"short, then an fsync that fails", false, 4096, false, fsync, int32(EIO), true},
+		{"short, then a clean fsync", false, 4096, false, fsync, 0, false},
+		{"short, then a clean synced write", false, 4096, false, write, 0, false},
+		{"short through a cached handle, then a close", true, 4096, false, closes, 0, false},
+		{"no write, then a close", false, 0, false, closes, 0, false},
+		{"short before the loss, then a close", false, 0, true, closes, 0, false},
+	} {
+		for _, dies := range []bool{false, true} {
+			r := &fsRun{s: sim.New(1, sim.DefaultSettings()), clients: 1, nodeOf: []int{0}, reps: [3]*metaRep{{}, {}, {}}, writeBack: true}
+			r.hist = sim.NewHistory(r.s, 16)
+			d := &daemon{r: r}
+			r.ds = []*daemon{d}
+			pr := &runProc{d: d, p: &sim.Process{}, op: -1, open: true, ino: ino, openAt: 10, direct: !c.cached}
+			d.procs = []*runProc{pr}
+			loses := func(idle bool) {
+				if dies {
+					r.lose(pr, pr.op, idle)
+				} else {
+					pr.owed = r.s.Time()
+				}
+			}
+			call := func(in [sim.OpWords]uint64, wrote uint64, errno int32, during func(idle bool)) {
+				r.s.Advance(r.s.Time() + 10)
+				pr.op = r.hist.Invoke(0, in)
+				r.s.Advance(r.s.Time() + 10)
+				during(false)
+				r.s.Advance(r.s.Time() + 10)
+				synced := uint64(0)
+				if in[0]&0xff == sim.FileWrite {
+					synced = 1
+				}
+				pr.p.Errno = errno
+				r.hist.Complete(pr.op, [sim.OpWords]uint64{uint64(errno), wrote, 0, synced})
+				pr.noteShort()
+				if pr.lost {
+					r.lostCall(pr)
+				}
+				r.lossReported(pr)
+			}
+			nothing := func(bool) {}
+			r.s.Advance(20)
+			if c.before {
+				call(write, 4096, 0, nothing)
+			}
+			if c.wrote != 0 {
+				call(write, c.wrote, 0, loses)
+			} else {
+				r.s.Advance(r.s.Time() + 10)
+				loses(true)
+			}
+			call(c.next, c.next[2], c.errno, nothing)
+			if err := errors.Join(r.adopt.err, r.lossErr); (err == nil) != c.ok {
+				t.Errorf("%s, the daemon dies %t: %v, want it to pass: %t", c.name, dies, err, c.ok)
+			}
 		}
 	}
 }
