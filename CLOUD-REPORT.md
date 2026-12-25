@@ -87,7 +87,7 @@ On 71504144c plus my tests, 4 CPUs shared by the runs, so the times are longer t
 | `internal/chunkstore` whole, in 12 parts | pass | 88 min of one core |
 | fsclient, meta, node, ops, `cmd/rock-solid`, storetest, looptest, tcp, uring, fuse | pass | up to 41 min |
 | 1,000 fresh seeds from 340778247302 of each of 15 runs: give-ups, a member past a lost record, copies reported whole past one, rot, sticky bad regions, faults (one and two pools), primary changes (four runs), a left member (two), two primaries, splits | pass | about 8 h of one core |
-| 100 fresh seeds of the rot run on slot disks, same first seed | pass | 40 min of one core |
+| 100 fresh seeds of the rot run on slot disks, same first seed | pass | 25 min of one core |
 | Conformance: scripted traces | 65 of 65 of the epoch model | 26 min |
 | The resending and sweep runs, seeds 0 to 39 and 20 fresh from 340778247302 | 78 of 78 traces | 48 min |
 | `conform.sh plants` slow, resend, rest1, rest2, each over 2 seeds | the epoch plants as expected; `purge uncheckedRemoval` was not caught on 2 seeds, and is on the 10 its check asks for | 31 min, 20 min |
@@ -103,9 +103,13 @@ TLC: `ci-former-copy` (180,950 states), `ci-former-copy-giveup` (337,370), `ci-f
 # Not checked
 
 - The other epoch configurations whose plans set "late": about 50, which the author did not run either. The gate should.
-- The slot-disk rot run at 1,000 seeds, which is 7 hours of one core; the plants over more than 2 seeds; a round; deep TLC.
+- The slot-disk rot run at 1,000 seeds, which is 4 hours of one core; the plants over more than 2 seeds; a round; deep TLC.
 - The guards of the spec one by one: I took the code's out instead. In question 6 "fails" and "nothing" are of the tests whose names match the change (refill, give-up, former, lost, split, recover, list and scripted
   traces), without the seeded runs.
 - A purge, a truncate and a clone by a client, and an upgrade between two real builds: the older build's log was made with the plant that restores the old behaviour.
 
-Tokens: session=da660423-e4cd-52d8-a258-0cbf6e514ebe fresh=333695 cached=20371667 out=74392
+# Note on the commits
+
+The two test commits 7667e91f5 and a2cae50a5 carry the machine's default git author, not the project's: set it when you take them (`git commit --amend --author`). I did not rewrite the pushed branch.
+
+Tokens: session=da660423-e4cd-52d8-a258-0cbf6e514ebe fresh=335826 cached=20761307 out=75361
