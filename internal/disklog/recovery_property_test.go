@@ -2,7 +2,6 @@ package disklog_test
 
 import (
 	"bytes"
-	"cmp"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -29,8 +28,6 @@ const (
 	plantNone crashPlant = iota
 	// plantStopEarly makes recovery report the LSN before the last one it replayed.
 	plantStopEarly
-	// plantHole makes recovery replay past a missing record, keeping 9 without 8.
-	plantHole
 	// plantStaleRun makes a checkpoint's run leave out the record at its replay LSN (RocksDB #11148).
 	plantStaleRun
 	// plantDropAnswer loses the answer of an item submitted after the last recovery.
@@ -66,11 +63,8 @@ func crashSeed(t *testing.T, seed uint64, st *crashStats, plant crashPlant) (*ha
 	}
 	n := newNode(h, pieceLimit)
 	n.stale = plant == plantStaleRun
-	switch plant {
-	case plantStopEarly:
+	if plant == plantStopEarly {
 		h.plant = disklog.StopEarly
-	case plantHole:
-		h.plant = disklog.ReplayPastGaps
 	}
 	h.watch(n.live)
 	h.ioRand = r.Fork()
@@ -439,28 +433,23 @@ func FuzzRecover(f *testing.F) {
 	})
 }
 
-// Each planted bug makes some recovery among the seeds that pass unplanted fail the crash oracle.
+// Each planted bug makes some recovery among the seeds that pass unplanted fail the crash oracle. A recovery that replays
+// past a gap, which a random crash seldom leaves, is TestOracleCatchesReplayPastATornRound's.
 func TestCrashOracleCatchesPlantedBugs(t *testing.T) {
 	t.Parallel()
 	for _, p := range []struct {
 		name  string
 		plant crashPlant
+		n     int
 	}{
-		{"stop one LSN early", plantStopEarly},
-		{"replay past a gap", plantHole},
-		{"stale run at the replay LSN", plantStaleRun},
+		{"stop one LSN early", plantStopEarly, seeds.For(76, 100)},
+		{"stale run at the replay LSN", plantStaleRun, seeds.For(38, 100)},
 	} {
-		tripped := 0
-		var first error
-		for seed := uint64(1); seed <= 50; seed++ {
-			if _, err := crashSeed(t, seed, &crashStats{}, p.plant); err != nil {
-				tripped++
-				first = cmp.Or(first, err)
-			}
+		if !seeds.Catch(t, &seeds.Budget{Seeds: p.n}, 1, p.n, func(seed uint64) (bool, error) {
+			_, err := crashSeed(t, seed, &crashStats{}, p.plant)
+			return err != nil, nil
+		}) {
+			t.Errorf("%s: the oracle passed every seed", p.name)
 		}
-		if tripped == 0 {
-			t.Fatalf("%s: the oracle passed every seed", p.name)
-		}
-		t.Logf("%s: %d seeds of 50 tripped, first %v", p.name, tripped, first)
 	}
 }
