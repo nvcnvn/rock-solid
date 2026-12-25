@@ -328,6 +328,64 @@ func TestADeadClientsBytesAreExcusedUnderASyncedWriteThatDidNotSucceed(t *testin
 	}
 }
 
+// A daemon answers the first WRITE of a synced write through a direct handle and dies with another process's bytes. Its
+// successor fails the second EIO, whose error the kernel drops: the write returns the first one's bytes. The close after
+// it may return 0; the next call to sync must report the loss. A write that returned whole, one through a cached
+// handle, whose call fails with any of its WRITEs, and a close with no such write before it passed over the loss.
+func TestAShortSyncedWriteLeavesTheLossToTheNextSync(t *testing.T) {
+	const ino, asked = 0x103, 4264
+	write := [sim.OpWords]uint64{sim.FileWrite | ino<<8, 65368, asked}
+	fsync, closes := [sim.OpWords]uint64{sim.FileFsync | ino<<8}, [sim.OpWords]uint64{sim.FileClose | ino<<8}
+	for _, c := range []struct {
+		name   string
+		cached bool
+		wrote  uint64
+		next   [sim.OpWords]uint64
+		errno  int32
+		ok     bool
+	}{
+		{"short, then a close", false, 4096, closes, 0, true},
+		{"short, then a close that fails", false, 4096, closes, int32(EIO), true},
+		{"short, then an fsync that fails", false, 4096, fsync, int32(EIO), true},
+		{"short, then a clean fsync", false, 4096, fsync, 0, false},
+		{"short, then a clean synced write", false, 4096, write, 0, false},
+		{"whole", false, asked, closes, int32(EIO), false},
+		{"short through a cached handle", true, 4096, closes, int32(EIO), false},
+		{"no write, then a close", false, 0, closes, 0, false},
+	} {
+		r := &fsRun{s: sim.New(1, sim.DefaultSettings()), clients: 1, nodeOf: []int{0}, reps: [3]*metaRep{{}, {}, {}}, writeBack: true}
+		r.hist = sim.NewHistory(r.s, 16)
+		d := &daemon{r: r}
+		r.ds = []*daemon{d}
+		pr := &runProc{d: d, p: &sim.Process{}, open: true, ino: ino, openAt: 10, direct: !c.cached}
+		d.procs = []*runProc{pr}
+		call := func(in [sim.OpWords]uint64, wrote uint64, errno int32) {
+			r.s.Advance(r.s.Time() + 10)
+			pr.op = r.hist.Invoke(0, in)
+			if !pr.lost && pr.lostAt == 0 {
+				r.lose(pr, pr.op, false)
+			}
+			synced := uint64(0)
+			if in[0]&0xff == sim.FileWrite {
+				synced = 1
+			}
+			pr.p.Errno = errno
+			r.hist.Complete(pr.op, [sim.OpWords]uint64{uint64(errno), wrote, 0, synced})
+			if pr.lost {
+				r.lostCall(pr)
+			}
+		}
+		r.s.Advance(20)
+		if c.wrote != 0 {
+			call(write, c.wrote, 0)
+		}
+		call(c.next, c.next[2], c.errno)
+		if (r.adopt.err == nil) != c.ok {
+			t.Errorf("%s: %v, want it to pass: %t", c.name, r.adopt.err, c.ok)
+		}
+	}
+}
+
 // A write that syncs goes out as several WRITEs. The daemon answers the first ENOSPC, for a write before the
 // call whose flush was refused, and crashes; its successor fails the others EIO, and the call returns the
 // first error. That tells the process of its losses. ENOSPC with no refusal it has yet to hear of does not,

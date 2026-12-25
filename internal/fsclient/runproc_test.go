@@ -54,8 +54,9 @@ type runProc struct {
 	// the call at lostFrom or after, takes: lostBy, plus one. crashMtime is the file's stored mtime
 	// at its daemon's last crash, 0 if unknown, and lostMtime that at the crash that lost its
 	// writes, which a commit of theirs, by that call at the latest, raises: one in flight at the
-	// crash may land after it.
-	lost                  bool
+	// crash may land after it. lostShort is set once a write that syncs returned short since, whose error the
+	// kernel dropped.
+	lost, lostShort       bool
 	lostFrom, lostBy      int
 	crashMtime, lostMtime int64
 	// lostAt is when an adoption, or the open after one, listed its handle Lost.

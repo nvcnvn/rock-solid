@@ -277,7 +277,7 @@ func (r *fsRun) lose(pr *runProc, op int, returned bool) {
 		r.adopt.lostOpens = map[lostOpen]bool{}
 	}
 	r.adopt.lostOpens[lostOpen{pr.client, pr.openAt}] = true
-	pr.lost, pr.lostFrom, pr.lostBy, pr.lostMtime, pr.lostAt = true, op, 0, 0, r.s.Time()
+	pr.lost, pr.lostShort, pr.lostFrom, pr.lostBy, pr.lostMtime, pr.lostAt = true, false, op, 0, 0, r.s.Time()
 	if returned {
 		pr.lostFrom++
 	}
@@ -298,7 +298,9 @@ func (r *fsRun) opened(pr *runProc) {
 // the adoption stands for the EIO: a handle keeps only its latest loss to report. A write that syncs may
 // return the error of a WRITE of its call answered before the adoption, which reports any flush refused
 // since the handle's open or last report (excused), and one that failed for a reason of its own, as of a
-// file its owner freed, leaves the loss to the next.
+// file its owner freed, leaves the loss to the next. So does one through a direct handle that returned fewer bytes
+// than it was given: the kernel sends its WRITEs one by one and drops the error of one that follows others, which counts
+// as a close's (lostToWrite), so the next call to sync must fail, and a close may return 0.
 func (r *fsRun) lostCall(pr *runProc) bool {
 	if pr.lostBy != 0 {
 		return pr.lostBy == pr.op+1
@@ -313,6 +315,16 @@ func (r *fsRun) lostCall(pr *runProc) bool {
 	}
 	if pr.op < pr.lostFrom {
 		return false
+	}
+	if pr.p.Errno == 0 {
+		switch {
+		case pr.direct && sim.Syncs(op) && op.Output[1] < op.Input[2]:
+			pr.lostShort = true
+			return false
+		case pr.lostShort && op.Input[0]&0xff == sim.FileClose:
+			pr.lost = false
+			return false
+		}
 	}
 	if e := pr.p.Errno; e == int32(EIO) || r.writeBack && e == int32(ENOSPC) && (within(r.refusedAt[pr.d.k][pr.ino], pr.lostAt, op.Complete) || sim.Syncs(op) && r.excused(pr, op, e)) {
 		pr.lostBy = pr.op + 1
