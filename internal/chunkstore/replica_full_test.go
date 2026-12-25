@@ -54,7 +54,9 @@ func fullMember(t *testing.T, seed uint64, plant func(*dcluster)) (*dcluster, in
 			t.Fatalf("seed %d: disk %d never full after %d writes", seed, fullDisk, i)
 		}
 		w := d.write(pg0, fullChunk(i), uint32(i%fullWrites)*fullWriteBlocks*core.BlockSize, fill(fullWriteBlocks*core.BlockSize, byte(i)))
-		d.answered(w, 2*sec)
+		for end := d.s.Time() + 2*sec; !st.Full() && d.cl.replies[w].Kind == 0 && d.s.Time() < end; {
+			d.run(10_000)
+		}
 	}
 	return d, i
 }
