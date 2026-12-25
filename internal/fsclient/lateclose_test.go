@@ -650,13 +650,16 @@ func TestAWriteThroughAnotherHandleDuringALastReleasesCommitIsCommitted(t *testi
 // The mounts' run whose processes close half their files with no FLUSH keeps its invariants: the
 // next open on either node reads what such a close's file was written with.
 func TestAMountsHistoriesKeepTheirInvariantsClosingSilently(t *testing.T) {
+	var full fullTally
 	seeds.Run(t, 1, 10, func(seed uint64) {
-		r := newFSRun(t, seed, plants{})
+		r := newDrawnRun(t, seed, plants{})
 		r.silent, r.writeBack = true, seed%2 == 0
 		if err := r.run(); err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
+		full.add(r)
 	})
+	full.atLeast(t, 1100, 1, 0)
 }
 
 // Planted, a last RELEASE that ends the claim on the writes no flush committed breaks close-to-open.

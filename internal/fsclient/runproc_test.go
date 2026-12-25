@@ -66,6 +66,9 @@ type runProc struct {
 	// of its handle failed, as its writes may be lost: it copies no more.
 	copied                      copyRange
 	copying, backing, untrusted bool
+	// reach is how far the file may have reached before its last write, or its copies before its last
+	// copy, and took how far the chunk writes of that write or copy the devices took go.
+	reach, took int64
 }
 
 func (pr *runProc) Ready() bool {
@@ -95,6 +98,9 @@ func (pr *runProc) next() {
 		pr.written, pr.writing = int64(op.Input[1]), false
 		if p.Errno == 0 {
 			pr.written += int64(op.Output[1])
+			if op.Output[1] < op.Input[2] && r.refusedThrough(pr.d.k, op) {
+				pr.takeBack(op)
+			}
 		}
 	}
 	if pr.open && pr.ino == 0 && p.Errno == 0 {
@@ -128,7 +134,12 @@ func (pr *runProc) next() {
 			return
 		}
 		pr.failedUnder(op)
-		pr.untrusted = true
+		if p.Errno == int32(ENOSPC) && r.refusedThrough(pr.d.k, op) {
+			pr.takeBack(op)
+			pr.goOn(op)
+		} else {
+			pr.untrusted = true
+		}
 		if lostEIO {
 			pr.size, pr.left = pr.written, 0
 		}
@@ -183,7 +194,7 @@ func (pr *runProc) next() {
 		} else {
 			p.Write(pr.written, data)
 		}
-		pr.written, pr.writing = pr.written+n, true
+		pr.written, pr.writing, pr.reach, pr.took = pr.written+n, true, r.sizes[pr.ino], 0
 		r.sizes[pr.ino] = max(r.sizes[pr.ino], pr.written)
 	case r.copying && pr.id != 0 && !pr.untrusted && pr.left > 0 && pr.written >= 8 && rng.Chance(1, 3):
 		pr.copyCall()
