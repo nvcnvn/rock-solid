@@ -1,0 +1,75 @@
+diff --git a/internal/fsclient/runproc_test.go b/internal/fsclient/runproc_test.go
+index 55ea822a6..2e28d861a 100644
+--- a/internal/fsclient/runproc_test.go
++++ b/internal/fsclient/runproc_test.go
+@@ -42,6 +42,8 @@ type runProc struct {
+ 	// 0, when a device refused a flush of its file while it held it, a loss its next fsync or close
+ 	// invoked since reports.
+ 	reported, owed core.Tick
++	// reportedBy is that call's number in the history, plus one.
++	reportedBy int
+ 	// reader is set while its handle is one opened read-only, and told is when its daemon marked the
+ 	// handle with a loss, 0 for none, both as of the last pass the process held it.
+ 	reader bool
+diff --git a/internal/fsclient/writeback_test.go b/internal/fsclient/writeback_test.go
+index 4ada5f51e..1550d2f50 100644
+--- a/internal/fsclient/writeback_test.go
++++ b/internal/fsclient/writeback_test.go
+@@ -386,11 +386,10 @@ func (r *fsRun) lossReported(pr *runProc) {
+ 		pr.owed = 0
+ 		return
+ 	}
+-	prior := pr.reported
+-	if prior >= op.Invoke {
++	if pr.reportedBy == pr.op+1 {
+ 		return
+ 	}
+-	pr.reported, pr.owed = op.Complete, 0
++	pr.reported, pr.reportedBy, pr.owed = op.Complete, pr.op+1, 0
+ }
+ 
+ // refuseOdds is the odds against a device refusing a flush for space in a run writing back.
+diff --git a/internal/fsclient/zz_review_lastop_test.go b/internal/fsclient/zz_review_lastop_test.go
+new file mode 100644
+index 000000000..42b3caf97
+--- /dev/null
++++ b/internal/fsclient/zz_review_lastop_test.go
+@@ -0,0 +1,38 @@
++package fsclient
++
++import (
++	"testing"
++
++	"github.com/nvcnvn/rock-solid/internal/core"
++	"github.com/nvcnvn/rock-solid/internal/sim"
++)
++
++// A device refuses a second flush at the tick the fsync that reported the first returned, and the next fsync, called
++// at that tick too, reports it: nothing is owed then. A failed fsync the process takes a second time reports nothing new.
++func TestReviewAnFsyncCalledAsTheLastReturnedReportsItsLoss(t *testing.T) {
++	const ino = 0x1c2
++	r := &fsRun{s: sim.New(1, sim.DefaultSettings()), clients: 1, nodeOf: []int{0}, reps: [3]*metaRep{{}, {}, {}}, writeBack: true}
++	r.hist = sim.NewHistory(r.s, 1)
++	d := &daemon{r: r}
++	r.ds = []*daemon{d}
++	pr := &runProc{d: d, p: &sim.Process{}, open: true, ino: ino}
++	sync := func(at core.Tick, errno int32) {
++		pr.op = r.hist.Invoke(0, [sim.OpWords]uint64{sim.FileFsync | ino<<8})
++		r.s.Advance(at)
++		pr.p.Errno = errno
++		r.hist.Complete(pr.op, [sim.OpWords]uint64{uint64(errno)})
++		r.lossReported(pr)
++	}
++	r.s.Advance(10)
++	pr.owed = 5
++	sync(20, int32(ENOSPC))
++	pr.owed = 20
++	if r.lossReported(pr); pr.owed != 20 {
++		t.Error("an fsync taken again reported a later loss")
++	}
++	sync(30, int32(ENOSPC))
++	sync(40, 0)
++	if r.lossErr != nil {
++		t.Errorf("a loss an fsync reported is owed still: %v", r.lossErr)
++	}
++}

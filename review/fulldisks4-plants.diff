@@ -1,0 +1,636 @@
+diff --git a/internal/fsclient/fsclient.go b/internal/fsclient/fsclient.go
+index bc0d71393..7acc93ccd 100644
+--- a/internal/fsclient/fsclient.go
++++ b/internal/fsclient/fsclient.go
+@@ -269,6 +269,7 @@ type plants struct {
+ 
+ // Machine serves one mount. Each request names its inodes by FUSE node ID, which is the inode ID.
+ type Machine struct {
++	rpm rpMarks
+ 	cfg     Config
+ 	alloc   meta.Allocator
+ 	nodes   map[uint64]*node
+diff --git a/internal/fsclient/io.go b/internal/fsclient/io.go
+index cb9630b28..e2b10f84a 100644
+--- a/internal/fsclient/io.go
++++ b/internal/fsclient/io.go
+@@ -368,6 +368,11 @@ func (m *Machine) landed(o *op, n *node, out *Output) {
+ 	m.wroteAt(o, trace.FileSent, o.req.Offset, o.req.Offset+uint64(o.req.Size))
+ 	m.through(o)
+ 	o.wctime = n.attr.Ctime
++	if m.rpKeeps(o, out) {
++		m.unlock(o, out)
++		m.wrote(o, out)
++		return
++	}
+ 	m.chunks(o, ChunkCall{Off: o.req.Offset, Data: o.data}, out)
+ 	m.unlock(o, out)
+ }
+@@ -401,6 +406,7 @@ func (m *Machine) syncWrite(o *op, out *Output) {
+ // not counted for a commit.
+ func (m *Machine) wrote(o *op, out *Output) {
+ 	if o.errno != 0 {
++		m.rpRefused(o, out)
+ 		if m.plant.refusedCounted && o.errno == ENOSPC && !m.fenced(&o.req) {
+ 			m.count(o, m.node(o.req.NodeID))
+ 		}
+@@ -673,6 +679,10 @@ func (m *Machine) ChunkDone(ctx *core.Context, c *chunkstore.Completion, out *Ou
+ 	case c.Status == chunkstore.StatusOK, c.Status == chunkstore.StatusNoSpace && (m.plant.refusedAcked || m.plant.refusedSyncAcked && o.req.Opcode == fuseproto.OpWrite && m.mustSync(o)):
+ 	default:
+ 		o.errno = errnoOf(c.Status)
++		if rp == "wrongErrno" && o.errno == EIO && o.req.Opcode == fuseproto.OpWrite {
++			RPHits++
++			o.errno = ENOSPC
++		}
+ 	}
+ 	if o.pending > 0 {
+ 		return
+@@ -844,6 +854,10 @@ func (m *Machine) drain(o *op, out *Output) {
+ func (m *Machine) commit(o *op, out *Output) {
+ 	ino := o.req.NodeID
+ 	n := m.nodes[ino]
++	if o.step == 0 && m.rpSkips(o) {
++		m.empty(o, out)
++		return
++	}
+ 	switch o.step {
+ 	case writePurge:
+ 		// A fenced handle polls on though step 0 would fail it too: its poll fails it EIO, even
+diff --git a/internal/fsclient/lateclose_test.go b/internal/fsclient/lateclose_test.go
+index 6c7667a9c..e7bbf261c 100644
+--- a/internal/fsclient/lateclose_test.go
++++ b/internal/fsclient/lateclose_test.go
+@@ -654,8 +654,11 @@ func TestAMountsHistoriesKeepTheirInvariantsClosingSilently(t *testing.T) {
+ 	seeds.Run(t, 1, 10, func(seed uint64) {
+ 		r := newDrawnRun(t, seed, plants{})
+ 		r.silent, r.writeBack = true, seed%2 == 0
+-		if err := r.run(); err != nil {
+-			t.Fatalf("seed %d: %v", seed, err)
++		err := r.run()
++		reviewLine(t, seed, r)
++		if err != nil {
++			t.Errorf("seed %d: %v", seed, err)
++			return
+ 		}
+ 		full.add(r)
+ 	})
+diff --git a/internal/fsclient/run_test.go b/internal/fsclient/run_test.go
+index 677a701d9..764d56935 100644
+--- a/internal/fsclient/run_test.go
++++ b/internal/fsclient/run_test.go
+@@ -774,8 +774,11 @@ func TestAMountsHistoriesKeepTheirInvariantsAcrossCrashes(t *testing.T) {
+ 	var full fullTally
+ 	seeds.Run(t, 1, 20, func(seed uint64) {
+ 		r := newDrawnRun(t, seed, plants{})
+-		if err := r.run(); err != nil {
+-			t.Fatalf("seed %d: %v", seed, err)
++		err := r.run()
++		reviewLine(t, seed, r)
++		if err != nil {
++			t.Errorf("seed %d: %v", seed, err)
++			return
+ 		}
+ 		if n := len(r.hist.Ops()); n < 200 || r.crashes == 0 {
+ 			t.Fatalf("seed %d: %d operations, %d daemon crashes", seed, n, r.crashes)
+diff --git a/internal/fsclient/runadopt_test.go b/internal/fsclient/runadopt_test.go
+index c0cac49ab..159542f8a 100644
+--- a/internal/fsclient/runadopt_test.go
++++ b/internal/fsclient/runadopt_test.go
+@@ -4,6 +4,7 @@ import (
+ 	"cmp"
+ 	"encoding/binary"
+ 	"fmt"
++	"os"
+ 	"slices"
+ 	"strings"
+ 	"testing"
+@@ -315,8 +316,14 @@ func (r *fsRun) lostCall(pr *runProc) bool {
+ 	if pr.op < pr.lostFrom {
+ 		return false
+ 	}
++	if e := pr.p.Errno; os.Getenv("NARROW") != "" && e == int32(ENOSPC) && pr.took == 0 && r.refusedThrough(pr.d.k, op) {
++		return false
++	}
+ 	if e := pr.p.Errno; e == int32(EIO) || e == int32(ENOSPC) && (r.writeBack && (within(r.refusedAt[pr.d.k][pr.ino], pr.lostAt, op.Complete) || sim.Syncs(op) && r.excused(pr, op, e)) || r.refusedThrough(pr.d.k, op)) {
+ 		pr.lostBy = pr.op + 1
++		if e == int32(ENOSPC) && r.refusedThrough(pr.d.k, op) {
++			rv.lostCallNew++
++		}
+ 		if r.adopt.failedAt == nil {
+ 			r.adopt.failedAt = map[int]bool{}
+ 		}
+diff --git a/internal/fsclient/runcopy_test.go b/internal/fsclient/runcopy_test.go
+index 83a45bb0f..d34ad97f8 100644
+--- a/internal/fsclient/runcopy_test.go
++++ b/internal/fsclient/runcopy_test.go
+@@ -114,8 +114,11 @@ func TestAMountsHistoriesKeepTheirInvariantsCopying(t *testing.T) {
+ 	seeds.Run(t, 1, 10, func(seed uint64) {
+ 		r := newDrawnRun(t, seed, plants{})
+ 		r.copies()
+-		if err := r.run(); err != nil {
+-			t.Fatalf("seed %d: %v", seed, err)
++		err := r.run()
++		reviewLine(t, seed, r)
++		if err != nil {
++			t.Errorf("seed %d: %v", seed, err)
++			return
+ 		}
+ 		full.add(r)
+ 	})
+diff --git a/internal/fsclient/rundisks_test.go b/internal/fsclient/rundisks_test.go
+index 12a1cc9fe..cfd024966 100644
+--- a/internal/fsclient/rundisks_test.go
++++ b/internal/fsclient/rundisks_test.go
+@@ -209,6 +209,7 @@ func (dv *devRep) judge(ctx *core.Context, a *core.Action) {
+ 	if chunkstore.DecodeResponse(frame, data, &rp) != nil || rp.Kind != chunkstore.KindReply || rp.Status != chunkstore.StatusNoSpace {
+ 		return
+ 	}
++	dv.rpRefuse(ctx, rp.ID, k)
+ 	if session, adds := dv.adds[sentID{k, rp.ID}]; adds && dv.atLimit(ctx) {
+ 		dv.r.atLimit[sentWrite{k, session, rp.ID}] = true
+ 	}
+@@ -314,6 +315,9 @@ func (dv *devRep) fill() {
+ 
+ // filled takes action a if it answers the disk's filler, and reports whether it did.
+ func (dv *devRep) filled(ctx *core.Context, a *core.Action) bool {
++	if a.Kind == core.ActNetSend && a.Peer == rpPeer {
++		return true
++	}
+ 	if a.Kind != core.ActNetSend || a.Peer != fillPeer {
+ 		return false
+ 	}
+@@ -428,6 +432,12 @@ func (r *fsRun) refusedThrough(k int, op sim.Op) bool {
+ // may reach, but for those of its WRITEs the devices took: they count until the kernel, which sends a
+ // synced write's all at once, sets the size back, and stay if a fault fails that.
+ func (pr *runProc) takeBack(op sim.Op) {
++	if pr.took > pr.reach && pr.p != nil {
++		rv.tookUsed++
++		if !pr.d.r.faulted(pr.d.k, op.Invoke, op.Complete) && !pr.direct {
++			rv.tookUnfaulted++
++		}
++	}
+ 	if op.Input[0]&0xff == sim.FileCopy {
+ 		pr.d.r.copied[pr.ino] = max(pr.reach, pr.took)
+ 	} else {
+diff --git a/internal/fsclient/runlate_test.go b/internal/fsclient/runlate_test.go
+index 170530931..62963ea15 100644
+--- a/internal/fsclient/runlate_test.go
++++ b/internal/fsclient/runlate_test.go
+@@ -101,6 +101,9 @@ func (r *fsRun) toldTwice(pr *runProc) bool {
+ 	ops := r.hist.Ops()
+ 	for i := pr.op - 1; i >= 0 && ops[i].Invoke >= pr.openedAt; i-- {
+ 		if kind := ops[i].Input[0] & 0xff; ops[i].Client == pr.client && ops[i].Output[0] != 0 && (kind == sim.FileFsync || sim.Syncs(ops[i])) {
++			if pr.lostBy == i+1 && ops[i].Output[0] == uint64(ENOSPC) && r.refusedThrough(pr.d.k, ops[i]) {
++				rv.toldTwiceNew++
++			}
+ 			return kind != sim.FileFsync && (pr.direct || r.faulted(pr.d.k, ops[i].Invoke, ops[i].Complete) || pr.lostBy == i+1 && ops[i].Output[0] == uint64(ENOSPC) && r.refusedThrough(pr.d.k, ops[i]))
+ 		}
+ 	}
+diff --git a/internal/fsclient/runreps_test.go b/internal/fsclient/runreps_test.go
+index 36921956b..8558540be 100644
+--- a/internal/fsclient/runreps_test.go
++++ b/internal/fsclient/runreps_test.go
+@@ -246,6 +246,7 @@ type devRep struct {
+ 	adds   map[sentID]uint64
+ 	// jobs are its store's jobs not yet installed.
+ 	jobs []dueJob
++	rpHeld []rpWrite
+ }
+ 
+ func (dv *devRep) boot(n *sim.Node) {
+@@ -274,9 +275,11 @@ func (dv *devRep) onEvent(ctx *core.Context, ev *core.Event, acts []core.Action)
+ 	if id, planted := dv.noteWrite(ctx, ev); planted {
+ 		dv.refuseNow(ctx, ev, id)
+ 	} else {
++		dv.rpHold(ctx, ev)
+ 		dv.d.OnEvent(ctx, ev, &dv.out)
+ 	}
+-	return dv.finish(ctx, acts)
++	acts = dv.finish(ctx, acts)
++	return dv.rpLand(ctx, acts)
+ }
+ 
+ // finish answers the device's ask for a session table with the table it was handed, as the
+diff --git a/internal/fsclient/writeback_test.go b/internal/fsclient/writeback_test.go
+index 4ada5f51e..72fb41f57 100644
+--- a/internal/fsclient/writeback_test.go
++++ b/internal/fsclient/writeback_test.go
+@@ -2,6 +2,7 @@ package fsclient
+ 
+ import (
+ 	"bytes"
++	"os"
+ 	"slices"
+ 	"strings"
+ 	"testing"
+@@ -239,8 +240,11 @@ func TestAMountsHistoriesKeepTheirInvariantsWritingBack(t *testing.T) {
+ 	seeds.Run(t, 1, 20, func(seed uint64) {
+ 		r := newDrawnRun(t, seed, plants{})
+ 		r.writeBack = true
+-		if err := r.run(); err != nil {
+-			t.Fatalf("seed %d: %v", seed, err)
++		err := r.run()
++		reviewLine(t, seed, r)
++		if err != nil {
++			t.Errorf("seed %d: %v", seed, err)
++			return
+ 		}
+ 		full.add(r)
+ 	})
+@@ -383,6 +387,17 @@ func (r *fsRun) lossReported(pr *runProc) {
+ 		return
+ 	}
+ 	if kind == sim.FileWrite {
++		if pr.owed != 0 && pr.p.Errno == int32(ENOSPC) && r.refusedThrough(pr.d.k, op) {
++			rv.owedCleared++
++			if pr.d.g == nil {
++			} else if m := pr.d.g.m; m != nil && m.handles[pr.p.Fh()] != nil && m.handles[pr.p.Fh()].lost != 0 {
++				rv.owedUntold++
++			}
++		}
++		if os.Getenv("NARROW") != "" && pr.took == 0 && pr.p.Errno == int32(ENOSPC) && r.refusedThrough(pr.d.k, op) {
++			rv.kept++
++			return
++		}
+ 		pr.owed = 0
+ 		return
+ 	}
+diff --git a/internal/fsclient/zz_review_scripted_test.go b/internal/fsclient/zz_review_scripted_test.go
+new file mode 100644
+index 000000000..934697cde
+--- /dev/null
++++ b/internal/fsclient/zz_review_scripted_test.go
+@@ -0,0 +1,67 @@
++package fsclient
++
++import (
++	"testing"
++
++	"github.com/nvcnvn/rock-solid/internal/sim"
++)
++
++// A device refused a flush of a handle's acknowledged bytes, and then a full disk every WRITE of a call that syncs
++// through it, so none went on as the FSYNC that reports the loss. The handle's next fsync still has to: one
++// that returns 0 is a loss nobody heard of.
++func TestReviewARefusedSyncedWriteTellsNoEarlierLoss(t *testing.T) {
++	const ino = 0x1c2
++	for _, took := range []int64{0, 1024} {
++		r := &fsRun{s: sim.New(1, sim.DefaultSettings()), clients: 1, nodeOf: []int{0}, reps: [3]*metaRep{{}, {}, {}}, writeBack: true}
++		r.hist = sim.NewHistory(r.s, 1)
++		d := &daemon{r: r}
++		r.ds = []*daemon{d}
++		pr := &runProc{d: d, p: &sim.Process{}, open: true, ino: ino, owed: 10, took: took}
++		d.procs = []*runProc{pr}
++		r.s.Advance(20)
++		pr.op = r.hist.Invoke(0, [sim.OpWords]uint64{sim.FileWrite | ino<<8, 0, 4096})
++		r.throughs = []throughRefusal{{0, ino, 1024, 2048, 25}}
++		r.s.Advance(30)
++		pr.p.Errno = int32(ENOSPC)
++		r.hist.Complete(pr.op, [sim.OpWords]uint64{uint64(ENOSPC), 0, 0, 1})
++		r.lossReported(pr)
++		pr.op = r.hist.Invoke(0, [sim.OpWords]uint64{sim.FileFsync | ino<<8})
++		r.s.Advance(40)
++		pr.p.Errno = 0
++		r.hist.Complete(pr.op, [sim.OpWords]uint64{0})
++		r.lossReported(pr)
++		if caught := r.lossErr != nil; caught != (took == 0) {
++			t.Errorf("WRITEs taken up to %d: the fsync that returned 0 is caught %v", took, caught)
++		}
++	}
++}
++
++// The same of writes a crash lost: none of the refused call's WRITEs went on to report them, so an fsync that then
++// returns 0 is a loss nobody heard of. A call of which one landed may have reported them.
++func TestReviewARefusedSyncedWriteTellsNoCrashsLoss(t *testing.T) {
++	const ino = 0x1c2
++	for _, took := range []int64{0, 1024} {
++		r := &fsRun{s: sim.New(1, sim.DefaultSettings()), clients: 1, nodeOf: []int{0}, reps: [3]*metaRep{{}, {}, {}}}
++		r.hist = sim.NewHistory(r.s, 1)
++		d := &daemon{r: r}
++		r.ds = []*daemon{d}
++		pr := &runProc{d: d, p: &sim.Process{}, open: true, ino: ino, took: took}
++		d.procs = []*runProc{pr}
++		r.s.Advance(20)
++		r.lose(pr, 0, false)
++		pr.op = r.hist.Invoke(0, [sim.OpWords]uint64{sim.FileWrite | ino<<8, 0, 4096})
++		r.throughs = []throughRefusal{{0, ino, 1024, 2048, 25}}
++		r.s.Advance(30)
++		pr.p.Errno = int32(ENOSPC)
++		r.hist.Complete(pr.op, [sim.OpWords]uint64{uint64(ENOSPC), 0, 0, 1})
++		_ = pr.lost && r.lostCall(pr)
++		pr.op = r.hist.Invoke(0, [sim.OpWords]uint64{sim.FileFsync | ino<<8})
++		r.s.Advance(40)
++		pr.p.Errno = 0
++		r.hist.Complete(pr.op, [sim.OpWords]uint64{0})
++		_ = pr.lost && r.lostCall(pr)
++		if caught := r.adopt.err != nil; caught != (took == 0) {
++			t.Errorf("WRITEs taken up to %d: the fsync that returned 0 is caught %v", took, caught)
++		}
++	}
++}
+diff --git a/internal/fsclient/zz_review_test.go b/internal/fsclient/zz_review_test.go
+new file mode 100644
+index 000000000..f1febbab5
+--- /dev/null
++++ b/internal/fsclient/zz_review_test.go
+@@ -0,0 +1,29 @@
++package fsclient
++
++import (
++	"fmt"
++	"hash/fnv"
++	"testing"
++)
++
++type reviewCounts struct{ owedCleared, owedUntold, lostCallNew, toldTwiceNew, tookUsed, tookUnfaulted, kept int }
++
++var rv reviewCounts
++
++func reviewLine(t *testing.T, seed uint64, r *fsRun) {
++	h, x := fnv.New64a(), ""
++	fmt.Fprint(h, r.hist.Ops())
++
++	small, fills := 0, 0
++	for _, dv := range r.devs {
++		if dv.small() {
++			small++
++		}
++		fills += dv.fl.fills
++	}
++	var n fullTally
++	n.add(r)
++	x = fmt.Sprintf("small=%d fills=%d throughs=%d after=%d synced=%d copies=%d jobs=%d owedCleared=%d owedUntold=%d lostCallNew=%d toldTwiceNew=%d undoneTook=%d undoneTookUnfaulted=%d", small, fills, len(r.throughs), n.after, n.synced, n.copies, n.jobs, rv.owedCleared, rv.owedUntold, rv.lostCallNew, rv.toldTwiceNew, rv.tookUsed, rv.tookUnfaulted)
++	rv = reviewCounts{}
++	t.Logf("SEED %d ops=%d hash=%x abandons=%d lasting=%d transient=%d refused=%d retried=%d frees=%d reopens=%d late=%d ownerFences=%d lateTables=%d readyDown=%d %s", seed, len(r.hist.Ops()), h.Sum64(), r.abandons, r.lasting, r.transient, r.refused, r.retried, r.frees, r.reopens, r.late, r.ownerFences, r.lateTables, r.readyDown, x)
++}
+diff --git a/internal/fsclient/zz_rp.go b/internal/fsclient/zz_rp.go
+new file mode 100644
+index 000000000..51f7f5b38
+--- /dev/null
++++ b/internal/fsclient/zz_rp.go
+@@ -0,0 +1,104 @@
++package fsclient
++
++import (
++	"os"
++
++	"github.com/nvcnvn/rock-solid/internal/core"
++	"github.com/nvcnvn/rock-solid/internal/fuseproto"
++)
++
++// rp names the reviewer's planted bug, by the environment.
++var rp = os.Getenv("RP")
++
++// rpNote hears what each hit took from which file, for a run to follow.
++var rpNote = func(ino, from, to uint64) {}
++
++type rpRange struct{ ino, off, size uint64 }
++
++// rpMarks are what a refusal for space leaves behind in a mount: the ranges refused, or the files.
++type rpMarks map[rpRange]bool
++
++// RPHits counts how often the plant did something.
++var RPHits int
++
++func (m *Machine) rpRefused(o *op, out *Output) {
++	if h := m.handles[o.req.Fh]; rp == "forgetsLossEIO" && o.errno == EIO && !m.fenced(&o.req) && m.mustSync(o) && h != nil && (h.lost != 0 || h.owes != 0) {
++		RPHits++
++		h.lost, h.owes = 0, 0
++		m.reported(h.ino)
++	}
++	if rp == "" || o.errno != ENOSPC || m.fenced(&o.req) {
++		return
++	}
++	n, h := m.node(o.req.NodeID), m.handles[o.req.Fh]
++	switch rp {
++	case "dropsBuffer":
++		if n.wb.buf != core.NoBuf && !(n.busy != nil && n.busy.flush) {
++			RPHits++
++			m.unbuffer(n)
++		}
++	case "forgetsSize":
++		if n.wrote && n.written > n.attr.Size {
++			RPHits++
++			rpNote(o.req.NodeID, n.attr.Size, n.written)
++			n.wrote, n.written, n.acked = false, n.attr.Size, min(n.acked, n.attr.Size)
++		}
++	case "forgetsLoss", "forgetsLossSynced":
++		if h != nil && (h.lost != 0 || h.owes != 0) && (rp == "forgetsLoss" || m.mustSync(o)) {
++			RPHits++
++			rpNote(h.ino, uint64(h.lost), uint64(h.owes))
++			h.lost, h.owes = 0, 0
++			m.reported(h.ino)
++		}
++	case "syncCounted":
++		if m.mustSync(o) {
++			RPHits++
++			m.count(o, n)
++		}
++	case "sizePast":
++		if n.wrote {
++			RPHits++
++			n.written += 8
++		}
++	case "retryLost", "sticky", "syncSkips", "syncLoses":
++		if m.rpm == nil {
++			m.rpm = rpMarks{}
++		}
++		if rp == "syncSkips" || rp == "syncLoses" {
++			m.rpm[rpRange{o.req.NodeID, 0, 0}] = true
++		} else {
++			m.rpm[rpRange{o.req.NodeID, o.req.Offset, 0}] = true
++		}
++	}
++}
++
++// rpSends reports whether o's chunk write is not to be sent: lost, or refused again without asking.
++func (m *Machine) rpKeeps(o *op, out *Output) bool {
++	if rp != "retryLost" && rp != "sticky" || o.req.Opcode != fuseproto.OpWrite || !m.rpm[rpRange{o.req.NodeID, o.req.Offset, 0}] {
++		return false
++	}
++	RPHits++
++	delete(m.rpm, rpRange{o.req.NodeID, o.req.Offset, 0})
++	rpNote(o.req.NodeID, o.req.Offset, o.req.Offset+uint64(o.req.Size))
++	if rp == "sticky" {
++		o.errno = ENOSPC
++	}
++	return true
++}
++
++func (m *Machine) rpSkips(o *op) bool {
++	if rp != "syncSkips" && rp != "syncLoses" || !m.rpm[rpRange{o.req.NodeID, 0, 0}] || o.req.Opcode != fuseproto.OpFsync && (rp == "syncSkips" || o.req.Opcode != fuseproto.OpFlush) {
++		return false
++	}
++	delete(m.rpm, rpRange{o.req.NodeID, 0, 0})
++	n := m.nodes[o.req.NodeID]
++	if n == nil || !n.wrote {
++		return false
++	}
++	RPHits++
++	rpNote(o.req.NodeID, n.attr.Size, n.written)
++	if rp == "syncLoses" {
++		n.wrote, n.written, n.acked = false, n.attr.Size, min(n.acked, n.attr.Size)
++	}
++	return true
++}
+diff --git a/internal/fsclient/zz_rp_test.go b/internal/fsclient/zz_rp_test.go
+new file mode 100644
+index 000000000..7b2c29587
+--- /dev/null
++++ b/internal/fsclient/zz_rp_test.go
+@@ -0,0 +1,76 @@
++package fsclient
++
++import (
++	"slices"
++
++	"github.com/nvcnvn/rock-solid/internal/chunkstore"
++	"github.com/nvcnvn/rock-solid/internal/core"
++)
++
++// rpWrite is a write a planted store refused and lands all the same.
++type rpWrite struct {
++	u       chunkstore.Update
++	k       int
++	data    []byte
++	refused bool
++	at      core.Tick
++}
++
++var rpPeer = core.NodeID{Node: 1<<20 + 1}
++
++func (dv *devRep) rpHold(ctx *core.Context, ev *core.Event) {
++	k := daemonOf(ev.Peer.Node)
++	if rp != "lateLand" && rp != "zeroes" || !dv.small() || ev.Kind != core.EvNetRecv || k < 0 {
++		return
++	}
++	frame, data := chunkstore.Frame(ctx.Pool, &ev.Msg)
++	var u chunkstore.Update
++	if kind, err := chunkstore.Peek(frame); err != nil || kind != chunkstore.KindWrite || chunkstore.DecodeUpdate(frame, data, &u) != nil || u.Granted || ev.Msg.Buf == core.NoBuf {
++		return
++	}
++	dv.rpHeld = slices.DeleteFunc(dv.rpHeld, func(w rpWrite) bool { return !w.refused && ctx.Now-w.at > 500_000 })
++	dv.rpHeld = append(dv.rpHeld, rpWrite{u: u, k: k, data: slices.Clone(ctx.Pool.Bytes(ev.Msg.Buf)), at: ctx.Now})
++}
++
++func (dv *devRep) rpRefuse(ctx *core.Context, id core.RequestID, k int) {
++	for i := range dv.rpHeld {
++		if w := &dv.rpHeld[i]; w.u.ID == id && w.k == k && !w.refused {
++			w.refused, w.at = true, ctx.Now
++			if rp == "lateLand" {
++				w.at += 300_000 + core.Tick(uint64(id)*7919%700_000)
++			}
++		}
++	}
++}
++
++func (dv *devRep) rpLand(ctx *core.Context, acts []core.Action) []core.Action {
++	for i := 0; i < len(dv.rpHeld); i++ {
++		w := dv.rpHeld[i]
++		if !w.refused || ctx.Now < w.at {
++			continue
++		}
++		dv.rpHeld = slices.Delete(dv.rpHeld, i, i+1)
++		i--
++		buf, err := ctx.Pool.AllocZeroed(len(w.data))
++		if err != nil {
++			continue
++		}
++		if rp == "lateLand" {
++			copy(ctx.Pool.Bytes(buf), w.data)
++		}
++		RPHits++
++		rpNote(uint64(w.u.Chunk.Inode), uint64(w.u.Off), uint64(w.u.Off+w.u.Len))
++		u := w.u
++		u.Granted, u.Session = true, fillSession
++		dv.fl.id++
++		u.ID, u.Oldest = dv.fl.id, uint64(dv.fl.id)
++		ev := core.Event{Kind: core.EvNetRecv, Peer: rpPeer}
++		if err := chunkstore.Attach(ctx.Pool, &ev.Msg, chunkstore.AppendUpdate(nil, &u), buf); err != nil {
++			panic(err)
++		}
++		dv.out.Reset()
++		dv.d.OnEvent(ctx, &ev, &dv.out)
++		acts = dv.finish(ctx, acts)
++	}
++	return acts
++}
+diff --git a/internal/fsclient/zz_rpscan_test.go b/internal/fsclient/zz_rpscan_test.go
+new file mode 100644
+index 000000000..7a6e72321
+--- /dev/null
++++ b/internal/fsclient/zz_rpscan_test.go
+@@ -0,0 +1,73 @@
++package fsclient
++
++import (
++	"fmt"
++	"os"
++	"strings"
++	"testing"
++
++	"github.com/nvcnvn/rock-solid/internal/core"
++	"github.com/nvcnvn/rock-solid/internal/sim"
++	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
++)
++
++// TestReviewPlantScan runs a planted bug (RP, or one of the change's own by RPP) over the seeds with a small disk, in the run named by RUNKIND.
++func TestReviewPlantScan(t *testing.T) {
++	kind, ran, caught, hit := os.Getenv("RUNKIND"), 0, 0, 0
++	var p plants
++	own := os.Getenv("RPP")
++	p.refusedAcked, p.refusedCounted, p.refusedSyncAcked = own == "refusedAcked", own == "refusedCounted", own == "refusedSyncAcked"
++	seeds.Run(t, 0, 60, func(seed uint64) {
++		if (drawDisks(seed).rng == nil) != (os.Getenv("BIG") != "") {
++			return
++		}
++		r := newDrawnRun(t, seed, p)
++		r.refuseEarly, r.refuseOver = own == "refuseEarly", own == "refuseOver"
++		switch kind {
++		case "back":
++			r.writeBack = true
++		case "adopt":
++			r.adopting, r.writeBack = true, true
++		case "adoptthrough":
++			r.adopting = true
++		case "copy":
++			r.copies()
++		case "silent":
++			r.silent, r.writeBack = true, seed%2 == 0
++		}
++		RPHits = 0
++		type note struct {
++			at            core.Tick
++			ino, from, to uint64
++		}
++		var notes []note
++		rpNote = func(ino, from, to uint64) { notes = append(notes, note{r.s.Time(), ino, from, to}) }
++		err := r.run()
++		ran++
++		if RPHits > 0 {
++			hit++
++		}
++		if err != nil {
++			caught++
++			s := strings.SplitN(err.Error(), "\n", 2)[0]
++			t.Logf("seed %d caught (hits %d): %.260s", seed, RPHits, s)
++		} else {
++			t.Logf("seed %d PASSED (hits %d) owedCleared=%d untold=%d kept=%d lostCallNew=%d toldTwiceNew=%d", seed, RPHits, rv.owedCleared, rv.owedUntold, rv.kept, rv.lostCallNew, rv.toldTwiceNew)
++		}
++		rv = reviewCounts{}
++		if os.Getenv("FOLLOW") != "" && err == nil {
++			for _, n := range notes[:min(len(notes), 4)] {
++				b := fmt.Appendf(nil, "  hit at %d took [%d, %d) of %#x", n.at, n.from, n.to, n.ino)
++				left := 4000
++				for i, op := range r.hist.Ops() {
++					if op.Done && op.Complete+5_000_000 >= n.at && (op.Input[0]>>8 == n.ino || op.Input[0]&0xff == sim.FileOpen && op.Output[1] == n.ino) && left > 0 {
++						left--
++						b = append(appendOp(append(b, "\n      "...), i, op), fmt.Sprintf(" node %d refusedAt %v", r.nodeOf[op.Client], within(r.refusedAt[r.nodeOf[op.Client]][n.ino], op.Invoke, op.Complete))...)
++					}
++				}
++				t.Logf("%s", b)
++			}
++		}
++	})
++	t.Logf("TOTAL %s%s %s ran=%d acted=%d caught=%d", rp, own, kind, ran, hit, caught)
++}
