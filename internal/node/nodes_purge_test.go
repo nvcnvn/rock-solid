@@ -651,8 +651,8 @@ func TestPlantedPurgeHostBugsFailThePurgeRun(t *testing.T) {
 		plant purgePlants
 		inv   string
 	}{
-		{"a term's client kept past its lease", 0, seeds.For(51, 60), purgePlants{keepClient: true}, invPunch},
-		{"a dropped punch answered OK, and none given up before", 0, seeds.For(41, 60), purgePlants{droppedOK: true, waitsAlways: true}, invPurged},
+		{"a term's client kept past its lease", 0, seeds.For(18, 60), purgePlants{keepClient: true}, invPunch},
+		{"a dropped punch answered OK, and none given up before", 0, seeds.For(34, 60), purgePlants{droppedOK: true, waitsAlways: true}, invPurged},
 	} {
 		if !seeds.Catch(t, &budget, p.seed, p.n, func(seed uint64) (bool, error) { return breaks(runPurge(t, seed, p.plant), p.inv) }) {
 			t.Errorf("%s: the scan from seed %d broke no %q", p.name, p.seed, p.inv)

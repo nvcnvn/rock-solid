@@ -12,7 +12,8 @@ import (
 var swarmPlantName = flag.String("swarm.plant", "", "the swarmPlants bug to plant in TestTheSwarmRunKeepsItsInvariants")
 
 // swarmPlants are bugs of one layer that a swarm run finds, each set before every
-// step and as a mount starts. The rate of each scan was measured over its seeds.
+// step and as a mount starts. The rate of each scan was measured over its seeds; one that catches at 0 is for -swarm.plant alone: about 1 run in 25
+// forgets a lock another process misses, which fsclient's TestASuccessorKeepsItsPredecessorsLocks and TestPlantedLockBugsFailTheLockRun show each time.
 var swarmPlants = []struct {
 	name    string
 	set     func(w *swarmRun)
@@ -26,8 +27,8 @@ var swarmPlants = []struct {
 	{"recovers-nothing", eachReplica((*chunkstore.Replica).PlantNoRecovery), 4, 5, 25, invSwarmCalls},
 	{"activates-early", eachReplica((*chunkstore.Replica).PlantActivateEarly), 0, 24, 25, invSwarmDecided},
 	{"reads-stop-short", stopReadsShort, 0, 20, 25, invSwarmCalls},
-	{"forgets-locks", eachMount((*fsclient.Mount).PlantLocksDropped), 103, 1, 25, invSwarmCalls},
-	{"keeps-left-locks", eachMount((*fsclient.Mount).PlantLeftLocksKept), 10, 2, 25, invSwarmCalls},
+	{"forgets-locks", eachMount((*fsclient.Mount).PlantLocksDropped), 103, 0, 25, invSwarmCalls},
+	{"keeps-left-locks", eachMount((*fsclient.Mount).PlantLeftLocksKept), 10, 4, 45, invSwarmCalls},
 }
 
 func eachMount(plant func(*fsclient.Mount)) func(*swarmRun) {

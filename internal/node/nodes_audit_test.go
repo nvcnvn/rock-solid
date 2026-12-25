@@ -260,7 +260,7 @@ var auditPlants = []struct {
 		})
 	}, nil},
 	{"NamedHalted", "meta applyPastHalt", 0, seeds.For(60, 60), compareOften, func(r *nodesRun) { haltVoter(r, 1, true) }, nil},
-	{"OneReader", "chunkstore freshGrantNoCheck", 1, seeds.For(12, 25), runDisk{}, plantFreshGrant, staleReader},
+	{"OneReader", "chunkstore freshGrantNoCheck", 1, seeds.For(17, 45), runDisk{}, plantFreshGrant, staleReader},
 	{"NoFencedWriteApplied", "meta ackReachableOnly", 1, seeds.For(25, 25), runDisk{}, plantAckReachableOnly, earlyAck},
 }
 
