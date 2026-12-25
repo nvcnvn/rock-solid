@@ -175,8 +175,8 @@ func cutShort(op sim.Op, newSession, stopped bool, lost func(off, n uint64) bool
 	return got < n && (newSession || stopped && lost(off+got, n-got))
 }
 
-// lostUnheard reports whether a read of n bytes at off in inode ino touches a chunk lost unheard: #226, which stays
-// unfound until an operator gives it up, as the run's quiet time does.
+// lostUnheard reports whether a read of n bytes at off in inode ino touches a chunk lost unheard, #226, or one left only
+// under a write peering took back (underTakenBack): each stays unfound until an operator gives it up, as the run's quiet time does.
 func (w *wbRun) lostUnheard(ino, off, n uint64) bool {
 	var kept []chunkstore.ChunkVersion
 	for _, sr := range w.ns {
@@ -190,7 +190,7 @@ func (w *wbRun) lostUnheard(ino, off, n uint64) bool {
 	}
 	for _, k := range kept {
 		if uint64(k.Chunk.Inode) == ino && uint64(k.Chunk.Index) >= off/core.ChunkSize && uint64(k.Chunk.Index) <= (off+max(n, 1)-1)/core.ChunkSize &&
-			lostUnheard(k, len(w.wiped) > 0, w.whole(k.Chunk), w.acked) {
+			(lostUnheard(k, len(w.wiped) > 0, w.whole(k.Chunk), w.acked) || underTakenBack(k, len(w.wiped) > 0, w.heldCopies(k.Chunk), w.acked)) {
 			return true
 		}
 	}
@@ -222,6 +222,47 @@ func lostUnheard(k chunkstore.ChunkVersion, wiped bool, whole []uint64, acked ma
 		}
 	}
 	return wiped && !slices.ContainsFunc(whole, func(v uint64) bool { return v >= k.Version })
+}
+
+// heldCopy is a disk's copy of a chunk: its newest whole version, and the version the disk lists it for, 0 for none.
+type heldCopy struct{ whole, listed uint64 }
+
+// heldCopies is the copies of chunk c on the stores' disks.
+func (r *nodesRun) heldCopies(c core.ChunkID) []heldCopy {
+	var hs []heldCopy
+	for _, sr := range r.ns {
+		for _, dm := range sr.dms {
+			if d := dm.dl.D; d != nil && d.Store() != nil && d.Store().Index() != nil {
+				h := heldCopy{whole: d.Store().Whole(runPool, c)}
+				if ch, _ := d.Store().Index().Chunk(runPool, c); ch.ListedIn != 0 {
+					h.listed = ch.Listed
+				}
+				hs = append(hs, h)
+			}
+		}
+	}
+	return hs
+}
+
+// underTakenBack reports whether k, a chunk a primary's decision left unfound at the version it kept, lies only under
+// writes that decision took back: a wipe destroyed each clean copy of the kept version before the disks that logged a
+// later write over it, and so were listed for it, were refilled. No disk can serve the kept version, but no
+// acknowledged write is lost: such a disk holds each one's bytes, and an operator's give-up keeps its copy. A disk that holds
+// the kept version, or a later one it is not listed for, is a source the primary should have found.
+func underTakenBack(k chunkstore.ChunkVersion, wiped bool, copies []heldCopy, acked map[chunkstore.ChunkVersion]bool) bool {
+	held := uint64(0)
+	for _, h := range copies {
+		if h.whole == k.Version || h.whole > k.Version && h.listed != k.Version {
+			return false
+		}
+		held = max(held, h.whole)
+	}
+	for a := range acked {
+		if a.Chunk == k.Chunk && a.Version > held {
+			return false
+		}
+	}
+	return wiped && held > k.Version
 }
 
 // wbGrow is the most a writer grows its file past the size it found.

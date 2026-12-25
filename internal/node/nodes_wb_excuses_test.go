@@ -81,3 +81,34 @@ func TestLostUnheardDoesNotExcuseAKeptVersionBelowAnAcknowledgedOne(t *testing.T
 		t.Error("excused a kept version below an acknowledged version no disk holds")
 	}
 }
+
+// Disks 3 and 4 acknowledged 1.198 of a chunk and disk 4 alone logged 1.199, so peering kept 1.198 and listed disk 4 for
+// it. Disk 3 is wiped before the refill: the chunk is unfound, and a read of it fails EIO, though disk 4 holds
+// every acknowledged byte under 1.199. The read is excused; not when a disk could serve the kept version, when an
+// acknowledged write is newer than any copy, or when no disk was wiped.
+func TestAChunkLeftOnlyUnderAWriteTakenBackIsExcused(t *testing.T) {
+	const kept, over = 1<<32 | 198, 1<<32 | 199
+	c := core.ChunkID{Volume: 1, Inode: 2}
+	for _, tc := range []struct {
+		name   string
+		wiped  bool
+		copies []heldCopy
+		acked  uint64
+		want   bool
+	}{
+		{"the seed's", true, []heldCopy{{over, kept}, {}, {}}, kept, true},
+		{"kept, and never acknowledged", true, []heldCopy{{over, kept}, {}}, kept - 1, true},
+		{"no disk wiped", false, []heldCopy{{over, kept}, {}}, kept, false},
+		{"a clean copy left", true, []heldCopy{{over, kept}, {kept, 0}}, kept, false},
+		{"a listed disk with the kept version whole", true, []heldCopy{{kept, kept}, {}}, kept, false},
+		{"a later version on no list", true, []heldCopy{{over, 0}, {}}, kept, false},
+		{"a later version listed for another", true, []heldCopy{{over, over}, {}}, kept, false},
+		{"a newer write acknowledged", true, []heldCopy{{over, kept}, {}}, over + 1, false},
+		{"only an older copy", true, []heldCopy{{kept - 1, kept}, {}}, kept, false},
+	} {
+		acked := map[chunkstore.ChunkVersion]bool{{Chunk: c, Version: tc.acked}: true, {Chunk: core.ChunkID{Volume: 1, Inode: 3}, Version: over + 9}: true}
+		if got := underTakenBack(chunkstore.ChunkVersion{Chunk: c, Version: kept}, tc.wiped, tc.copies, acked); got != tc.want {
+			t.Errorf("%s: excused %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
