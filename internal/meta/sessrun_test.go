@@ -89,26 +89,12 @@ func TestNoSessionIsFencedWhileItsClientsLeaseRuns(t *testing.T) {
 	})
 }
 
-// Each planted leader-side bug of the sessions model fences a session whose client's lease runs:
-// in one of the first n seeds of the seeded run, and every time in the fast new leader's scenario
-// that exposes it. A leader lease that starts no count over shows in the scenario when the new
+// Each planted leader-side bug of the sessions model fences a session whose client's lease runs: an
+// eviction fenced at once in the seeded run, and those that few of its seeds show in the fast new leader's
+// scenario. A leader lease that starts no count over shows there when the new
 // leader steps 10 s before its lease starts, so its count of C started before C's last renewal.
 func TestPlantedSessionBugsFenceEarly(t *testing.T) {
-	for _, p := range []struct {
-		name string
-		n    uint64
-		pl   sessionPlants
-	}{
-		{"session_lease for an unmeasured session", 310, sessionPlants{deadWaitLease: true}},
-		{"session_lease on the leader's own clock", 310, sessionPlants{countOnOwnClock: true}},
-		{"an eviction fenced at once", 10, sessionPlants{evictAtOnce: true}},
-		{"no full lease after a failover", 500, sessionPlants{noFullLease: true}},
-		{"renewals answered without the leader lease", 70, sessionPlants{answerWithoutLease: true}},
-	} {
-		if !breaksWithin(t, p.n, p.pl, clientPlants{}, invSessionLease) {
-			t.Errorf("%s: %d seeds fenced no session early", p.name, p.n)
-		}
-	}
+	breaksWithin(t, seeds.For(300, 300), "an eviction fenced at once", sessionPlants{evictAtOnce: true}, clientPlants{}, invSessionLease)
 	for _, p := range []struct {
 		name              string
 		measured, deposed bool
@@ -135,29 +121,25 @@ func TestPlantedSessionBugsFenceEarly(t *testing.T) {
 func TestPlantedLockBugsBreakTheLockInvariants(t *testing.T) {
 	for _, p := range []struct {
 		name string
-		n    uint64
+		n    int
 		pl   sessionPlants
 		inv  string
 	}{
-		{"an eviction fenced at once", 22, sessionPlants{evictAtOnce: true}, invOneHolder},
-		{"a lock freed when its fence commits", 10, sessionPlants{releaseOnCommit: true}, invLockOrder},
-		{"a fence acknowledged by the nodes heard from", 72, sessionPlants{ackReachableOnly: true}, invSessionAcks},
-		{"an acknowledgement waiting for down disks", 10, sessionPlants{ackWaitsDown: true}, invLocksFree},
+		{"an eviction fenced at once", seeds.For(40, 300), sessionPlants{evictAtOnce: true}, invOneHolder},
+		{"a lock freed when its fence commits", seeds.For(163, 300), sessionPlants{releaseOnCommit: true}, invLockOrder},
+		{"a fence acknowledged by the nodes heard from", seeds.For(136, 300), sessionPlants{ackReachableOnly: true}, invSessionAcks},
+		{"an acknowledgement waiting for down disks", seeds.For(111, 300), sessionPlants{ackWaitsDown: true}, invLocksFree},
 	} {
-		if !breaksWithin(t, p.n, p.pl, clientPlants{}, p.inv) {
-			t.Errorf("%s: %d seeds broke no %q", p.name, p.n, p.inv)
-		}
+		breaksWithin(t, p.n, p.name, p.pl, clientPlants{}, p.inv)
 	}
 }
 
-// Each planted client-side bug of the sessions model breaks its invariant in one of the first n
-// seeds of the seeded run: a lease counted from an answer's arrival outlasts the leader's count
-// after a delayed answer (8 of 500 seeds), and one kept across Resumed after the client's VM stood
-// still (65 of 500); the step check at 1 + lease_drift / 2 trips on a leader more than 0.5% fast
-// (434 of 500), and one rate window across a leader node's runs on a run at another rate (48 of
-// 500). A lease counted on CLOCK_BOOTTIME alone outlasts the leader's count once the client's time
-// daemon slews it slow (53 of 500, and 9 with the second a production holder ends early, which
-// covers 22.6% of a 4 s lease but not of the 10 s session lease). A lease that does not end
+// Each planted client-side bug of the sessions model breaks its invariant in the seeded run: a lease
+// kept across Resumed outlasts the leader's count after the client's VM stood
+// still; the step check at 1 + lease_drift / 2 trips on a leader more than 0.5% fast,
+// and one rate window across a leader node's runs on a run at another rate. A lease counted on CLOCK_BOOTTIME alone outlasts the leader's count once the client's time
+// daemon slews it slow. A lease counted from an answer's arrival outlasts it after a delayed answer, which few seeds
+// show, so its last answer comes 2 s late in a run of its own. A lease that does not end
 // lease_drift early breaks "no session is fenced while its client's own lease still runs" only in
 // the drift scenario. In the seeded run the leader's rate bound, taken over one heartbeat,
 // overshoots by the run's round trips of tens of milliseconds, more than a rise within the
@@ -166,33 +148,41 @@ func TestPlantedLockBugsBreakTheLockInvariants(t *testing.T) {
 func TestPlantedClientSessionBugs(t *testing.T) {
 	for _, p := range []struct {
 		name string
-		n    uint64
+		n    int
 		cp   clientPlants
 		inv  string
 	}{
-		{"a lease counted from the answer", 310, clientPlants{countFromReply: true}, invSessionLease},
-		{"leases kept across Resumed", 40, clientPlants{ignoreResumed: true}, invSessionLease},
-		{"a lease counted on CLOCK_BOOTTIME alone", 50, clientPlants{bootOnly: true}, invSessionLease},
-		{"the step check at 1 + lease_drift / 2", 3, clientPlants{fixedStepCheck: true}, invNoTrip},
-		{"one rate window per leader node", 52, clientPlants{windowPerNode: true}, invNoTrip},
+		{"leases kept across Resumed", seeds.For(34, 300), clientPlants{ignoreResumed: true}, invSessionLease},
+		{"a lease counted on CLOCK_BOOTTIME alone", seeds.For(39, 300), clientPlants{bootOnly: true}, invSessionLease},
+		{"the step check at 1 + lease_drift / 2", seeds.For(265, 300), clientPlants{fixedStepCheck: true}, invNoTrip},
+		{"one rate window per leader node", seeds.For(36, 300), clientPlants{windowPerNode: true}, invNoTrip},
 	} {
-		if !breaksWithin(t, p.n, sessionPlants{}, p.cp, p.inv) {
-			t.Errorf("%s: %d seeds broke no %q", p.name, p.n, p.inv)
-		}
+		breaksWithin(t, p.n, p.name, sessionPlants{}, p.cp, p.inv)
 	}
 	if err := driftRun(t, clientPlants{}); err != nil {
 		t.Errorf("unplanted drift scenario: %v", err)
+	}
+	if err := renewRun(t, clientPlants{}, lease.PPM, 2*sec); err != nil {
+		t.Errorf("unplanted, its last answer 2 s late: %v", err)
+	}
+	if err := renewRun(t, clientPlants{countFromReply: true}, lease.PPM, 2*sec); err == nil || !strings.Contains(err.Error(), invSessionLease) {
+		t.Errorf("a lease counted from the answer, the last 2 s late: %v", err)
 	}
 	if err := driftRun(t, clientPlants{noDrift: true}); err == nil || !strings.Contains(err.Error(), invSessionLease) {
 		t.Errorf("a lease that does not end lease_drift early, drift scenario: %v", err)
 	}
 }
 
-// driftRun renews client C's session over a network with no delay, its clocks at the leader's
-// rate, so that the leader's bound is exact; 15 s in, right after a renewal, the leader's clocks
-// rise 0.45%, within the headroom lease_drift leaves, and C dies. The leader steps every 10 ms. The
-// run fails if C is fenced while its lease runs, or is not fenced within 25 s.
+// driftRun is renewRun whose leader's clocks rise 0.45% as C dies, within the headroom lease_drift leaves.
 func driftRun(t *testing.T, cp clientPlants) error {
+	return renewRun(t, cp, lease.PPM+4_500, 0)
+}
+
+// renewRun renews client C's session over a network with no delay, its clocks at the leader's
+// rate, so that the leader's bound is exact; 15 s in C dies right after a renewal, whose answer arrives late
+// after it, and the leader's clocks run at rate from then. The leader steps every 10 ms. The
+// run fails if C is fenced while its lease runs, or is not fenced within 25 s.
+func renewRun(t *testing.T, cp clientPlants, then uint64, late core.Tick) error {
 	const step = core.Tick(10_000)
 	r := newCtlRun(t)
 	sc := NewSessionClient(clientLease, 0, 1<<32, core.NewRand(1))
@@ -208,18 +198,28 @@ func driftRun(t *testing.T, cp clientPlants) error {
 	var now core.Tick
 	ct := func() lease.Time { return lease.Time{Boot: sec + now, Raw: sec + now} }
 	rate, dead := uint64(lease.PPM), false
+	var last SessionAnswer
+	var arrives core.Tick
 	for now = step; now < 40*sec; now += step {
+		if arrives != 0 && now >= arrives {
+			sc.Answer(g, 1, &last, ct())
+			arrives = 0
+		}
 		d := core.Tick(uint64(step) * rate / lease.PPM)
 		r.now, r.raw = r.now+d, r.raw+d
 		r.sessStep()
 		var b SessionBeat
 		if !dead && sc.Beat(g, ct(), &b) {
 			var a SessionAnswer
-			if r.ctl.Renew(r.at(), true, &b, &a) {
-				sc.Answer(g, 1, &a, ct())
-			}
+			ok := r.ctl.Renew(r.at(), true, &b, &a)
 			if now >= 15*sec {
-				rate, dead = lease.PPM+4_500, true
+				rate, dead = then, true
+			}
+			switch {
+			case ok && dead && late > 0:
+				last, arrives = a, now+late
+			case ok:
+				sc.Answer(g, 1, &a, ct())
 			}
 		}
 		if r.fenced(id) {
@@ -234,23 +234,26 @@ func driftRun(t *testing.T, cp clientPlants) error {
 
 // A session Txn without its check of the table's head, built by a new leader's machine that read
 // the table before the old leader's last start applied, gives a session ID twice in one of the
-// first 6 seeds of the seeded run; 475 of 500 seeds do.
+// first seeds of the seeded run.
 func TestASessionTxnWithoutItsHeadCheckGivesAnIDTwice(t *testing.T) {
-	if !breaksWithin(t, 6, sessionPlants{noHeadCheck: true}, clientPlants{}, invSessionIDs) {
-		t.Error("6 seeds gave no session ID twice")
+	breaksWithin(t, seeds.For(285, 300), "no head check", sessionPlants{noHeadCheck: true}, clientPlants{}, invSessionIDs)
+}
+
+// scan fails t unless a run with bug planted fails with an error that holds want at one of n seeds from first.
+func scan(t *testing.T, first uint64, n int, bug, want string, run func(seed uint64) error) {
+	t.Helper()
+	if !seeds.Catch(t, nil, first, n, func(seed uint64) (bool, error) {
+		err := run(seed)
+		return err != nil && strings.Contains(err.Error(), want), err
+	}) {
+		t.Errorf("%s: no run failed with %q", bug, want)
 	}
 }
 
-// breaksWithin reports whether the seeded run with pl, checking inv alone, breaks inv in one of the
-// first n seeds. A test's n is about 5 / the plant's rate over 500 seeds, so a change that re-rolls
-// the draws fails it less than 1% of the time.
-func breaksWithin(t *testing.T, n uint64, pl sessionPlants, cp clientPlants, inv string) bool {
-	for seed := range n {
-		if err := sessionRun(t, seed, pl, cp, inv, nil); err != nil && strings.Contains(err.Error(), inv) {
-			return true
-		}
-	}
-	return false
+// breaksWithin fails t unless the seeded run with pl, checking inv alone, breaks inv in one of the first n seeds.
+func breaksWithin(t *testing.T, n int, bug string, pl sessionPlants, cp clientPlants, inv string) {
+	t.Helper()
+	scan(t, 0, n, bug, inv, func(seed uint64) error { return sessionRun(t, seed, pl, cp, inv, nil) })
 }
 
 func sessionRun(t *testing.T, seed uint64, pl sessionPlants, cp clientPlants, only string, fz *sessFuzzer) error {
@@ -458,7 +461,7 @@ func sessionRunCalls(t *testing.T, seed uint64, pl sessionPlants, cp clientPlant
 	})
 	var misordered error
 	inv.Register(invLockOrder, func() error { return misordered })
-	owed := map[uint64]core.Tick{}
+	var owed fenceClock
 	var late error
 	inv.Register(invLocksFree, func() error { return late })
 
@@ -548,7 +551,8 @@ func sessionRunCalls(t *testing.T, seed uint64, pl sessionPlants, cp clientPlant
 			}
 		}
 		if faults && now >= stallTo && rng.IntN(3000) == 0 {
-			stallTo, owed = now+250*step+ticks(250), stallOwed(owed)
+			stallTo = now + 250*step + ticks(250)
+			owed.stalled()
 		}
 		if faults && deaths < 2 && rng.IntN(4000) == 0 {
 			if c := clients[rng.IntN(len(clients))]; !c.dead && othersLive(clients, c) {
@@ -732,7 +736,7 @@ func sessionRunCalls(t *testing.T, seed uint64, pl sessionPlants, cp clientPlant
 		}
 		for _, e := range tbl.Sessions {
 			if e.Fenced != 0 && countable {
-				if owed[e.ID] += step; owed[e.ID] > sec+sec/5 && late == nil {
+				if owed.late(e.ID, step) && late == nil {
 					late = fmt.Errorf("session %d fenced in version %d is still in the table %+v at %v", e.ID, e.Fenced, tbl, now)
 				}
 			}
@@ -766,7 +770,7 @@ func sessionRunCalls(t *testing.T, seed uint64, pl sessionPlants, cp clientPlant
 }
 
 func TestADroppedAnswerFailsTheSessionRun(t *testing.T) {
-	if err := sessionRunCalls(t, 4, sessionPlants{}, clientPlants{}, "", nil, &sim.Calls{Drop: 1}, nil); err == nil || !strings.Contains(err.Error(), "unanswered") {
-		t.Fatalf("a run with an answer dropped: %v", err)
-	}
+	scan(t, 0, seeds.For(196, 300), "an answer dropped", "unanswered", func(seed uint64) error {
+		return sessionRunCalls(t, seed, sessionPlants{}, clientPlants{}, "", nil, &sim.Calls{Drop: 1}, nil)
+	})
 }

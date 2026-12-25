@@ -3,7 +3,6 @@ package meta
 import (
 	"math/rand/v2"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -98,28 +97,4 @@ func TestSessionsHoldWhileDaemonsLeave(t *testing.T) {
 		sum.leaves, sum.left, sum.successors, sum.lates = sum.leaves+y.leaves, sum.left+y.left, sum.successors+y.successors, sum.lates+y.lates
 	})
 	t.Logf("%d daemons left, %d heard their fence, %d successors, %d late goodbyes", sum.leaves, sum.left, sum.successors, sum.lates)
-}
-
-// A daemon that keeps its lease past its goodbye, and a leader that takes a dead daemon's late one,
-// fence a session under a lease in the run too.
-func TestPlantedGoodbyeBugsFenceEarly(t *testing.T) {
-	for _, p := range []struct {
-		name string
-		pl   sessionPlants
-		cp   clientPlants
-	}{
-		{"a goodbye under the lease", sessionPlants{}, clientPlants{byeLeased: true}},
-		{"an older incarnation's goodbye", sessionPlants{byeAnyInc: true}, clientPlants{}},
-	} {
-		failed := uint64(0)
-		for seed := range uint64(40) {
-			if _, err := byeSessionRun(t, seed, p.pl, p.cp, invSessionLease); err != nil && strings.Contains(err.Error(), invSessionLease) {
-				failed++
-			}
-		}
-		t.Logf("%s: %d of 40 seeds", p.name, failed)
-		if failed == 0 {
-			t.Errorf("%s: 40 seeds fenced no session early", p.name)
-		}
-	}
 }

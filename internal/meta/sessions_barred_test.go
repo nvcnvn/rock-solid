@@ -371,16 +371,9 @@ func TestOnlyADaemonThatKeepsRestartingIsEvicted(t *testing.T) {
 	})
 }
 
-func TestPlantedEvictionBugsFailTheRestartRun(t *testing.T) {
-	for _, p := range []sessionPlants{{evictBarred: true}, {barEachRestart: true}} {
-		caught := false
-		for seed := uint64(0); seed < 60 && !caught; seed++ {
-			caught = restartRun(t, seed, p) != nil
-		}
-		if !caught {
-			t.Errorf("evictBarred %v, barEachRestart %v: no seed failed", p.evictBarred, p.barEachRestart)
-		}
-	}
+// An eviction that excuses a daemon at each of its restarts, which few seeds show, is TestADaemonThatKeepsRestartingIsEvicted's.
+func TestAnEvictionTakenWhateverTheWaitFailsTheRestartRun(t *testing.T) {
+	scan(t, 0, seeds.For(244, 300), "evictBarred", "", func(seed uint64) error { return restartRun(t, seed, sessionPlants{evictBarred: true}) })
 }
 
 // Restarts long apart are not in a row: a daemon restarted maxRestarts times before, each acknowledged

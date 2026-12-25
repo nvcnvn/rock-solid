@@ -5,7 +5,6 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
-	"strings"
 	"testing"
 
 	"go.etcd.io/raft/v3/raftpb"
@@ -399,21 +398,14 @@ func TestReadsSeeEveryTxnAcknowledgedBeforeThem(t *testing.T) {
 // Read run.
 func TestPlantedLeaseReadBugsBreakTheMetaReadRun(t *testing.T) {
 	for _, p := range []readPlants{{noLease: true}, {anyReplica: true}} {
-		caught := false
-		for seed := uint64(1); seed <= 5 && !caught; seed++ {
-			var v *sim.Violation
-			caught = errors.As(newReadRun(t, seed, p).run(), &v) && v.Name == invReadsCurrent
-		}
-		if !caught {
-			t.Errorf("plant %+v passed 5 seeds", p)
-		}
+		scan(t, 1, seeds.For(280, 300), fmt.Sprintf("plant %+v", p), invReadsCurrent, func(seed uint64) error { return newReadRun(t, seed, p).run() })
 	}
 }
 
 func TestADroppedAnswerFailsTheReadRun(t *testing.T) {
-	r := newReadRun(t, 1, readPlants{})
-	r.calls.Drop = 5
-	if err := r.run(); err == nil || !strings.Contains(err.Error(), "unanswered") {
-		t.Fatalf("a run with an answer dropped: %v", err)
-	}
+	scan(t, 1, seeds.For(20, 20), "an answer dropped", "unanswered", func(seed uint64) error {
+		r := newReadRun(t, seed, readPlants{})
+		r.calls.Drop = 5
+		return r.run()
+	})
 }

@@ -463,73 +463,35 @@ func lapseRun(t *testing.T, pl grantPlants) error {
 // counting a session at no more than it says it holds, at seed 16 of the tight run (73 of the first 1,000);
 // and grants capped and held per pool only, in the tight run with two pools (129 of the first 200).
 func TestPlantedGrantBugsOverrun(t *testing.T) {
-	budget := seeds.Budget{Seeds: plantBudget}
 	if err := lapseRun(t, grantPlants{}); err != nil {
 		t.Fatal(err)
 	}
 	if err := lapseRun(t, grantPlants{dropLapsed: true}); err == nil || !strings.Contains(err.Error(), invGrantRoom) {
 		t.Errorf("no lapsed count, lapse while others ask: %v", err)
 	}
-	if n := seeds.For(5, 99); !seeds.Catch(t, &budget, 16, n, func(seed uint64) (bool, error) {
-		err := grantsRun(t, seed, true, 1, grantPlants{unheardZero: true}, grantClientPlants{})
-		return err != nil && strings.Contains(err.Error(), invGrantRoom), err
-	}) {
-		t.Error("no failover count broke nothing in the scan from seed 16 of the tight run")
-	}
-	if !grantRoomBreaksWithin(t, 6, 1, grantPlants{noGapCap: true}, grantClientPlants{}) {
-		t.Error("grants capped by half of available only broke nothing in 6 seeds of the tight run")
-	}
-	if !grantRoomBreaksWithin(t, 8, 2, grantPlants{perPool: true}, grantClientPlants{}) {
-		t.Error("grants capped and held per pool broke nothing in 8 seeds of the tight run with two pools")
-	}
+	grantRoomBreaks(t, 16, seeds.For(19, 300), 1, "no failover count", grantPlants{unheardZero: true}, grantClientPlants{})
+	grantRoomBreaks(t, 0, seeds.For(271, 300), 1, "grants capped by half of available only", grantPlants{noGapCap: true}, grantClientPlants{})
+	grantRoomBreaks(t, 0, seeds.For(222, 300), 2, "grants capped and held per pool", grantPlants{perPool: true}, grantClientPlants{})
 	if g := shrinkRun(t, grantPlants{shrinkAtOnce: true}).Granted(); g != mib(150) {
 		t.Errorf("a shrink counted at once counted %v MiB, want the three shrunk grants' 150", inMiB([]uint64{g}))
 	}
 }
 
-// grantRoomBreaksWithin reports whether the tight grant run of pools with pl breaks invGrantRoom
-// in one of the first n seeds, n about 5 / the plant's rate over 500 seeds.
-func grantRoomBreaksWithin(t *testing.T, n uint64, pools int, pl grantPlants, dp grantClientPlants) bool {
-	for seed := range n {
-		if err := grantsRun(t, seed, true, pools, pl, dp, invGrantRoom); err != nil && strings.Contains(err.Error(), invGrantRoom) {
-			return true
-		}
-	}
-	return false
+// grantRoomBreaks fails t unless the tight grant run of pools with bug planted breaks invGrantRoom at one of n seeds from first.
+func grantRoomBreaks(t *testing.T, first uint64, n, pools int, bug string, pl grantPlants, dp grantClientPlants) {
+	t.Helper()
+	scan(t, first, n, bug, invGrantRoom, func(seed uint64) error { return grantsRun(t, seed, true, pools, pl, dp, invGrantRoom) })
 }
 
-// Each planted daemon-side grant bug lets daemons land past what the leader counts: a grant reused
-// for the whole session lease (225 of the first 1,000 seeds of the tight run, from seed 9); and, in
-// the tight run with two pools, a reuse window counted from the answer's arrival (seed 81, 15 of
-// the first 1,000) and a grant below what the daemon holds buffered raised to it (seed 109, 19 of
-// the first 1,000). Flushes reported since the last heartbeat break nothing here, as the leader
-// takes a falling count for a restarted one and charges a whole window, so
-// TestAHeartbeatReportsItsFlushesCumulatively plants that one.
+// A grant reused for the whole session lease lets a daemon land past what the leader counts in the tight run. The other
+// daemon-side grant bugs, which its seeds seldom or never show, are planted in TestFlushesBeforeAnAnswerArrivesCountInItsWindow,
+// TestAGrantBelowWhatIsBufferedIsNotRaisedToIt and TestAHeartbeatReportsItsFlushesCumulatively.
 func TestPlantedDaemonGrantBugsOverrun(t *testing.T) {
-	budget := seeds.Budget{Seeds: plantBudget}
-	if !grantRoomBreaksWithin(t, 12, 1, grantPlants{}, grantClientPlants{wholeLease: true}) {
-		t.Error("a grant reused for the whole lease broke nothing in 12 seeds of the tight run")
-	}
-	for _, c := range []struct {
-		name string
-		seed uint64
-		n    int
-		dp   grantClientPlants
-	}{
-		{"window from the reply", 81, seeds.For(15, 1000), grantClientPlants{fromReply: true}},
-		{"floor reused", 109, seeds.For(19, 1000), grantClientPlants{floorReused: true}},
-	} {
-		if !seeds.Catch(t, &budget, c.seed, c.n, func(seed uint64) (bool, error) {
-			err := grantsRun(t, seed, true, 2, grantPlants{}, c.dp, invGrantRoom)
-			return err != nil && strings.Contains(err.Error(), invGrantRoom), err
-		}) {
-			t.Errorf("%s broke nothing in the scan from seed %d of the tight run with two pools", c.name, c.seed)
-		}
-	}
+	grantRoomBreaks(t, 0, seeds.For(23, 300), 1, "a grant reused for the whole lease", grantPlants{}, grantClientPlants{wholeLease: true})
 }
 
 func TestADroppedAnswerFailsTheGrantsRun(t *testing.T) {
-	if err := grantsRunCalls(t, 0, false, 1, grantPlants{}, grantClientPlants{}, &sim.Calls{Drop: 1}); err == nil || !strings.Contains(err.Error(), "unanswered") {
-		t.Fatalf("a run with an answer dropped: %v", err)
-	}
+	scan(t, 0, seeds.For(248, 300), "an answer dropped", "unanswered", func(seed uint64) error {
+		return grantsRunCalls(t, seed, false, 1, grantPlants{}, grantClientPlants{}, &sim.Calls{Drop: 1})
+	})
 }

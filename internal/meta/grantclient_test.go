@@ -161,3 +161,47 @@ func TestAnAnswerPastTheUnansweredWindowIsTakenForNoGrant(t *testing.T) {
 		t.Errorf("grant %d after an answer past the window, want 0", grant)
 	}
 }
+
+// Flushes between a heartbeat's send and its answer's arrival count in the window that the answer's grant opens, as the
+// leader counts from what the heartbeat reported; with the window counted from the arrival (the fromReply plant) they
+// land beside a whole new window.
+func TestFlushesBeforeAnAnswerArrivesCountInItsWindow(t *testing.T) {
+	for _, plant := range []bool{false, true} {
+		g := GrantClient{plant: grantClientPlants{fromReply: plant}}
+		g.Buffer(1, 0, 0)
+		beatAnswer(&g, 1, Issuer{}, 10)
+		b := SessionBeat{Request: 2}
+		g.Beat(&b)
+		landed := uint64(0)
+		fill := func() {
+			for g.Buffer(1, 10, 1) {
+				g.Flushed(1, 10)
+				landed += 10
+			}
+		}
+		fill()
+		g.Answer(&SessionAnswer{Request: 2, Status: SessionRenewed, Grants: []PoolGrant{{Pool: 1, Grant: 10}}})
+		fill()
+		if want := uint64((1 + ReuseBudget) * 10); (landed > want) != plant {
+			t.Errorf("planted %v: %d blocks flushed since the heartbeat's send, the leader counts %d", plant, landed, want)
+		}
+	}
+}
+
+// A daemon that holds more buffered than its new grant buffers nothing until it drained below the grant, and then only up to it;
+// one that takes what it holds for its grant (the floorReused plant) goes on under the old size.
+func TestAGrantBelowWhatIsBufferedIsNotRaisedToIt(t *testing.T) {
+	for _, plant := range []bool{false, true} {
+		g := GrantClient{plant: grantClientPlants{floorReused: plant}}
+		g.Buffer(1, 0, 0)
+		beatAnswer(&g, 1, Issuer{}, 10)
+		if !g.Buffer(1, 10, 1) {
+			t.Fatal("not buffered within the grant")
+		}
+		beatAnswer(&g, 2, Issuer{}, 4)
+		g.Flushed(1, 7)
+		if got := g.Buffer(1, 2, 2); got != plant {
+			t.Errorf("planted %v: 2 blocks buffered beside 3 under a grant of 4: %v", plant, got)
+		}
+	}
+}
