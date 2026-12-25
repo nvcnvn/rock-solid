@@ -193,6 +193,9 @@ func settleChainTrace(t *testing.T, plant bool) error {
 	c.s.Heal(1, 2)
 	c.hand(c.next(members(Member{Disk: 2}, Member{Disk: 3}, Member{Disk: 1})), 0, 1, 2)
 	c.settle()
+	if _, ok := c.cl.replies[w]; !ok { // the peering may wait for the primary's next retry, which settle does not count
+		c.runFor(2 * RetryAfter)
+	}
 	if rp, ok := c.cl.replies[w]; !ok || rp.Status == StatusOK && c.found == nil {
 		t.Fatalf("W answered %+v, %v", rp, ok)
 	}
