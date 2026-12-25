@@ -328,7 +328,7 @@ case ${1:-} in
 			-q '.[] | select(.event != "pull_request") | "\(.databaseId) \(.headSha)"' || echo "gate-plan --earlier: no $status gate runs listed" >&2
 	done | while read -r id sha; do
 		((id < ${GITHUB_RUN_ID:-0})) && { git cat-file -e "$sha^{commit}" 2>/dev/null || git fetch -q origin "$sha"; } &&
-			mkdir "$trees/$id" && git archive "$sha" models scripts/models.sh 2>/dev/null | tar -x -C "$trees/$id" &&
+			mkdir "$trees/$id" && git archive "$sha" models scripts/models.sh 2>/dev/null | { tar -x -C "$trees/$id" && cat >/dev/null; } &&
 			keys "$trees/$id" | cut -f2 | grep -xFf <(echo "$mine") >/dev/null && echo "$id"
 	done | paste -s -d ' ' - || true
 	exit 0
@@ -358,7 +358,7 @@ passed= api=up
 whole=${WHOLE_KEYS:-1181121a3531aa5ec2ec2da91b9545a3308ef4cf}
 if [ -n "$passed" ]; then
 	if { git cat-file -e "$whole^{commit}" 2>/dev/null || git fetch -q --depth 1 origin "$whole"; } && mkdir "$trees/whole" &&
-		git archive "$whole" models scripts/models.sh | tar -x -C "$trees/whole" &&
+		git archive "$whole" models scripts/models.sh | { tar -x -C "$trees/whole" && cat >/dev/null; } &&
 		carried=$(paste <(keys "$trees/whole" | cut -f2) <(keys "$trees/whole" whole | cut -f2) | awk 'NR == FNR { p[$0]; next } $2 in p { print $1 }' <(echo "$passed") -); then
 		passed+=$'\n'$carried
 	else

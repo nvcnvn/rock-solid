@@ -19,7 +19,8 @@ def unchecked(main, repo, tip, files):
     # gate-plan.sh takes a refused list of passes for an empty one: the gate then only checks more.
     sh("gh", "cache", "list", "--repo", repo, "--key", "models-ci-", "--limit", "1", "--json", "key")
     with tempfile.TemporaryDirectory() as d:
-        sh("bash", "-o", "pipefail", "-c", 'git -C "$1" archive "$2" models scripts | tar -x -C "$3"', "_", main, tip, d)
+        # macOS's tar ends at the archive's end mark: a git still writing its padding then dies of SIGPIPE, so the rest is read too.
+        sh("bash", "-o", "pipefail", "-c", 'git -C "$1" archive "$2" models scripts | { tar -x -C "$3" && cat >/dev/null; }', "_", main, tip, d)
         env = os.environ | {"EVENT": "pull_request", "CODE": "false", "GH_REPO": repo, "GITHUB_STEP_SUMMARY": "/dev/null",
                             "GIT_DIR": sh("git", "-C", main, "rev-parse", "--absolute-git-dir").strip()}
         for k in ("RECHECK", "SEEDS", "CONFORM", "TESTS"):
