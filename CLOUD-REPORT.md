@@ -1,4 +1,4 @@
-RUNNING: every seed named is a fault of a check or of the simulated kernel, none of the product, and main has them all. Repaired here: 1 to 4, 6 and 7. The last checks run.
+READY: every seed named is a fault of a check or of the simulated kernel, none of the product, and main has them all. Repaired: 1 to 4, 6 and 7. Left, with a proposal: 5, and 8, a new seed.
 
 The branch is cloud/mixseeds-b, from cloud/base-batch1225z-3 (17ba59fb5): four commits of tests, one of them with three lines of text for operators. It replaces cloud/mixseeds,
 which holds the same work in more steps. I found a note in the mailbox (16:00 and 16:05) and answer it below.
@@ -9,9 +9,10 @@ which holds the same work in more steps. I found a note in the mailbox (16:00 an
 | 2 | mixed 107393437710, 7200000618 (main) | check: an error the kernel hides taken for none | 3b2cd8d9f |
 | 3 | write-back 62970127 | check: a chunk unfound by design, excused in part only | 71bcebe28 |
 | 4 | no write fails for space 171798693326 | test's sum: a lease lost during the wait is not in it | 4b40488c6 |
-| 5 | mixed 7200000089 (main) | simulated kernel: a write runs beside a truncate that Linux would have it wait for | none, see below |
+| 5 | mixed 7200000089 (main) | simulated kernel: a write runs beside a truncate it waits for on Linux | none, see below |
 | 6 | mixed 7200000318 (de66480c6) | as 2 | 3b2cd8d9f |
 | 7 | mixed 7200000648 | as 2, in the write-back run's check | 3b2cd8d9f |
+| 8 | mixed 1634114903, new, found by the checks here | as 5: two failed direct writes at once | none, see below |
 
 ## 1. "a purge never misses a chunk written before a crash" (run)
 The history of inode 0x1c2, seen with prints added:
@@ -47,9 +48,34 @@ So the test's sum was too short, for a cause that is neither a second election n
 changing"): it, the design page and status's rule name the lost lease now. A finding on the way: the case "the leader's disk hangs" hung it once, not twice (run), repaired.
 A proposal, not done, as it changes the sessions' protocol: a leader that takes back the lease it just lost could go on with its counts, less the gap.
 
-## 5. A counter read 0 after an increment (run on main; Linux's part read, not run)
-Client 45's synced write fails, and the kernel truncates the file back to 0 (SETATTR sent at 9,726,889, answered at 9,738,740). Meanwhile client 46, on the same node, takes the file's lock,
-writes 8 bytes and gets OK (9,735,640 to 9,738,690). The truncate then ends the write. On Linux that write cannot start: the failed call holds the inode lock through its own truncate
-(`fuse_direct_IO` runs under it when a write grows the file), and a buffered write takes the same lock. The simulator says of itself that it does not hold it
-(internal/sim/fusedirect.go, `WriteSynced`). To repair: have the simulated kernel hold writes of an inode while its own truncate runs. That moves the schedule of every seeded
-run with synced writes, so it wants a change of its own.
+## 5, 8. Bytes gone after another call's synced write failed (run on main and on the base; Linux read in fs/fuse/file.c, 6.6, 6.12 and 6.18)
+The simulated kernel lets calls on one file run side by side where Linux has the second wait. A direct write that grows the file, and every buffered write, hold the inode lock
+alone until the call ends, and the truncate by which the kernel takes a failed direct write back runs inside it (`fuse_dio_wr_exclusive_lock`, `fuse_cache_write_iter`,
+`fuse_direct_IO`: "For extending writes we already hold exclusive lock"). The simulator says of itself that it does not hold it (internal/sim/fusedirect.go, `WriteSynced`).
+- Number 5, 7200000089 on main: client 46 writes the counter and gets OK while the truncate after client 45's failed write is in hand. The truncate, to 0, then ends it.
+- Number 8, 1634114903, new, fails on the base as here: "a read of a range in a handle opened after the range's writer closed". Clients 120 and 121 of one node each have a synced write past the end
+  fail at the same time, and the kernel sends two truncates to 29,568. The mount fails the first, whose caller it cannot tell, as it must (`mayUndo`, internal/fsclient/undo.go), and with that forgets that
+  a direct write failed: one flag stands for both. It takes the second for a program's, and cuts what another node had written, closed and been told was stored, 53,248 bytes.
+
+Number 8 would be a loss of acknowledged data if Linux could have two such calls in hand on one file; by the source it cannot. The mount's guard rests on that lock, and nothing in the code or the design says so.
+Not repaired: the repair is to have the simulated kernel hold an inode's writes while a growing direct write, its truncate included, is in hand. It moves the schedule of every seeded run
+with synced writes, so it wants a change and a seed round of its own. Until then the mixed run fails so about once in some hundred seeds, on main too.
+
+## Checks
+On 4b40488c6, the last commit before this report; no file of a model, and no Go but a text of status and tests, changes, so no conformance trace, pathcost or fault-cost was run.
+- scripts/lint.sh with MODEL_GATE_BASE at the base: passed, 121 s.
+- Whole packages: internal/ops, internal/fsclient (in parts, some 21 min of cpu; in one run it passes go test's 10 minutes), internal/node (in parts, 514 s), internal/meta, cmd/rock-solid, internal/csi,
+  internal/frontend/fuse, internal/driver/tcp, internal/loop/looptest: passed. The planted bugs of fsclient are caught as before (275 s, 272 s on the base).
+- The seeds named: 107393437702, 107393437710, 62970127, 171798693326, 7200000618, 7200000648 pass here; 7200000318 passes at de66480c6 with these repairs and fails there without.
+- 300 fresh seeds from 1634114754: TestMountsWriteBackUnderTheLeadersGrants, passed; TestTheMixedClientsRunKeepsItsInvariants, 299 passed and 1634114903 failed (number 8, on the base too:
+  `go test ./internal/fsclient -run '^TestTheMixedClientsRunKeepsItsInvariants$' -seed 1634114903 -seeds.first=1634114900`).
+- 300 fresh seeds from 3544915642 of each case of TestNoWriteFailsForSpaceWhileAPoolWithRoomCountsMountsNotHeardFrom, passed.
+- From 1634114754, passed: 300 seeds of the mounts' crash, lapse and adoption runs; 100 (I cut 300 for time) of the adoption run writing back, copying, closing silently, with names made once and names saved over,
+  of the histories copying, writing back and closing silently, of the moving directories, sized and truncate runs, and of TestAStoppedClientProcessResumesWithItsLocksLeft.
+- Each new test fails with the old check planted back; for number 3 the old rule has no such case, and its seed is the proof.
+
+## Left
+- The simulator's inode lock (5 and 8), with a line in docs/design/failed-direct-writes.md that the mount's guard rests on it.
+- Your judgement on the close after a short write (2) and on the leader that takes its lease back (4).
+
+Tokens: session=43c6cebc-0b79-5071-9f6c-d1ee7cb089f7 fresh=506113 cached=30905657 out=104782
