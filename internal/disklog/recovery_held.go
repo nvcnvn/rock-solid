@@ -375,7 +375,23 @@ func (r *Recovery) passMark(st *laneScan, seg, pos uint32, h *RecordHeader) {
 	r.noteMark(seg, h)
 	r.leaveSlots(&DecodedRecord{RecordHeader: *h})
 	st.tail = append(st.tail, tailRecord{seg: seg, end: end})
+	st.passed = append(st.passed, h.Record.LSN)
 	st.pos = end
+}
+
+// settleMarks has the marks lane st passed of LSN lsn or more, which a record of LSN lsn behind them follows, put no other record in
+// doubt (follows). LSNs rise along a lane but for a start in between, so the start that left such a mark ended, with every record
+// it dropped marked or erased: one within commit_depth LSNs after the mark was written since.
+func (r *Recovery) settleMarks(st *laneScan, lsn uint64) {
+	st.passed = slices.DeleteFunc(st.passed, func(m uint64) bool {
+		if m < lsn {
+			return false
+		}
+		if i := slices.Index(r.marks, m); i >= 0 {
+			r.marks = slices.Delete(r.marks, i, i+1)
+		}
+		return true
+	})
 }
 
 // noteMark notes a mark in doubt in segment seg, which a lane passes or a scan of a segment read in
