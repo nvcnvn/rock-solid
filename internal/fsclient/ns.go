@@ -530,6 +530,7 @@ func (m *Machine) setattr(o *op, out *Output) {
 		if resize && s.Valid&(fuseproto.AttrMtime|fuseproto.AttrMtimeNow) == 0 {
 			b.Mtime = meta.Mtime(a.Mtime, o.now, n.reported)
 		}
+		o.cuts = resize && b.Size < shown(n).Size
 		// Past every ctime the file had, whatever the clock says, as a truncate's drain cuts by it.
 		b.Ctime = meta.Ctime(&a, o.now)
 		if m.plant.clockCtime {
@@ -540,7 +541,7 @@ func (m *Machine) setattr(o *op, out *Output) {
 		switch {
 		case s.Valid&fuseproto.AttrSize != 0:
 			step := trace.FileResize
-			if m.cfg.Trace != nil && resize && b.Size < shown(n).Size && o.fs.Cuts(&a, b.Size, pending) {
+			if m.cfg.Trace != nil && o.cuts && o.fs.Cuts(&a, b.Size, pending) {
 				step = trace.FileTruncate
 			}
 			m.sent(o, step, ino, s.Size, was)
@@ -549,7 +550,7 @@ func (m *Machine) setattr(o *op, out *Output) {
 		}
 		switch {
 		case o.trunc:
-			if resize && b.Size < shown(n).Size {
+			if o.cuts {
 				o.fs.Truncate(ino, &a, &o.attr, pending)
 			} else {
 				o.fs.SetAttr(ino, &a, &o.attr, nil)
@@ -557,7 +558,7 @@ func (m *Machine) setattr(o *op, out *Output) {
 			m.build(o, o.fs.Names(ino, &o.attr), out)
 		case a.Mode&meta.ModeType == meta.ModeDir:
 			m.build(o, o.fs.SetDirAttr(ino, n.parent, o.now, f...), out)
-		case resize && b.Size < shown(n).Size:
+		case o.cuts:
 			m.build(o, o.fs.Truncate(ino, &a, &o.attr, pending), out)
 		default:
 			m.build(o, m.extend(o, ino, &a, &o.attr), out)
@@ -569,7 +570,8 @@ func (m *Machine) setattr(o *op, out *Output) {
 			m.recommit(o, out)
 			return
 		}
-		cut := s.Valid&fuseproto.AttrSize != 0 && o.attr.Size == s.Size && s.Size < shown(n).Size
+		// By what was sent: the end of the node's session may have dropped the writes it cut since, and its purge is pending all the same.
+		cut := o.cuts && o.attr.Size == s.Size && (!m.plant.cutAsShown || s.Size < shown(n).Size)
 		m.stored(n, &o.attr)
 		if s.Valid&(fuseproto.AttrMtime|fuseproto.AttrMtimeNow) != 0 && o.req.Opcode != fuseproto.OpFallocate {
 			n.reported, n.hidden, n.owed = 0, false, false
