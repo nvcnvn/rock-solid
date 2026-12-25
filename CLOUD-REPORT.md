@@ -1,4 +1,4 @@
-RUNNING: seeds 1 and 2 are faults of the check, not of the product; both checks are the same on main. Seed 3 is being followed. No repair is pushed yet.
+RUNNING: all three seeds are faults of the checks, not of the product, and main has all three checks as they are. Repairs with scripted tests follow.
 
 ## 1. Seed 107393437702, "a purge never misses a chunk written before a crash": a fault of the check (run)
 The history of inode 0x1c2, each step seen in a run with prints added:
@@ -22,5 +22,12 @@ Client 13 writes 4,264 bytes synced through a direct handle, which the kernel se
 `docs/design/lost-writes.md` describes this: that error counts as a close's does, and the handle's next sync fails too. The check (`lostCall`,
 `internal/fsclient/runadopt_test.go`) takes any return of 0 for a loss passed over.
 
-## 3. Seed 62970127
-Not known yet.
+## 3. Seed 62970127, EIO: a fault of the check (run), of the kind of #226
+The failed call is a read, not a write (`Input[0]` is 514: kind 2, a read, of inode 2). A device answered it "unfound". PG 1.7, two copies:
+1. Version 1.198 of chunk 0 is acknowledged on disks 3 and 4. 1.199 follows; disk 4 logs it, and disk 3's node crashes before it does. No client hears of 1.199.
+2. Interval 4 keeps 1.198, as disk 3 proves 1.199 was never acknowledged, and lists disk 4, which has 1.199 over it, for a refill.
+3. 145 ms after that decision disk 3's node crashes and its drive is wiped, before the refill. No disk can serve 1.198 by itself now.
+4. Interval 8 reports the chunk unfound and its reads fail EIO until an operator's give-up, as `docs/design/epochs.md` says.
+
+No acknowledged byte is lost: disk 4 holds them under 1.199, and the give-up keeps that copy. The check (`lostUnheard`, `internal/node/nodes_wb_proc_test.go`)
+excuses such a read only if no write was acknowledged at the kept version and no disk holds a later one.
