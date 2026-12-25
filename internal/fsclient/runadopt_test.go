@@ -298,7 +298,8 @@ func (r *fsRun) opened(pr *runProc) {
 // the adoption stands for the EIO: a handle keeps only its latest loss to report. A write that syncs may
 // return the error of a WRITE of its call answered before the adoption, which reports any flush refused
 // since the handle's open or last report (excused), and one that failed for a reason of its own, as of a
-// file its owner freed, leaves the loss to the next.
+// file its owner freed, leaves the loss to the next. So does one through a direct handle that returned fewer bytes
+// than it was given (dropsError): the next call to sync must fail, and a close may return 0.
 func (r *fsRun) lostCall(pr *runProc) bool {
 	if pr.lostBy != 0 {
 		return pr.lostBy == pr.op+1
@@ -312,6 +313,14 @@ func (r *fsRun) lostCall(pr *runProc) bool {
 		}
 	}
 	if pr.op < pr.lostFrom {
+		return false
+	}
+	switch {
+	case pr.p.Errno != 0:
+	case pr.dropsError(op):
+		return false
+	case op.Input[0]&0xff == sim.FileClose && pr.shortAt >= pr.lostAt:
+		pr.lost = false
 		return false
 	}
 	if e := pr.p.Errno; e == int32(EIO) || r.writeBack && e == int32(ENOSPC) && (within(r.refusedAt[pr.d.k][pr.ino], pr.lostAt, op.Complete) || sim.Syncs(op) && r.excused(pr, op, e)) {
