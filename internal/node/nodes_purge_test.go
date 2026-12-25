@@ -34,7 +34,9 @@ const (
 	invPurged  = "every purge entry is consumed and its chunks freed"
 )
 
-var purgeWithin = 30 * Interval
+// purgeWithin covers the grace period of a new owner in the worst case: a lease until it asks to evict a session that does not
+// re-register, another until a control-plane leader that just took over hears it, and the session's own wait.
+const purgeWithin = 2*meta.SessionLease + meta.DeadWait + 20*Interval
 
 type purgeRun struct {
 	*nodesRun

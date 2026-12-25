@@ -92,6 +92,7 @@ func TestADeletedVolumesRecordGoesOnceEveryDiskSweptIt(t *testing.T) {
 		return !ok
 	}
 	if !r.until(purgeWithin, gone) {
+		r.leads()
 		_, a := r.leader()
 		v, _ := volumeRecord(a, 1)
 		t.Fatalf("at %d volume 1's record is %+v, the stores: %v", r.s.Time(), v, r.volumeHeld())
@@ -154,8 +155,11 @@ func TestALostDiskStartsANewRoundEveryOtherDiskSweeps(t *testing.T) {
 		t.Fatal(err)
 	}
 	lost := uint32(firstStore + 2)
-	if dm, _ := r.leader(); dm == nil || dm.sr.id == lost {
+	if r.leads().sr.id == lost {
 		lost = firstStore
+	}
+	if !r.until(settleWithin, r.hadThreeVoters) {
+		t.Fatalf("at %d the filesystem group has no third voter", r.s.Time())
 	}
 	r.s.CrashFor(lost, core.Tick(1)<<50)
 	if err := r.commit("volume 1's delete", 1, func(a *meta.RoundShard) bool { v, ok := volumeRecord(a, 1); return !ok || v.Deleting }, func(fs *meta.FS, a *meta.RoundShard) error {

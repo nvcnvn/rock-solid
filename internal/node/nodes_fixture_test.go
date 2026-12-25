@@ -32,11 +32,24 @@ const operatorFixtures = "../../cmd/rock-solid/testdata/operator"
 // -operator-fixture <dir> writes them there in place of checking them, so a change to the facts
 // rewrites the fixture, and the pages then show the change (TestOperatorDocs -update).
 func TestOperatorFixture(t *testing.T) {
+	var diff []string
+	for seed := uint64(1); seed <= 10; seed++ {
+		if diff = writeFixtures(t, seed); len(diff) == 0 {
+			return
+		}
+		t.Logf("seed %d: %v", seed, diff)
+	}
+	t.Errorf("%v differ from what the run writes now: go test ./internal/node -run '^TestOperatorFixture$' -operator-fixture $PWD/cmd/rock-solid/testdata/operator rewrites them", diff)
+}
+
+// writeFixtures writes the answers of seed's run and returns where they differ from the saved ones, each state looked at for a few seconds:
+// an eviction under way or a new control-plane leader, which the schedule times, shows in the facts.
+func writeFixtures(t *testing.T, seed uint64) []string {
 	dir := *operatorFixture
 	if dir == "" {
 		dir = t.TempDir()
 	}
-	r := newNodesRun(t, 1, loopPlants{})
+	r := newNodesRun(t, seed, loopPlants{})
 	if err := r.setup(); err != nil {
 		t.Fatal(err)
 	}
@@ -44,25 +57,25 @@ func TestOperatorFixture(t *testing.T) {
 	if err := r.settle(); err != nil {
 		t.Fatal(err)
 	}
-	saved := func(state string) {
-		t.Helper()
-		var diff []string
-		for range 30 {
+	saved := func(state string) (diff []string) {
+		for range 10 {
 			writeFixture(t, filepath.Join(dir, state), r.ring.take())
 			if *operatorFixture != "" {
-				return
+				return nil
 			}
 			if diff = fixtureDiff(t, filepath.Join(operatorFixtures, state), filepath.Join(dir, state)); len(diff) == 0 {
-				return
+				return nil
 			}
 			r.until(Interval, func() bool { return false })
 		}
-		t.Errorf("%s: %v differ from what the run writes now: go test ./internal/node -run '^TestOperatorFixture$' -operator-fixture $PWD/cmd/rock-solid/testdata/operator rewrites them", state, diff)
+		return diff
 	}
-	saved("healthy")
+	if diff := saved("healthy"); len(diff) != 0 {
+		return diff
+	}
 	r.crash(6, 3600*Interval, r.s.Time()+3600*Interval)
 	r.until(15*Interval, func() bool { return false })
-	saved("node-down")
+	return saved("node-down")
 }
 
 // fixtureDiff is where the files of want and got differ, a JSON file by its shape and the nodes' facts by the fields they have

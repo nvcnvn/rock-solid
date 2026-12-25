@@ -14,6 +14,7 @@ import (
 
 // export is every pair the filesystem group's leader holds.
 func (r *purgeRun) export() []meta.KV {
+	r.leads()
 	_, a := r.leader()
 	var kvs []meta.KV
 	var sc meta.ScanResult
@@ -134,7 +135,7 @@ func TestARestoredVolumeKeepsEveryChunkItsDeletionHadNotFreed(t *testing.T) {
 				if err := r.prepare(); err != nil {
 					t.Fatal(err)
 				}
-				dm, _ := r.leader()
+				dm := r.leads()
 				still = dm.sr
 			}
 			kvs := r.export()
@@ -250,7 +251,7 @@ func TestAPurgeFromBeforeARestoreFreesNothingOfTheRestoredFile(t *testing.T) {
 				t.Fatal(err)
 			}
 			kvs := r.export()
-			dm, _ := r.leader()
+			dm := r.leads()
 			still, lost := dm.sr, 0
 			r.hold = func(dm *devMachine, a *core.Action) bool {
 				var u chunkstore.Update
