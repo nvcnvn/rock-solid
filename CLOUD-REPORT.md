@@ -6,7 +6,7 @@ Reviewed: d07d937f2, the last commit of cloud/base-batch1225t-2. The tests are i
 
 # Findings
 
-**1. FOLLOW-UP: a restart of the primary loses the chunk for much longer than "within that second".** `docs/design/safe-operations.md`, "What this leaves", and the commit message say that the second failure must fall within the second before the node hears. In fact the punch stays in the log until the group's next *decision* on that disk (`store_peer.go:293` drops it in memory; only `Persist` pins the drop). Until then a restart brings the punch back as one that replay holds, and the group completes it. Run, all three read zeros:
+**1. FOLLOW-UP: a restart of the primary loses the chunk for much longer than "within that second".** `docs/design/safe-operations.md`, "What this leaves", and the commit message say that the second failure must fall within the second before the node hears. In fact the punch stays in the log until the group's next *decision* on that disk (`store_peer.go:296` drops it in memory; only `Persist` pins the drop). Until then a restart brings the punch back as one that replay holds, and the group completes it. Run, all three read zeros:
 - `TestReview541APrimaryRestartedLongAfterItHeardOfTheRestoreKeepsTheChunk`: 0, 4 and 60 s after it heard, the other copy away but not yet marked down.
 - `TestReview541APrimaryThatAnsweredPeeringAndRestartsBeforeTheDecisionKeepsTheChunk`: it had dropped the punch, answered itself and refused the purger, then restarted.
 - `TestReview541AGroupBelowMinLiveKeepsTheChunkPastARestart`: three copies, min_live 2, only the primary up for 10 minutes. With no restart the chunk is kept; with one it is lost. This is the long case, as such a group cannot peer, and restarting the node is what an operator would try.
