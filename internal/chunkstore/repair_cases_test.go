@@ -303,6 +303,11 @@ func TestARepeatedAnswerOfOneMemberIsNotAnothersToABaseFetch(t *testing.T) {
 	c.rotAt(p, ch, 2, sim.DamageRead)
 	c.rotAt(first, ch, 2, sim.DamageRead)
 	rp := c.reps[p]
+	// The members scrub at the same time, and the first would repair its own copy before the primary asks for it.
+	c.call(p, func(ctx *core.Context, r *Replica, out *ReplicaOutput) {
+		r.st.scrub.credit = 0
+		r.OnEvent(ctx, &core.Event{Kind: core.EvTimer, Timer: ScrubTimer}, out)
+	})
 	askedSecond := func() int {
 		return slices.IndexFunc(rp.bases, func(f baseFetch) bool { return f.Chunk == ch && f.asked == rp.addr(e.Members[2].Disk) })
 	}

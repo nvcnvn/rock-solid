@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"maps"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -966,11 +965,15 @@ func TestPeeringKeepsAcknowledgedWritesAcrossPrimariesOnTheRealGroup(t *testing.
 }
 
 // A primary that holds a client's write each time it arrives while held, each copy keeping its pool
-// buffer, fails the run once its seed draws duplicates (seed 17, the run's first to break it).
+// buffer, fails the run once its seed draws duplicates.
 func TestAPrimaryHoldingAResendsCopyFailsTheReplicaRun(t *testing.T) {
 	t.Parallel()
-	if _, err := runPrimaryRun(t, 17, &peerPlant{invOneHeldCopy, func(r *primaryRun) { r.c.replicaPlants.holdResends = true }}, false); err == nil || !strings.Contains(err.Error(), invOneHeldCopy) {
-		t.Fatalf("holdResends at seed 17: %v", err)
+	budget := seeds.Budget{Seeds: plantBudget}
+	if n := seeds.For(36, 150); !seeds.Catch(t, &budget, 12, n, func(seed uint64) (bool, error) {
+		_, err := runPrimaryRun(t, seed, &peerPlant{invOneHeldCopy, func(r *primaryRun) { r.c.replicaPlants.holdResends = true }}, false)
+		return breaks(err, invOneHeldCopy)
+	}) {
+		t.Fatalf("holdResends broke no %q in %d seeds from 12", invOneHeldCopy, n)
 	}
 }
 

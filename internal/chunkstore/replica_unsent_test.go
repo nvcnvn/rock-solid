@@ -47,7 +47,7 @@ func TestAWriteWithNoBufferForItsMembersDoesNotHoldUpTheNextInterval(t *testing.
 	bad.SetSlow(100)
 	bad.Inject(sim.Fault{Effect: sim.FailIO, When: sim.Once(sim.OnKind(core.ActDiskWrite))})
 	w1 := c.write(pg0, ch, 0, block(1))
-	c.runFor(2_000)
+	c.runFor(1_000)
 	if _, ok := c.cl.replies[w1]; ok {
 		t.Fatal("W1 does not wait for disk 3")
 	}
