@@ -15,7 +15,8 @@
 \* that it sent a commit after the fence. top is the largest size to which a write acknowledged to its program still gives the node a claim, 0
 \* for none: a commit ends it, and a drain that cuts, as each truncate below it brings. since is the same of the writes acknowledged since
 \* the commit or call that stores the size was sent, which its answer leaves (SizeStored). owes says that such a write waits for a commit of its
-\* mtime, which neither a truncate nor a drain is. A WRITE that syncs counts for neither, as its answer waits for its commit.
+\* mtime, which neither a truncate nor a drain is. A WRITE that syncs counts for neither, as its answer waits for its commit. after says that
+\* the node wrote, by any WRITE, since it sent the truncate or utimes, whose Txn then carries less than the node holds.
 \* buffered says that the write-back buffer holds writes, and syncs has each FLUSH, FSYNC
 \* and WRITE that syncs (write) in hand: due while a write acknowledged before it came may have no commit answered, and
 \* sent once a commit that carries them all was sent, lost if the mount gave them up meanwhile.
@@ -34,7 +35,7 @@ VARIABLES line, ask,
 tvs == <<line, ask, took>>
 
 Idle == [tx |-> "no", s |-> 0, c |-> 0, free |-> FALSE, dr |-> "no", settle |-> FALSE, cut |-> FALSE, sz |-> 0, fly |-> 0, asks |-> 0, opens |-> 0,
-         key |-> FALSE, late |-> FALSE, buffered |-> FALSE, top |-> 0, since |-> 0, owes |-> FALSE, syncs |-> {}, gaps |-> {}]
+         key |-> FALSE, late |-> FALSE, buffered |-> FALSE, top |-> 0, since |-> 0, after |-> FALSE, owes |-> FALSE, syncs |-> {}, gaps |-> {}]
 
 \* The spec's frames of the steps used here.
 InSteps == UNCHANGED <<tier2, held, avars, mp, tvars, lk, rel, cm>> /\ PurgeFirst /\ HoldsWrites
@@ -45,10 +46,12 @@ Ask(n, a) == ask' = [ask EXCEPT ![n] = a]
 
 \* The Txn of a cut compares every attribute it read, as does that of a utimes that stores no new size, so the owner refuses
 \* it once any other change landed. That of a call that grows the file compares the size, the allocation and the ctime, which a commit
-\* inside the size leaves.
+\* inside the size leaves, and which every truncate, utimes and settle moves (MovesCtime), one that leaves the size as it was too
+\* (TestACallThatLandsLateIsRefusedAfterWhatItCompares asks the store).
 ComparesAll(a) == (a.tx \in {"truncate", "resize"} /\ a.s < a.c) \/ (a.tx = "times" /\ a.s = a.c)
 Changed(asks) == ask' = [m \in Nodes |-> IF ComparesAll(asks[m]) THEN [asks[m] EXCEPT !.tx = "no"] ELSE asks[m]]
-AskChanged(n, a) == Changed([ask EXCEPT ![n] = a])
+CtimeMoved(asks) == ask' = [m \in Nodes |-> IF asks[m].tx \in {"truncate", "resize", "times"} THEN [asks[m] EXCEPT !.tx = "no"] ELSE asks[m]]
+MovesCtime(n, a) == CtimeMoved([ask EXCEPT ![n] = a])
 Same == UNCHANGED vars
 
 \* A write is one step of the spec, from its send to its end.
@@ -123,9 +126,9 @@ Line(l) ==
         \/ /\ l.k = "wrote"
            /\ Wrote(l) /\ took' = "Write"
            /\ Ask(n, [a EXCEPT !.fly = @ - 1, !.top = IF l.waits THEN @ ELSE Max(@, l.v),
-                                !.since = IF l.waits THEN @ ELSE Max(@, l.v), !.owes = @ \/ ~l.waits])
+                                !.since = IF l.waits THEN @ ELSE Max(@, l.v), !.after = TRUE, !.owes = @ \/ ~l.waits])
         \/ /\ l.k = "buffered"
-           /\ Wrote(l) /\ Ask(n, [a EXCEPT !.buffered = TRUE, !.top = Max(@, l.v), !.since = Max(@, l.v), !.owes = TRUE]) /\ took' = "Write"
+           /\ Wrote(l) /\ Ask(n, [a EXCEPT !.buffered = TRUE, !.top = Max(@, l.v), !.since = Max(@, l.v), !.after = TRUE, !.owes = TRUE]) /\ took' = "Write"
         \* No commit, truncate or drain goes ahead of the writes the buffer holds.
         \/ /\ l.k = "flushed"
            /\ Same /\ Ask(n, [a EXCEPT !.buffered = FALSE]) /\ took' = "stutter"
@@ -165,7 +168,7 @@ Line(l) ==
            /\ Same /\ Ask(n, [a EXCEPT !.syncs = {s \in @ : s.id # l.id}]) /\ took' = "stutter"
         \/ /\ l.k \in {"truncate", "resize", "times"}
            /\ a.tx = "no" /\ ~a.buffered /\ Same
-           /\ Ask(n, [a EXCEPT !.tx = l.k, !.s = l.v, !.c = l.was, !.since = 0]) /\ took' = "stutter"
+           /\ Ask(n, [a EXCEPT !.tx = l.k, !.s = l.v, !.c = l.was, !.since = 0, !.after = FALSE]) /\ took' = "stutter"
         \/ /\ l.k \in {"truncated", "timed"}
            /\ a.tx = "done" /\ a.s = l.v /\ Same
            /\ Ask(n, [SizeStored(a, l.v, l.k = "truncated") EXCEPT !.tx = "no"]) /\ took' = "stutter"
@@ -254,7 +257,7 @@ Grows(n, s) ==
 \* on it, so it covers the node's writes as any other, or cuts them where it is below them.
 TruncateLands(n) ==
     LET a == ask[n]
-        done == AskChanged(n, [a EXCEPT !.tx = "done"])
+        done == MovesCtime(n, [a EXCEPT !.tx = "done"])
     IN  /\ a.tx \in {"truncate", "resize"} /\ DSize(n) = a.c
         /\ \/ a.s = a.c /\ a.s = size /\ Serving(n) /\ Covered(n) /\ UNCHANGED <<size, kmt, kpo>> /\ done /\ took' = "stutter"
            \/ a.s > a.c /\ Grows(n, a.s) /\ done /\ took' = "Grows"
@@ -268,13 +271,21 @@ OpenLands(n) ==
         /\ UNCHANGED hd \* A cached handle: the lines do not tell, and nothing they check does.
         /\ AsStep /\ Ask(n, [a EXCEPT !.asks = @ - 1, !.opens = @ + 1]) /\ took' = "Open"
 
+\* A utimes that lands after a write its node ended since it was sent stores its own size and the mtime, and carries none of the
+\* node's writes for certain: they stay the node's to commit.
+TimesOnly(n, s) ==
+    /\ size' = s /\ PurgeFirst /\ Open(n) /\ Serving(n) /\ dr[n].st = "no" /\ ~cm[n].on /\ MtimeMoves
+    /\ UNCHANGED <<store, sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg, hc, hd, pc, attr, ksize, fetch, dflags, buf,
+                   iw, oq, wq, lease, paused, evicted, fenced, rereg, tier2, held, avars, mp, budget, hist, tvars, lk, rel, cm, mark>>
+
 \* A utimes lands, committing the node's writes, if it has any uncommitted.
 TimesLand(n) ==
     LET a == ask[n]
     IN  /\ a.tx = "times" /\ size = a.c
-        /\ IF mark[n] THEN SetTimes(n) /\ size' = a.s /\ AsStep /\ took' = "SetTimes"
-                      ELSE Same /\ took' = "stutter"
-        /\ AskChanged(n, Left(n, [a EXCEPT !.tx = "done"]))
+        /\ CASE mark[n] /\ ~a.after -> SetTimes(n) /\ size' = a.s /\ AsStep /\ took' = "SetTimes"
+             [] mark[n] /\ a.after -> TimesOnly(n, a.s) /\ took' = "TimesOnly"
+             [] OTHER -> Same /\ took' = "stutter"
+        /\ MovesCtime(n, Left(n, [a EXCEPT !.tx = "done"]))
 
 \* The answer to an ask that found the file closed, whose node the owner waits for no more, is a read
 \* of its attributes.
@@ -301,7 +312,7 @@ Lands ==
     \/ \E n \in Nodes : \/ CommitLand(n) /\ Changed(ask) /\ took' = "CommitLand"
                         \/ /\ ask[n].free /\ ~rel.peer /\ ReleaseEnd(n)
                            /\ UNCHANGED ask /\ took' = "ReleaseEnd"
-                        \/ /\ ~fenced[n] /\ \E to \in ask[n].gaps : GapSettle(n, to) /\ AskChanged(n, [ask[n] EXCEPT !.gaps = @ \ {to}])
+                        \/ /\ ~fenced[n] /\ \E to \in ask[n].gaps : GapSettle(n, to) /\ MovesCtime(n, [ask[n] EXCEPT !.gaps = @ \ {to}])
                            /\ Rest /\ took' = "GapSettle"
                         \/ OpenLands(n) \/ TruncateLands(n) \/ TimesLand(n) \/ DrainLands(n)
     \/ DrainAsk /\ Rest /\ UNCHANGED ask /\ took' = "DrainAsk"
