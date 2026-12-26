@@ -296,6 +296,24 @@ func TestACallThatMadeItsFileShowsTheCloseALookupBrought(t *testing.T) {
 	}
 }
 
+// Another node renames a file, writes it and closes it while its maker's CREATE is being answered, and no process here looked at the new name. The
+// CREATE answers with what the registration of its open read, so an append through its handle goes behind the other node's bytes.
+func TestACreateShowsTheCloseItsRegistrationRead(t *testing.T) {
+	h := newMount(t, Config{})
+	u, ino, heard := h.making(fuseproto.Request{Opcode: fuseproto.OpCreate, NodeID: meta.RootInode, Name: []byte("f"), Mode: 0o100644, Flags: 1})
+	other := h.another()
+	other.ok(other.rename(meta.RootInode, "f", meta.RootInode, "g"))
+	other.entry(other.lookup(meta.RootInode, "g"))
+	fh := other.open(ino).Fh
+	other.ok(other.write(ino, fh, 0, pattern(4096)))
+	other.ok(other.sync(fuseproto.OpFlush, ino, fh))
+	heard()
+	h.settle()
+	if size := h.entry(u).Attr.Size; size != 4096 {
+		t.Errorf("the create is answered with size %d after its open's registration read 4096", size)
+	}
+}
+
 // mkdir(2) makes f, and before this daemon hears so another node moves it into d and makes a directory in it, which a stat here
 // was shown. The answer to the mkdir shows it too, and the directory is still taken for one in d.
 func TestAMkdirShowsWhatALookupBroughtOfItsDirectory(t *testing.T) {

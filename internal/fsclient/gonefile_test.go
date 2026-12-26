@@ -158,20 +158,23 @@ func TestALossCountedAtACloseIsCountedOnce(t *testing.T) {
 	}
 }
 
-// A write that comes once the handles heard of a loss is one more to lose, so the state a successor adopts says so
+// A write that comes while each handle is still to hear of all that a crash lost is one more to lose, so the state a successor adopts says so
 // before the write is answered.
-func TestAWriteAfterAToldLossChangesTheState(t *testing.T) {
+func TestAWriteBesideAnUntoldLossChangesTheState(t *testing.T) {
 	h := newMount(t, Config{})
 	ino, fh := h.create(meta.RootInode, "f")
 	h.ok(h.write(ino, fh, 0, words(1, 0, 4096)))
 	h.ok(h.datasync(ino, fh))
 	h.ok(h.write(ino, fh, 4096, words(2, 0, 4096)))
 	h.crash()
-	h.errno(h.sync(fuseproto.OpFsync, ino, fh), EIO)
+	heard := func() bool { return slices.Contains(h.m.Unreported(nil), Unreported{ino, Heard}) }
+	if !heard() {
+		t.Fatal("the state does not say that each handle is to hear of all that is lost")
+	}
 	h.m.changed = false
 	h.ok(h.write(ino, fh, 0, words(3, 0, 4096)))
-	if !h.m.changed {
-		t.Error("the write is answered over a state that says each handle heard of all that can be lost")
+	if heard() || !h.m.changed {
+		t.Errorf("the write is answered; the state says that each handle is to hear of all that can be lost: %t, it is written anew: %t", heard(), h.m.changed)
 	}
 }
 
