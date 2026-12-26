@@ -1,0 +1,12 @@
+# Lane disklog, fix round after the review of 8abb982d7
+Read $S/brief-common.md (S = /tmp/claude-0/s/292601881016/scratchpad), $S/review-disklog.txt whole, then $S/disklog-handoff.md and the two files $S/lessons/disklog-author.md and disklog-reviewer.md, then only the code each finding touches.
+Worktree $S/disklog, branch wip/disklog, at 8abb982d7. The review's tests: $S/review-disklog-tests.patch; those for findings 1, 3, 4 and 5 fail on the tip by design. Take over the ones that hold something, renamed for what they hold.
+A finding you disagree with: say so with a run, don't fix it.
+**A. Blockers 1 and 2, folded into 8abb982d7** (`git commit --amend`; it stays one commit on 05fb4e19f, and its message is corrected: what is still open is not always loud). For 1 the review drops `h.dead < h.lo`: before you do, find what the author
+had it for (the handoff's rule 1 and its three-header cases at commit_depth 1) and show by the walk at every one of the 16 layouts, both depths, two and three bad headers, that nothing goes silent without it. For 2 a start over 4,096 bad blocks and 16,000
+records takes no longer than on 05fb4e19f, within noise. Finding 6's cubic case only if the same change gives it. Tests for the mutations of finding 7 that would lose or invent a record; leave the redundant ones.
+Then run the final checks of brief-common on that commit alone and write its id and results to $S/disklog2-handoff.md at once: the landing waits for this commit and for nothing after it.
+**B. Findings 3 and 4, a commit of its own on top:** a header past the log's end that failed its read and reads well later: the disk is refused, or an old record is replayed behind a new write, silently. On main too. $S/disklog-item1-plus-heal.patch is an unproven lead, and the handoff
+says why zeros there do not do. Watch the cost of a start with a large bad range, wear on a disk with many bad blocks, and a write that itself fails. A new kind of record on disk is a format question: say how builds of 05fb4e19f and main read it.
+**C. Finding 5, a commit of its own:** a rotted newest header behind a record with bad data: an acknowledged record is gone with no word, on main too. If the disk cannot know (nothing that is left proves the newest record), say so with the argument, write it down in disk-recovery.md as what can be lost, and change no code.
+Do not start items 2 to 6 of $S/disklog.md. If A takes you past 200k tokens, stop after A. Handoff: $S/disklog2-handoff.md; lessons: $S/lessons/disklog2-author.md.

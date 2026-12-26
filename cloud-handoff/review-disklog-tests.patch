@@ -1326,10 +1326,10 @@ index 000000000..26f309de2
 +}
 diff --git a/internal/disklog/review_places_walk_test.go b/internal/disklog/review_places_walk_test.go
 new file mode 100644
-index 000000000..24e0ace65
+index 000000000..8c25734b1
 --- /dev/null
 +++ b/internal/disklog/review_places_walk_test.go
-@@ -0,0 +1,269 @@
+@@ -0,0 +1,270 @@
 +package disklog_test
 +
 +import (
@@ -1562,13 +1562,14 @@ index 000000000..24e0ace65
 +	shapes := []shape{
 +		{"d1", mk(1, "ddddd", "hhchc", 1, 1, 1, 1, 1)},
 +		{"d1b", mk(1, "ddddd", "hhhch", 1, 1, 1, 1, 1)},
++		{"d1cc", mk(1, "ddddd", "hhhcc", 1, 1, 1, 1, 1)},
++		{"d1ccc", mk(1, "dddddd", "hhcchc", 1, 1, 1, 1, 1, 1)},
 +		{"d2", mk(2, "ddddd", "hhchc", 1, 2, 2)},
 +		{"d2b", mk(2, "ddddd", "hchhh", 1, 2, 2)},
 +		{"d4", mk(4, "dddddd", "hhchch", 2, 4)},
 +		{"d4b", mk(4, "dddddd", "hchhch", 1, 4, 1)},
 +		{"d4raft", mk(4, "dbdddd", "hchhch", 1, 4, 1)},
 +		{"segs", tiny(mk(2, "dddddd", "hhchhh", 1, 1, 2, 2), 16)},
-+		{"segs1", tiny(mk(1, "dddddd", "hhhchh", 1, 1, 1, 1, 1, 1), 9)},
 +		{"long", big(mk(2, "dwdwd", "hhchh", 1, 2, 2), 14<<20)},
 +		{"slots", big(mk(1, "dsdsd", "hhchh", 1, 1, 1, 1, 1), 14<<20)},
 +	}

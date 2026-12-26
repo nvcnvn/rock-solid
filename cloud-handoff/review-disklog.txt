@@ -1,0 +1,69 @@
+VERDICT: DO NOT LAND as it is. By the brief's rule (worse than 05fb4e19f = BLOCKING) there are two regressions, both small to fix.
+Neither loses an acknowledged write, brings one back or leaves a disk that never opens. If you weigh by those three alone, this tip is
+better than 05fb4e19f in every run and I found nothing against it; the call to land first and fix after is yours.
+Commit 8abb982d7 on 05fb4e19f. "run" = I ran it, "read" = from the code only. Tests: review-disklog-tests.patch (on 8abb982d7).
+
+BLOCKING
+1. A start calls records lost that never existed. 05fb4e19f does not. [run, scripted]
+   Where: recovery_lost.go:68 (strayDead, `h.dead < h.lo`), taken by recovery_tail.go:178 (rottedAt).
+   Repro, depth 1, no power cut in any start: header of LSN 2 unreadable, and the blocks past the end of the other lane too. Start 1 loses 2,
+   writes dead(2) over all of them and serves. One write goes in front of them (LSN 5). Start 2, all blocks reading well: lost [2 6] with 3 such
+   blocks, lost [2 6..19] with 16: 1 and 14 ghosts. The new record raises lo past 2, the place turns "stray" with hi open, and proves whatever
+   LSN comes next. The ghosts stay named (GivenUp) until the replay point passes them. It did not repeat at later starts (7 more starts).
+   Tests: TestReviewAWriteInFrontOfADeadHeaderMakesNoFurtherLoss, TestReviewNoFurtherLossAtEachStart, TestReviewNoFurtherLossWithoutAPowerCut
+   (depths 2 and 4 too, with acknowledged records only): fail on the tip, pass on 05fb. origin/main has no dead headers, so not this fault.
+   Harm: false "given up" records to the operator, skipped LSNs, a longer lost window. The store calls the whole disk lost at that start anyway,
+   as LSN 2 is still in the replay window (TestACrashBeforeTheFirstCheckpointMakesADecidedPGLostAgain; run, and store_peer.go read).
+   Fix: drop `h.dead < h.lo`. It adds no word: when dead < lo and that record was not found, a later record stands behind it, so the same start
+   already calls it lost; when it was found, landed() holds. Run with the condition gone: the three tests pass; walk shapes d1 d1b d1cc d1ccc d2
+   d2b d4: 0 silent; 14,000 seeds: the same SILENT 2 and BACK 3 as the tip, and 5,000 more with neither; no author's test in the
+   subset I ran fails.
+   What stays: after a CUT start a dead header past the end can still give a ghost with no other loss (seeds 1001 100481 102465, and 400022 with
+   RV_BIG=1). There the disk cannot tell it from a hidden acknowledged record (05fb is silent in that twin), so I count it as the
+   rule's price, not a fault. docs/design/disk-recovery.md should say so.
+2. Later starts after a large bad range are slow. 05fb is not. [run, TestReviewABadRangeTakesLittleTime]
+   Where: recovery_lost.go:58 landed(), a scan of every tail record, called for each hole for each LSN. 16,000 records in the tail; starts 2 and 3:
+   512 bad blocks 0.45 s, 1024 1.3 s, 2048 4.8 s, 4096 21-24 s (05fb <= 0.9 s). The owner loop is blocked meanwhile.
+   Fix: work out landed once per dead hole when the scan ends, or keep a set of the LSNs found. If you hold only one of the two back, hold 1.
+
+FOLLOW-UP, the same on 05fb4e19f and origin/main
+3. The handoff's open refusal, commonest form [run, TestReviewAnUnreadHeaderPastTheEndReadsWellAfterAWriteInAnotherLane]. Depth 1, five records,
+   headers 2 and 5 unreadable: opens, one write in the other lane takes LSN 5, block 5 reads well again -> "log corrupt at LSN 5" at every start.
+   At depth 4 (1, 3, 6 unreadable) no write is needed. As old as it says; LESS RARE than it says: 1-2% of my flaky-block lives, in all versions.
+4. The same cause can be silent, not "refused, loudly" as the commit message says [run, TestReviewAnUnreadHeaderPastTheEndIsReplayedBehindANewWrite,
+   depth 1 and 2]: headers 2, 5, 6 unreadable, a same-sized new write takes 5's place, then the old LSN 6 is replayed behind it with no word.
+   Fix for 3 and 4: write over unread places past the end when a loss covers them (the handoff's item1-plus-heal patch). Correct the message.
+5. An acknowledged record gone with no word: data of LSN 3 rots and the header of the newest, LSN 4, rots -> replayed [1 2], chunk of 3 in doubt,
+   4 not mentioned [run, TestReviewARottedHeaderBehindBadDataIsNotSilent; seeds 300162 303423]. Two rots, no cut. The commit's rule covers dead
+   headers only; a rotted one behind bad data proves as much. take() / gaveUp().
+
+NIT
+6. fillHole is cubic at worst: 1000 lost 0.16 s, 2000 1.4 s, 4000 11 s, 8000 85 s, on a contrived layout [run, TestReviewFillHoleTime].
+7. Conditions no author's test holds (32 mutations; subset of the package's tests, the slow oracle/trace ones left out) [run]:
+   strayDead: `> minReplay`, `< lo` (finding 1), `> hi`; GivenUp: drops those found, `> minReplay`; take: gaveUp in the gap loop, `!r.gapped`,
+   leaveSlots, own:true; rottedAt: `!h.used` and lo..hi for a stray; rank: `h.rot == m`; fill: a moved LSN keeps own; unprovenLost: break or
+   continue. My TestReviewASettledDeadHeaderIsQuiet holds the first. The other 12 also passed my scripted tests and shapes d1 d1b d1cc d2, so
+   some may be redundant; I did not prove which. 17 of the other 18 fail a test, most of them only
+   TestAStartCutAsItWritesOverTheLostDropsNoAcknowledgedWrite; the 18th ("torn always lost") fails 38.
+
+ANSWERS
+Q1 Walk, start 2 failing and healing differently from start 1: 0 silent on the tip in every shape (d1 d1b d1cc d1ccc d2 d2b d4 d4b d4raft segs long
+   slots); 05fb silent in ten of the twelve (10 10 16 13 54 25 171 0 0 32 39 29). Refusals: d4b/d4raft 22+26 (05fb 21+25), d1ccc 1+1 (the same).
+   Replay point: no dead header that still hid something was kept quiet, in seeded lives with checkpoints between starts; a settled one is quiet.
+Q2 False alarms: finding 1, and the cut-start ghosts. No loss without a bad read or rot, and none repeated at each start. No LSN given out twice by
+   the new rules; findings 3 and 4 give one out again, on all versions.
+Q3 fill ends, equals a brute-force matching in 200,000 random cases, moves proven LSNs (14,766 times) but only within their range; no harm seen.
+Q4 Cross-version (disks of 4 shapes, both ways, tip/05fb/main) [run]: no new format. 05fb opens a tip disk as it opens its own (29 silent, 2 refused
+   among 208 cut disks), main likewise (29, 20). The tip opens 05fb's disks as its own: 0 silent. Main's own 43 disks: 11 silent in all three alike.
+Q5 See 3 and 4.
+Seeds, silent losses, tip / 05fb: 15,000 flaky 0 / 11; 4,000 with one rot 2 / 4; 4,000 with two rots 3 / 4; 4,000 as a store hosting Raft shards
+   0 / 0; 400 long headers and slots 0 / 0 (4 refused in both). Refusals never more on the tip by count; seed 200081 (fail 3/4) is refused by the tip
+   alone. BACK (a dropped record back): the same seeds in both.
+500 fresh seeds of torn-and-rotted, crash and damaged-header runs: pass on the tip. Review-logjoin: starts cut three times pass on both; many lives
+   with one misread block or one rotted sector fail on both, 1,000 seeds each, the same 94 lines (they need the parity commits, not here).
+
+NOT CHECKED
+- Real drives; TLC (no spec changed; not run); the whole package after the mutations; -race.
+- A store-level run of finding 1 (its harm is read, plus one existing test). Long headers past 400 seeds: the first 1,500-seed run was cut off by the
+  restart. The three-cut starts were run before the restart and had ended.
+- gaveUp(g) true with no hole that fits ends the log without a word (read; I could not build it).

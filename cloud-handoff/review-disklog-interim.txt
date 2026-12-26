@@ -1,9 +1,0 @@
-INTERIM (saved after the 02:04 UTC restart; being completed)
-VERDICT: DO NOT LAND as it is. One condition of strayDead calls records lost that never existed; 05fb4e19f does not.
-
-1. BLOCKING (run, scripted; 05fb4e19f clean) recovery_lost.go:68 `h.dead < h.lo`, with recovery_tail.go:178 rottedAt.
-   Tests: TestReviewAWriteInFrontOfADeadHeaderMakesNoFurtherLoss, TestReviewNoFurtherLossAtEachStart, TestReviewNoFurtherLossWithoutAPowerCut.
-   Dropping that one condition (mutation 2) passes all three and the walk's d1 d1b d2 d2b d4 with 0 silent; no author's test fails either.
-2. FOLLOW-UP (05fb and main the same) the open refusal; also a silent form of it.
-3. FOLLOW-UP (05fb and main the same) a rotted newest header behind bad data: acknowledged record gone with no word.
-4. FOLLOW-UP, worse than 05fb: landed() scan, starts after a large bad range quadratic (4096 bad blocks 21-24 s, 05fb <=0.9 s).
