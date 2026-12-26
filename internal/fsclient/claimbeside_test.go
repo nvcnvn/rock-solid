@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
+	"github.com/nvcnvn/rock-solid/internal/meta"
 )
 
 // saved is the state a daemon last wrote for its successor: it writes one after a step only where the machine says that it changed.
@@ -192,6 +193,58 @@ func TestADrainEndsTheLossOfACutWriteInTheState(t *testing.T) {
 		}
 		if n := h.m.node(ino); n.claim != (claim{}) || !n.wrote || h.attr(ino).Size != first {
 			t.Errorf("cut to %d: the node claims %+v, owes an mtime: %t", first, n.claim, n.wrote)
+		}
+	}
+}
+
+// A daemon dies once its LINK of f landed, and the kernel sends it again to the successor while a process there fsyncs a write past the end and
+// writes on inside the file. The LINK holds no lock of f, and its answer comes before the fsync's. The fsync stored the size, so another node's
+// lower truncate since shows to a process that opens f here.
+func TestALinkAnsweredFromItsRecordBesideAnFsyncLeavesNoClaim(t *testing.T) {
+	for _, linked := range []bool{false, true} {
+		h, other, ino, fh := writtenPast(t)
+		h.ok(h.datasync(ino, fh))
+		link := fuseproto.Request{Opcode: fuseproto.OpLink, NodeID: meta.RootInode, OldNodeID: ino, Name: []byte("g")}
+		link.Unique = h.send(link)
+		h.ok(link.Unique)
+		h.crash()
+		h.held = true
+		var relink []TxnSend
+		if linked {
+			h.resend(link)
+			h.settleToTxn()
+			relink = h.takeSent()
+		}
+		h.held = false
+		h.ok(h.write(ino, fh, 8192, pattern(4096)))
+		h.held = true
+		sync := h.sync(fuseproto.OpFsync, ino, fh)
+		for len(h.sent) == 0 && h.stepOnce() {
+		}
+		commit := h.takeSent()
+		if len(commit) != 1 || linked && len(relink) != 1 {
+			t.Fatalf("%d Txns of the fsync, %d of the link", len(commit), len(relink))
+		}
+		w := h.write(ino, fh, 0, pattern(512))
+		h.landChunks()
+		h.ok(w)
+		for _, s := range relink {
+			h.answerTxn(s)
+			h.serve()
+			for len(h.reads) > 0 {
+				h.stepOnce()
+			}
+		}
+		h.answerTxn(commit[0])
+		h.serve()
+		for h.stepOnce() {
+		}
+		h.held = false
+		h.ok(sync)
+		other.resize(ino, 1000)
+		h.open(ino)
+		if size := h.sizeAnswered(ino); size != 1000 {
+			t.Errorf("a LINK answered meanwhile: %t: after another node cut the file to 1000 an open shows %d", linked, size)
 		}
 	}
 }

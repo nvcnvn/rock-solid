@@ -489,8 +489,8 @@ func (m *Machine) tookLeft(o *op, out *Output) bool {
 		return false
 	}
 	// A size this process set ended the claims from before it, whichever copy landed. The size a raise not built last stored covers
-	// none of the node's writes for certain.
-	if o.req.Unique&fuseproto.UniqueResend != 0 || o.req.Setattr.Valid&fuseproto.AttrSize == 0 {
+	// none of the node's writes for certain. A LINK does not hold the file, so since is that of the call that does.
+	if n.busy == o && (o.req.Unique&fuseproto.UniqueResend != 0 || o.req.Setattr.Valid&fuseproto.AttrSize == 0) {
 		n.since = n.claim
 		if o.req.Opcode != fuseproto.OpWrite {
 			n.carries(o.attr.Size)
