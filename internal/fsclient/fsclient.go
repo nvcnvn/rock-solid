@@ -440,9 +440,9 @@ type op struct {
 	waitP bool
 	// local is the errno a resent request decided before its probe, settled one the store
 	// recorded an answer of, and replayed one its replay record answered. copied is one whose Txn
-	// went again, so that a copy of it may reach the store later.
-	local                     fuseproto.Errno
-	settled, replayed, copied bool
+	// went again, so that a copy of it may reach the store later, and rebuilt one built again since, from other attributes.
+	local                              fuseproto.Errno
+	settled, replayed, copied, rebuilt bool
 	// traced is the file of its Txn in flight that a trace has a record of, 0 for none, and
 	// tracedAs that record's step; under is the session a trace has o's steps under, the mount's
 	// when o came or, later, when it last sent a Txn or an open. twice is set once that Txn, having no
