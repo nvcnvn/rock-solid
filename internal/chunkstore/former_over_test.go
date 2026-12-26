@@ -235,9 +235,28 @@ func TestARefillFromADiskThePGLeftThatMapsAnIntervalLateServesNothingOlder(t *te
 func TestConformScriptedLateRefill(t *testing.T) {
 	t.Parallel()
 	plants := strings.Fields(os.Getenv("CONFORM_PLANTS"))
+	refuses := false
+	// Disk 1 has the table that ends interval 5 first, so it refuses the copy sent again as its link to disk 2 comes back. Disk 2 would
+	// ask for the interval that table starts: the spec has no step for the ask, as it has none for a copy refused so.
+	refuse := func(c unfoundRig, next Table) {
+		if !refuses {
+			return
+		}
+		refuses, c.drop = false, nil
+		c.s.Partition(0, 1, false)
+		c.runFor(core.PeerTimeout)
+		c.plant(func(p *replicaPlants) { p.neverAskOnFail = true })
+		c.noteAndSet(next, 0)
+		c.s.Heal(0, 1)
+		for i := 0; len(c.reps[1].recs) > 0; i++ {
+			if i > 1_000_000 || !c.step() {
+				t.Fatal("disk 1 never refuses its copy")
+			}
+		}
+	}
 	run := func(name string, stale bool, between func(c unfoundRig), drop ...trace.Name) {
 		marks := map[uint32]Mark{}
-		c, next := lateReportRun(t, lateReport{between: 3, hold: true, stale: stale, marks: marks}, false)
+		c, next := lateReportRun(t, lateReport{between: 3, hold: true, stale: stale, marks: marks, before: refuse}, false)
 		c.untilGated(1)
 		between(c)
 		marks[1] = MarkDown
@@ -253,6 +272,7 @@ func TestConformScriptedLateRefill(t *testing.T) {
 		c.onFormat = func(int) uint32 { return 4 }
 		c.restart(3)
 	})
+	run("member-refuses", false, func(unfoundRig) { refuses = true })
 	if slices.Contains(plants, "sourceUnproven") {
 		run("unproven", true, func(unfoundRig) {}, trace.OutFullRead)
 	}

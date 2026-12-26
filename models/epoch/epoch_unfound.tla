@@ -171,6 +171,15 @@ CopyGiveUpOrder ==
     /\ sends'[2] = sends[2] \/ (step = 4 /\ \E x \in act : x.k = 4)
 SpecFormerCopyGiveUp == Init /\ [][Next /\ CopyGiveUpOrder]_vars
 
+\* ci-former-copy-split: ci-former-copy, where the pool's split ends interval 3 with the primary's own copy of the read gated.
+\* The half that holds the chunk goes on over the same members, and disk 3 may be asked again or not.
+FormerCopySplitPlans ==
+    {[Plan(MoveOut3 \o <<SplitM>>, <<[OneWhole[1] EXCEPT !.c = 2]>>, {"rot", "norot3", "restart", "formers", "late"}) EXCEPT !.k = 4]}
+CopySplitOrder ==
+    /\ CopyOrder
+    /\ step # 3 \/ step' = 3 \/ (Found3 /\ Len(tbl) = 3)
+SpecFormerCopySplit == Init /\ [][Next /\ CopySplitOrder]_vars
+
 \* neg-former-copy-unproven: ci-former-stale's writes and losses, so that disk 3 holds the older one. The primary takes what it
 \* reads there for the kept version (SourceUnproven), and its restart maps the copy.
 FormerCopyStalePlans == {[x EXCEPT !.f = @ \cup {"late"}, !.k = 4] : x \in FormerStalePlans}

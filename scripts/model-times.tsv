@@ -46,6 +46,7 @@ epoch/ci-faults-own-restart.cfg	108
 epoch/ci-faults.cfg	205
 epoch/ci-former-copy.cfg	231
 epoch/ci-former-copy-giveup.cfg	400
+epoch/ci-former-copy-split.cfg	50
 epoch/ci-former-left.cfg	121
 epoch/ci-former-lost.cfg	452
 epoch/ci-former-source.cfg	114

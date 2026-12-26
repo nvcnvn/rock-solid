@@ -77,9 +77,8 @@ func TestALeadThatLeftStillRecordsItsRecovery(t *testing.T) {
 }
 
 // Primary 3's recovery write of the chunk it lacks waits on its member and then fails, as when a
-// write of the chunk ordered before it fails, and a table moves the primary: demotion leaves the
-// write gated, and the next interval's decision, which lists the chunk on disk 3 again, keeps and
-// lands it, so its answer still makes the record (the primary-change run's seed 15 found it).
+// write of the chunk ordered before it fails, and a table moves the primary: the end of the interval
+// lands the copy, so disk 3 holds the chunk whole and lists it no more, and the write's answer still makes the record.
 func TestARecoveryEndedByAFailedWriteStillRecordsItsLanding(t *testing.T) {
 	t.Parallel()
 	tbl := rtable(4, 1)
@@ -112,7 +111,7 @@ func TestARecoveryEndedByAFailedWriteStillRecordsItsLanding(t *testing.T) {
 		e.Members = []Member{{Disk: 2}, {Disk: 1}, {Disk: 3}}
 	}), false)
 	c.settle()
-	if x := c.listed(2, ch); x.ListedIn != 3 || x.Whole != x.Listed {
+	if x := c.listed(2, ch); x.ListedIn != 0 || x.Recovered != MakeVersion(1, 1) || x.Whole != x.Recovered {
 		t.Fatalf("disk 3 holds %+v", x)
 	}
 	if n := recoveredRecords(t, c, 2); n != 1 {

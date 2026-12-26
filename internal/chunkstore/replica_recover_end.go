@@ -8,9 +8,8 @@ import (
 
 // dropRecoveries drops the recoveries, lists and covers of the PGs whose interval this disk no
 // longer leads in, as a table changes, and the covers of gone, the leads of pools that split: the
-// next interval peers and lists again. The store maps this disk's own copies of them (LandCopy). It
-// follows dropWaiting, whose store calls may order a recovery write the store held, which must
-// find its chunk's cover.
+// next interval peers and lists again. It follows dropWaiting, whose store calls may order a
+// recovery write the store held, which must find its chunk's cover.
 func (r *Replica) dropRecoveries(ctx *core.Context, old, gone []lead) {
 	uncover := func(l lead) {
 		for _, t := range l.todo {
@@ -27,15 +26,27 @@ func (r *Replica) dropRecoveries(ctx *core.Context, old, gone []lead) {
 	for _, l := range gone {
 		uncover(l)
 	}
-	r.recs = slices.DeleteFunc(r.recs, func(rc recovery) bool {
-		if i := r.lead(rc.pg); i >= 0 && r.leads[i].interval == rc.interval {
-			return false
-		}
-		if q, ok := r.reqIndex(rc.req); ok && rc.req != 0 && !r.plant.lateCopyListed {
-			r.st.LandCopy(ctx, rc.pg.Pool, r.reqs[q].chunk, rc.req, &r.sout)
-		}
-		return true
+	ended := func(pg core.PGID, interval uint32) bool {
+		i := r.lead(pg)
+		return i < 0 || r.leads[i].interval != interval
+	}
+	r.recs = slices.DeleteFunc(r.recs, func(rc recovery) bool { return ended(rc.pg, rc.interval) })
+	r.landCopies(ctx, func(q *storeReq) bool {
+		return ended(q.pg, q.interval) || slices.ContainsFunc(gone, func(l lead) bool { return l.pg.Pool == q.pg.Pool })
 	})
+}
+
+// landCopies has the store map this disk's own copies whose interval ended. It goes by the store's requests, not by r.recs: a member
+// that refused its copy ended the recovery earlier, while this disk's copy stayed gated in the store.
+func (r *Replica) landCopies(ctx *core.Context, ended func(q *storeReq) bool) {
+	if r.plant.lateCopyListed {
+		return
+	}
+	for i := range r.reqs {
+		if q := &r.reqs[i]; q.kind == reqRecover && ended(q) {
+			r.st.LandCopy(ctx, q.pg.Pool, q.chunk, q.id, &r.sout)
+		}
+	}
 }
 
 // LandCopy maps this disk's own copy of chunk c, recovery write id, once its records are durable, for a primary whose

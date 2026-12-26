@@ -5,28 +5,12 @@ import (
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
-	"github.com/nvcnvn/rock-solid/internal/sim"
 )
 
 // rottedRun is formerOverRun with disk 1 losing Y to rot, not with a record: its restarts do not make it lost again.
 func rottedRun(t *testing.T, set func(*replicaPlants)) unfoundRig {
 	t.Helper()
-	tbl := rtable(1, 1)
-	tbl.Pools[0].Replicas = 2
-	tbl.Pools[0].PGs[0].Members = []Member{{Disk: 1}, {Disk: 2}, {Disk: 3, Leaving: true}}
-	c := unfoundRig{rcluster: newRCluster(t, tbl), ch: chunkIn(pg0, 1, 0)}
-	c.plant(set)
-	c.acked(c.ch, 7)
-	c.acked(c.ch, 8)
-	c.plant(func(p *replicaPlants) { p.noRecovery = true })
-	c.rotAt(0, c.ch, 0, sim.DamageRead)
-	c.restart(1)
-	c.onto(2, both...)
-	c.loseTop(2, c.top(2, c.ch))
-	c.restart(2)
-	c.plant(func(p *replicaPlants) { p.noRecovery = false })
-	c.loseCopies()
-	heldReplyTable(c.rcluster, 3, false, both...)
+	c := landRig(t, set)
 	c.untilGated(0)
 	return c
 }

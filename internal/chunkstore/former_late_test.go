@@ -9,11 +9,12 @@ import (
 
 // lateReport is the activated reports the leader takes with the first loss's ask, between the two asks, and with the second's.
 // With hold every copy interval 5 sends its other member is lost, and with stale disk 3 missed the last write, which sourceUnproven
-// has interval 5 read there all the same. marks are the disks' marks in the next table.
+// has interval 5 read there all the same. marks are the disks' marks in the next table, and before runs once the leader computed it.
 type lateReport struct {
 	first, between, last uint32
 	hold, stale          bool
 	marks                map[uint32]Mark
+	before               func(c unfoundRig, next Table)
 }
 
 var lateReports = map[string]lateReport{
@@ -46,6 +47,9 @@ func lateReportRun(t *testing.T, x lateReport, forget bool) (unfoundRig, func(In
 		}
 		in.Now, in.Pools, in.plant.forgetAtLateReport = c.s.Time(), []PoolInputs{pool}, forget
 		n, _, _ := Next(&c.table, &in)
+		if x.before != nil {
+			x.before(c, n)
+		}
 		c.publish(n, false)
 		for i := 0; i < 1_000_000 && !c.active() && c.step(); i++ {
 		}
