@@ -52,7 +52,7 @@
 
 ## Workaround: a give-up's replay doubts a refill above the version it keeps
 - **Where:** the `ch.Recovered > e.Version` case in `Index.revert`, `internal/chunkstore/giveup.go`
-- **Why:** a build without the fix of #554 dropped a primary's held refill at a give-up in memory alone, while its log kept the record. Replaying such a log maps that refill again under later writes, so two disks would hold different bytes under one version ([Sources](design/epochs.md#recovery)). The replay lists the chunk instead, and it is refilled. A log this build writes never has the case, as a refill lands before the give-up is taken.
+- **Why:** a build without the fix of #554 dropped a primary's held refill at a give-up in memory alone, while its log kept the record. Replaying such a log maps that refill again under later writes, so two disks would hold different bytes under one version ([Sources](design/epochs.md#recovery)). The replay lists the chunk instead, and it is refilled. It can tell only while it still reads the refill and the give-up: a disk the older build itself restarted, and then took a checkpoint of, holds the refill as its own with nothing in the log against it, and keeps it. A log this build writes never has the case, as a refill lands before the give-up is taken.
 - **Remove when:** no disk can be opened whose log a build without the fix of #554 wrote: the first release that refuses the logs of `v0.0.0-edge`.
 
 ## Workaround: the recorder misses machine outputs off the devices

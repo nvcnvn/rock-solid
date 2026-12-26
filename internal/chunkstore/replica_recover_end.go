@@ -51,7 +51,8 @@ func (r *Replica) landCopies(ctx *core.Context, ended func(q *storeReq) bool) {
 
 // LandCopy maps this disk's own copy of chunk c, recovery write id, once its records are durable, for a primary whose
 // interval ended first: whatever later intervals decide, a restart's replay maps it. Only the plants that let a lister order
-// writes log one under a version of its own interval, which a decision may drop.
+// writes log one under a version of its own interval, which a decision may drop. No test holds the checks of id and version: a
+// chunk has one recovery write at a time.
 func (s *Store) LandCopy(ctx *core.Context, pool core.PoolID, c core.ChunkID, id uint64, out *Output) {
 	ci, ok := s.chunkOf[PoolChunk{pool, c}]
 	if !ok {

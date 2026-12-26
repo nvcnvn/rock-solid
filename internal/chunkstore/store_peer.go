@@ -456,7 +456,8 @@ func (s *Store) unbroken(pool core.PoolID, c core.ChunkID, at []int32, after boo
 // again the oldest entry it holds (oldestHeld), so a write's entries lie in the order of the write turned round: some of its later
 // ones, then the writer and the first ones. First blocks lost past the rest thus leave the writer last, and a writer found before the
 // blocks left misses nothing. That holds only while the order does. A restart breaks it that finds an older record in place of a lost
-// one, though nothing is missing yet, and the next loss would not show: so such a write is doubted at once.
+// one, though nothing is missing yet, and the next loss would not show: so such a write is doubted at once. No test holds three
+// things here. Only a corrupt log has blocks after a write's last entry. The sort, and Last among the turns, only spare a copy doubt.
 func (s *Store) unbrokenWrite(w []int32, after bool) (ok, ended bool) {
 	writer := &s.held[w[0]]
 	if writer.entry.Kind != disklog.EntryWriter {

@@ -208,6 +208,33 @@ func TestAWriteWithoutItsEndLeavesTheVersionBeforeWhole(t *testing.T) {
 	}
 }
 
+// The older of the chunk's two writes was logged again, its end last of all, and that record rots. No record after it names the chunk,
+// and the newer write is there in full, but over the older one's gap: the disk reports nothing whole and the newer version in doubt.
+func TestAWriteWithoutItsEndUnderANewerOneLeavesTheChunkInDoubt(t *testing.T) {
+	t.Parallel()
+	r := newRelogRun(t)
+	r.inv.Off(invAcked)
+	r.replayFrom()
+	r.put(0, 2*r.s.maxWrite, 1)
+	older := r.s.Newest(testPool, r.z)
+	r.half()
+	r.put(0, 1, 2)
+	newer := r.s.Newest(testPool, r.z)
+	last := len(r.items(older)) - 1
+	r.agePastWindow(older, last)
+	r.settle()
+	r.checkpoint()
+	its, above := r.items(older), r.items(newer)
+	end := its[last]
+	if !end.entry.Last || end.lsn <= its[last-1].lsn || end.lsn <= above[len(above)-1].lsn {
+		t.Fatalf("the writes' entries lie otherwise: %+v, %+v", its, above)
+	}
+	r.disk.FlipBit(end.lba, 60, 1)
+	if p := r.reportPastLoss(); p.Whole != 0 || p.Doubt != newer {
+		t.Errorf("the disk lost the end of %#x and reports %+v", older, p)
+	}
+}
+
 // A real image names every block of the chunk, written or a hole, but those an earlier write of the interval covers. The disk takes write
 // 2.1 of blocks 0 to 9, a refill of the rest under 2.1, and write 2.2 of block 5, which a checkpoint maps while another chunk's undecided
 // write, logged before the refill (kept) or before 2.1, has the replay start there. 2.2's record rots. The refill alone does not take block 5
