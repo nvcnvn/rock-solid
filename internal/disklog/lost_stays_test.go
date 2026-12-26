@@ -312,6 +312,39 @@ func TestANewRecordIsReplayedBesideADeadHeaderOfItsLSN(t *testing.T) {
 	}
 }
 
+// The same with the new record in the other lane: it is replayed too, and the place that names its LSN may have hidden a further
+// record, so one past the log's end is lost, which the starts after it say again and add none to.
+func TestANewRecordIsReplayedBesideADeadHeaderOfItsLSNInAnotherLane(t *testing.T) {
+	h := slotHarness(t, 1024, 16, testConfig(0))
+	for i := range uint32(5) {
+		h.put(disklog.Hot, h.chunkWrite(i, 0, 1, uint64(i+1)))
+	}
+	at := map[uint64]core.LBA{}
+	for _, ev := range h.eventsOf(disklog.Durable) {
+		at[ev.LSN] = ev.LBA
+	}
+	h.failReads(at[2], at[4])
+	h.crashLanding()
+	if res := h.reopen(); !slices.Equal(lsnsOf(res.lostRecords), []uint64{2, 4}) || res.durable != 5 {
+		t.Fatalf("start 1: lost %v, durable %d", lsnsOf(res.lostRecords), res.durable)
+	}
+	h.failReads(at[4], at[5])
+	h.crashLanding()
+	if res := h.reopen(); !slices.Equal(lsnsOf(res.lostRecords), []uint64{2}) || res.durable != 3 {
+		t.Fatalf("start 2: lost %v, durable %d", lsnsOf(res.lostRecords), res.durable)
+	}
+	h.put(disklog.Cold, h.chunkWrite(90, 0, 1, 90))
+	h.put(disklog.Cold, h.chunkWrite(91, 0, 1, 91))
+	h.failReads(at[5])
+	h.crashLanding()
+	res := h.reopen()
+	if !slices.Equal(res.lsns(), []uint64{1, 3, 4, 5}) || !slices.Equal(lsnsOf(res.lostRecords), []uint64{2, 6}) {
+		t.Fatalf("start 3: %v; want 4 and 5 replayed, and 2 and 6 lost", res)
+	}
+	h.crashLanding()
+	h.wantLost(6, 2, 6)
+}
+
 // A read that fails for a second and a half, as while a link resets or a drive is busy, loses nothing. One that fails for
 // good is given up after about 2 s, and a start with no failed read waits for none.
 func TestAHeaderIsReadAgainForTwoSecondsBeforeItIsGivenUp(t *testing.T) {

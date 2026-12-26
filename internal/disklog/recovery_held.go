@@ -164,6 +164,15 @@ func (r *Recovery) takeWindow(ctx *core.Context, i int, blocks uint32) error {
 	return err
 }
 
+// window gives scan i a read window of its own of blocks blocks, past the two recovery starts with.
+func (r *Recovery) window(ctx *core.Context, i int, blocks uint32, out *Output) bool {
+	if err := r.takeWindow(ctx, i, blocks); err != nil {
+		r.fail(ctx, err, out)
+		return false
+	}
+	return true
+}
+
 func (r *Recovery) readOne(w int, out *Output) {
 	win := &r.win[w]
 	r.issue(ioBlock, w, core.Action{Kind: core.ActDiskRead, LBA: r.sb.LBA(win.seg, win.start+win.next), Buf: r.one[w], Len: core.BlockSize}, out)
