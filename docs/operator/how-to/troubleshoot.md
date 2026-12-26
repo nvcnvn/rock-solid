@@ -141,7 +141,7 @@ uses it.
 - **A disk past a lost record** (`disk_lost_record`): a restart found a log record it could not read
   on that disk, and its PGs don't trust what the disk says until each decides again. The disk
   gives the record up for good: the node's log and, with the node stopped, `rock-solid inspect` name it and each
-  block that may have held it, counted in 4 KiB blocks from the start of the device, not of the log. A
+  block that may have held it or a newer one, counted in 4 KiB blocks from the start of the device, not of the log. A
   later restart does not bring the record back. If another disk holds what the record held, the PGs take it from
   there; if none does, that write is lost. The one exception is damage in two places of the log at once, after
   which a restart may bring the record back without saying so ([#491](https://github.com/nvcnvn/rock-solid/issues/491)). Deciding needs
@@ -246,6 +246,7 @@ held rock-solid data. Zeroing a drive destroys whatever it holds, so go by that 
 | `it held rock-solid data`, after `unsupported format version` | A rock-solid disk of another format version: written by a newer build, or by an older one this build no longer reads | Start the node on a build that reads it; never zero a drive the cluster still needs. To retire it, zero its first 64 MiB once `status` lists no unfound chunk |
 | `it held rock-solid data`, after `the device shrank since its format` | A rock-solid disk on a partition, logical volume or LUN made smaller since its format | Grow the device back to its size at format and restart the node; never zero it |
 | `it held rock-solid data`, after `which recovery never chooses between` | More than one superblock where the copy can sit, with block 0 unusable: a damaged copy beside a valid one, or a disk formatted again after a resize, which keeps the old format's copy | Put the device back to the size of its last format if you know it; no command picks between the copies yet, so otherwise a dead disk, below. Never zero it |
+| `it held rock-solid data`, after `was not written: block <n>` | The drive takes neither reads nor writes in that 4 KiB block, which the node must write over before it may use the disk: the drive has no spare blocks left to put in its place, or the link to it failed | Restart the node once: after a failed link the disk opens with all it held. If the line comes back, the drive is worn out: a dead disk, below |
 | `it held rock-solid data` | A rock-solid disk whose log can't be opened (`log corrupt`, a bad sector where recovery can't tell lost data from none, `failed its read: block <n>`, block 0 damaged beside a valid copy, or superblocks that hold rock-solid's mark but are damaged), or one the control-plane leader refused (`its node opened it, and the control-plane leader refused its log`): declared lost, or from another cluster | A dead disk, below |
 
 A dead disk that held this cluster's data may hold the last clean copy of some chunks. Don't zero it:

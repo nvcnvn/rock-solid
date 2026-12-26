@@ -57,7 +57,7 @@ func TestAWriteInFrontOfADeadHeaderMakesNoFurtherLoss(t *testing.T) {
 }
 
 // Up to four headers of five or six acknowledged writes are unreadable at one start, which ends, and the disk serves a write in each lane. The
-// starts after it read every block well and lose what the first one lost, no more and no less.
+// starts after it read every block well, replay what the first one did and the two writes, and lose what it lost.
 func TestAStartAfterOneThatEndedLosesTheSame(t *testing.T) {
 	for _, depth := range []int{4, 2, 1} {
 		for _, lanes := range []string{"hhchch", "hhchc"} {
@@ -83,10 +83,8 @@ func TestAStartAfterOneThatEndedLosesTheSame(t *testing.T) {
 				for start := 2; start <= 3; start++ {
 					h.crashLanding()
 					res := h.recover(disklog.ModeOpen)
-					if res.err != nil {
-						break
-					}
-					if !slices.Equal(lostLSNs(res), lostLSNs(first)) {
+					want := append(slices.Clone(first.lsns()), first.durable+1, first.durable+2)
+					if res.err != nil || !slices.Equal(res.lsns(), want) || !slices.Equal(lostLSNs(res), lostLSNs(first)) {
 						t.Errorf("%v: start 1: %v; start %d: %v", &p, first, start, res)
 						break
 					}

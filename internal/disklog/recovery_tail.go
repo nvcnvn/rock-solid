@@ -129,6 +129,10 @@ type hole struct {
 	own   bool
 	block uint32
 	img   []byte
+	// unread is set for a block whose read failed where the scan looked for a header.
+	unread bool
+	// read is set for a record whose header reads, LSN lo's, and whose data does not, and mark for one an earlier start marked in doubt.
+	read, mark bool
 	// rot is the LSN of the header that failed here when its first sector rotted after it landed, else 0: the one it
 	// had when proven, else as it reads.
 	rot    uint64
@@ -506,16 +510,28 @@ func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
 			}
 		}
 	}
+	ends, unknown, kept := r.keptEnds(), r.lostUnknown(), map[core.LBA]bool{}
+	// Whether a slot segment is one still, the caller's index says, and a caller is asked before the first write only past a lost record.
+	unasked := len(r.unproven) > 0 && len(r.lost) == 0
+	for i := range r.holes {
+		switch h := &r.holes[i]; {
+		case unknown || unasked && (h.unread || h.dead != 0):
+			// PassLost writes over it, or it waits for a start that may.
+			kept[r.sb.LBA(h.seg, h.block)] = true
+		case h.unread:
+			// Behind a blank (dropPastBlanks), so no acknowledged record: one of a round in flight would read well at a later start.
+			r.halves = append(r.halves, foundHeader{segment: h.seg, block: h.block})
+		}
+	}
 	for _, f := range r.halves {
-		if next, ok := r.appendable(f.segment); ok && f.block >= next {
+		if next, ok := ends(f.segment); ok && f.block >= next && !kept[r.sb.LBA(f.segment, f.block)] {
 			// A header past the log's end that did not decode, as a power cut landing part of it or a
 			// misread leaves, would read whole again at a later start, as a dropped round's LSN given
 			// out again, or completed by a round writing the same bytes over the part that is missing.
 			r.erase = append(r.erase, f)
 		}
 	}
-	if len(r.erase) > 0 && len(r.unproven) > 0 {
-		// Erasing before the caller's index proves a slot segment would write on a failed open.
+	if len(r.erase) > 0 && unasked {
 		r.fail(ctx, &UnreadError{Rule: RuleHeadBlocks, LBA: r.sb.LBA(r.unproven[0], 1), Err: r.unreadErr}, out)
 		return
 	}
@@ -563,12 +579,31 @@ func (r *Recovery) markProof(l uint64) bool {
 // appendable reports whether a lane may append to used segment seg past the last record the log keeps there, and
 // the block past that record, 1 for none.
 func (r *Recovery) appendable(seg uint32) (next uint32, ok bool) {
-	if r.segs[seg].state != segUsed {
-		return 0, false
+	next, ok = r.keptEnd(seg)
+	// The lane would append over a hole hiding a lost record, which a replay before the next checkpoint must find again.
+	return next, ok && !slices.ContainsFunc(r.holes, func(h hole) bool { return h.used && h.seg == seg })
+}
+
+// keptEnds is keptEnd, worked out once a segment.
+func (r *Recovery) keptEnds() func(seg uint32) (next uint32, ok bool) {
+	type end struct {
+		next uint32
+		ok   bool
 	}
-	if slices.ContainsFunc(r.holes, func(h hole) bool { return h.used && h.seg == seg }) {
-		// The lane would append over the hole hiding a lost record, which a replay before the next
-		// checkpoint must find again.
+	ends := map[uint32]end{}
+	return func(seg uint32) (uint32, bool) {
+		e, seen := ends[seg]
+		if !seen {
+			e.next, e.ok = r.keptEnd(seg)
+			ends[seg] = e
+		}
+		return e.next, e.ok
+	}
+}
+
+// keptEnd is the block past the last record the log keeps in used segment seg, false when its newest was not found.
+func (r *Recovery) keptEnd(seg uint32) (next uint32, ok bool) {
+	if r.segs[seg].state != segUsed {
 		return 0, false
 	}
 	next, newest := uint32(1), false
