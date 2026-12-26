@@ -1,4 +1,4 @@
-RUNNING. Handoff from the cloud coordinator to a new coordinator session on the Mac. State of 2026-12-26, 05:15 UTC (12:15 +07).
+RUNNING. Handoff from the cloud coordinator to a new coordinator session on the Mac. State of 2026-12-26, 08:10 UTC (15:10 +07).
 
 This page and `cloud-handoff/` are the last commit of `claude/cool-knuth-i9xqca`; drop every commit that touches only them before landing. The cloud session goes on working and pushes
 here, so fetch before you act and read this page again. `$S` in the files of `cloud-handoff/` is a folder of the cloud machine that you can't reach; what matters of it is in that folder.
@@ -23,10 +23,10 @@ If the cloud session has pushed nothing here for three hours, take its half over
 | Piece | Commits | Verdict | Left to do |
 |---|---|---|---|
 | z | `05fb4e19f`, 42 commits on be0e73cf8 | ship with the repair on top | Its owed model checks are done: all 379 configurations its models affect have passed. Passes are cached at GitHub, and the repair changes no model, so they stand. |
-| disk log, data loss | `9c08864db` on z (replaces `8abb982d7`) | LAND | Both regressions of the first review are gone. In 15,000 fresh damaged-disk histories 8 lose a record silently, each of them on z too; z has 17. What is left is the two older faults below, whose fixes are written (`06d32f765`, `0eaf9229a`, not pushed) and not reviewed. `review-disklog-2.txt`. |
+| disk log, data loss | `9c08864db` on z (replaces `8abb982d7`) | LAND | Both regressions of the first review are gone. In 15,000 fresh damaged-disk histories 8 lose a record silently, each of them on z too; z has 17. What is left is the two older faults below, whose fixes are written (`00558cd2a`, `25f2c0a5d`, not pushed yet) and in review. `review-disklog-2.txt`. |
 | #531, #559 | `5095b67e2^..66983feba` | LAND, with follow-ups | goes on top of the repair; `cloud/review-logjoin` |
 | #556 | `9c07aa929`, `76bb8e83e` | LAND | on this branch, with fixes for the two older losses of synced writes its review found |
-| #550, and the fixes on both | on this branch, up to `f1616c59a` | DO NOT LAND | A synced write is still lost beside a growing `fallocate` whose first copy lands late, and the trace check of models/recall became too lenient. An author is on both, brief `fsclient3.md`; `review-fsclient.txt`. Of its 96 recall model checks 16 passed (to run again, their passes were not saved) and 80 are running. |
+| #550, and the fixes on both | on this branch, up to `671dce031` | in its second review | The first review's two blockers are fixed and the author's checks pass: `fsclient3-handoff.md`. All 96 ci and negative configurations of models/recall passed, and the passes are cached. |
 | #553 | `12bf62519`, `bee430dce` | LAND | follow-ups F1 to F5: `cloud/review-poolfix`. Seven of its tests are red on purpose. |
 | #520, #524, #554 | `d4e4b8e0e`, `55a4674c3`, `71504144c` | LAND | a pool's split still leaves #524: call `LandCopy` where `splitOff` drops recoveries (tried by the reviewer), or leave #524 open; `cloud/review-refill2` |
 | #551 | `a1d23b0de`, `ae3d653ec` | DO NOT LAND | ask that a write's entries lie in rising LSN order, else doubt (tried by the reviewer); `cloud/review-midpart` |
@@ -35,6 +35,7 @@ If the cloud session has pushed nothing here for three hours, take its half over
 | sturdy seeds | `cloud/sturdyseeds` | part 1 ready | not reviewed; its last checks were running |
 
 # Bugs with no issue yet
+- **A flaky test, not a fault of the stack:** `TestTheOperatorsCommandLineOverTCP` (admin_linux_test.go:199, "disk not down") failed 2 of 4 times at z on the busy cloud machine, and passed 8 of 8 on hosted at z and 8 of 8 at main. By reading only: it waits until one PG has a dead disk as a leaving member, while `disk lost` is refused as long as any PG has the disk as a current one.
 - **`O_DSYNC` and `close`:** a program that writes with `O_DSYNC` and never calls `fsync` can close a file cleanly though data another program wrote to it was lost. Script and replay: `cloud/sturdyseeds`, CLOUD-REPORT.md. The cure needs one more bit of saved state.
 - **Truncate to the size a file has:** unsynced bytes that a crash left past the end can show after it, on main too. Nothing synced is lost. The obvious cure puts a purge on every such truncate. `fsclient2-handoff.md`, step 0.
 - **A disk that opened is refused later** ("log corrupt"), on main too, in 1 to 2% of the review's damaged-disk histories; in a silent form an old record is replayed behind a new write. With the cloud session, after the repair. `review-disklog.txt`, findings 3 and 4.
