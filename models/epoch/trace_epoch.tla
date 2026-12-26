@@ -330,6 +330,15 @@ Line(l) ==
                     /\ pend' = pend \ {x \in pend : x.n = n /\ x.r = run[n] /\ x.c = l.c /\ x.v > l.v}
              ELSE /\ ~\E r \in pend : r.c = l.c /\ r.v > l.v
                   /\ UNCHANGED vars
+    \/ /\ l.k = "pastrecover"
+       /\ LET p == ChunkPG[l.c]
+          IN IF \E n \in Node : Running(n) /\ Leads(n, p) /\ pr[n][p].act /\ IvAt(n, p) = l.iv
+             THEN \E n \in Node, d \in Disk :
+                    /\ dhost[d] = l.n
+                    /\ PastRefusesRecovery(n, l.c, d)
+                    /\ pend' = pend \ {x \in pend : x.n = n /\ x.r = run[n] /\ x.c = l.c /\ x.v > l.v}
+             ELSE /\ ~\E r \in pend : r.c = l.c /\ r.v > l.v /\ IvOfV(r.v) = l.iv
+                  /\ UNCHANGED vars
     \/ /\ l.k = "full"
        /\ \E m \in {x \in rm : x.to = ddisk[l.n] /\ x.c = l.c /\ x.v = l.v} : FullRefuses(m)
     \/ /\ l.k = "ownfail"

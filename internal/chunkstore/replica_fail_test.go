@@ -425,8 +425,9 @@ func TestARecoveringMemberRefusesWrites(t *testing.T) {
 	}
 }
 
-// Disk 3, on a table where pg0 has moved on to interval 2, refuses a version of interval 1 its primary sends, and its
-// trace says so: the primary's Fail of that version refuses the clients, which the spec's PastRefuses takes.
+// Disk 3, on a table where pg0 has moved on to interval 2, refuses a version of interval 1 its primary sends, and then a
+// recovery write of interval 1. Its trace says so, as the primary's Fail refuses the clients and ends the interval, which the
+// spec's PastRefuses and PastRefusesRecovery take.
 func TestAMemberPastTheIntervalRecordsItsRefusal(t *testing.T) {
 	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))
@@ -436,23 +437,25 @@ func TestAMemberPastTheIntervalRecordsItsRefusal(t *testing.T) {
 	_, e := later.entry(pg0)
 	e.Interval++
 	c.call(2, func(ctx *core.Context, r *Replica, out *ReplicaOutput) { r.table = later })
-	w := c.replicaWrite(2, ch, MakeVersion(1, 1))
-	c.until(w)
-	if rp := c.reply(w); rp.Status != StatusRefused {
-		t.Fatalf("answered %+v", rp)
+	for _, edit := range []func(*Update){func(*Update) {}, func(u *Update) { u.Kind, u.Len, u.Source = KindRecover, core.ChunkSize, 1 }} {
+		w := c.replicaWrite(2, ch, MakeVersion(1, 1), edit)
+		c.until(w)
+		if rp := c.reply(w); rp.Status != StatusRefused {
+			t.Fatalf("answered %+v", rp)
+		}
 	}
-	var past []uint64
+	var past [][2]uint64
 	for line := range bytes.Lines(c.s.Trace()) {
 		r, err := trace.Parse(bytes.TrimSuffix(line, []byte("\n")))
 		if err != nil {
 			t.Fatal(err)
 		}
 		if r.Name == trace.OutPastRefused {
-			past = append(past, r.Fields[1])
+			past = append(past, [2]uint64{r.Fields[1], r.Fields[2]})
 		}
 	}
-	if !slices.Equal(past, []uint64{MakeVersion(1, 1)}) {
-		t.Fatalf("past refusals %#x, want 1.1", past)
+	if !slices.Equal(past, [][2]uint64{{MakeVersion(1, 1), 0}, {MakeVersion(1, 1), 1}}) {
+		t.Fatalf("past refusals %#x, want the write's of 1.1, then the recovery's of interval 1", past)
 	}
 }
 

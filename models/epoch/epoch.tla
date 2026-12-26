@@ -2536,11 +2536,24 @@ GoneRefuses(m) ==
     /\ Refused(m)
     /\ UNCHANGED faults
 
-\* It refuses a recovery write for the old disk too, and with "past" so does a
-\* member that restarted (UnheardRefuses). As a failed version does,
-\* the refusal ends the interval at the primary, which refuses the chunk's
-\* versions ordered after the recovery write, and the next interval recovers
-\* the chunk.
+\* The primary n hears that a member refused its recovery write of c. As a
+\* failed version does, the refusal ends the interval at the primary, which
+\* refuses the chunk's versions ordered after the recovery write, and the next
+\* interval recovers the chunk.
+RecoveryRefused(n, c) ==
+    LET p == ChunkPG[c]
+        k == IvAt(n, p)
+    IN /\ \E at \in {Ver(k, 0)} \cup {v \in Ver(k, 1)..pv[n][c] : IvOfV(v) = k} :
+            LET out == {x \in pend : x.n = n /\ x.r = run[n] /\ x.c = c /\ x.v > at}
+            IN /\ pend' = pend \ out
+               /\ refd' = refd \cup out
+       /\ pr' = [pr EXCEPT ![n][p].ask = TRUE]
+       /\ UNCHANGED <<ctlVars, nodeVars, pv, pin, known, sf, cf, dec, act, rm, vers, ackd, wst, sends, dmn, bad, lsrc, ownw,
+                      leaseVars, clockVars, raftVars>>
+
+\* The node of a disk formatted again refuses a recovery write for the old disk
+\* too (GoneRefuses), and with "past" so does a member that restarted
+\* (UnheardRefuses).
 GoneRefusesRecovery(n, c, d) ==
     LET p == ChunkPG[c]
         k == IvAt(n, p)
@@ -2554,13 +2567,25 @@ GoneRefusesRecovery(n, c, d) ==
        /\ dhost[d] # 0
        /\ Running(dhost[d])
        /\ IvAt(dhost[d], p) = k
-       /\ \E at \in {Ver(k, 0)} \cup {v \in Ver(k, 1)..pv[n][c] : IvOfV(v) = k} :
-            LET out == {x \in pend : x.n = n /\ x.r = run[n] /\ x.c = c /\ x.v > at}
-            IN /\ pend' = pend \ out
-               /\ refd' = refd \cup out
-       /\ pr' = [pr EXCEPT ![n][p].ask = TRUE]
-       /\ UNCHANGED <<ctlVars, nodeVars, pv, pin, known, sf, cf, dec, act, rm, vers, ackd, wst, sends, dmn, bad, lsrc, ownw,
-                      leaseVars, clockVars, raftVars>>
+       /\ RecoveryRefused(n, c)
+
+\* A member that moved on to a later interval refuses a recovery write of k as
+\* it does a client's version (PastRefuses), and the primary, still in k, may
+\* hear it after the member went down. The member lacked the chunk when the
+\* write was sent; once it persisted a later decision its list no longer tells,
+\* so the spec lets any such member refuse.
+PastRefusesRecovery(n, c, d) ==
+    LET p == ChunkPG[c]
+        k == IvAt(n, p)
+    IN /\ "past" \in plan.f
+       /\ Running(n)
+       /\ Leads(n, p)
+       /\ pr[n][p].act
+       /\ d \in UpIn(p, k)
+       /\ persIv[d][p] <= k => Lacks(d, c)
+       /\ dhost[d] # 0
+       /\ IvAt(dhost[d], p) > k
+       /\ RecoveryRefused(n, c)
 
 \* A version's record on the primary's own log fails before it is durable, by a
 \* disk error or a crash, after it went out to members, while the primary is
@@ -3558,7 +3583,7 @@ Choices ==
     \/ \E n \in Node : ApplyFence(n)
     \/ \E n \in Node : Isolate(n)
     \/ \E m \in rm : MemberFail(m) \/ GoneRefuses(m)
-    \/ \E n \in Node, c \in Chunk : Leads(n, ChunkPG[c]) /\ \E d \in Disk : GoneRefusesRecovery(n, c, d)
+    \/ \E n \in Node, c \in Chunk : Leads(n, ChunkPG[c]) /\ \E d \in Disk : GoneRefusesRecovery(n, c, d) \/ PastRefusesRecovery(n, c, d)
     \/ \E n \in Node, r \in ownw : OwnFail(n, r)
     \/ \E r \in pend : LoseAnswer(r)
     \/ \E n \in Node : \E x \in pin[n] : LoseReanswer(n, x)

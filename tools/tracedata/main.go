@@ -41,6 +41,12 @@ type refusal struct {
 	node int
 }
 
+// pastRefusal is the line of a member's refusal of a version of interval iv, which it left.
+type pastRefusal struct {
+	line string
+	iv   uint64
+}
+
 type write struct {
 	chunk, block, inc int
 	whole             bool
@@ -138,7 +144,7 @@ type gen struct {
 	// refused holds each member's refusal the primary has not heard, by chunk: its line, and the node that refused.
 	refused map[uint64][]refusal
 	// past holds the lines of members' refusals of a version of an interval they left, by chunk and version, until the primary fails that version; one it never fails changed nothing there.
-	past map[[2]uint64][]string
+	past map[[2]uint64][]pastRefusal
 	// orderAt is the line of each recovery a primary ordered, by chunk and interval, and served each [spec disk, chunk, interval] a member read for a recovery.
 	orderAt  map[[2]uint64]int
 	served   map[[3]uint64]bool
@@ -572,12 +578,16 @@ func (g *gen) heard(match func(chunk uint64, x refusal) bool) {
 	}
 }
 
-// heardPast writes the refusals of version v of chunk c by members that left its interval, as the primary fails v.
-func (g *gen) heardPast(c, v uint64) {
-	for _, l := range g.past[[2]uint64{c, v}] {
-		g.line("%s", l)
-	}
-	delete(g.past, [2]uint64{c, v})
+// heardPast writes the refusals of version v of chunk c by members that left its interval, as node n fails v. One of an interval before the one n activated is not written: n fails a write it logged since under the same version.
+func (g *gen) heardPast(n int, c, v uint64) {
+	k, f := [2]uint64{c, v}, g.chunkField(c)
+	g.past[k] = slices.DeleteFunc(g.past[k], func(x pastRefusal) bool {
+		if g.primary[f] == n && g.activated[f] > x.iv {
+			return false
+		}
+		g.line("%s", x.line)
+		return true
+	})
 }
 
 func (g *gen) run(recs []trace.Record) {
@@ -658,13 +668,14 @@ func (g *gen) run(recs []trace.Record) {
 			}
 		case trace.OutPastRefused:
 			k := [2]uint64{r.Fields[0], r.Fields[1]}
-			g.past[k] = append(g.past[k], fmt.Sprintf(`k |-> "pastrefused", n |-> %d, c |-> %d, v |-> %s`, n, g.chunk(r.Fields[0]), ver(r.Fields[1])))
+			x := pastRefusal{fmt.Sprintf(`k |-> "pastrefused", n |-> %d, c |-> %d, v |-> %s`, n, g.chunk(r.Fields[0]), ver(r.Fields[1])), r.Fields[1] >> 32}
+			if iv := r.Fields[2]; iv != 0 {
+				x = pastRefusal{fmt.Sprintf(`k |-> "pastrecover", n |-> %d, c |-> %d, v |-> %s, iv |-> %d`, n, g.chunk(r.Fields[0]), ver(r.Fields[1]), iv), iv}
+			}
+			g.past[k] = append(g.past[k], x)
 		case trace.OutFail:
 			g.heard(func(c uint64, _ refusal) bool { return c == r.Fields[0] })
-			// A primary that activated a later interval than the version's fails a recovery write logged under it, not its client.
-			if f := g.chunkField(r.Fields[0]); g.primary[f] != n || g.activated[f] <= r.Fields[1]>>32 {
-				g.heardPast(r.Fields[0], r.Fields[1])
-			}
+			g.heardPast(n, r.Fields[0], r.Fields[1])
 		case trace.OutLogged:
 			kind := "logged"
 			if slices.Contains(g.ownOpen[n], [2]uint64{r.Fields[0], r.Fields[1]}) {
@@ -950,7 +961,7 @@ var heardToken = regexp.MustCompile(`@heard[0-9]+@`)
 func newGen() *gen {
 	return &gen{entries: map[uint64]*entry{}, initial: map[uint64]entry{}, wid: map[[2]uint64]int{}, byID: map[uint64]int{}, verWrite: map[[2]uint64]int{}, answer: map[int]string{}, unanswered: map[int]int{}, mergedAt: map[int]int{}, takenAt: map[int]int{}, turnAt: map[int]int{}, lastTurn: map[uint64]int{}, down: map[uint64][2]int{}, heardOK: map[string]bool{}, watermark: map[[3]uint64]uint64{}, epochs: map[uint64]int{}, replies: map[[3]uint64]map[uint64]*reply{}, decisions: map[[3]uint64]bool{},
 		lists: map[[3]uint64]bool{}, operatorAsk: map[uint64]bool{}, restarted: map[[2]uint64]bool{}, diskIDs: map[uint64]uint64{}, primary: map[uint64]int{}, ownOpen: map[int][][2]uint64{}, memberOpen: map[int][][2]uint64{},
-		activated: map[uint64]uint64{}, tableIv: map[uint64]map[uint64]uint64{}, left: map[[2]uint64]int{}, formatAt: map[uint64]int{}, outOfPool: map[uint64]bool{}, nodeDisk: map[int]uint64{}, recovering: map[int][][4]uint64{}, orderAt: map[[2]uint64]int{}, served: map[[3]uint64]bool{}, landAt: map[[3]uint64]int{}, refused: map[uint64][]refusal{}, past: map[[2]uint64][]string{}, listedBy: map[[4]uint64]bool{}, full: map[uint64]bool{}, copyFull: map[uint64]uint64{}, mapped: map[[3]uint64]uint64{}}
+		activated: map[uint64]uint64{}, tableIv: map[uint64]map[uint64]uint64{}, left: map[[2]uint64]int{}, formatAt: map[uint64]int{}, outOfPool: map[uint64]bool{}, nodeDisk: map[int]uint64{}, recovering: map[int][][4]uint64{}, orderAt: map[[2]uint64]int{}, served: map[[3]uint64]bool{}, landAt: map[[3]uint64]int{}, refused: map[uint64][]refusal{}, past: map[[2]uint64][]pastRefusal{}, listedBy: map[[4]uint64]bool{}, full: map[uint64]bool{}, copyFull: map[uint64]uint64{}, mapped: map[[3]uint64]uint64{}}
 }
 
 func main() {

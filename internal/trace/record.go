@@ -188,7 +188,8 @@ const (
 	OutResends
 	// OutResendEntry is one entry of the OutResends before it: disk chunk version identity request.
 	OutResendEntry
-	// OutPastRefused, a member refusing a client version of an interval of its PG it has left: chunk version.
+	// OutPastRefused, a member refusing a version of an interval of its PG it has left: chunk version interval; interval
+	// is a recovery write's, whose version may be an older one's, and 0 for a client's version.
 	OutPastRefused
 	// OutClock, a daemon's recorder pairing its clocks: boot raw wall run stalled; boot is
 	// CLOCK_BOOTTIME and raw CLOCK_MONOTONIC_RAW in ticks, wall the wall clock in µs since 1970, run
@@ -391,7 +392,7 @@ var schemas = [numNames]schema{
 	OutHeard:          {"Heard", KindOutput, []field{{"id", typeNum}, fVer}},
 	OutResends:        {"Resends", KindOutput, []field{fDisk}},
 	OutResendEntry:    {"ResendEntry", KindOutput, []field{fDisk, fChunk, fVer, {"identity", typeNum}, {"request", typeNum}}},
-	OutPastRefused:    {"PastRefused", KindOutput, []field{fChunk, fVer}},
+	OutPastRefused:    {"PastRefused", KindOutput, []field{fChunk, fVer, fIv}},
 	OutClock:          {"Clock", KindOutput, []field{{"boot", typeNum}, {"raw", typeNum}, {"wall", typeNum}, {"run", typeNum}, {"stalled", typeNum}}},
 	OutGap:            {"Gap", KindOutput, []field{{"lost", typeNum}}},
 	OutLeaseRates:     {"LeaseRates", KindOutput, []field{{"raw", typeNum}, {"slew", typeNum}}},

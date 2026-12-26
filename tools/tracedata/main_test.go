@@ -56,12 +56,11 @@ func TestRecoveryLateOnlyForAReplyItsDecisionReads(t *testing.T) {
 }
 
 func TestPastRefusalOnlyAtTheFailOfItsVersion(t *testing.T) {
-	const chunk, v = 9, 5
-	g := &gen{past: map[[2]uint64][]string{{chunk, v}: {"a"}, {chunk, v + 1}: {"b"}}}
-	g.heardPast(chunk, v)
-	g.heardPast(chunk, v+2)
-	if len(g.lines) != 1 || g.lines[0] != "[a]" {
-		t.Errorf("lines %q, want [a] alone", g.lines)
+	const pg, c, v = 7, 9, 1<<32 | 4
+	g := runOf(pg, rec(0, trace.OutSend, 1, c, pg, 4096, 1), rec(2, trace.OutPastRefused, c, v), rec(2, trace.OutPastRefused, c, v+1), rec(0, trace.OutFail, c, v), rec(0, trace.OutFail, c, v+2))
+	past := slices.DeleteFunc(g.lines, func(l string) bool { return !strings.Contains(l, `"pastrefused"`) })
+	if len(past) != 1 || !strings.Contains(past[0], ver(v)) {
+		t.Errorf("past refusals %q, want version 1.4's alone", past)
 	}
 }
 
@@ -130,6 +129,22 @@ func TestRunWritesNoPastRefusalAtAFailOfALaterInterval(t *testing.T) {
 		rec(0, trace.OutActivate, pg, 2), rec(0, trace.OutFail, c, v))
 	if slices.ContainsFunc(g.lines, func(l string) bool { return strings.Contains(l, `"pastrefused"`) }) {
 		t.Errorf("lines %q", g.lines)
+	}
+}
+
+// A recovery write's version may be of an earlier interval than the write, which counts by its own.
+func TestRunWritesAPastRefusalOfARecoveryByItsInterval(t *testing.T) {
+	const pg, c, v = 7, 9, 1<<32 | 4
+	for _, x := range []struct {
+		activated uint64
+		want      bool
+	}{{2, true}, {3, false}} {
+		g := runOf(pg, rec(0, trace.OutSend, 1, c, pg, 4096, 1), rec(0, trace.OutActivate, pg, x.activated), rec(2, trace.OutPastRefused, c, v, 2), rec(0, trace.OutFail, c, v))
+		if got := slices.ContainsFunc(g.lines, func(l string) bool {
+			return strings.Contains(l, `"pastrecover"`) && strings.Contains(l, `iv |-> 2`)
+		}); got != x.want {
+			t.Errorf("activated %d: lines %q", x.activated, g.lines)
+		}
 	}
 }
 

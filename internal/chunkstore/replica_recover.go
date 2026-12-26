@@ -782,6 +782,14 @@ func (r *Replica) orderRecovery(ctx *core.Context, k int, buf core.IOBuf, out *R
 		Relay: self < 0 || rc.targets&(1<<self) == 0}, &r.sout)
 }
 
+// recoveryInterval is the interval of a recovery write, 0 for any other update: its version may be of an earlier one.
+func (u *Update) recoveryInterval() uint64 {
+	if u.Kind != KindRecover {
+		return 0
+	}
+	return uint64(u.PG.Interval)
+}
+
 // recoveryTarget reports whether recovery write v goes to disk: a member that lacks its chunk.
 func (r *Replica) recoveryTarget(v *version, disk uint32) bool {
 	k := slices.IndexFunc(r.recs, func(rc recovery) bool { return rc.req == v.req })
