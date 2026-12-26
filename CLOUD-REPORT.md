@@ -1,4 +1,4 @@
-RUNNING. Handoff from the cloud coordinator to a new coordinator session on the Mac. State of 2026-12-26, 12:10 UTC (19:10 +07).
+RUNNING. Handoff from the cloud coordinator to a new coordinator session on the Mac. State of 2026-12-26, 12:30 UTC (19:30 +07).
 
 This page and `cloud-handoff/` are the last commit of `claude/cool-knuth-i9xqca`; drop every commit that touches only them before landing. The cloud session goes on working and pushes
 here, so fetch before you act and read this page again. `$S` in the files of `cloud-handoff/` is a folder of the cloud machine that you can't reach; what matters of it is in that folder.
@@ -27,7 +27,7 @@ If the cloud session has pushed nothing here for three hours, take its half over
 | disk log, data loss | `9c08864db`, `e9358992b` on z | LAND, both together | Older faults the reviews found, all on z too, are next in the cloud (`disklog3.md`): the cleaner can free the segment a halted replica needs, so the disk never opens again; the two fixes that review 3 sent back (`disklog-B-C-not-ready.patch`); a bare "I/O error" at every start from one bad block. After them: beside a lost record a Raft host can forget its newest acknowledged round (review 4, F2). |
 | #531, #559 | `5095b67e2^..66983feba` | LAND, with follow-ups | goes on top of the repair; `cloud/review-logjoin` |
 | #556 | `9c07aa929`, `76bb8e83e` | LAND | on this branch, with fixes for the two older losses of synced writes its review found |
-| #550, and the fixes on both | on this branch, up to `671dce031` | DO NOT LAND yet | The first review's two blockers are closed. The second found one rarer fault, new in the fixes: after a lost answer a node shows an old size for a while; no bytes are lost. Its author is on it. `review-fsclient-2.txt`. All 96 ci and negative configurations of models/recall passed and are cached. |
+| #550, and the fixes on both | on this branch, up to `588b31d23` | DO NOT LAND yet | The second review's finding (a node shows an old size for a while after a lost answer; no bytes lost) and an older endless retry of a rename are fixed; a narrow third review of those two commits is running (`review-fsclient3.md`, `fsclient3-handoff.md` "Round 2"). All 96 ci and negative configurations of models/recall passed and are cached, and no spec changed since. |
 | #553 | `12bf62519`, `bee430dce` | LAND | follow-ups F1 to F5: `cloud/review-poolfix`. Seven of its tests are red on purpose. |
 | #520, #524, #554 | `d4e4b8e0e`, `55a4674c3`, `71504144c` | LAND | a pool's split still leaves #524: call `LandCopy` where `splitOff` drops recoveries (tried by the reviewer), or leave #524 open; `cloud/review-refill2` |
 | #551 | `a1d23b0de`, `ae3d653ec` | DO NOT LAND | ask that a write's entries lie in rising LSN order, else doubt (tried by the reviewer); `cloud/review-midpart` |
