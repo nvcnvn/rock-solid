@@ -2,6 +2,7 @@ package disklog
 
 import (
 	"bytes"
+	"cmp"
 	"encoding/binary"
 	"slices"
 
@@ -23,6 +24,11 @@ const LostFound = RecoveryFailed + 1
 // OnlyBlobs reports a lost record whose header shows it held blobs alone, which name no chunk.
 func (l *LostRecord) OnlyBlobs() bool {
 	return l.Entries != nil && !slices.ContainsFunc(l.Entries, func(e Entry) bool { return e.Kind != EntryBlob })
+}
+
+func (r *Recovery) isLost(lsn uint64) bool {
+	_, ok := slices.BinarySearchFunc(r.lost, lsn, func(l LostRecord, lsn uint64) int { return cmp.Compare(l.LSN, lsn) })
+	return ok
 }
 
 // lostUnknown reports a lost record that may have named chunks, over which the disk's word proves no write absent, so a
@@ -271,7 +277,7 @@ func (r *Recovery) eraseRest(ctx *core.Context, out *Output) {
 	clear(ctx.Pool.Bytes(zero))
 	for _, f := range r.erase {
 		if f.mark == nil {
-			r.issue(ioErase, 0, core.Action{Kind: core.ActDiskWrite, LBA: r.sb.LBA(f.segment, f.block), Buf: zero, Len: core.BlockSize}, out)
+			r.overwrite(0, f, zero, out)
 		}
 	}
 }
@@ -292,7 +298,7 @@ func (r *Recovery) Overwritten() (at []LostAt) {
 // GivenUp is Overwritten and every dead header an earlier start left that this one found, but for those of a record it
 // found whole elsewhere.
 func (r *Recovery) GivenUp() []LostAt {
-	gone := slices.DeleteFunc(slices.Clone(r.gone), func(l LostAt) bool { return l.LSN > r.minReplay && r.landed[l.LSN] == landedWhole })
+	gone := slices.DeleteFunc(slices.Clone(r.gone), func(l LostAt) bool { return r.landed[l.LSN] == landedWhole })
 	return append(gone, r.Overwritten()...)
 }
 

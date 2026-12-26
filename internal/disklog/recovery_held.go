@@ -265,14 +265,13 @@ func (e *UnreadError) Unwrap() error { return e.Err }
 
 // failedIO is the error an I/O recovery cannot pass fails it with: a segment read in full names
 // the window's first block, as a read error there may hide a record past the end of the log, and
-// an erasure the header it was to erase or mark.
+// an erasure the header it was to erase or mark, and a flush the last of those it was to make durable.
 func (r *Recovery) failedIO(p pendingIO, err core.DiskError) error {
 	switch {
 	case p.kind == ioErase:
 		return &UnreadError{Rule: RuleErase, LBA: p.lba, Err: err}
-	case (p.kind == ioMarkSync || p.kind == ioEraseSync) && len(r.erase)+len(r.dead) > 0:
-		f := slices.Concat(r.erase, r.dead)[0]
-		return &UnreadError{Rule: RuleErase, LBA: r.sb.LBA(f.segment, f.block), Err: err}
+	case (p.kind == ioMarkSync || p.kind == ioEraseSync) && r.wrote != 0:
+		return &UnreadError{Rule: RuleErase, LBA: r.wrote, Err: err}
 	case p.kind != ioWindow || r.phase != recQuarantine:
 		return err
 	}
@@ -395,9 +394,10 @@ type headerlessMark struct {
 	durable uint64
 }
 
-// heldMarks keeps the segments holding a mark past the manifest's replay floor, or a hole replay
-// passed as a lost record, from the cleaner until a checkpoint taken after this restart: a replay
-// before then must find the mark or the hole again. A slot segment a round in flight opened again,
+// heldMarks keeps the segments holding a mark past the manifest's replay floor, a hole replay
+// passed as a lost record, or that record itself where another hole passed for it, from the cleaner until a checkpoint
+// taken after this restart: a replay before then must find the mark or the hole again, and only the record's own header
+// says what was lost. A slot segment a round in flight opened again,
 // which recovery frees, it lists as used and empty instead, so that no lane or slot takes it before then.
 // It keeps too the newest LSN a mark names durable that neither the manifest nor a record the log keeps names.
 // It holds one headerless mark, of those naming the newest LSN durable, while only such marks vouch for a record kept
@@ -423,7 +423,7 @@ func (r *Recovery) heldMarks(l *Log) markState {
 		}
 	}
 	for _, h := range r.holes {
-		if h.used {
+		if h.used || h.lo == h.hi && r.isLost(h.lo) {
 			segs = append(segs, h.seg)
 		}
 	}
@@ -466,7 +466,12 @@ func (r *Recovery) writeMark(ctx *core.Context, out *Output) {
 	f := r.markQueue[0]
 	r.markQueue = r.markQueue[1:]
 	copy(ctx.Pool.Bytes(r.one[0]), f.mark)
-	r.issue(ioErase, 1, core.Action{Kind: core.ActDiskWrite, LBA: r.sb.LBA(f.segment, f.block), Buf: r.one[0], Len: core.BlockSize}, out)
+	r.overwrite(1, f, r.one[0], out)
+}
+
+func (r *Recovery) overwrite(slot int, f foundHeader, buf core.IOBuf, out *Output) {
+	r.wrote = r.sb.LBA(f.segment, f.block)
+	r.issue(ioErase, slot, core.Action{Kind: core.ActDiskWrite, LBA: r.wrote, Buf: buf, Len: core.BlockSize}, out)
 }
 
 // Doubted is the chunk writes and punches of the records replay dropped as a torn tail whose

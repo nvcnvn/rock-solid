@@ -183,15 +183,7 @@ func TestARoundAHaltedReplicaPinsIsLostAloneAfterACheckpoint(t *testing.T) {
 	h, _, end := lostRound(t)
 	h.failReads(end)
 	h.reopen()
-	if err := h.log.BeginCheckpoint([]disklog.CheckpointIndex{{Owner: indexOwner, ReplayLSN: h.log.DurableLSN()}, {Owner: 9, ReplayLSN: 2}}); err != nil {
-		t.Fatal(err)
-	}
-	if err := h.log.EndCheckpoint(&h.ctx, &h.out); err != nil {
-		t.Fatal(err)
-	}
-	h.absorb()
-	h.run()
-	h.nameManifest()
+	checkpointAt(t, h, h.log.DurableLSN(), disklog.CheckpointIndex{Owner: 9, ReplayLSN: 2})
 	h.crashLanding()
 	for start := 1; start <= 2; start++ {
 		if res := h.reopen(); res.replayLSN < 4 || !slices.Equal(lostLSNs(res), []uint64{3}) {

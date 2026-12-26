@@ -141,8 +141,8 @@ type Recovery struct {
 	err        error
 	pending    []pendingIO
 
-	sb      Superblock
-	b0      Superblock
+	sb, b0  Superblock
+	wrote   core.LBA // where the last mark, dead header or erasure went
 	b0Err   error
 	b0Blank bool
 	copyLBA core.LBA
