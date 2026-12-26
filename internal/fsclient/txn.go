@@ -107,6 +107,12 @@ func (m *Machine) TxnDone(ctx *core.Context, token uint64, r *meta.Result, err e
 	} else if foreign && !made(o) {
 		m.fail(o, EIO, out)
 		return
+	} else if f >= 0 && o.earlier && !made(o) {
+		// The failure is of a Txn o built before its last, whose checks need not be the last one's. As it applied nothing, and its record
+		// keeps any other copy from doing so, the call goes on under an ID of its own.
+		o.again, o.copied, o.rebuilt = true, false, 0
+		m.rerun(o, ESTALE, out)
+		return
 	} else if f >= 0 {
 		c := &o.fs.Txn.Ops[f]
 		switch {
