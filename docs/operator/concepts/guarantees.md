@@ -83,8 +83,10 @@ line is linked; this page says what to expect.
     - **After that `fsync`,** programs that open the file read what reached the disks. One that had it open
       before gets `EIO` until its own `fsync` has failed or it opens the file again.
     - **Lost bytes past the file's end can turn up later.** They may have reached the disks though the file's new
-      size did not, and can be read once a program makes the file longer, in a rare case even after another
-      cut the file to the size it already had.
+      size did not, and can be read once a program makes the file longer. Only cutting the file below its last
+      synced size is sure to remove them. After any other `truncate`, or an open with `O_TRUNC` of a file with
+      no synced bytes, they can come back if a program on another node had written further along the file before
+      they were written. They show when that program syncs or closes the file, however much later that is.
     - **Known gaps.** `stat` and `fstat` may show the older, smaller size with no error, and a program that adds
       at that size, as SQLite does, or appends after such a `stat`, writes over the place of the lost bytes. A
       read can end short with no error just before the failure. After a full pool the file keeps its size, and the lost bytes read as zeros once
