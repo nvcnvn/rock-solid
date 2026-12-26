@@ -131,6 +131,11 @@ Going back to a build from before 2026-12-18 on a node whose last restart listed
 let the newer build run there a minute first. That build checkpoints the disk as it opens; the older one,
 started before that checkpoint, can open the disk short of writes it acknowledged without saying so.
 
+Going back to a build from before 2026-12-27 on a node with bad blocks, after a start of the newer build that was cut short
+(a power cut or a kill before the node was up): start the newer build once more and let it come up first. A cut start leaves
+its repairs half written; the newer build finishes them, and the older one can open the disk short of writes it acknowledged without saying so,
+or refuse it.
+
 Going back to a build from before 2026-12-20, once a newer build has made any file, or a file lock has
 changed hands after a fenced client or a restarted daemon: that build's export check reads the file's
 birth time or lock floor as `key … does not decode`, so its walk refuses (exit 4), its scheduled metadata exports are marked `.failed` and
