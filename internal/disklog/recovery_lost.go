@@ -73,7 +73,7 @@ const (
 // blob block alone is bad. No start that reads the header of one of blobs alone writes over it (PassLost), so a dead header naming
 // that one is of a start that did not.
 func (r *Recovery) badData(h hole, lsn uint64, ents []Entry) {
-	h.lo, h.hi, h.ents = lsn, lsn, ents
+	h.lo, h.hi, h.ents, h.read = lsn, lsn, ents, true
 	r.holes = append(r.holes, h)
 	if l := (LostRecord{LSN: lsn, Entries: ents}); !l.OnlyBlobs() {
 		r.landed[lsn] = landedLost
@@ -202,12 +202,22 @@ func (r *Recovery) PassLost(ctx *core.Context, after uint64, out *Output) error 
 		return r.stepErr()
 	}
 	var maybe []foundHeader
+	ends := r.keptEnds()
 	for i := range r.holes {
 		h := &r.holes[i]
+		if h.mark {
+			continue // It names writes in doubt, which a start that finds the lost record after all must tell of again.
+		}
 		k := slices.IndexFunc(r.lost, func(l LostRecord) bool {
-			return l.LSN > after && !l.OnlyBlobs() && h.lo <= l.LSN && l.LSN <= h.hi &&
+			return (l.LSN > after || h.ents != nil) && !l.OnlyBlobs() && h.lo <= l.LSN && l.LSN <= h.hi &&
 				(l.LSN == h.lost || !h.used && (!h.proven || h.rot == l.LSN))
 		})
+		if k < 0 && !h.read && h.hi > r.durable {
+			// It may hold a record of an LSN the log gives out again, also in front of a mark, and reads well at a later start.
+			if _, ok := ends(h.seg); ok {
+				k = slices.IndexFunc(r.lost, func(l LostRecord) bool { return !l.OnlyBlobs() })
+			}
+		}
 		if k < 0 || r.cfg.Plants.LostReturns || !h.used && slices.ContainsFunc(r.erase, func(f foundHeader) bool { return f.segment == h.seg && f.block == h.block }) {
 			continue
 		}
@@ -219,7 +229,7 @@ func (r *Recovery) PassLost(ctx *core.Context, after uint64, out *Output) error 
 			}
 		}
 		f := foundHeader{segment: h.seg, block: h.block, lsn: r.lost[k].LSN, mark: b}
-		if h.lo == h.hi && r.landed[h.lo] == landedLost {
+		if h.read {
 			r.dead = append(r.dead, f)
 		} else {
 			maybe = append(maybe, f)
@@ -287,7 +297,8 @@ func (r *Recovery) finish(out *Output) {
 	out.Events = append(out.Events, Event{Kind: Recovered, LSN: r.durable})
 }
 
-// Overwritten is the first block of each lost record PassLost wrote over, with the record's LSN.
+// Overwritten is each block PassLost wrote over, with the LSN of a lost record: the first block of a place that may have held it or, past the
+// log's end, a newer one.
 func (r *Recovery) Overwritten() (at []LostAt) {
 	for _, f := range r.dead {
 		at = append(at, LostAt{LSN: f.lsn, LBA: r.sb.LBA(f.segment, f.block)})

@@ -312,8 +312,8 @@ func TestANewRecordIsReplayedBesideADeadHeaderOfItsLSN(t *testing.T) {
 	}
 }
 
-// The same with the new record in the other lane: it is replayed too, and the place that names its LSN may have hidden a further
-// record, so one past the log's end is lost, which the starts after it say again and add none to.
+// The same with the new record in the other lane: the start that ended the log before 4 wrote over the places of 4 and 5, so neither names
+// an LSN given out since, and the starts after it lose LSN 2 alone.
 func TestANewRecordIsReplayedBesideADeadHeaderOfItsLSNInAnotherLane(t *testing.T) {
 	h := slotHarness(t, 1024, 16, testConfig(0))
 	for i := range uint32(5) {
@@ -338,11 +338,11 @@ func TestANewRecordIsReplayedBesideADeadHeaderOfItsLSNInAnotherLane(t *testing.T
 	h.failReads(at[5])
 	h.crashLanding()
 	res := h.reopen()
-	if !slices.Equal(res.lsns(), []uint64{1, 3, 4, 5}) || !slices.Equal(lsnsOf(res.lostRecords), []uint64{2, 6}) {
-		t.Fatalf("start 3: %v; want 4 and 5 replayed, and 2 and 6 lost", res)
+	if !slices.Equal(res.lsns(), []uint64{1, 3, 4, 5}) || !slices.Equal(lsnsOf(res.lostRecords), []uint64{2}) {
+		t.Fatalf("start 3: %v; want 4 and 5 replayed, and 2 alone lost", res)
 	}
 	h.crashLanding()
-	h.wantLost(6, 2, 6)
+	h.wantLost(5, 2)
 }
 
 // A read that fails for a second and a half, as while a link resets or a drive is busy, loses nothing. One that fails for

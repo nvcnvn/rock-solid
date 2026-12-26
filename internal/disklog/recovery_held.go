@@ -245,9 +245,9 @@ const RuleOutsideRecord = "a block outside any record, which may hide one, faile
 // when nothing shows it holds no record replay needs.
 const RuleHeadBlocks = "blocks 0 and 1 of a segment failed their reads, and nothing shows it holds no record replay needs"
 
-// RuleErase is the UnreadError rule of a record header past the log's end, or a lost record's, that recovery writes over
-// before the log opens, as a later start would read it again: the disk took no write there, or no sync after.
-const RuleErase = "a record header past the end of the log or of a lost record, which recovery writes over before the log opens, was not written"
+// RuleErase is the UnreadError rule of a block past the log's end, or of a place a lost record may lie at, that recovery writes over
+// before the log opens, as a later start may read an old record there: the disk took no write there, or no sync after.
+const RuleErase = "a block past the end of the log, or where a lost record may lie, which recovery writes over before the log opens, was not written"
 
 // UnreadError is a disk error that failed recovery, with the rule that could not pass it and the
 // block: the first that failed for a block outside any record, else the header of the record.
@@ -363,11 +363,13 @@ func appendDoubt(dst, es []Entry) []Entry {
 }
 
 // passMark passes a record an earlier recovery dropped and marked in doubt. Its blocks and
-// slots hold nothing replay needs, so the lane reads on past it, and resumes past it too.
+// slots hold nothing replay needs, so the lane reads on past it, and resumes past it too. A header that this start
+// alone could read may show its LSN durable: then, with no other place for it, the mark is where a lost record lay.
 func (r *Recovery) passMark(st *laneScan, seg, pos uint32, h *RecordHeader) {
 	end := pos + uint32(h.Layout.Blocks())
 	r.unreadIn(seg, pos, end)
 	r.noteMark(seg, h)
+	r.holes = append(r.holes, hole{seg: seg, block: pos, lo: h.Record.LSN, hi: h.Record.LSN, mark: true})
 	r.leaveSlots(&DecodedRecord{RecordHeader: *h})
 	st.tail = append(st.tail, tailRecord{seg: seg, end: end})
 	st.pos = end
@@ -631,7 +633,7 @@ func (r *Recovery) noHeader(s int, seg, pos uint32, rot uint64, img []byte) {
 		return
 	}
 	if slices.Contains(r.unread, lba) {
-		r.holes = append(r.holes, hole{lane: s, seg: seg, block: pos, lo: r.lanes[s].lastLSN + 1, hi: openHole})
+		r.holes = append(r.holes, hole{lane: s, seg: seg, block: pos, unread: true, lo: r.lanes[s].lastLSN + 1, hi: openHole})
 		return
 	}
 	r.blanks = append(r.blanks, lba)
