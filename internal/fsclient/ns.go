@@ -42,6 +42,12 @@ func (m *Machine) build(o *op, err error, out *Output) {
 		m.fail(o, EIO, out)
 		return
 	}
+	if o.rebuilt > 0 && o.fs.Txn.Replay != nil && o.stamps() {
+		if err := o.fs.Stamp(o.req.NodeID, o.attr.Size, o.rebuilt); err != nil {
+			m.fail(o, EIO, out)
+			return
+		}
+	}
 	m.sendTxn(o, out)
 }
 

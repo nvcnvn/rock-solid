@@ -784,6 +784,20 @@ func (f *FS) Names(inode uint64, a *Attr) error {
 	return f.end()
 }
 
+// Stamp adds n to a Txn that leaves inode of size: its replay record then tells it from another build sent under its ID (Stamped).
+func (f *FS) Stamp(inode, size, n uint64) error {
+	k := f.key(inode, InodeAttr, nil)
+	f.op(Update(k, AttrSize, Set, ^n))
+	f.op(Update(k, AttrSize, Set, size))
+	return f.end()
+}
+
+// Stamped reports whether the Txn that r answers has stamp n, a size that no file has.
+func Stamped(r *Result, n uint64) bool {
+	u := len(r.Updated)
+	return u >= 2 && r.Updated[u-2] == ^n
+}
+
 // Cuts reports whether Truncate, given the same, leaves the inode a purge entry.
 func (f *FS) Cuts(old *Attr, size uint64, pending *Purge) bool {
 	_, due := f.cuts(old, size, pending)
