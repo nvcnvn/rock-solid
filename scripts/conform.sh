@@ -81,8 +81,8 @@ kinds() {
 			"apply Apply removed Apply notice Notice delete Delete crash Crash restart Restart halt Halt die Die" \
 			"fortify Fortify lapse Lapse askleader AskLeader handofffails HandOffFails"
 		;;
-	# Its trace spec names the action of each step itself (took): Open is OpenFirst or OpenMore, Grows is that spec's own.
-	recall | purge) grep -o "took' = \"[A-Z][A-Za-z]*" "models/$1/trace_$1.tla" | sed 's/.*"//' | { [ "$1" = purge ] && cat || grep -vx -e Open -e Grows; } | sort -u | sed 's/.*/& &/' ;;
+	# Its trace spec names the action of each step itself (took): Open is OpenFirst or OpenMore, Grows and TimesOnly are that spec's own.
+	recall | purge) grep -o "took' = \"[A-Z][A-Za-z]*" "models/$1/trace_$1.tla" | sed 's/.*"//' | { [ "$1" = purge ] && cat || grep -vx -e Open -e Grows -e TimesOnly; } | sort -u | sed 's/.*/& &/' ;;
 	esac
 }
 
@@ -483,7 +483,7 @@ recallplants() {
 	CONFORM_DIR=$tmp/traces go test -count=1 ./internal/fsclient -run '^(TestConformScriptedRecall|TestRecallPlantsKeepTraces)$'
 	go build -o "$tmp/recalldata" ./tools/recalldata
 	each plain "$tmp"/traces/recall-*.trace
-	for name in recall-scripted recall-scripted-peers recall-scripted-late-writer recall-scripted-cut-250 recall-scripted-cut-300 recall-scripted-cut-500 recall-scripted-cut-to-cut recall-scripted-cut-past-commit recall-scripted-late-growth recall-scripted-settle \
+	for name in recall-scripted recall-scripted-peers recall-scripted-late-writer recall-scripted-cut-250 recall-scripted-cut-300 recall-scripted-cut-500 recall-scripted-cut-to-cut recall-scripted-cut-past-commit recall-scripted-late-growth recall-scripted-late-times recall-scripted-settle \
 		recall-scripted-commit-twice recall-scripted-settle-twice recall-scripted-unanswered-sync recall-scripted-cut-unanswered-sync recall-scripted-sync-beside-commit recall-scripted-sync-beside-truncate; do
 		if ! grep -q '^ok' "$tmp/check/$name/line"; then
 			echo "FAIL recall plants: no evidence, their baseline fails: $(head -1 "$tmp/check/$name/line")"

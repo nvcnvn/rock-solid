@@ -625,7 +625,8 @@ const (
 	stepUnlocked, stepRefused = uint64(trace.FileUnlocked), uint64(trace.FileRefused)
 	stepTruncate, stepResize  = uint64(trace.FileTruncate), uint64(trace.FileResize)
 	stepTruncated, stepTimes  = uint64(trace.FileTruncated), uint64(trace.FileTimes)
-	stepUnanswered            = uint64(trace.FileUnanswered)
+	stepUnanswered, stepTimed = uint64(trace.FileUnanswered), uint64(trace.FileTimed)
+	stepSync, stepSynced      = uint64(trace.FileSync), uint64(trace.FileSynced)
 	exclusive                 = uint64(meta.LockExclusive)
 )
 
@@ -679,42 +680,6 @@ func refusedCut() *fileTrace {
 	})
 }
 
-// lateGrowth is a truncate up whose mount gave up waiting for its answer, landing after another node's commit found the old size. Its Txn
-// compares no mtime, which is all that a commit inside the size moves.
-func lateGrowth() *fileTrace {
-	return written(slices.Concat(gaveUp(stepResize, 192), commits(8, 128, 128), commits(8, 192, 192)))
-}
-
-// gaveUp is a file of 128 bytes that nodes 7 and 8 have open, of whose truncate to size, recorded as step, 7 gets no answer.
-func gaveUp(step, size uint64) [][4]uint64 {
-	return [][4]uint64{
-		{7, stepOpening, 0, 0}, {7, stepOpened, 0, 0}, {8, stepOpening, 0, 0}, {8, stepOpened, 0, 0},
-		{7, stepSent, 128, 0}, {7, stepWrote, 128, 1}, {7, stepCommit, 128, 0}, {7, stepCommitted, 128, 0},
-		{7, step, size, 128}, {7, stepUnanswered, step, 0},
-	}
-}
-
-// commits is a write of node n inside the file, and its commit of the size to over was.
-func commits(n, to, was uint64) [][4]uint64 {
-	return [][4]uint64{{n, stepSent, 64, 0}, {n, stepWrote, 64, 1}, {n, stepCommit, to, was}, {n, stepCommitted, to, 0}}
-}
-
-// lateCuts are runs in which a truncate with no answer cuts the file after a change that its Txn compares landed, which the store refuses: node 8
-// finds the file cut last. The changes are a commit, of the node's own or not, and a call that sets the size or the times.
-func lateCuts() map[string]*fileTrace {
-	runs := map[string]*fileTrace{}
-	for name, change := range map[string][][4]uint64{
-		"OwnCommit":   commits(7, 128, 128),
-		"OwnTruncate": {{7, stepTruncate, 96, 128}, {7, stepTruncated, 96, 0}},
-		"Commit":      commits(8, 128, 128),
-		"Truncate":    {{8, stepResize, 128, 128}, {8, stepTruncated, 128, 0}},
-		"Times":       {{8, stepTimes, 128, 128}, {8, uint64(trace.FileTimed), 128, 0}},
-	} {
-		runs[name] = written(slices.Concat(gaveUp(stepTruncate, 64), change, commits(8, 64, 64)))
-	}
-	return runs
-}
-
 // recallPlants are the rules of the recall model whose loss scripts/conform.sh plants recall
 // expects its check to reject the script for.
 var recallPlants = []struct {
@@ -745,6 +710,7 @@ func TestConformScriptedRecall(t *testing.T) {
 	cutToCut(t).write(t, "recall-scripted-cut-to-cut")
 	cutPastCommit(t, plants{}).write(t, "recall-scripted-cut-past-commit")
 	lateGrowth().write(t, "recall-scripted-late-growth")
+	lateTimes().write(t, "recall-scripted-late-times")
 	syncBeside(t, false).write(t, "recall-scripted-sync-beside-commit")
 	syncBeside(t, true).write(t, "recall-scripted-sync-beside-truncate")
 	lateWriter(t).write(t, "recall-scripted-late-writer")
@@ -799,8 +765,8 @@ func TestRecallPlantsKeepTraces(t *testing.T) {
 	latePeer().write(t, "recall-plant-freesUnderPeer")
 	refusedLanded().write(t, "recall-plant-refusesLanded")
 	refusedCut().write(t, "recall-plant-refusesCut")
-	for name, f := range lateCuts() {
-		f.write(t, "recall-plant-cutsAfter"+name)
+	for name, f := range lateLandings() {
+		f.write(t, "recall-plant-"+name)
 	}
 	settleTwice(t).refusing().write(t, "recall-plant-refusesSettled")
 	unansweredSynced().write(t, "recall-plant-syncsUnanswered")
