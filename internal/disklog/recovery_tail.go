@@ -58,11 +58,18 @@ type laneScan struct {
 // take puts the next record in LSN order into the chain, or past its end.
 func (r *Recovery) take(ctx *core.Context, d *DecodedRecord, seg, block uint32, merge, torn bool, out *Output) {
 	lsn := d.Record.LSN
-	for g := r.expected; g < lsn && !r.gapped && r.vouched(g) && r.fillHoles(g, g+1); g++ {
+	for g := r.expected; g < lsn && !r.gapped && (r.vouched(g) || r.gaveUp(g)) && r.fillHole(g); g++ {
 		r.lose(g, g+1)
 		r.expected++
 	}
 	switch {
+	case torn && !r.gapped && lsn == r.expected && r.gaveUp(lsn):
+		// In doubt, it would end the log before a record that an earlier start's dead header hides.
+		r.holes = append(r.holes, hole{seg: seg, block: block, img: d.markBlock(recordMagic), lo: lsn, hi: lsn, used: true, lost: lsn, own: true})
+		r.leaveSlots(d)
+		r.lose(lsn, lsn+1)
+		r.expected++
+		return
 	case torn || r.gapped:
 	case lsn == r.expected:
 		r.keep(d)
@@ -116,18 +123,21 @@ type hole struct {
 	seg    uint32
 	lo, hi uint64
 	used   bool
-	// lost is the LSN fillHoles used the hole for. block is the place's first block, or with ents the blob block that
-	// failed, and img what it read as, nil when its read failed.
+	// lost is the LSN fillHole used the hole for, and own whether a rotted header proved that one durable. block is the
+	// place's first block, or with ents the blob block that failed, and img what it read as, nil when its read failed.
 	lost  uint64
+	own   bool
 	block uint32
 	img   []byte
 	// rot is the LSN of the header that failed here when its first sector rotted after it landed, else 0: the one it
-	// had when proven, or once fillHoles took the hole for it, else as it reads.
+	// had when proven, else as it reads.
 	rot    uint64
 	proven bool
 	// first, unless 0, is the first of the commit_depth LSNs that header may have had, when it reads one it cannot have
-	// had and no missing LSN took the hole yet.
+	// had.
 	first uint64
+	// dead, unless 0, is the lost LSN the dead header here names.
+	dead uint64
 	// ents is the entries of the record here whose header checked and a blob block failed, else nil.
 	ents []Entry
 }
@@ -162,6 +172,12 @@ func (r *Recovery) rotted(g uint64) bool {
 // for a round that was in flight costs a refill, and a lost one unreported an acknowledged write. It cannot have had g
 // when it names an older LSN durable than a record before g does.
 func (r *Recovery) rottedAt(h *hole, g uint64) bool {
+	if h.used && (h.own || h.lost == g) {
+		return h.own && h.lost == g
+	}
+	if r.strayDead(h) {
+		return !h.used && h.lo <= g && g <= h.hi && !r.landed(g)
+	}
 	return h.rot == g || h.first > r.keptDurable && h.first <= g && g-h.first < uint64(r.cfg.CommitDepth) &&
 		!slices.ContainsFunc(r.found, func(f foundHeader) bool { return f.lsn == g })
 }
@@ -274,8 +290,8 @@ func (r *Recovery) badHeader(s int, seg, pos uint32, rot uint64, img []byte) {
 		hdr, depth := img[:min(len(img), int(binary.LittleEndian.Uint16(img[recHeaderBlocks:]))*core.BlockSize)], uint64(r.cfg.CommitDepth)
 		first := binary.LittleEndian.Uint64(img[recDurable:]) + 1
 		if isDead(img, Place{LogID: r.sb.LogID, Seq: r.segs[seg].seq, Offset: pos}) {
-			h.proven = true
-			r.gone = append(r.gone, LostAt{LSN: binary.LittleEndian.Uint64(img[recLSN:]), LBA: r.sb.LBA(seg, pos)})
+			h.proven, h.dead = true, binary.LittleEndian.Uint64(img[recLSN:])
+			r.gone = append(r.gone, LostAt{LSN: h.dead, LBA: r.sb.LBA(seg, pos)})
 		} else if lsn := provenLSN(hdr, depth); lsn != 0 {
 			h.rot, h.proven = lsn, true
 		} else if sectorRotted(hdr) && (rot < first || rot-first >= depth) {
@@ -302,7 +318,7 @@ func (r *Recovery) placeHoles(s int, lsn uint64) {
 // that names no LSN, one that names another.
 func (r *Recovery) rank(h *hole, m uint64) int {
 	switch rotted := r.rottedAt(h, m); {
-	case rotted && h.proven:
+	case rotted && h.proven && h.rot == m:
 		return 0
 	case rotted:
 		return 1
@@ -312,34 +328,34 @@ func (r *Recovery) rank(h *hole, m uint64) int {
 	return 3
 }
 
-// fillHoles reports whether each missing LSN from g up to lsn has an unused hole placed to hide it,
-// and uses them, those likeliest to have hidden it first (rank): a hole elsewhere in the log hides no record of
-// these LSNs.
-func (r *Recovery) fillHoles(g, lsn uint64) bool {
-	var pick []int
-	for m := g; m < lsn; m++ {
-		best, rank := -1, 0
-		for i := range r.holes {
-			h := &r.holes[i]
-			if h.used || h.lo > m || m > h.hi || slices.Contains(pick, i) {
-				continue
-			}
-			if n := r.rank(h, m); best < 0 || n < rank {
+// fillHole uses for lost LSN g a hole placed to hide it, the one likeliest to have (rank), and reports whether there is
+// one: a hole elsewhere in the log hides no record of g. One used for another LSN counts when that one has a further
+// hole to go to, so the order the LSNs are taken in leaves none without.
+func (r *Recovery) fillHole(g uint64) bool { return r.fill(g, r.rotted(g), make([]bool, len(r.holes))) }
+
+// fill is fillHole for an LSN a rotted header proves durable if own is set; asked is the used holes tried already.
+func (r *Recovery) fill(g uint64, own bool, asked []bool) bool {
+	best, rank := -1, 0
+	for i := range r.holes {
+		if h := &r.holes[i]; !h.used && h.lo <= g && g <= h.hi {
+			if n := r.rank(h, g); best < 0 || n < rank {
 				best, rank = i, n
 			}
 		}
-		if best < 0 {
-			return false
-		}
-		pick = append(pick, best)
 	}
-	for k, i := range pick {
-		h := &r.holes[i]
-		if m := g + uint64(k); r.rottedAt(h, m) {
-			h.rot = m
+	for i := 0; best < 0 && i < len(r.holes); i++ {
+		if h := &r.holes[i]; h.lo <= g && g <= h.hi && !asked[i] {
+			asked[i] = true
+			if r.fill(h.lost, h.own, asked) {
+				best = i
+			}
 		}
-		h.used, h.first, h.lost = true, 0, g+uint64(k)
 	}
+	if best < 0 {
+		return false
+	}
+	h := &r.holes[best]
+	h.used, h.lost, h.own = true, g, own
 	return true
 }
 
@@ -390,7 +406,7 @@ func (r *Recovery) Headerless() (lsn uint64) {
 // replay cannot miss a record of a segment the table lists without ending before it.
 func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
 	r.dropPastBlanks()
-	for g := r.expected; (r.rotted(g) || r.markDurable >= g && !r.deafToMarks) && r.fillHoles(g, g+1); g++ {
+	for g := r.expected; (r.rotted(g) || r.gaveUp(g) || r.markDurable >= g && !r.deafToMarks) && r.fillHole(g); g++ {
 		r.lose(g, g+1)
 		r.expected++
 	}
@@ -508,13 +524,17 @@ func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
 
 // unprovenLost is the newest lost LSN that only a header past the end proves durable, 0 for none: recovery
 // erases that header, so the next start would find the LSN missing with nothing to prove it, and end the log there.
+// The dead header of a later one proves it too (gaveUp).
 func (r *Recovery) unprovenLost() (lsn uint64) {
-	for _, l := range r.lost {
-		if max(r.keptDurable, r.markDurable) < l.LSN && r.manifestPos.LSN < l.LSN && !r.rotted(l.LSN) {
-			lsn = l.LSN
+	for _, l := range slices.Backward(r.lost) {
+		if r.rotted(l.LSN) {
+			break
+		}
+		if max(r.keptDurable, r.markDurable) < l.LSN && r.manifestPos.LSN < l.LSN {
+			return l.LSN
 		}
 	}
-	return lsn
+	return 0
 }
 
 // markProof has a header past the end that names lost LSN l durable marked in doubt in place of its erasure, a mark

@@ -54,6 +54,34 @@ func isDead(img []byte, at Place) bool {
 	return bytes.Equal(img[:core.BlockSize], deadHeader(img[:core.BlockSize], at, binary.LittleEndian.Uint64(img[recLSN:])))
 }
 
+// landed reports that a lane's scan found the header of LSN lsn whole.
+func (r *Recovery) landed(lsn uint64) bool {
+	return slices.ContainsFunc(r.lanes, func(st laneScan) bool {
+		return slices.ContainsFunc(st.tail, func(t tailRecord) bool { return t.lsn == lsn })
+	})
+}
+
+// strayDead reports a dead header at a place that did not hold the record it names, which this start found whole, or
+// which cannot lie between the records around the place. An earlier start wrote it over every place that may have
+// held that record, and a power cut kept the rest from landing, so what the place did hold no start has told of.
+func (r *Recovery) strayDead(h *hole) bool {
+	return h.dead > r.minReplay && (h.dead < h.lo || h.dead > h.hi || r.landed(h.dead))
+}
+
+// gaveUp reports a dead header that shows a start took a record of LSN g or later for durable: the one it names, or,
+// where that lay elsewhere, the one the place held.
+func (r *Recovery) gaveUp(g uint64) bool {
+	return slices.ContainsFunc(r.holes, func(h hole) bool {
+		switch {
+		case h.used || h.dead == 0 || max(h.dead, h.hi) < g:
+			return false
+		case r.strayDead(&h):
+			return h.hi >= g
+		}
+		return h.dead >= g
+	})
+}
+
 // again has lane s read block pos of seg from the disk again before its scan believes img, what it read there: once, as
 // past the last header it finds the lane writes over what there is, and every rereadEvery until the start's rereadFor is
 // spent when the read failed (unread) or a second one gave other bytes. The same bad bytes twice are what the disk holds.
@@ -217,8 +245,12 @@ func (r *Recovery) Overwritten() (at []LostAt) {
 	return at
 }
 
-// GivenUp is Overwritten and every dead header an earlier start left that this one found.
-func (r *Recovery) GivenUp() []LostAt { return append(slices.Clone(r.gone), r.Overwritten()...) }
+// GivenUp is Overwritten and every dead header an earlier start left that this one found, but for those of a record it
+// found whole elsewhere.
+func (r *Recovery) GivenUp() []LostAt {
+	gone := slices.DeleteFunc(slices.Clone(r.gone), func(l LostAt) bool { return l.LSN > r.minReplay && r.landed(l.LSN) })
+	return append(gone, r.Overwritten()...)
+}
 
 // LostAt is a block that may have held lost record LSN.
 type LostAt struct {
