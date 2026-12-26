@@ -1,0 +1,77 @@
+DO NOT LAND at 9c0266902: findings 1 and 2. Both have a one-line fix, tried below. Nothing found that is worse for a user than 05fb4e19f.
+
+Subject: ed529f92d^..9c0266902 and its join with the 14 below. My tests: $S/review-fsclient-tests.patch (git apply on 9c0266902; files internal/fsclient/rv_*_test.go).
+base = 05fb4e19f, main = be0e73cf8. All below was run unless it says "read".
+
+1. BLOCKING (by the brief: a loss a commit says it closes; base and main lose it too). A posix_fallocate that grows the file, built again, still (a zero range takes the same path, read)
+   loses a synced write.
+   Where: internal/fsclient/nodes.go:493 (tookLeft) with ns.go:543.
+   Order: the fallocate's first copy is held. Another node's truncate has it built again, and it lets go of the file while it waits for the purge. A program
+   there writes past the fallocate's end and is answered, so the call is built again to cover that. The first copy lands, with the smaller size, and its record
+   answers. ns.go:543 had set since to nothing, as for a truncate, and tookLeft leaves since alone for every call with AttrSize. The claim on the later
+   write goes. The next fsync returns 0. Another node reads "newer" of "newer56789".
+   Commit b78184fc4 names fallocate among the calls it cures ("Now ... a truncate, a fallocate or a raise reads the attributes again"), and has no script for it.
+   Its foreign() entry for FALLOCATE can be taken out and no scripted test fails.
+   Repro: go test ./internal/fsclient -run TestRvAnFsyncCoversAWriteBesideAnFallocateWhoseFirstCopyLandedLate  (its case without the late copy passes)
+   Fix tried: in tookLeft's condition add "|| o.req.Opcode == fuseproto.OpFallocate". An fallocate cuts nothing, so it must keep what it did not store.
+
+2. BLOCKING (a check made weaker; base refuses this run). The trace check passes a daemon whose fsync returns 0 over a write it never committed, after
+   a utimes that got no answer.
+   Where: models/recall/trace_recall.tla:152 (a call with no answer stays) with :272-277 (TimesLand). From a202d1b5e; 9c0266902 tightened the cuts and left this.
+   Run: node 7's utimes gets no answer. Then it writes, is answered, and an fsync returns 0 with no commit sent. The check lets the old utimes land after the write
+   and take its mark, so nothing is owed. The utimes' Txn went out before the write and can't carry it.
+   Repro: CONFORM_DIR=d go test ./internal/fsclient -run TestRvConformLateLandings; scripts/conform.sh d/recall-rv-times-takes-later-write.trace: "ok" here, "no step for
+   line 15" on base. With the utimes refused in place of unanswered, both refuse it.
+   Fix tried ($S/rv2/trace_fix.diff): where a.since # 0, TimesLand takes the size but leaves mark. It refuses that run, and one more that base passes too (the same with
+   the utimes answered after the write). The 16 scripted right runs and the recall mixed and truncate runs on 8 fresh seeds from 48812305 pass with it.
+   This run belongs among the plants.
+   Same freedom, no loss behind it: a truncate up with no answer may land after another node's call moved the ctime, which Extend compares (ComparesAll names
+   cuts alone). recall-rv-growth-after-ctime and -after-times pass here, base refuses both. The file only grows by zeros. FOLLOW-UP.
+
+3. FOLLOW-UP (better than base, a step back from a72aec502). The #550 symptom is left in one case: a raise built again whose answer was lost.
+   Where: nodes.go:495, "if o.req.Opcode != OpWrite". The raise stored the size of an earlier append; its record answers; the claim stays. Another node's lower truncate
+   does not show here until a commit or the drain. a72aec502 passes, base shows it in every case.
+   Repro: -run TestRvARaiseBuiltAgainEndsTheClaimItStored
+   Fix tried with that of 1: drop the condition, so carries() goes by the size just read, as for the other calls. All 847 scripted tests I ran pass with both fixes, as do my
+   repros and 6,000 random orders.
+
+4. FOLLOW-UP, docs and the commit message (item 6). The fault left open is as old as they say (base and main alike), and the statement that nothing synced is lost held in all
+   orders. Two things are not right:
+   - "Rare, as all of it must fall between B's look and its commit": the commit comes when B's program syncs. B wrote past the place and does not sync for an
+     hour: the window is that hour. Repro: -run TestRvOldBytesAfterATruncateToTheSizeTheFileHas -v  (prints "oldoldold" where B wrote first).
+   - It is not only a truncate "to the size it already had". One to any size from the committed size up to the lost bytes leaves them too, and most of the hits were
+     of that kind. freeing-space.md:159 and guarantees.md:86 should say so. For guarantees.md: "..., in a rare case even after a program set the file's size
+     below them" is shorter and true.
+   How often: 1 in about 2,200 to 5,000 of my random orders with a daemon's death.
+
+5. NIT, rules no test holds (item 7). 19 mutants of the code, each over 847 scripted tests; 8 of the trace check over its six recordings.
+   Not held: foreign() for FALLOCATE (finding 1); foreign() true for every record, not only of a call built again (costs a read, no more);
+   the UniqueResend clause in tookLeft; the carries line there, with or without its condition (finding 3).
+   In the trace check: the "resize" and the "times" clause of ComparesAll, and Changed after a GapSettle.
+   Held: the mapped flag at both places, foreign() for SETATTR, WRITE, FLUSH and FSYNC, recommit for a raise, n.busy == o, the AttrSize clause, all four rules of
+   099e22b59, a.s < a.c, Changed after a commit, a truncate and a utimes, and landing late at all.
+
+6. NIT: the plant cutsAfterOwnTruncate is refused with the new rule taken out too: the next truncate's own line ends the older one. So it holds nothing of 9c0266902.
+   The other four are refused for the reason they name: each passes once its part of the rule is out. lateCut is now cutsAfterCommit.
+
+The brief's questions
+1. Calls left out: COPY_FILE_RANGE writes as a WRITE, so it is covered (read). LINK, RENAME and O_TRUNC take nothing from what they built when a record answers (read). A drain and the
+   mount's own commits have no replay ID (read). No attribute check is final, so no recorded failure reaches the wider foreign() (read). recommit can't go round: with no
+   ID nothing is replayed (read). A truncate with the mtime in one SETATTR, as knfsd sends, goes the utimes way and keeps its size (run).
+2. Right. Linux v6.18 fs/fuse/file.c sets FUSE_WRITE_CACHE at one place, writeback, with no open flags (read). 4,802 mixes of direct, buffered and mapped WRITEs through two handles
+   before a failed ring write: the undoing cut nothing (run). No seeded run can meet this: internal/sim's kernel never sends such a WRITE (read).
+3. Every place that writes the prepared note holds the file, but count (which adds) and cutTo (read). No holder's note lost in the orders below.
+4. Findings 2 and 6. The other freedoms (a cut to the committed size, since) let through no wrong run I could name.
+5. The authors are right. Two real daemons in place of the raw call, up to two calls each at once, late copies, lost answers; what is checked is each synced write and each
+   byte a truncate should have cut (rv_two_test.go):
+     no death                       30,000 orders + 5,000   nothing
+     n0's session and daemon die    20,000 from 970075531   0 synced writes lost, 4 of the open fault
+     n0's daemon replaced up to     20,000 from 551200000   0 synced writes lost, 9 of the open fault
+       twice, its calls sent again
+   Base on that last set: 19 synced writes lost, 9 of the open fault. So the lane closes what these orders reach. They never reached findings 1 or 3; the scripts do.
+   The orders were not run on 8799, 9014 and 11314, which mean nothing for another test.
+
+Fresh seeds, first 341363165, 200 each, passed: the crash run and its Copying, WritingBack and ClosingSilently variants, the lock, hand-on, undo and moving-directories runs. 1,600 seeds in all.
+
+Not checked: the full TLC runs, the round, lint, a real mount, the packages that use fsclient; the whole fsclient suite (I left out the seeded and the slowest tests in the mutant runs).
+A rename built again and answered by an earlier copy's failure, which the authors left open, was not looked at.

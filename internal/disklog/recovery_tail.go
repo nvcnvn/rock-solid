@@ -164,7 +164,12 @@ func (r *Recovery) lose(g, lsn uint64) {
 
 // rotted reports a header of missing LSN g whose first sector rotted after it landed.
 func (r *Recovery) rotted(g uint64) bool {
-	return slices.ContainsFunc(r.holes, func(h hole) bool { return r.rottedAt(&h, g) })
+	for i := range r.holes {
+		if r.rottedAt(&r.holes[i], g) {
+			return true
+		}
+	}
+	return false
 }
 
 // rottedAt reports that the header that failed at h rotted and was missing LSN g's, or may have been: one whose LSN no
@@ -176,7 +181,7 @@ func (r *Recovery) rottedAt(h *hole, g uint64) bool {
 		return h.own && h.lost == g
 	}
 	if r.strayDead(h) {
-		return !h.used && h.lo <= g && g <= h.hi && !r.landed(g)
+		return !h.used && h.lo <= g && g <= h.hi && !r.landed[g]
 	}
 	return h.rot == g || h.first > r.keptDurable && h.first <= g && g-h.first < uint64(r.cfg.CommitDepth) &&
 		!slices.ContainsFunc(r.found, func(f foundHeader) bool { return f.lsn == g })

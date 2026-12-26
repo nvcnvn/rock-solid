@@ -1,0 +1,14 @@
+diff --git a/models/recall/trace_recall.tla b/tmp/claude-0/s/292601881016/scratchpad/rv2/trace_fix.tla
+index d64afd2d1..a03261c74 100644
+--- a/models/recall/trace_recall.tla
++++ b/tmp/claude-0/s/292601881016/scratchpad/rv2/trace_fix.tla
+@@ -272,7 +272,8 @@ OpenLands(n) ==
+ TimesLand(n) ==
+     LET a == ask[n]
+     IN  /\ a.tx = "times" /\ size = a.c
+-        /\ IF mark[n] THEN SetTimes(n) /\ size' = a.s /\ AsStep /\ took' = "SetTimes"
++        /\ IF mark[n] THEN /\ SetTimes(n) /\ size' = a.s /\ took' = "SetTimes"
++                           /\ IF a.since = 0 THEN AsStep ELSE InSteps /\ UNCHANGED mark
+                       ELSE Same /\ took' = "stutter"
+         /\ AskChanged(n, Left(n, [a EXCEPT !.tx = "done"]))
+ 

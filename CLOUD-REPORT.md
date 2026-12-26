@@ -1,11 +1,11 @@
-RUNNING. Handoff from the cloud coordinator to a new coordinator session on the Mac. State of 2026-12-26, 02:50 UTC (09:50 +07).
+RUNNING. Handoff from the cloud coordinator to a new coordinator session on the Mac. State of 2026-12-26, 05:15 UTC (12:15 +07).
 
 This page and `cloud-handoff/` are the last commit of `claude/cool-knuth-i9xqca`; drop every commit that touches only them before landing. The cloud session goes on working and pushes
 here, so fetch before you act and read this page again. `$S` in the files of `cloud-handoff/` is a folder of the cloud machine that you can't reach; what matters of it is in that folder.
 
 # Do first
-1. **Do not ship batch1225z (w, x, y, z; `05fb4e19f`), nor resume the old "Checklist run" session, which was about to.** Its commit `8f15ffc19` (#405) can lose an acknowledged write with no word, which main does not do:
-   two log headers unreadable at a start, and a power cut in that start. The repair is `8abb982d7`; its review is done and says DO NOT LAND as it is (below). Set the lane's note to that.
+1. **Do not ship batch1225z (w, x, y, z; `05fb4e19f`) alone, nor resume the old "Checklist run" session, which was about to.** Its commit `8f15ffc19` (#405) can lose an acknowledged write with no word, which main does not do.
+   Ship it with the repair on top: **`9c08864db`**, one commit directly on `05fb4e19f`, reviewed twice, second verdict LAND. It is in this branch's history under that id. Set the lane's note to that. It still needs what the cloud can't do: pregate, round and gate of the 43 commits.
 2. Read the project's handoff folder, newest first: `resume-2026-12-25b.md` and `later.md`. They hold what this page can't know.
 3. See what the power cut left: `git worktree list`, `git status` in each. Only on the Mac, never pushed: `nextup` (dd6863bfc), `batch1225aa` (3517dcc7c), and the session `pagesz` that was moving peering in pages onto z (branch `pagesjoin`,
    brief `brief-pagesz.md`, stopped about 15 minutes in). The scratchpad under /private/tmp may be gone after the restart; commits are safe in the repository.
@@ -14,7 +14,7 @@ here, so fetch before you act and read this page again. `$S` in the files of `cl
 # Who does what, so nothing is done twice
 | Cloud session (keeps going) | Mac session |
 |---|---|
-| disklog: the repair of `8abb982d7`, its second review, then #531 and #559 with their review's findings | landing: everything that needs `lane.py ship` and `land.sh` |
+| disklog: two older faults of the log's start on top of the repair, then #531 and #559 with their review's findings | landing: everything that needs `lane.py ship` and `land.sh` |
 | fsclient: #556 and #550 with their reviews' findings, and the review of that lane | #551, #524, #553, peering in pages (#466, #490), #454, the two unfiled bugs below |
 
 If the cloud session has pushed nothing here for three hours, take its half over too: the briefs are `cloud-handoff/disklog.md` and `fsclient.md`.
@@ -22,11 +22,11 @@ If the cloud session has pushed nothing here for three hours, take its half over
 # State of each piece
 | Piece | Commits | Verdict | Left to do |
 |---|---|---|---|
-| z | `05fb4e19f`, 42 commits on be0e73cf8 | waits for the disk log repair | Its owed model checks are done: all 379 configurations its models affect have passed. Passes are cached at GitHub, and the repair changes no model, so they stand. |
-| disk log, data loss | `8abb982d7` on z | DO NOT LAND as it is | It loses nothing silently in 15,000 damaged-disk histories (z: 11). Two regressions against z, both small: a start names records lost that never existed, and starts after thousands of bad blocks take over 20 s. An author is on them, brief `disklog2.md`; the amended commit is what the landing waits for. `review-disklog.txt`. |
+| z | `05fb4e19f`, 42 commits on be0e73cf8 | ship with the repair on top | Its owed model checks are done: all 379 configurations its models affect have passed. Passes are cached at GitHub, and the repair changes no model, so they stand. |
+| disk log, data loss | `9c08864db` on z (replaces `8abb982d7`) | LAND | Both regressions of the first review are gone. In 15,000 fresh damaged-disk histories 8 lose a record silently, each of them on z too; z has 17. What is left is the two older faults below, whose fixes are written (`06d32f765`, `0eaf9229a`, not pushed) and not reviewed. `review-disklog-2.txt`. |
 | #531, #559 | `5095b67e2^..66983feba` | LAND, with follow-ups | goes on top of the repair; `cloud/review-logjoin` |
 | #556 | `9c07aa929`, `76bb8e83e` | LAND | on this branch, with fixes for the two older losses of synced writes its review found |
-| #550 | `5d522e527^..8025d09e3` | blocker repaired here, not reviewed | on this branch, with the repair and the review's follow-ups |
+| #550, and the fixes on both | on this branch, up to `f1616c59a` | DO NOT LAND | A synced write is still lost beside a growing `fallocate` whose first copy lands late, and the trace check of models/recall became too lenient. An author is on both, brief `fsclient3.md`; `review-fsclient.txt`. Of its 96 recall model checks 16 passed (to run again, their passes were not saved) and 80 are running. |
 | #553 | `12bf62519`, `bee430dce` | LAND | follow-ups F1 to F5: `cloud/review-poolfix`. Seven of its tests are red on purpose. |
 | #520, #524, #554 | `d4e4b8e0e`, `55a4674c3`, `71504144c` | LAND | a pool's split still leaves #524: call `LandCopy` where `splitOff` drops recoveries (tried by the reviewer), or leave #524 open; `cloud/review-refill2` |
 | #551 | `a1d23b0de`, `ae3d653ec` | DO NOT LAND | ask that a write's entries lie in rising LSN order, else doubt (tried by the reviewer); `cloud/review-midpart` |
@@ -41,7 +41,7 @@ If the cloud session has pushed nothing here for three hours, take its half over
 - **A rotted newest header behind a record with bad data:** an acknowledged record is gone with no word, on main too. With the cloud session. Finding 5.
 
 # This branch
-`claude/cool-knuth-i9xqca` = z, then #556 and #550 with their fixes, and `8abb982d7`. It is a backup and a place to pick from, not a branch to land: neither lane has passed its review.
+`claude/cool-knuth-i9xqca` = z, then #556 and #550 with their fixes, and a merge of `9c08864db`. It is a backup and a place to pick from, not a branch to land: take `9c08864db` by its id; the file client has not passed its review.
 
 # What the cloud session changed outside its machine
 It pushed this branch and started `try` runs of model checks at `05fb4e19f` on hosted runners, plus the one probe on `rs-mac`. No issue, comment, pull request or gate.

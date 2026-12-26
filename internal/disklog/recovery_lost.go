@@ -54,32 +54,32 @@ func isDead(img []byte, at Place) bool {
 	return bytes.Equal(img[:core.BlockSize], deadHeader(img[:core.BlockSize], at, binary.LittleEndian.Uint64(img[recLSN:])))
 }
 
-// landed reports that a lane's scan found the header of LSN lsn whole.
-func (r *Recovery) landed(lsn uint64) bool {
-	return slices.ContainsFunc(r.lanes, func(st laneScan) bool {
-		return slices.ContainsFunc(st.tail, func(t tailRecord) bool { return t.lsn == lsn })
-	})
-}
-
 // strayDead reports a dead header at a place that did not hold the record it names, which this start found whole, or
-// which cannot lie between the records around the place. An earlier start wrote it over every place that may have
-// held that record, and a power cut kept the rest from landing, so what the place did hold no start has told of.
+// which lies past the record behind the place. An earlier start wrote it over every place that may have held that record,
+// and a power cut kept the rest from landing, so what the place did hold no start has told of. One that names an LSN
+// before the place's range, not found, is none: a later record of the lane went in front of the place, so this start
+// calls that LSN lost, and the place may never have held anything.
 func (r *Recovery) strayDead(h *hole) bool {
-	return h.dead > r.minReplay && (h.dead < h.lo || h.dead > h.hi || r.landed(h.dead))
+	return h.dead > r.minReplay && (h.dead > h.hi || r.landed[h.dead])
 }
 
 // gaveUp reports a dead header that shows a start took a record of LSN g or later for durable: the one it names, or,
 // where that lay elsewhere, the one the place held.
 func (r *Recovery) gaveUp(g uint64) bool {
-	return slices.ContainsFunc(r.holes, func(h hole) bool {
-		switch {
-		case h.used || h.dead == 0 || max(h.dead, h.hi) < g:
-			return false
-		case r.strayDead(&h):
-			return h.hi >= g
+	for i := range r.holes {
+		h := &r.holes[i]
+		if h.used || h.dead == 0 {
+			continue
 		}
-		return h.dead >= g
-	})
+		proves := h.dead
+		if r.strayDead(h) {
+			proves = h.hi
+		}
+		if proves >= g {
+			return true
+		}
+	}
+	return false
 }
 
 // again has lane s read block pos of seg from the disk again before its scan believes img, what it read there: once, as
@@ -248,7 +248,7 @@ func (r *Recovery) Overwritten() (at []LostAt) {
 // GivenUp is Overwritten and every dead header an earlier start left that this one found, but for those of a record it
 // found whole elsewhere.
 func (r *Recovery) GivenUp() []LostAt {
-	gone := slices.DeleteFunc(slices.Clone(r.gone), func(l LostAt) bool { return l.LSN > r.minReplay && r.landed(l.LSN) })
+	gone := slices.DeleteFunc(slices.Clone(r.gone), func(l LostAt) bool { return l.LSN > r.minReplay && r.landed[l.LSN] })
 	return append(gone, r.Overwritten()...)
 }
 

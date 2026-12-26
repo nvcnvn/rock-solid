@@ -219,7 +219,8 @@ type Recovery struct {
 
 	durable     uint64
 	erase, dead []foundHeader
-	gone        []LostAt // dead headers found
+	gone        []LostAt        // dead headers found
+	landed      map[uint64]bool // LSNs a lane's scan found the header of whole
 	eraseLeft   int
 	resume      []cursor
 	quarantined []uint32
@@ -749,7 +750,7 @@ func (r *Recovery) Replay(ctx *core.Context, out *Output) error {
 		return nil
 	}
 	r.early = r.reopenedFirst()
-	r.lanes = make([]laneScan, lanes)
+	r.lanes, r.landed = make([]laneScan, lanes), map[uint64]bool{}
 	for i := range r.lanes {
 		r.lanes[i] = laneScan{segs: r.replaySegments(i), pos: 1}
 		if len(r.lanes[i].segs) > 0 && !r.window(ctx, i, r.maxHeader, out) {
@@ -758,15 +759,6 @@ func (r *Recovery) Replay(ctx *core.Context, out *Output) error {
 	}
 	r.pumpReplay(ctx, out)
 	return nil
-}
-
-// window gives scan i a read window of its own of blocks blocks, past the two recovery starts with.
-func (r *Recovery) window(ctx *core.Context, i int, blocks uint32, out *Output) bool {
-	if err := r.takeWindow(ctx, i, blocks); err != nil {
-		r.fail(ctx, err, out)
-		return false
-	}
-	return true
 }
 
 // replaySegments starts lane i at the last of its segments whose first record is at or before
@@ -957,6 +949,7 @@ func (r *Recovery) advance(ctx *core.Context, s int, out *Output) {
 		lsn := h.Record.LSN
 		r.maxKnown = max(r.maxKnown, lsn)
 		st.tail = append(st.tail, tailRecord{seg: seg, lsn: lsn, end: pos + n})
+		r.landed[lsn] = true
 		st.pos = pos + n
 		if err != nil {
 			bad.lo, bad.hi, bad.ents = lsn, lsn, blobLost(&d, err)

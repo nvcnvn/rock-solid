@@ -1,0 +1,784 @@
+diff --git a/internal/fsclient/rv_conf_test.go b/internal/fsclient/rv_conf_test.go
+new file mode 100644
+index 000000000..2396effea
+--- /dev/null
++++ b/internal/fsclient/rv_conf_test.go
+@@ -0,0 +1,19 @@
++package fsclient
++
++import (
++	"slices"
++	"testing"
++
++	"github.com/nvcnvn/rock-solid/internal/trace"
++)
++
++// Runs a check of models/recall has to refuse: a call that got no answer lands after what the store would refuse it for, or takes
++// with it what the node wrote after it was sent.
++func TestRvConformLateLandings(t *testing.T) {
++	sync, synced := uint64(trace.FileSync), uint64(trace.FileSynced)
++	lost := [][4]uint64{{7, stepSent, 64, 0}, {7, stepWrote, 64, 1}, {7, sync, 40, 0}, {7, synced, 40, 0}}
++	written(slices.Concat(gaveUp(stepTimes, 128), lost)).write(t, "recall-rv-times-takes-later-write")
++	written(slices.Concat(gaveUp(stepTimes, 128)[:9], [][4]uint64{{7, stepRefused, stepTimes, 0}}, lost)).write(t, "recall-rv-times-refused-control")
++	written(slices.Concat(gaveUp(stepResize, 192), [][4]uint64{{8, stepResize, 128, 128}, {8, stepTruncated, 128, 0}}, commits(8, 192, 192))).write(t, "recall-rv-growth-after-ctime")
++	written(slices.Concat(gaveUp(stepResize, 192), [][4]uint64{{8, stepTimes, 128, 128}, {8, uint64(trace.FileTimed), 128, 0}}, commits(8, 192, 192))).write(t, "recall-rv-growth-after-times")
++}
+diff --git a/internal/fsclient/rv_fa_test.go b/internal/fsclient/rv_fa_test.go
+new file mode 100644
+index 000000000..6bf044fd5
+--- /dev/null
++++ b/internal/fsclient/rv_fa_test.go
+@@ -0,0 +1,94 @@
++package fsclient
++
++import (
++	"testing"
++
++	"go.etcd.io/raft/v3"
++
++	"github.com/nvcnvn/rock-solid/internal/core"
++	"github.com/nvcnvn/rock-solid/internal/fuseproto"
++	"github.com/nvcnvn/rock-solid/internal/meta"
++)
++
++// posix_fallocate(f, 0, last+8) grows the file; its first copy is held and lands late, after the call was built again over a later
++// write of the node's that ends past it. The fsync returns 0, so another node reads that write.
++func TestRvAnFsyncCoversAWriteBesideAnFallocateWhoseFirstCopyLandedLate(t *testing.T) {
++	const last = 3 * core.ChunkSize
++	for _, late := range []bool{false, true} {
++		h := newMount(t, Config{})
++		h.mkdir(meta.RootInode, "warm")
++		ino, _ := h.beside(5).create(meta.RootInode, "f")
++		a := h.attr(ino)
++		a.Size, a.AllocEnd, a.HoleLo, a.HoleHi = last+5, 4, 1, 3
++		h.setAttr(ino, a)
++		h.entry(h.lookup(meta.RootInode, "f"))
++		fh := h.open(ino).Fh
++		any := func(*meta.Txn) bool { return true }
++		h.held = true
++		u := h.send(fuseproto.Request{Opcode: fuseproto.OpFallocate, NodeID: ino, Fh: h.m.nextFh, Offset: 0, Length: last + 8})
++		var attrs, entry Read
++		for len(h.reads) < 2 { // The FALLOCATE's own fetch, then the attributes beside the purge entry.
++			if len(h.reads) == 1 {
++				h.step()
++			}
++		}
++		attrs, entry = h.reads[0], h.reads[1]
++		h.reads = nil
++		h.answerRead(entry)
++		h.cutElsewhere(ino, last+3)
++		h.answerRead(attrs)
++		first := h.until(any)
++		if first.Txn == nil {
++			t.Fatal("no Txn")
++		}
++		copied := copyOf(first.Txn)
++		h.m.TxnDone(&h.ctx, first.Token, nil, raft.ErrProposalDropped, &h.out)
++		s := h.until(any)
++		r := h.apply(s.Txn)
++		if r.FailedCheck < 0 {
++			t.Fatal("landed over the purge")
++		}
++		h.m.TxnDone(&h.ctx, s.Token, &r, nil, &h.out)
++		h.serve()
++		for range 2 {
++			h.step()
++		}
++		h.m.Drain(&h.ctx, h.ask(ino), &h.out)
++		h.serve()
++		for range 5 {
++			h.step()
++		}
++		h.purgeNow(ino)
++		polls := h.reads
++		h.reads = nil
++		w := h.write(ino, fh, last+3, []byte("newer56789"))
++		for range 10 {
++			h.step()
++		}
++		h.ok(w)
++		h.reads = polls
++		again := h.until(any)
++		if again.Txn == nil {
++			t.Fatal("not built again")
++		}
++		if late {
++			if r := h.apply(copied); r.FailedCheck != -1 || r.Replayed {
++				t.Fatalf("first copy, late: %+v", r)
++			}
++		}
++		r = h.apply(again.Txn)
++		if r.Replayed != late {
++			t.Fatalf("again: %+v", r)
++		}
++		h.m.TxnDone(&h.ctx, again.Token, &r, nil, &h.out)
++		h.held = false
++		h.until(never)
++		h.ok(u)
++		h.ok(h.sync(fuseproto.OpFsync, ino, fh))
++		o := otherNode(h)
++		o.entry(o.lookup(meta.RootInode, "f"))
++		if got := string(o.read(ino, o.open(ino).Fh, last+3, 10)); got != "newer56789" {
++			t.Errorf("late %t: another node reads %q of the \"newer56789\" that was synced; the file has %d bytes past last", late, got, h.attr(ino).Size-last)
++		}
++	}
++}
+diff --git a/internal/fsclient/rv_far_test.go b/internal/fsclient/rv_far_test.go
+new file mode 100644
+index 000000000..00072605b
+--- /dev/null
++++ b/internal/fsclient/rv_far_test.go
+@@ -0,0 +1,41 @@
++package fsclient
++
++import (
++	"testing"
++
++	"github.com/nvcnvn/rock-solid/internal/fuseproto"
++	"github.com/nvcnvn/rock-solid/internal/meta"
++)
++
++// Node B wrote at byte 100 of an empty file and has not synced. Node A writes at 0, its daemon dies, and a program there empties the file, which
++// has size 0. B then syncs, at any later time.
++func TestRvOldBytesAfterATruncateToTheSizeTheFileHas(t *testing.T) {
++	for _, early := range []bool{true, false} {
++		h := newMount(t, Config{})
++		h.mkdir(meta.RootInode, "warm")
++		ino, _ := h.beside(5).create(meta.RootInode, "f")
++		a := h.attr(ino)
++		a.AllocEnd = 1
++		h.setAttr(ino, a)
++		h.entry(h.lookup(meta.RootInode, "f"))
++		o := otherNode(h)
++		o.peers = []*mount{h, o}
++		o.entry(o.lookup(meta.RootInode, "f"))
++		ofh := o.open(ino).Fh
++		far := func() { o.ok(o.write(ino, ofh, 100, []byte("new"))) }
++		if early {
++			far()
++		}
++		h.ok(h.write(ino, h.open(ino).Fh, 0, []byte("oldoldold")))
++		h.restartLost()
++		h.entry(h.lookup(meta.RootInode, "f"))
++		h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrSize}}))
++		if !early {
++			far()
++		}
++		o.ok(o.sync(fuseproto.OpFsync, ino, ofh))
++		x := otherNode(h)
++		x.entry(x.lookup(meta.RootInode, "f"))
++		t.Logf("B wrote before A's %t: size %d, reads %q", early, h.attr(ino).Size, x.read(ino, x.open(ino).Fh, 0, 9))
++	}
++}
+diff --git a/internal/fsclient/rv_mix_test.go b/internal/fsclient/rv_mix_test.go
+new file mode 100644
+index 000000000..5564688b3
+--- /dev/null
++++ b/internal/fsclient/rv_mix_test.go
+@@ -0,0 +1,49 @@
++package fsclient
++
++import (
++	"testing"
++
++	"github.com/nvcnvn/rock-solid/internal/fuseproto"
++)
++
++// Up to three WRITEs, direct, buffered or of a mapped page, through either of two handles, then a direct WRITE through the first that fails, a mapped
++// page or none, and a truncate whose caller can't be told. It takes nothing the other node committed.
++func TestRvMixesOfMappedDirectAndBufferedWritesBeforeAnUndoing(t *testing.T) {
++	n := 0
++	for _, flags := range []uint32{2, 2 | openDirect} {
++		for mix := range 7 * 7 * 7 {
++			for between := range 7 {
++				h, b, ino, _, bfh := sharedRanges(t)
++				fhs := [2]uint64{h.openAs(ino, flags).Fh, h.openAs(ino, 2).Fh}
++				b.ok(b.write(ino, bfh, 8*pieceLen, words(9, 0, pieceLen)))
++				b.ok(b.datasync(ino, bfh))
++				one := func(k int) {
++					if k == 0 {
++						return
++					}
++					fh := fhs[(k-1)/3]
++					r := directAt(ino, fh, 0)
++					switch (k - 1) % 3 {
++					case 1:
++						r.Flags &^= openDirect
++					case 2:
++						r = mappedAt(ino, fh, 0)
++					}
++					h.ok(h.send(r))
++				}
++				one(mix % 7)
++				one(mix / 7 % 7)
++				one(mix / 49)
++				h.failDirect([]fuseproto.Request{directAt(ino, fhs[0], pieceLen)}, 0, 1)
++				if between != 2 { // A buffered write through the same handle turns its O_DIRECT off, which a program can.
++					one(between)
++				}
++				if errno, size := h.cut(ino, fhs[0], pieceLen, CallUnknown); errno != int32(EIO) || size != 9*pieceLen {
++					t.Fatalf("flags %#x mix %d between %d: answered %d, %d bytes", flags, mix, between, errno, size)
++				}
++				n++
++			}
++		}
++	}
++	t.Log(n, "mixes")
++}
+diff --git a/internal/fsclient/rv_nfsd_test.go b/internal/fsclient/rv_nfsd_test.go
+new file mode 100644
+index 000000000..acedb516c
+--- /dev/null
++++ b/internal/fsclient/rv_nfsd_test.go
+@@ -0,0 +1,66 @@
++package fsclient
++
++import (
++	"testing"
++
++	"go.etcd.io/raft/v3"
++
++	"github.com/nvcnvn/rock-solid/internal/fuseproto"
++	"github.com/nvcnvn/rock-solid/internal/meta"
++)
++
++// A truncate that sets the mtime in the same SETATTR, as the kernel's NFS server sends one (nfsd_setattr), cuts what the node wrote and has not
++// committed. Its Txn fails for another node's chmod, goes again and lands, and that answer is lost, as in a failover. It returns 0, so the file
++// has the size it set.
++func TestRvATruncateWithTheMtimeBuiltAgainKeepsItsSize(t *testing.T) {
++	for _, refused := range []bool{false, true} {
++		for _, lost := range []bool{false, true} {
++			h := newMount(t, Config{})
++			h.mkdir(meta.RootInode, "warm")
++			ino, _ := h.beside(5).create(meta.RootInode, "f")
++			a := h.attr(ino)
++			a.Size, a.AllocEnd = 5, 1
++			h.setAttr(ino, a)
++			h.entry(h.lookup(meta.RootInode, "f"))
++			fh := h.open(ino).Fh
++			h.ok(h.write(ino, fh, 3, []byte("old456")))
++			h.held = true
++			u := h.send(fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrSize | fuseproto.AttrMtime | fuseproto.AttrMtimeNow, Size: 6}})
++			s := h.until(truncates(h, ino))
++			if refused {
++				a = h.attr(ino)
++				a.Ctime++
++				h.setAttr(ino, a) // Another node's chmod, say.
++				h.answerTxn(s)
++				s = h.until(truncates(h, ino))
++			}
++			r := h.apply(s.Txn)
++			if r.FailedCheck != -1 || h.attr(ino).Size != 6 {
++				t.Fatalf("the truncate: %+v, size %d", r, h.attr(ino).Size)
++			}
++			if lost {
++				h.m.TxnDone(&h.ctx, s.Token, nil, raft.ErrProposalDropped, &h.out)
++			} else {
++				h.m.TxnDone(&h.ctx, s.Token, &r, nil, &h.out)
++			}
++			rest := func() {
++				h.serve()
++				for i := 0; i < 50 && h.step(); i++ {
++				}
++			}
++			rest()
++			h.m.Drain(&h.ctx, h.ask(ino), &h.out)
++			rest()
++			h.purgeNow(ino)
++			rest()
++			h.held = false
++			h.until(never)
++			h.ok(u)
++			o := otherNode(h)
++			o.entry(o.lookup(meta.RootInode, "f"))
++			if got := o.read(ino, o.open(ino).Fh, 0, 64); h.attr(ino).Size != 6 {
++				t.Errorf("refused once %t, an answer lost %t: truncate to 6 returned 0, and the file has %d bytes: %q", refused, lost, h.attr(ino).Size, got)
++			}
++		}
++	}
++}
+diff --git a/internal/fsclient/rv_raise_test.go b/internal/fsclient/rv_raise_test.go
+new file mode 100644
+index 000000000..dfa743a72
+--- /dev/null
++++ b/internal/fsclient/rv_raise_test.go
+@@ -0,0 +1,60 @@
++package fsclient
++
++import (
++	"testing"
++
++	"go.etcd.io/raft/v3"
++
++	"github.com/nvcnvn/rock-solid/internal/core"
++	"github.com/nvcnvn/rock-solid/internal/meta"
++)
++
++// A write into a hole raises the allocation, which stores the size of an earlier append with it. The raise was built again after another node's
++// chmod, landed, and that answer is lost: its record answers. Another node then cuts the file, and a stat here shows the size it has.
++func TestRvARaiseBuiltAgainEndsTheClaimItStored(t *testing.T) {
++	const last = 3 * core.ChunkSize
++	for _, refused := range []bool{false, true} {
++		for _, lost := range []bool{false, true} {
++			h := newMount(t, Config{})
++			h.mkdir(meta.RootInode, "warm")
++			ino, _ := h.beside(5).create(meta.RootInode, "f")
++			a := h.attr(ino)
++			a.Size, a.AllocEnd, a.HoleLo, a.HoleHi = last+5, 4, 1, 3
++			h.setAttr(ino, a)
++			h.entry(h.lookup(meta.RootInode, "f"))
++			fh := h.open(ino).Fh
++			h.ok(h.write(ino, fh, last+3, []byte("old456")))
++			any := func(*meta.Txn) bool { return true }
++			if refused {
++				a = h.attr(ino)
++				a.Ctime++
++				h.setAttr(ino, a)
++			}
++			h.held = true
++			w := h.write(ino, fh, core.ChunkSize, []byte("far"))
++			s := h.until(any)
++			if refused {
++				h.answerTxn(s)
++				s = h.until(any)
++			}
++			r := h.apply(s.Txn)
++			if r.FailedCheck != -1 || h.attr(ino).Size != last+9 {
++				t.Fatalf("the raise: %+v, size %d", r, h.attr(ino).Size-last)
++			}
++			if lost {
++				h.m.TxnDone(&h.ctx, s.Token, nil, raft.ErrProposalDropped, &h.out)
++			} else {
++				h.m.TxnDone(&h.ctx, s.Token, &r, nil, &h.out)
++			}
++			h.serve()
++			for h.step() {
++			}
++			h.held = false
++			h.ok(w)
++			h.cutElsewhere(ino, last+1)
++			if size := h.getattrSize(ino); size != last+1 {
++				t.Errorf("refused once %t, an answer lost %t: a stat shows %d bytes past the third chunk of a file with 1", refused, lost, size-last)
++			}
++		}
++	}
++}
+diff --git a/internal/fsclient/rv_two_test.go b/internal/fsclient/rv_two_test.go
+new file mode 100644
+index 000000000..d9d05bde9
+--- /dev/null
++++ b/internal/fsclient/rv_two_test.go
+@@ -0,0 +1,413 @@
++package fsclient
++
++import (
++	"bytes"
++	"encoding/binary"
++	"fmt"
++	"math/rand/v2"
++	"os"
++	"slices"
++	"strconv"
++	"testing"
++
++	"go.etcd.io/raft/v3"
++
++	"github.com/nvcnvn/rock-solid/internal/core"
++	"github.com/nvcnvn/rock-solid/internal/fuseproto"
++	"github.com/nvcnvn/rock-solid/internal/meta"
++)
++
++// rvCall is a call of one of two nodes: its interval, and what it wrote or the size it set.
++type rvCall struct {
++	node       int
++	kind       string
++	u          uint64
++	q          fuseproto.Request
++	start, end int
++	errno      int32
++	done       bool
++	off, size  uint64
++	letter     byte
++	synced     bool // an fsync sent since its answer returned 0
++	lost       bool // its node's session ended with it not synced
++	prior      []*rvCall
++	syncedAt   int // when the first such fsync returned
++	till       int // of a truncate: until when its drain may cut another node's writes, sent under older attributes
++}
++
++const rvInf = 1 << 40
++
++// rvTwo runs calls of two real nodes on one file, up to two at a time each, their reads, Txns and chunk calls answered in any order, a Txn's
++// answer lost, applied or not, and a copy of one that did not land landing later. It reports a synced write another node does not read
++// though no truncate could have cut it, and bytes a truncate that began after their write returned should have cut.
++func rvTwo(t *testing.T, seed uint64, dies, lateOnly bool) (log []string, bad string) {
++	r := rand.New(rand.NewPCG(seed, 1226))
++	now := 0
++	say := func(f string, a ...any) { log = append(log, fmt.Sprintf("%d: ", now)+fmt.Sprintf(f, a...)) }
++	cfg := Config{}
++	if seed%3 == 0 {
++		cfg = Config{Grants: granted(0, 1<<16), WriteBack: 4 << 20}
++	}
++	h := newMount(t, cfg)
++	h.mkdir(meta.RootInode, "warm")
++	ino, _ := h.beside(5).create(meta.RootInode, "f")
++	const cs = core.ChunkSize
++	bounds := []uint64{0, 8, 16, 40, 80, cs - 40, cs, cs + 24, 2*cs + 8}
++	var slots []uint64
++	for i := uint64(0); i < 12; i++ {
++		slots = append(slots, 8*i)
++	}
++	for i := uint64(1); i < 7; i++ {
++		slots = append(slots, cs-8*i, cs+8*i, 2*cs+8*(i-1))
++	}
++	r.Shuffle(len(slots), func(i, j int) { slots[i], slots[j] = slots[j], slots[i] })
++	pick := func() uint64 { return bounds[r.IntN(len(bounds))] }
++	a := h.attr(ino)
++	a.Size = pick()
++	a.AllocEnd = max(meta.Chunks(a.Size), uint64(r.IntN(3)))
++	h.setAttr(ino, a)
++	say("size %d alloc %d", a.Size, a.AllocEnd)
++	o := otherNode(h)
++	o.m.cfg.Session = 20 // h's daemon takes 8 as it dies.
++	ns := []*mount{h, o}
++	var fhs [2]uint64
++	for i, n := range ns {
++		n.entry(n.lookup(meta.RootInode, "f"))
++		fhs[i] = n.open(ino).Fh
++		n.held, n.heldLooks = true, r.IntN(2) == 0
++	}
++	var calls []*rvCall
++	inflight := func(i int) (c []*rvCall) {
++		for _, x := range calls {
++			if x.node == i && !x.done {
++				c = append(c, x)
++			}
++		}
++		return c
++	}
++	letter := byte('a')
++	start := func(i int, kind string) {
++		n := ns[i]
++		c := &rvCall{node: i, kind: kind, start: now, end: rvInf}
++		var q fuseproto.Request
++		switch kind {
++		case "write":
++			c.off, c.letter = slots[0], letter
++			slots, letter = slots[1:], letter+1
++			q = fuseproto.Request{Opcode: fuseproto.OpWrite, NodeID: ino, Fh: fhs[i], Offset: c.off, Size: 4, Data: bytes.Repeat([]byte{c.letter}, 4)}
++		case "truncate":
++			c.size = pick()
++			q = fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrSize, Size: c.size}}
++			if r.IntN(3) == 0 {
++				q.Setattr.Valid |= fuseproto.AttrMtime | fuseproto.AttrMtimeNow // nfsd_setattr
++			} else if r.IntN(2) == 0 {
++				q.Setattr.Valid, q.Setattr.Fh = q.Setattr.Valid|fuseproto.AttrFh, fhs[i]
++			}
++		case "falloc":
++			c.size = max(pick(), 1)
++			q = fuseproto.Request{Opcode: fuseproto.OpFallocate, NodeID: ino, Fh: fhs[i], Length: c.size}
++		case "utimes":
++			q = fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrMtime, Mtime: 5}}
++		case "chmod":
++			q = fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrMode, Mode: uint32(r.IntN(8))<<6 | 0o600}}
++		case "fsync", "flush":
++			q = fuseproto.Request{Opcode: fuseproto.OpFsync, NodeID: ino, Fh: fhs[i]}
++			if kind == "flush" {
++				q.Opcode = fuseproto.OpFlush
++			}
++			for _, x := range calls {
++				if x.node == i && x.kind == "write" && x.done && x.errno == 0 && !x.lost {
++					c.prior = append(c.prior, x)
++				}
++			}
++		}
++		c.u = n.send(q)
++		c.q = q
++		c.q.Unique = c.u
++		say("n%d %s off %d size %d %q starts", i, kind, c.off, c.size, c.letter)
++		calls = append(calls, c)
++	}
++	purged := func() {
++		for _, c := range calls {
++			if c.till == rvInf {
++				c.till = now
++			}
++		}
++	}
++	settle := func() {
++		for _, c := range calls {
++			if c.done {
++				continue
++			}
++			for _, b := range ns[c.node].replies {
++				if binary.LittleEndian.Uint64(b[8:])&^fuseproto.UniqueResend == c.u {
++					c.done, c.end, c.till = true, now, now
++					if _, pending := ns[0].purgeOf(ino); pending {
++						c.till = rvInf
++					}
++					c.errno = int32(binary.LittleEndian.Uint32(b[4:]))
++					say("n%d %s off %d size %d %q returns %d", c.node, c.kind, c.off, c.size, c.letter, c.errno)
++					if c.errno == 0 {
++						for _, w := range c.prior {
++							if !w.synced && !w.lost {
++								w.synced, w.syncedAt = true, now
++							}
++						}
++					}
++				}
++			}
++		}
++	}
++	type late struct {
++		node int
++		txn  *meta.Txn
++	}
++	var lates []late
++	var ctime int64
++	var entry meta.Purge
++	var asked, answered [2]bool
++	var mark uint64
++	died, crashes := false, 0
++	crashing := os.Getenv("RV_CRASH") != ""
++	turn := func(faults bool) bool {
++		now++
++		defer settle()
++		if p, ok := h.purgeOf(ino); ok {
++			if c := h.attr(ino).Ctime; c != ctime || p != entry {
++				ctime, entry, asked, answered, mark = c, p, [2]bool{}, [2]bool{}, 0
++			}
++			if r.IntN(5) == 0 {
++				if answered == [2]bool{true, true} {
++					from := p.Start
++					if p.Settles {
++						from = max(from, mark)
++					}
++					b := h.data[ino]
++					end := min(p.End*cs, uint64(len(b)))
++					clear(b[min(from, end):end])
++					h.purgeEnds(ino)
++					ctime = 0
++					purged()
++					say("the purge runs from %d, settles %t", from, p.Settles)
++					return true
++				}
++				if i := r.IntN(2); !asked[i] {
++					asked[i] = true
++					say("n%d is asked to drain", i)
++					ns[i].m.Drain(&ns[i].ctx, h.ask(ino), &ns[i].out)
++					ns[i].serve()
++					return true
++				}
++			}
++		}
++		if dies && faults && !died && r.IntN(60) == 0 {
++			died = true
++			for _, w := range calls {
++				if w.node == 0 && w.kind == "write" && !w.synced {
++					w.lost = true
++				}
++				if w.node == 0 && !w.done {
++					w.done = true // It has no answer, and may land.
++					w.errno = -99
++				}
++			}
++			lates = slices.DeleteFunc(lates, func(l late) bool { return l.node == 0 })
++			h.reads, h.sent, h.openers, h.chunks = nil, nil, nil, nil
++			h.restartLost()
++			h.held = false
++			h.entry(h.lookup(meta.RootInode, "f"))
++			fhs[0] = h.open(ino).Fh
++			h.held = true
++			asked[0], answered[0] = false, false
++			say("n0 dies")
++			return true
++		}
++		if crashing && faults && crashes < 2 && r.IntN(50) == 0 {
++			crashes++
++			for _, w := range calls {
++				if w.node == 0 && w.kind == "write" && !w.synced && w.done {
++					w.lost = true
++				}
++			}
++			h.reads, h.sent, h.openers, h.chunks, h.out = nil, nil, nil, nil, Output{}
++			say("n0's daemon is replaced")
++			h.crash()
++			asked[0], answered[0] = false, false
++			for _, c := range inflight(0) {
++				h.resend(c.q)
++			}
++			return true
++		}
++		if faults && len(lates) > 0 && r.IntN(15) == 0 {
++			i := r.IntN(len(lates))
++			var res meta.Result
++			err := h.s.Apply(lates[i].txn, &res)
++			say("n%d a late copy lands: %v failed %d replayed %t size %d", lates[i].node, err, res.FailedCheck, res.Replayed, h.attr(ino).Size)
++			lates = slices.Delete(lates, i, i+1)
++			return true
++		}
++		w := r.IntN(2)
++		n := ns[w]
++		k := len(n.reads) + len(n.sent) + len(n.chunks) + len(n.openers)
++		if k == 0 {
++			return false
++		}
++		i := r.IntN(k)
++		if i < len(n.reads) {
++			rd := n.reads[i]
++			n.reads = slices.Delete(n.reads, i, i+1)
++			if rd.Reg == meta.RegDrained && asked[w] {
++				answered[w], mark = true, max(mark, rd.Mark)
++				say("n%d drained, mark %d", w, rd.Mark)
++			}
++			n.answerRead(rd)
++		} else if i -= len(n.reads); i < len(n.sent) {
++			s := n.sent[i]
++			n.sent = slices.Delete(n.sent, i, i+1)
++			lost := faults && r.IntN(4) == 0
++			if lost && (lateOnly || r.IntN(2) == 0) {
++				say("n%d a Txn is lost, a copy held", w)
++				lates = append(lates, late{w, copyOf(s.Txn)})
++				n.m.TxnDone(&n.ctx, s.Token, nil, raft.ErrProposalDropped, &n.out)
++				n.serve()
++				return true
++			}
++			var res meta.Result
++			if err := h.s.Apply(s.Txn, &res); err != nil {
++				say("n%d a Txn meets %v", w, err)
++				n.m.TxnDone(&n.ctx, s.Token, nil, err, &n.out)
++				n.serve()
++				return true
++			}
++			say("n%d a Txn lands: failed %d replayed %t; size %d answer lost %t", w, res.FailedCheck, res.Replayed, h.attr(ino).Size, lost)
++			if lost {
++				n.m.TxnDone(&n.ctx, s.Token, nil, raft.ErrProposalDropped, &n.out)
++			} else {
++				n.m.TxnDone(&n.ctx, s.Token, &res, nil, &n.out)
++			}
++		} else if i -= len(n.sent); i < len(n.chunks) {
++			c := n.chunks[i]
++			n.chunks = slices.Delete(n.chunks, i, i+1)
++			n.answerChunk(c)
++		} else {
++			tok := n.openers[0].Token
++			n.openers = n.openers[1:]
++			n.m.OpenerDone(&n.ctx, tok, &Creds{Override: true, Call: CallTruncate}, &n.out)
++		}
++		n.serve()
++		return true
++	}
++	kinds := []string{"write", "write", "write", "write", "truncate", "truncate", "falloc", "falloc", "utimes", "chmod", "fsync", "fsync", "flush"}
++	if os.Getenv("RV_FALLOC") != "" {
++		kinds = []string{"write", "write", "write", "falloc", "falloc", "falloc", "truncate", "fsync"}
++	}
++	left := 6 + r.IntN(10)
++	for left > 0 {
++		if i := r.IntN(2); len(inflight(i)) < 2 && r.IntN(6) == 0 && len(slots) > 0 {
++			start(i, kinds[r.IntN(len(kinds))])
++			left--
++		}
++		turn(true)
++		if now > 20000 {
++			return log, "the calls never return"
++		}
++	}
++	drainAll := func() string {
++		for k := 0; len(inflight(0))+len(inflight(1)) > 0; k++ {
++			if k > 20000 {
++				return fmt.Sprintf("a call never returns: %+v %+v", inflight(0), inflight(1))
++			}
++			turn(k < 100)
++		}
++		return ""
++	}
++	if b := drainAll(); b != "" {
++		return log, b
++	}
++	start(0, "fsync")
++	start(1, "fsync")
++	if b := drainAll(); b != "" {
++		return log, b
++	}
++	for range 600 {
++		turn(false)
++	}
++	if _, pending := h.purgeOf(ino); pending {
++		for range 5000 {
++			turn(false)
++		}
++		if _, pending := h.purgeOf(ino); pending {
++			return log, "a purge never ends"
++		}
++	}
++	x := otherNode(h)
++	x.m.cfg.Session = 77
++	x.held, x.heldLooks = false, false
++	x.reads, x.sent, x.chunks, x.openers = nil, nil, nil, nil
++	x.entry(x.lookup(meta.RootInode, "f"))
++	xfh := x.open(ino).Fh
++	size := h.attr(ino).Size
++	for _, w := range calls {
++		if w.kind != "write" {
++			continue
++		}
++		got := x.read(ino, xfh, w.off, 4)
++		has := len(got) == 4 && bytes.Equal(got, bytes.Repeat([]byte{w.letter}, 4))
++		may, must := false, false
++		for _, c := range calls {
++			if c.kind != "truncate" || c.size > w.off {
++				continue
++			}
++			may = may || c.end > w.start || c.node != w.node && c.till >= w.start
++			must = must || c.done && c.errno == 0 && c.start > w.end && (c.node == w.node || w.synced && c.start > w.syncedAt)
++		}
++		if w.synced && !may && !has {
++			return log, fmt.Sprintf("LOST n%d's %q at %d was synced, and another node reads %q; the file has %d bytes", w.node, w.letter, w.off, got, size)
++		}
++		if must && len(bytes.Trim(got, "\x00")) > 0 {
++			k := "STALE"
++			if w.lost {
++				k = "DEADSTALE"
++			}
++			return log, fmt.Sprintf("%s n%d's %q at %d was cut, and another node reads %q; the file has %d bytes", k, w.node, w.letter, w.off, got, size)
++		}
++	}
++	// Each node shows the size the file has once it stored all.
++	for i, n := range ns {
++		n.held, n.heldLooks = false, false
++		if got := n.getattrSize(ino); got != size {
++			return log, fmt.Sprintf("SIZE n%d shows %d bytes of a file of %d", i, got, size)
++		}
++	}
++	return log, ""
++}
++
++func rvEnv(k string, d uint64) uint64 {
++	if v, err := strconv.ParseUint(os.Getenv(k), 10, 64); err == nil {
++		return v
++	}
++	return d
++}
++
++// See rvTwo.
++func TestRvTwoNodesLoseNoSyncedWriteWithLateCopies(t *testing.T) {
++	first, count, bads := rvEnv("RV_FIRST", 0), rvEnv("RV_COUNT", 300), map[string]int{}
++	for seed := first; seed < first+count; seed++ {
++		log, bad := rvTwo(t, seed, os.Getenv("RV_DIES") != "", os.Getenv("RV_LATE") != "")
++		if bad == "" {
++			continue
++		}
++		k, _, _ := bytes.Cut([]byte(bad), []byte(" "))
++		if bads[string(k)]++; bads[string(k)] <= int(rvEnv("RV_SHOW", 1)) {
++			t.Errorf("seed %d: %s", seed, bad)
++			if os.Getenv("RV_LOG") != "" {
++				for _, l := range log {
++					t.Log(l)
++				}
++			}
++		} else {
++			t.Errorf("seed %d: %s", seed, k)
++		}
++	}
++	t.Logf("%d orders from %d: %v", count, first, bads)
++}

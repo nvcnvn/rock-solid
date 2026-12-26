@@ -17,6 +17,7 @@ type placesLog struct {
 	depth  int
 	lanes  string
 	paired bool // LSNs 2 and 3 went out together, and 4 and 5
+	full   bool // commit_depth rounds went out together each time
 	bad    []uint64
 	rotted uint64
 	raft   uint64
@@ -43,7 +44,7 @@ func (p *placesLog) build(t *testing.T) (*harness, diskImage) {
 		} else {
 			h.submit(s, it)
 		}
-		if !p.paired || i%2 == 0 {
+		if full := i%p.depth == p.depth-1; p.full && full || !p.full && (!p.paired || i%2 == 0) {
 			h.run()
 		}
 	}
