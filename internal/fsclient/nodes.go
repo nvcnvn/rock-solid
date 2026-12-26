@@ -460,7 +460,17 @@ func (o *op) foreign() bool {
 	}
 	switch o.req.Opcode {
 	case fuseproto.OpSetattr, fuseproto.OpFallocate, fuseproto.OpWrite, fuseproto.OpFlush, fuseproto.OpFsync:
-		return o.rebuilt
+		return o.earlier
+	}
+	return false
+}
+
+// stamps reports a call that may be answered by the record of a Txn it built before its last, and so stamps each that it builds beside a copy
+// of one: only of the last does the node know which of its writes the size covers, so only then does its claim on them end (carries).
+func (o *op) stamps() bool {
+	switch o.req.Opcode {
+	case fuseproto.OpSetattr, fuseproto.OpFallocate, fuseproto.OpWrite, fuseproto.OpFlush, fuseproto.OpFsync:
+		return o.attr.Mode&meta.ModeType != meta.ModeDir
 	}
 	return false
 }

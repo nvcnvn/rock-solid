@@ -270,20 +270,11 @@ func TestATruncateBuiltAgainEndsTheNodesClaimWhenItsRecordAnswers(t *testing.T) 
 	}
 }
 
-// Each raise of a write's lands, its answer is lost, and another node cuts the file before the write asks again, again and again. The write is
-// told of no error, as it lost nothing, and an fsync covers it.
+// The first raise of a write lands late, and its record answers the one built after it, once another node cut the file. The write raises again, and
+// each raise lands, loses its answer and is cut in turn. The write is told of no error, as it lost nothing, and an fsync covers it.
 func TestAWriteWhoseRaisesAreCutBeforeTheirRecordsAnswerFailsNever(t *testing.T) {
-	h := newMount(t, Config{})
-	h.mkdir(meta.RootInode, "warm")
-	ino, _ := h.beside(5).create(meta.RootInode, "f")
-	h.entry(h.lookup(meta.RootInode, "f"))
-	fh := h.open(ino).Fh
-	a := h.attr(ino)
-	a.Ctime++
-	// Another node's chmod, say: the first raise, one of whose copies may still land, fails, and the next is built from what it reads then.
-	h.setAttr(ino, a)
-	h.held = true
-	w := h.write(ino, fh, core.ChunkSize, []byte("new"))
+	h, ino, fh := lateFile(t)
+	w, first := h.builtTwice(ino, fuseproto.Request{Opcode: fuseproto.OpWrite, NodeID: ino, Fh: fh, Offset: core.ChunkSize, Size: 3, Data: []byte("new")}, true)
 	raise := func() TxnSend {
 		t.Helper()
 		for range 200 {
@@ -306,8 +297,12 @@ func TestAWriteWhoseRaisesAreCutBeforeTheirRecordsAnswerFailsNever(t *testing.T)
 		t.Fatal("no raise")
 		return TxnSend{}
 	}
-	h.m.TxnDone(&h.ctx, raise().Token, nil, raft.ErrProposalDropped, &h.out)
-	h.answerTxn(raise())
+	last := raise()
+	if r := h.apply(first); r.FailedCheck != -1 {
+		t.Fatalf("the first raise, late: %+v", r)
+	}
+	h.cutElsewhere(ino, 0)
+	h.answerTxn(last)
 	for range 3 {
 		s := raise()
 		if r := h.apply(s.Txn); r.FailedCheck != -1 {
