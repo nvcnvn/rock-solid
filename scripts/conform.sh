@@ -56,9 +56,7 @@
 # each, for the tests.
 
 # expected: the failures of the nightly window on main, seeds 0 to 299 of the gate's RUN and the plants on 0 to 39.
-expected=(
-	"recall-truncate-2-3: no step for line 154|#550, a node keeps its claim on a size it stored when another node truncates"
-)
+expected=()
 set -euo pipefail
 cd "$(dirname "$0")/.."
 # Many of chunkstore's TestConform* tests are parallel: at go test's default of one per core, the run
