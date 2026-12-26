@@ -1,0 +1,50 @@
+--- ../tip/internal/fsclient/txn.go	2026-12-26 05:30:40.000000000 +0000
++++ internal/fsclient/txn.go	2026-12-26 08:07:26.848550540 +0000
+@@ -134,6 +134,7 @@
+ 		m.readLeft(o, o.child, out)
+ 		return
+ 	}
++	o.last = o.rebuilt && r.Replayed && o.req.Unique&fuseproto.UniqueResend == 0 && o.setsLast(r.Updated)
+ 	if o.foreign() && m.byAnother(o, out) {
+ 		return
+ 	}
+@@ -152,3 +153,17 @@
+ 	o.step = -1
+ 	m.run(o, out)
+ }
++
++// setsLast reports whether the values updated, which a replay record holds, are those the Txn o built last sets.
++func (o *op) setsLast(updated []uint64) bool {
++	n := 0
++	for i := range o.fs.Txn.Ops {
++		if op := &o.fs.Txn.Ops[i]; op.Kind == meta.OpUpdate {
++			if n == len(updated) || op.Mode != meta.Add && updated[n] != op.N {
++				return false
++			}
++			n++
++		}
++	}
++	return n > 0 && n == len(updated)
++}
+--- ../tip/internal/fsclient/nodes.go	2026-12-26 05:30:40.000000000 +0000
++++ internal/fsclient/nodes.go	2026-12-26 08:07:26.848778727 +0000
+@@ -491,7 +491,7 @@
+ 	}
+ 	// The copy that landed may be from before a write the last build covers or cuts, so the node claims all it wrote past the size read. A
+ 	// drain ends the claim on what a truncate cut. A LINK does not hold the file, so since is that of the call that does.
+-	if n.busy == o {
++	if n.busy == o && !o.last {
+ 		n.carries(o.attr.Size)
+ 	}
+ 	o.step = -1
+--- ../tip/internal/fsclient/fsclient.go	2026-12-26 05:30:40.000000000 +0000
++++ internal/fsclient/fsclient.go	2026-12-26 08:07:26.848973486 +0000
+@@ -442,7 +442,7 @@
+ 	// recorded an answer of, and replayed one its replay record answered. copied is one whose Txn
+ 	// went again, so that a copy of it may reach the store later, and rebuilt one built again since, from other attributes.
+ 	local                              fuseproto.Errno
+-	settled, replayed, copied, rebuilt bool
++	settled, replayed, copied, rebuilt, last bool
+ 	// traced is the file of its Txn in flight that a trace has a record of, 0 for none, and
+ 	// tracedAs that record's step; under is the session a trace has o's steps under, the mount's
+ 	// when o came or, later, when it last sent a Txn or an open. twice is set once that Txn, having no

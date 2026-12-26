@@ -1,0 +1,781 @@
+diff --git a/internal/fsclient/rv3_a_test.go b/internal/fsclient/rv3_a_test.go
+new file mode 100644
+index 0000000..8c0cd8e
+--- /dev/null
++++ b/internal/fsclient/rv3_a_test.go
+@@ -0,0 +1,145 @@
++package fsclient
++
++import (
++	"testing"
++
++	"go.etcd.io/raft/v3"
++
++	"github.com/nvcnvn/rock-solid/internal/fuseproto"
++	"github.com/nvcnvn/rock-solid/internal/meta"
++)
++
++// A call built again beside a copy of its first build lands from its last build, storing a write of the node's. Its answer is lost, and another node
++// cuts the file before the node reads it again. What does a stat here show, before and after the cut's drain, and does a restart report a loss?
++func TestRv3ACutBeforeTheReread(t *testing.T) {
++	size := func(valid uint32) fuseproto.Request {
++		return fuseproto.Request{Opcode: fuseproto.OpSetattr, Setattr: fuseproto.Setattr{Valid: valid, Size: lateSize + 12, Mtime: 5}}
++	}
++	for name, tc := range map[string]struct {
++		q    fuseproto.Request
++		warm bool
++	}{
++		"fallocate":   {q: fuseproto.Request{Opcode: fuseproto.OpFallocate, Length: lateSize + 12}},
++		"truncate up": {q: size(fuseproto.AttrSize)},
++	} {
++		for _, copied := range []bool{true, false} {
++			for _, then := range []string{"stat", "drain", "restart"} {
++				n := name + "/copied/"
++				if !copied {
++					n = name + "/once/"
++				}
++				t.Run(n+then, func(t *testing.T) {
++					h, ino, fh := lateFile(t)
++					q := tc.q
++					q.NodeID, q.Fh = ino, h.open(ino).Fh
++					var u uint64
++					if copied {
++						if tc.warm {
++							h.ok(h.write(ino, fh, lateSize+3, []byte("old456")))
++						}
++						u, _ = h.builtTwice(ino, q, tc.warm)
++						h.moves()
++						h.drainsAndPurges(ino)
++						w := h.write(ino, fh, lateSize+3, []byte("old456"))
++						h.moves()
++						h.ok(w)
++					} else {
++						h.ok(h.write(ino, fh, lateSize+3, []byte("old456")))
++						h.held = true
++						u = h.send(q)
++					}
++					s := h.nextTxn()
++					if r := h.apply(s.Txn); r.FailedCheck != -1 || r.Replayed {
++						t.Fatalf("%+v", r)
++					}
++					if got := h.attr(ino).Size - lateSize; got != 12 && got != 9 {
++						t.Fatal("stored", got)
++					}
++					h.cutElsewhere(ino, 1)
++					h.m.TxnDone(&h.ctx, s.Token, nil, raft.ErrProposalDropped, &h.out)
++					h.answerTxn(h.nextTxn())
++					h.moves()
++					h.ok(u)
++					switch then {
++					case "stat":
++					case "drain":
++						h.drainsAndPurges(ino)
++					case "restart":
++						h.crash()
++						h.held = true
++						fu := h.sync(fuseproto.OpFsync, ino, fh)
++						h.moves()
++						for range 20 {
++							if len(h.sent) == 0 && len(h.reads) == 0 {
++								break
++							}
++							h.drainsAndPurges(ino)
++							h.answerTxn(h.nextTxn())
++							h.moves()
++						}
++						e, _ := h.reply(fu)
++						if e != 0 {
++							t.Errorf("fsync after %s: errno %d; the size is %d", then, e, h.attr(ino).Size)
++						}
++						return
++					}
++					h.held = false
++					if got := h.getattrSize(ino); got != 1 {
++						t.Errorf("a stat shows %d (third chunk%+d) of a file of 1 byte", got, int64(got)-lateSize)
++					}
++				})
++			}
++		}
++	}
++}
++
++// A truncate to 8 past the third chunk, built first as a growth and last as a cut of a write that came meanwhile, whose first copy lands late. The write
++// is cut or it is not: its bytes past the size do not come back once the file grows.
++func TestRv3ACutThatLandedAsAGrowth(t *testing.T) {
++	for _, late := range []bool{true, false} {
++		for _, grow := range []string{"here", "there", "write here", "write there"} {
++			t.Run(map[bool]string{true: "late copy/", false: "last build/"}[late]+grow, func(t *testing.T) {
++				h, ino, fh := lateFile(t)
++				q := fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrSize, Size: lateSize + 8}}
++				u, first := h.builtTwice(ino, q, false)
++				h.moves()
++				h.drainsAndPurges(ino)
++				w := h.write(ino, fh, lateSize+3, []byte("newer56789"))
++				h.moves()
++				h.ok(w)
++				if late {
++					if r := h.apply(first); r.FailedCheck != -1 {
++						t.Fatal(r)
++					}
++				}
++				h.answerTxn(h.nextTxn())
++				h.moves()
++				h.purgeNow(ino)
++				h.held = false
++				h.until(never)
++				h.ok(u)
++				t.Logf("size here %+d, stored %+d", int64(h.getattrSize(ino))-lateSize, int64(h.attr(ino).Size)-lateSize)
++				o := otherNode(h)
++				o.entry(o.lookup(meta.RootInode, "f"))
++				ofh := o.open(ino).Fh
++				g, gfh := h, fh
++				if grow == "there" || grow == "write there" {
++					g, gfh = o, ofh
++				}
++				h.peers = []*mount{h, o}
++				o.peers = h.peers
++				if grow == "here" || grow == "there" {
++					g.resize(ino, lateSize+20)
++				} else {
++					g.ok(g.write(ino, gfh, lateSize+18, []byte("zz")))
++				}
++				h.ok(h.sync(fuseproto.OpFsync, ino, fh))
++				o.ok(o.sync(fuseproto.OpFsync, ino, ofh))
++				t.Logf("read %q", g.read(ino, gfh, lateSize+3, 20))
++				if got := string(g.read(ino, gfh, lateSize+8, 5)); got != "\x00\x00\x00\x00\x00" {
++					t.Errorf("the cut bytes read %q", got)
++				}
++			})
++		}
++	}
++}
+diff --git a/internal/fsclient/rv3_b_test.go b/internal/fsclient/rv3_b_test.go
+new file mode 100644
+index 0000000..6e915bf
+--- /dev/null
++++ b/internal/fsclient/rv3_b_test.go
+@@ -0,0 +1,96 @@
++package fsclient
++
++import (
++	"testing"
++
++	"github.com/nvcnvn/rock-solid/internal/core"
++	"github.com/nvcnvn/rock-solid/internal/fuseproto"
++	"github.com/nvcnvn/rock-solid/internal/meta"
++)
++
++func TestRv3MoreCalls(t *testing.T) {
++	size := func(valid uint32) fuseproto.Request {
++		return fuseproto.Request{Opcode: fuseproto.OpSetattr, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrSize | valid, Size: lateSize + 8}}
++	}
++	far := []byte("far")
++	for name, tc := range map[string]struct {
++		q    fuseproto.Request
++		warm bool
++		// cuts is a call that may come after the write, which it then cuts.
++		cuts bool
++		pre  bool
++	}{
++		"fallocate":            {q: fuseproto.Request{Opcode: fuseproto.OpFallocate, Length: lateSize + 8}},
++		"zero range":           {q: fuseproto.Request{Opcode: fuseproto.OpFallocate, OpFlags: fuseproto.FallocZeroRange, Offset: lateSize + 5, Length: 3}},
++		"zero range over data": {q: fuseproto.Request{Opcode: fuseproto.OpFallocate, OpFlags: fuseproto.FallocZeroRange, Length: lateSize + 8}},
++		"truncate":             {q: size(0), cuts: true},
++		"ftruncate":            {q: size(fuseproto.AttrFh), cuts: true},
++		"truncate and utimes":  {q: size(fuseproto.AttrMtime), cuts: true},
++		"raise":                {q: fuseproto.Request{Opcode: fuseproto.OpWrite, Offset: core.ChunkSize, Size: 3, Data: far}, warm: true},
++		"copy":                 {q: fuseproto.Request{Opcode: fuseproto.OpCopyFileRange, OutOffset: core.ChunkSize, Length: 3}, warm: true},
++		"close":                {q: fuseproto.Request{Opcode: fuseproto.OpFlush}, warm: true},
++		"utimes":               {q: fuseproto.Request{Opcode: fuseproto.OpSetattr, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrMtime, Mtime: 5}}, pre: true},
++		"fsync":                {q: fuseproto.Request{Opcode: fuseproto.OpFsync}, warm: true},
++	} {
++		for _, order := range []string{"write, first copy", "first copy, cut, write", "write"} {
++			if tc.cuts && order == "write, first copy" {
++				continue
++			}
++			t.Run(name+"/"+order, func(t *testing.T) {
++				h, ino, fh := lateFile(t)
++				q := tc.q
++				q.NodeID, q.Fh, q.Setattr.Fh = ino, h.open(ino).Fh, fh
++				if q.Opcode == fuseproto.OpCopyFileRange {
++					src, sfh := h.create(meta.RootInode, "source")
++					h.ok(h.write(src, sfh, 0, far))
++					h.ok(h.sync(fuseproto.OpFsync, src, sfh))
++					q.NodeID, q.Fh, q.OutNodeID, q.OutFh = src, sfh, ino, fh
++				}
++				if tc.warm || tc.pre {
++					h.ok(h.write(ino, fh, lateSize+3, []byte("old456")))
++				}
++				u, first := h.builtTwice(ino, q, tc.warm)
++				h.moves()
++				h.drainsAndPurges(ino)
++				at := uint64(lateSize + 3)
++				lands := func() {
++					t.Helper()
++					if r := h.apply(first); r.FailedCheck != -1 || r.Replayed {
++						t.Fatalf("the first copy, late: %+v", r)
++					}
++				}
++				if order == "first copy, cut, write" {
++					lands()
++					at = 1 // It cuts what a raise added too.
++					h.cutElsewhere(ino, at)
++					h.drainsAndPurges(ino)
++				}
++				w := h.write(ino, fh, at, []byte("newer56789"))
++				h.moves()
++				h.ok(w)
++				if order == "write, first copy" {
++					lands()
++				}
++				again := h.nextTxn()
++				r := h.apply(again.Txn)
++				if r.Replayed != (order != "write") {
++					t.Fatalf("the Txn built again is answered %+v", r)
++				}
++				h.m.TxnDone(&h.ctx, again.Token, &r, nil, &h.out)
++				h.held = false
++				h.until(never)
++				h.ok(u)
++				h.ok(h.sync(fuseproto.OpFsync, ino, fh))
++				want := "newer56789"
++				if tc.cuts && order == "write" {
++					want = want[:lateSize+8-at]
++				}
++				o := otherNode(h)
++				o.entry(o.lookup(meta.RootInode, "f"))
++				if got := string(o.read(ino, o.open(ino).Fh, at, 10)); got != want {
++					t.Errorf("another node reads %q of the %q that was synced", got, want)
++				}
++			})
++		}
++	}
++}
+diff --git a/internal/fsclient/rv3_c_test.go b/internal/fsclient/rv3_c_test.go
+new file mode 100644
+index 0000000..0a2e8f5
+--- /dev/null
++++ b/internal/fsclient/rv3_c_test.go
+@@ -0,0 +1,118 @@
++package fsclient
++
++import (
++	"testing"
++
++	"go.etcd.io/raft/v3"
++
++	"github.com/nvcnvn/rock-solid/internal/core"
++	"github.com/nvcnvn/rock-solid/internal/fuseproto"
++	"github.com/nvcnvn/rock-solid/internal/meta"
++)
++
++// A raise stores the size of an earlier append, its answer is lost, its record answers, and another node cuts the file before the read that follows.
++// What stats show until the cut's drain, and after it, and whether the raise ends.
++func TestRv3ARaiseCutBeforeTheReread(t *testing.T) {
++	for _, chmods := range []bool{true, false} {
++		t.Run(map[bool]string{true: "again", false: "once"}[chmods], func(t *testing.T) {
++			h, ino, fh := lateFile(t)
++			h.ok(h.write(ino, fh, lateSize+3, []byte("old456")))
++			if chmods {
++				a := h.attr(ino)
++				a.Ctime++
++				h.setAttr(ino, a)
++			}
++			h.held = true
++			w := h.write(ino, fh, core.ChunkSize, []byte("far"))
++			s := h.nextTxn()
++			if chmods {
++				h.m.TxnDone(&h.ctx, s.Token, nil, raft.ErrProposalDropped, &h.out)
++				h.refusedAt(h.nextTxn())
++				s = h.nextTxn()
++			}
++			if r := h.apply(s.Txn); r.FailedCheck != -1 {
++				t.Fatal(r)
++			}
++			h.cutElsewhere(ino, 1)
++			h.m.TxnDone(&h.ctx, s.Token, nil, raft.ErrProposalDropped, &h.out)
++			h.answerTxn(h.nextTxn())
++			h.moves()
++			stat := func(when string) {
++				t.Helper()
++				g := h.send(fuseproto.Request{Opcode: fuseproto.OpGetattr, NodeID: ino})
++				h.moves()
++				_, _, a, err := fuseproto.DecodeAttrOut(h.ok(g))
++				if err != nil {
++					t.Fatal(err)
++				}
++				t.Logf("%s: a stat shows %d; stored %d", when, a.Size, h.attr(ino).Size)
++			}
++			stat("before the drain")
++			h.drainsAndPurges(ino)
++			stat("after the drain")
++			for range 20 {
++				h.moves()
++				if len(h.sent) == 0 && len(h.reads) == 0 {
++					break
++				}
++				h.answerTxn(h.nextTxn())
++			}
++			h.ok(w)
++			stat("once the write is answered")
++			h.held = false
++			h.ok(h.sync(fuseproto.OpFsync, ino, fh))
++			stat("after an fsync")
++		})
++	}
++}
++
++// RENAME of a directory over an empty one. The first copy of its Txn is held; another node moves the target away, so the copy sent again is refused and the
++// call is built without a target. The target comes back, not empty, and the first copy lands: it fails for good, and the record says so. Then the target goes again.
++func TestRv3ARenameAnsweredByAnEarlierCopysFailure(t *testing.T) {
++	for _, away := range []bool{true, false} {
++		t.Run(map[bool]string{true: "target away", false: "target there"}[away], func(t *testing.T) {
++			h := newMount(t, Config{})
++			d := h.mkdir(meta.RootInode, "d")
++			e := h.mkdir(meta.RootInode, "e")
++			o := otherNode(h)
++			o.entry(o.lookup(meta.RootInode, "e"))
++			h.held = true
++			u := h.rename(meta.RootInode, "d", meta.RootInode, "e")
++			s := h.nextTxn()
++			first := copyOf(s.Txn)
++			h.m.TxnDone(&h.ctx, s.Token, nil, raft.ErrProposalDropped, &h.out)
++			o.ok(o.rename(meta.RootInode, "e", meta.RootInode, "x"))
++			h.refusedAt(h.nextTxn())
++			again := h.nextTxn()
++			o.ok(o.rename(meta.RootInode, "x", meta.RootInode, "e"))
++			o.create(e, "inside")
++			r := h.apply(first)
++			t.Logf("the first copy, late: %+v of %d ops", r, len(first.Ops))
++			if away {
++				o.ok(o.rename(meta.RootInode, "e", meta.RootInode, "x"))
++			}
++			h.answerTxn(again)
++			n := 0
++			for ; n < 200; n++ {
++				h.moves()
++				if len(h.sent) == 0 {
++					break
++				}
++				h.answerTxn(h.nextTxn())
++			}
++			t.Logf("%d more Txns", n)
++			if n == 200 {
++				h.send(fuseproto.Request{Opcode: fuseproto.OpInterrupt, Interrupted: u})
++				h.moves()
++				if len(h.sent) > 0 {
++					h.answerTxn(h.nextTxn())
++				}
++				h.moves()
++				errno, _ := h.reply(u)
++				t.Fatalf("the rename never ends; interrupted, it answers errno %d; d is %d", errno, d)
++			}
++			errno, _ := h.reply(u)
++			t.Logf("errno %d", errno)
++		})
++	}
++}
+diff --git a/internal/fsclient/rv3_d_test.go b/internal/fsclient/rv3_d_test.go
+new file mode 100644
+index 0000000..38eaa54
+--- /dev/null
++++ b/internal/fsclient/rv3_d_test.go
+@@ -0,0 +1,58 @@
++package fsclient
++
++import (
++	"testing"
++
++	"go.etcd.io/raft/v3"
++
++	"github.com/nvcnvn/rock-solid/internal/fuseproto"
++	"github.com/nvcnvn/rock-solid/internal/meta"
++)
++
++// The same of a file's rename on a volume with a case index, whose folded name's check fails for good.
++func TestRv3AFoldedRenameAnsweredByAnEarlierCopysFailure(t *testing.T) {
++	h := newMount(t, Config{CaseIndex: true})
++	f, _ := h.create(meta.RootInode, "f")
++	o := otherNode(h)
++	o.m.cfg.CaseIndex = true
++	h.held = true
++	u := h.rename(meta.RootInode, "f", meta.RootInode, "B")
++	s := h.nextTxn()
++	first := copyOf(s.Txn)
++	h.m.TxnDone(&h.ctx, s.Token, nil, raft.ErrProposalDropped, &h.out)
++	unlink := func(name string) {
++		o.ok(o.send(fuseproto.Request{Opcode: fuseproto.OpUnlink, NodeID: meta.RootInode, Name: []byte(name)}))
++	}
++	o.create(meta.RootInode, "B")
++	h.refusedAt(h.nextTxn())
++	again := h.nextTxn()
++	unlink("B")
++	o.create(meta.RootInode, "b")
++	t.Logf("the first copy, late: %+v of %d ops", h.apply(first), len(first.Ops))
++	unlink("b")
++	o.create(meta.RootInode, "B")
++	h.answerTxn(again)
++	n := 0
++	for ; n < 200; n++ {
++		h.moves()
++		if len(h.sent) == 0 {
++			break
++		}
++		h.answerTxn(h.nextTxn())
++	}
++	t.Logf("%d more Txns", n)
++	if n == 200 {
++		h.send(fuseproto.Request{Opcode: fuseproto.OpInterrupt, Interrupted: u})
++		for range 3 {
++			h.moves()
++			if len(h.sent) > 0 {
++				h.answerTxn(h.nextTxn())
++			}
++		}
++		h.moves()
++		errno, _ := h.reply(u)
++		t.Fatalf("the rename of %d never ends though nothing changes any more; interrupted, it answers errno %d", f, errno)
++	}
++	errno, _ := h.reply(u)
++	t.Logf("errno %d", errno)
++}
+diff --git a/internal/fsclient/rv3_e_test.go b/internal/fsclient/rv3_e_test.go
+new file mode 100644
+index 0000000..b10c24e
+--- /dev/null
++++ b/internal/fsclient/rv3_e_test.go
+@@ -0,0 +1,72 @@
++package fsclient
++
++import (
++	"slices"
++	"testing"
++
++	"github.com/nvcnvn/rock-solid/internal/trace"
++)
++
++func TestRv3Traces(t *testing.T) {
++	refusedBy := func(step uint64) [][4]uint64 { return [][4]uint64{{7, stepRefused, step, 1}} }
++	_ = refusedBy
++	runs := map[string]*fileTrace{
++		// WRONG runs.
++		// The write was on its way as the utimes was sent, and ended after.
++		"bad-times-takes-inflight": run(opened, commits(7, 128, 0), [][4]uint64{{7, stepSent, 64, 0}}, unanswered(stepTimes, 128, 0),
++			[][4]uint64{{7, stepWrote, 64, 1}}, synced),
++		// A write before the utimes and one after it: the fsync sends no commit.
++		"bad-times-takes-both": run(opened, commits(7, 128, 0), writes(7, 64, 64), unanswered(stepTimes, 128, 1), writes(7, 64, 64), synced),
++		// The later write goes past the size: the utimes stores the size before it.
++		"bad-times-takes-extension": run(gaveUp(stepTimes, 128), writes(7, 192, 128), [][4]uint64{{7, stepSync, 40, 1}, {7, stepSynced, 40, 0}}),
++		// Two utimes, the first with no answer, the write between them, the second refused.
++		"bad-second-times-refused": run(gaveUp(stepTimes, 128), writes(7, 64, 64), [][4]uint64{{7, stepTimes, 128, 128}, {7, stepRefused, stepTimes, 1}}, synced),
++		// A truncate up with no answer, then a write, and an fsync that sends none: a resize never carries an mtime.
++		"bad-growth-takes-later": run(gaveUp(stepResize, 192), writes(7, 64, 64), synced),
++		// A truncate up with no answer, then a write past the size it had, then another node finds the truncate's size, and an fsync sends nothing.
++		"bad-growth-covers-later-past": run(gaveUp(stepResize, 256), writes(7, 192, 128), commits(8, 256, 256), synced),
++		// Truncate up sent with no answer; the node's own commit past the size; then the truncate lands.
++		"bad-growth-after-own-extension": run(gaveUp(stepResize, 256), commits(7, 192, 128), commits(8, 256, 256)),
++		"bad-growth-after-extension":     run(gaveUp(stepResize, 256), commits(8, 192, 128), commits(8, 256, 256)),
++		// A utimes that stores a write past the size, landing after another node's extension.
++		"bad-times-after-extension": run(opened, commits(7, 128, 0), writes(7, 192, 128), unanswered(stepTimes, 192, 1), commits(8, 160, 128), commits(8, 192, 192)),
++		// The same after a utimes of another node.
++		"bad-times-after-times": run(opened, commits(7, 128, 0), writes(7, 192, 128), unanswered(stepTimes, 192, 1), timed(8, 128), commits(8, 192, 192)),
++		// The late utimes over a write past the size took only that; the later write past that is lost by a sync with no commit.
++		"bad-times-over-then-past": run(opened, commits(7, 128, 0), writes(7, 192, 128), unanswered(stepTimes, 192, 1), writes(7, 256, 192), commits(8, 192, 192),
++			[][4]uint64{{7, stepSync, 40, 1}, {7, stepCommit, 192, 192}, {7, stepCommitted, 192, 0}, {7, stepSynced, 40, 0}}),
++		// A late cut frees what an extension committed since: node 7 cut to 64, gave up, node 8 extended and synced, and finds 64.
++		"bad-cut-after-extension": run(gaveUp(stepTruncate, 64), commits(8, 192, 128), commits(8, 64, 64)),
++		// A truncate to the size the file has, no answer, lands after a write past it and cuts it? the fsync answers with no commit.
++		"bad-same-size-cuts-later": run(gaveUp(stepResize, 128), writes(7, 192, 128), synced),
++		// A cut with no answer that lands and cuts the node's later write past it; the fsync sends nothing.
++		"bad-cut-takes-later":      run(gaveUp(stepTruncate, 64), writes(7, 32, 32), synced),
++		"bad-cut-takes-later-past": run(gaveUp(stepTruncate, 64), writes(7, 192, 128), synced),
++
++		// RIGHT runs.
++		// A truncate up with no answer lands after a write of its node past the old size, acknowledged and not committed.
++		"good-growth-over-own-write": run(gaveUp(stepResize, 256), writes(7, 192, 128), commits(8, 256, 256),
++			[][4]uint64{{7, stepSync, 40, 1}, {7, stepCommit, 256, 256}, {7, stepCommitted, 256, 0}, {7, stepSynced, 40, 0}}),
++		"good-growth-over-own-write-in": run(gaveUp(stepResize, 256), writes(7, 64, 64), commits(8, 256, 256),
++			[][4]uint64{{7, stepSync, 40, 1}, {7, stepCommit, 256, 256}, {7, stepCommitted, 256, 0}, {7, stepSynced, 40, 0}}),
++		// A utimes over a clean file with no answer, a write past the size since; it lands; the node commits.
++		"good-times-then-past": run(gaveUp(stepTimes, 128), writes(7, 192, 128),
++			[][4]uint64{{7, stepSync, 40, 1}, {7, stepCommit, 192, 128}, {7, stepCommitted, 192, 0}, {7, stepSynced, 40, 0}}, commits(8, 192, 192)),
++		// The late utimes over a write past the size, landing after a later write past that.
++		"good-times-over-then-past": run(opened, commits(7, 128, 0), writes(7, 192, 128), unanswered(stepTimes, 192, 1), writes(7, 256, 192), commits(8, 192, 192),
++			[][4]uint64{{7, stepSync, 40, 1}, {7, stepCommit, 256, 192}, {7, stepCommitted, 256, 0}, {7, stepSynced, 40, 0}}),
++		// A utimes answered after a write that came while it was on its way, which then commits.
++		"good-times-beside": run(opened, commits(7, 128, 0), [][4]uint64{{7, stepTimes, 128, 128}}, writes(7, 64, 64), [][4]uint64{{7, stepTimed, 128, 1}},
++			[][4]uint64{{7, stepSync, 40, 1}, {7, stepCommit, 128, 128}, {7, stepCommitted, 128, 0}, {7, stepSynced, 40, 0}}),
++		"good-times-beside-past": run(opened, commits(7, 128, 0), writes(7, 192, 128), [][4]uint64{{7, stepTimes, 192, 128}}, writes(7, 256, 192), [][4]uint64{{7, stepTimed, 192, 1}},
++			[][4]uint64{{7, stepSync, 40, 1}, {7, stepCommit, 256, 192}, {7, stepCommitted, 256, 0}, {7, stepSynced, 40, 0}}, commits(8, 256, 256)),
++		// A truncate up answered after a write of its node past the old size and below the new.
++		"good-growth-beside-past": run(opened, commits(7, 128, 0), [][4]uint64{{7, stepResize, 256, 128}}, writes(7, 192, 128), [][4]uint64{{7, stepTruncated, 256, 1}},
++			[][4]uint64{{7, stepSync, 40, 1}, {7, stepCommit, 256, 256}, {7, stepCommitted, 256, 0}, {7, stepSynced, 40, 0}}),
++	}
++	for name, f := range runs {
++		f.write(t, "recall-rv3-"+name)
++	}
++	_ = slices.Concat[[]int]
++	_ = trace.FileSent
++}
+diff --git a/internal/fsclient/rv3_g_test.go b/internal/fsclient/rv3_g_test.go
+new file mode 100644
+index 0000000..5fcd0c3
+--- /dev/null
++++ b/internal/fsclient/rv3_g_test.go
+@@ -0,0 +1,83 @@
++package fsclient
++
++import (
++	"strings"
++	"testing"
++
++	"github.com/nvcnvn/rock-solid/internal/fuseproto"
++	"github.com/nvcnvn/rock-solid/internal/meta"
++)
++
++// guarantees.md on lost bytes past the end: which truncates remove them. A file with synced bytes; another node wrote at 100, not synced; this node wrote at 20 and
++// died before it synced; then a call sets the size, and the other node syncs, or closes.
++func TestRv3LostBytesAfterATruncate(t *testing.T) {
++	size := func(n uint64) fuseproto.Request {
++		return fuseproto.Request{Opcode: fuseproto.OpSetattr, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrSize, Size: n}}
++	}
++	for _, tc := range []struct {
++		name   string
++		synced uint64
++		q      fuseproto.Request
++		shown  bool
++	}{
++		{"5 synced, truncate 3", 5, size(3), false},
++		{"5 synced, truncate 0", 5, size(0), false},
++		{"5 synced, O_TRUNC", 5, truncOpen, false},
++		{"5 synced, truncate 5", 5, size(5), true},
++		{"5 synced, truncate 10", 5, size(10), true},
++		{"5 synced, truncate 40", 5, size(40), true},
++		{"none synced, truncate 0", 0, size(0), true},
++		{"none synced, O_TRUNC", 0, truncOpen, true},
++	} {
++		for _, early := range []bool{true, false} {
++			for _, op := range []fuseproto.Opcode{fuseproto.OpFsync, fuseproto.OpFlush} {
++				h := newMount(t, Config{})
++				h.mkdir(meta.RootInode, "warm")
++				h.create(meta.RootInode, "warm file")
++				ino, _ := h.beside(5).create(meta.RootInode, "f")
++				a := h.attr(ino)
++				a.AllocEnd, a.Size = 1, tc.synced
++				h.setAttr(ino, a)
++				h.entry(h.lookup(meta.RootInode, "f"))
++				o := otherNode(h)
++				o.peers = []*mount{h, o}
++				h.peers = o.peers
++				o.entry(o.lookup(meta.RootInode, "f"))
++				ofh := o.open(ino).Fh
++				far := func() { o.ok(o.write(ino, ofh, 100, []byte("new"))) }
++				if early {
++					far()
++				}
++				h.ok(h.write(ino, h.open(ino).Fh, 20, []byte("oldoldold")))
++				h.restartLost()
++				h.entry(h.lookup(meta.RootInode, "f"))
++				q := tc.q
++				if q.Opcode == fuseproto.OpSetattr {
++					q.NodeID = ino
++				}
++				u := h.send(q)
++				h.ok(u)
++				if _, ok := h.purgeOf(ino); ok {
++					o.held = true
++					o.drainsAndPurges(ino)
++					o.held = false
++					h.held = true
++					h.drainsAndPurges(ino)
++				}
++				h.held = false
++				if !early {
++					far()
++				}
++				o.ok(o.sync(op, ino, ofh))
++				x := otherNode(h)
++				x.entry(x.lookup(meta.RootInode, "f"))
++				got := string(x.read(ino, x.open(ino).Fh, 0, 200))
++				shown := strings.Contains(got, "old")
++				t.Logf("%-24s other wrote first %-5t by %v: size %d, old bytes shown %t", tc.name, early, op, h.attr(ino).Size, shown)
++				if shown != (tc.shown && early) {
++					t.Errorf("the page says shown %t", tc.shown && early)
++				}
++			}
++		}
++	}
++}
+diff --git a/internal/fsclient/rv3_h_test.go b/internal/fsclient/rv3_h_test.go
+new file mode 100644
+index 0000000..92f6cc8
+--- /dev/null
++++ b/internal/fsclient/rv3_h_test.go
+@@ -0,0 +1,101 @@
++package fsclient
++
++import (
++	"fmt"
++	"hash/fnv"
++	"os"
++	"strconv"
++	"testing"
++)
++
++// Runs of a call of node 7 with no answer, then one or two events, then evidence, with whether a store and a mount take them together: the name says
++// good or bad. late: node 8 finds the size the call set. sync: an fsync of node 7 returns 0 with no commit sent.
++func TestRv3Enumerated(t *testing.T) {
++	keep, _ := strconv.Atoi(os.Getenv("RV_PERCENT"))
++	type st struct {
++		size, own uint64 // The size stored, and node 7's.
++		owes      bool
++		moved     bool // A change that a growth's Txn compares.
++		any       bool // Any change of the attributes.
++	}
++	b := func(v bool) uint64 {
++		if v {
++			return 1
++		}
++		return 0
++	}
++	events := map[string]func(s *st) [][4]uint64{
++		"w": func(s *st) [][4]uint64 { s.owes = true; return writes(7, s.own, s.own) },
++		"p": func(s *st) [][4]uint64 {
++			w := writes(7, s.own+32, s.own)
++			s.own, s.owes = s.own+32, true
++			return w
++		},
++		"c": func(s *st) [][4]uint64 {
++			r := append(writes(7, s.own, s.own), [4]uint64{7, stepCommit, s.own, s.size}, [4]uint64{7, stepCommitted, s.own, 0})
++			s.moved, s.any = s.moved || s.own != s.size, true
++			s.size, s.owes = s.own, false
++			return r
++		},
++		"C": func(s *st) [][4]uint64 { s.any = true; return commits(8, s.size, s.size) },
++		"X": func(s *st) [][4]uint64 {
++			r := commits(8, s.size+16, s.size)
++			s.size += 16
++			s.own, s.moved, s.any = max(s.own, s.size), true, true
++			return r
++		},
++		"T": func(s *st) [][4]uint64 { s.moved, s.any = true, true; return resized(8, s.size, s.size) },
++		"M": func(s *st) [][4]uint64 { s.moved, s.any = true, true; return timed(8, s.size) },
++	}
++	calls := map[string]struct {
++		step, size, was uint64
++		past            bool
++	}{
++		"times": {stepTimes, 128, 128, false}, "timespast": {stepTimes, 192, 128, true}, "grow": {stepResize, 256, 128, false}, "cut": {stepTruncate, 64, 128, false}, "same": {stepResize, 128, 128, false},
++	}
++	n := map[string]int{}
++	for call, c := range calls {
++		for e1, f1 := range events {
++			for e2 := range events {
++				for _, ev := range []string{"late", "sync"} {
++					name := call + "-" + e1 + e2 + "-" + ev
++					h := fnv.New32()
++					h.Write([]byte(name))
++					if e1 != e2 && int(h.Sum32()%100) >= keep {
++						continue
++					}
++					s := st{size: 128, own: 128}
++					parts := [][][4]uint64{opened, commits(7, 128, 0)}
++					if c.past {
++						parts = append(parts, writes(7, 192, 128))
++						s.own, s.owes = 192, true
++					}
++					parts = append(parts, unanswered(c.step, c.size, b(s.owes)), f1(&s))
++					if e1 != e2 {
++						parts = append(parts, events[e2](&s))
++					}
++					good := !s.owes
++					if ev == "sync" {
++						parts = append(parts, synced)
++					} else {
++						if c.size == c.was || s.size == c.size {
++							continue
++						}
++						good = !s.any
++						if c.size > c.was {
++							good = !s.moved
++						}
++						parts = append(parts, commits(8, c.size, c.size))
++					}
++					v := "bad"
++					if good {
++						v = "good"
++					}
++					n[v]++
++					run(parts...).write(t, fmt.Sprintf("recall-en-%s-%s", v, name))
++				}
++			}
++		}
++	}
++	t.Log(n)
++}
+diff --git a/internal/fsclient/rv3_i_test.go b/internal/fsclient/rv3_i_test.go
+new file mode 100644
+index 0000000..b06e38f
+--- /dev/null
++++ b/internal/fsclient/rv3_i_test.go
+@@ -0,0 +1,18 @@
++package fsclient
++
++import "testing"
++
++// A utimes over a write past the size, with no answer, and an fsync that sends no commit: with nothing between, after another node's commit inside the
++// size, and with that node finding the old size after it, which shows the write lost.
++func TestRv3TimesPast(t *testing.T) {
++	start := run
++	_ = start
++	past := func(rest ...[][4]uint64) *fileTrace {
++		return run(append([][][4]uint64{opened, commits(7, 128, 0), writes(7, 192, 128), unanswered(stepTimes, 192, 1)}, rest...)...)
++	}
++	past(synced).write(t, "recall-tp-1-nothing-between")
++	past(commits(8, 128, 128), synced).write(t, "recall-tp-2-commit-between")
++	past(commits(8, 128, 128), synced, commits(8, 128, 128)).write(t, "recall-tp-3-old-size-after")
++	past(synced, commits(8, 128, 128)).write(t, "recall-tp-4-old-size-after-nothing-between")
++	past(commits(8, 128, 128), synced, commits(8, 192, 192)).write(t, "recall-tp-5-new-size-after")
++}
+diff --git a/internal/fsclient/rv3_z_test.go b/internal/fsclient/rv3_z_test.go
+new file mode 100644
+index 0000000..1bf2cb1
+--- /dev/null
++++ b/internal/fsclient/rv3_z_test.go
+@@ -0,0 +1,36 @@
++package fsclient
++
++import (
++	"testing"
++
++	"github.com/nvcnvn/rock-solid/internal/fuseproto"
++	"github.com/nvcnvn/rock-solid/internal/meta"
++)
++
++// The record of a call that grows the file holds the size and the ctime that the copy which landed set (Result.Updated), so it tells which build that was.
++func TestRv3WhatARecordTells(t *testing.T) {
++	for _, late := range []bool{true, false} {
++		h, ino, fh := lateFile(t)
++		_, first := h.builtTwice(ino, fuseproto.Request{Opcode: fuseproto.OpFallocate, NodeID: ino, Fh: h.open(ino).Fh, Length: lateSize + 12}, false)
++		h.moves()
++		h.drainsAndPurges(ino)
++		w := h.write(ino, fh, lateSize+3, []byte("newer56789new"))
++		h.moves()
++		h.ok(w)
++		if late {
++			h.apply(first)
++		}
++		s := h.nextTxn()
++		if !late {
++			h.apply(s.Txn)
++		}
++		r := h.apply(s.Txn)
++		var sent []uint64
++		for _, op := range s.Txn.Ops {
++			if op.Kind == meta.OpUpdate {
++				sent = append(sent, op.N)
++			}
++		}
++		t.Logf("the first copy landed %t: replayed %t, the record's values %d, the last build's %d", late, r.Replayed, r.Updated, sent)
++	}
++}

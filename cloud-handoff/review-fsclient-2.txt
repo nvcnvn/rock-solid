@@ -1,0 +1,68 @@
+DO NOT LAND at 1232c6b8c, by the brief's own rule and for finding 1 alone: the lane makes one narrow case worse than 05fb4e19f. The fix is small, was tried and
+passes. Nothing else found blocks. The two blocking findings of the first review are closed (run).
+Weigh it: finding 1 needs an answer lost twice and two truncates of another node around one call, lasts until that node's drain, and loses no byte. In the same
+setting 05fb4e19f loses synced writes, in 15 rows of my table, and the tip in none. If you put harm over the letter of the rule, it can land with 1 as a follow-up;
+then correct what 1232c6b8c says is left.
+
+Tests: $S/review-fsclient-2-tests.patch (git apply on 1232c6b8c; internal/fsclient/rv3_*_test.go). Fix tried: $S/review-fsclient-2-fix.diff.
+base = 05fb4e19f, main = be0e73cf8, old = 9c0266902. "Run" unless it says "read".
+
+1. BLOCKING by the letter (worse than base for a user). A posix_fallocate or a truncate that grows the file now hides another node's truncate for a while, and a
+   daemon restart in that while makes fsync fail for a loss that never was.
+   Where: internal/fsclient/nodes.go:494 (tookLeft: n.carries(o.attr.Size) for every call). New in 441e17d01.
+   Order: the call's first copy is lost and still out; another node's truncate has it built again; a program here writes; the last build lands and stores that write; its
+   answer is lost too; another node truncates to 1 byte before this node reads the file again. The record answers, the size read is 1, and the node keeps its claim on
+   a write that was stored and then cut.
+   User sees: stat shows the old size (+9 past the third chunk, of a file of 1 byte) until the cut's drain, then the right one. If the daemon restarts first, the next
+   fsync returns EIO.
+   Repro: go test ./internal/fsclient -run TestRv3ACutBeforeTheReread (4 of 12 cases fail; built once, and after the drain, pass).
+   Same on: 441e17d01 and the tip fail. old, base and main pass.
+   1232c6b8c names only the raise as left, which is as old as base, and says that ending the claim "would need to know which copy landed". The record does tell for
+   these calls: Result.Updated holds the size and ctime the landed copy set (-run TestRv3WhatARecordTells -v).
+   Fix tried: where those values are the last build's, keep the claim noted as it was built, and carry by the size read only else. About 15 lines. The 12 cases pass, my
+   other tests as before, the whole scripted suite passes, 16,000 random orders as before. The raise built again still shows the old size with it.
+
+2. FOLLOW-UP, old (base and main do the same). A file's rename on a volume with a case index can go round for ever.
+   Where: txn.go:115 (case !c.Final), reading a recorded failure's index against another build's checks. foreign() leaves out RENAME.
+   Order: f to B, first copy held; B appears, so the call is built over it; B goes, "b" comes, and the first copy lands and fails for good on the folded name; "b" goes and B is
+   back. Each further try gets the recorded failure, whose index names no final check of this build. 200 Txns with nothing changing any more; an interrupt ends it with EINTR.
+   Repro: -run TestRv3AFoldedRenameAnsweredByAnEarlierCopysFailure
+   Fix (not tried): a replayed failure whose check is not final in the last build goes again under a new ID (rerun), as foreign ones do.
+   The plain case, a directory over an empty one, answers ESTALE, on which the kernel looks the names up again: fine, same on base and main.
+
+3. FOLLOW-UP, old, not scripted. After a restart that lost a buffered write, a node can still show the lost size at the end of the order: 68 bytes of a file of 40, once its fsync had
+   returned EIO, the drain was answered and the purge had run. 2 in 8,000 orders. Same two seeds on old, base and main.
+   Replay: the first review's rv_two_test.go, RV_CRASH=1 RV_LATE=1 RV_COUNT=1 RV_FIRST=290423979 (or 290422128). My scripts of it did not show it.
+
+4. NIT, the trace check. A utimes over a write past the size, no answer, another node's commit inside the size, then fsync 0 with no commit sent: passes, base refuses. I do not call
+   it wrong: the store takes that utimes late, and it carries the write. Base passes it too without the other commit, and the tip refuses it as soon as the other
+   node finds the old size.
+   Also a right run refused, on base alike: a cut with no answer that lands after its own node's later write past the size (cut-pp-late, cut-wp-late).
+
+5. NIT. tookLeft's carries for a CREATE is held by no test (taken out for that opcode, all scripted tests pass).
+
+The brief's questions
+1. Finding 1 for a claim kept too long. For one kept too short: the author's ten calls plus a utimes, three orders each. Tip none lost; base loses in 15 rows, old in 8 (the utimes not run there).
+   A punch, and a zero range that keeps the size, never read the purge entry, so do not take this way (run). COPY_FILE_RANGE is in the author's table and passes.
+   A truncate built first as a growth and last as a cut, whose growth landed: the bytes it cut read as zeros however the file grows after (8 cases).
+   The flag copied is set only for a dropped or overloaded answer, and the router sends again by itself only what no replica proposed (read), so no copy is out unseen.
+   rebuilt stays set after a rerun under a new ID; that costs a read, no more (read).
+2. 15 wrong runs of my own: all refused. 7 right ones: all pass. Then 198 enumerated runs (5 calls, one or two of 7 events, two kinds of evidence), judged by what the store
+   compares: 115 wrong, of which only the one in 4 passes; 83 right, of which the two in 4 are refused. Base refuses 15 of the right ones.
+   TestConformRecall on 20 fresh seeds from 417902633: 160 traces, no failure.
+3. It brings neither back: the tests of b78184fc4 and 441e17d01 pass. The raise: a stat shows the old size until the drain, then the right one; base and main the same, there also when
+   it was built once, which the tip has right. The rename: finding 2.
+4. True. 8 truncates and O_TRUNCs, the other node's write before and after, fsync and close: all 32 as the page says (-run TestRv3LostBytesAfterATruncate -v). Plain
+   enough for an operator.
+5. 11 mutants, each over the scripted suite. foreign() by again, or always: TestATruncateBuiltAgainEndsTheNodesClaimWhenItsRecordAnswers. Never, or without FALLOCATE: the
+   late-copy table. The whole claim kept: TestARaiseAnsweredByItsRecordEndsTheClaimItStored. No carries, or not for a size: the table. Not for a resent call:
+   TestAnFdatasyncAfterAReplayedRaiseCommitsTheSize. Without n.busy == o: TestALinkAnsweredFromItsRecordBesideAnFsyncLeavesNoClaim. Not held: 5 above. rebuilt kept once set changes nothing.
+   Trace check: I read the author's mutant logs, each rule has a plant that passes without it; not run again.
+6. True where I checked: five of ten rows failed before 441e17d01; base's check refuses the utimes run and passes the answered one. Not complete: 1232c6b8c on what is left
+   (finding 1), and 441e17d01 does not say that it brings that. No Fixes line, rightly: #550's symptom is not gone everywhere.
+
+Random orders of two daemons, fresh: 22,000 (8,000 crash from 290417000, 8,000 fallocate from 290617000, 6,000 death from 290817000). No synced write lost; the open fault
+of the docs 5 times, finding 3 twice.
+
+Not checked: lint, the model gate, the packages that use fsclient, seeded fsclient tests beyond the recall runs, the purge conformance, a real mount. A trace of the real daemon with a
+late first copy was not put to the trace check: the daemon records the first build as refused, so such a run may be refused though right (read).
