@@ -1,0 +1,24 @@
+diff --git a/internal/fsclient/ns.go b/internal/fsclient/ns.go
+index 5da263717..d24dfccb1 100644
+--- a/internal/fsclient/ns.go
++++ b/internal/fsclient/ns.go
+@@ -477,7 +477,9 @@ func (m *Machine) setattr(o *op, out *Output) {
+ 			was = shown(n).Size
+ 		}
+ 		b, f := a, o.fields[:0]
+-		switch resize = resize && (s.Size != shown(n).Size || s.Size != a.Size && !m.plant.truncShownSkipped); {
++		past := a.Allocated(s.Size)
++		same := resize && s.Valid&fuseproto.AttrSize != 0 && s.Size == a.Size && s.Size == shown(n).Size && past.Start < past.End*core.ChunkSize
++		switch resize = resize && (s.Size != shown(n).Size || s.Size != a.Size && !m.plant.truncShownSkipped || same); {
+ 		case resize:
+ 			b.Size = s.Size
+ 		case o.carry:
+@@ -533,7 +535,7 @@ func (m *Machine) setattr(o *op, out *Output) {
+ 		if resize && s.Valid&(fuseproto.AttrMtime|fuseproto.AttrMtimeNow) == 0 {
+ 			b.Mtime = meta.Mtime(a.Mtime, o.now, n.reported)
+ 		}
+-		o.cuts = resize && b.Size < shown(n).Size
++		o.cuts = resize && (b.Size < shown(n).Size || same)
+ 		// Past every ctime the file had, whatever the clock says, as a truncate's drain cuts by it.
+ 		b.Ctime = meta.Ctime(&a, o.now)
+ 		if m.plant.clockCtime {

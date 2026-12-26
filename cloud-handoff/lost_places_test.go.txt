@@ -1,0 +1,252 @@
+package disklog_test
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"fmt"
+	"slices"
+	"testing"
+	"time"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/disklog"
+)
+
+// placesLog is a log of acknowledged writes of one block, LSN i+1 in lane lanes[i], of which those of bad fail the
+// reads of their headers for a while, and one, unless 0, rotted in its data.
+type placesLog struct {
+	depth  int
+	lanes  string
+	paired bool // LSNs 2 and 3 went out together, and 4 and 5
+	bad    []uint64
+	rotted uint64
+	raft   uint64
+	at     map[uint64]core.LBA
+	was    map[core.LBA][]byte
+}
+
+func (p *placesLog) String() string {
+	return fmt.Sprintf("commit_depth %d, lanes %s (paired %v), headers of LSNs %v unreadable, data of %d rotted, %d a Raft round", p.depth, p.lanes, p.paired, p.bad, p.rotted, p.raft)
+}
+
+func (p *placesLog) build(t *testing.T) (*harness, diskImage) {
+	cfg := testConfig(8)
+	cfg.CommitDepth, cfg.ReadDepth = p.depth, 4
+	h := slotHarness(t, 64, 12, cfg)
+	h.poolBytes = 5 << 20
+	for i, l := range p.lanes {
+		s := disklog.Hot
+		if l == 'c' {
+			s = disklog.Cold
+		}
+		if it := h.chunkWrite(uint32(i), 0, 1, uint64(i+1)); uint64(i+1) == p.raft {
+			h.submit(s, h.blob(disklog.BlobRaftEntries, 9, 100, 1))
+		} else {
+			h.submit(s, it)
+		}
+		if !p.paired || i%2 == 0 {
+			h.run()
+		}
+	}
+	h.run()
+	p.at, p.was = map[uint64]core.LBA{}, map[core.LBA][]byte{}
+	for _, ev := range h.eventsOf(disklog.Durable) {
+		p.at[ev.LSN] = ev.LBA
+	}
+	if p.rotted != 0 {
+		h.disk.FlipBit(p.at[p.rotted]+1, 7, 1)
+	}
+	h.crashLanding()
+	for _, l := range p.bad {
+		p.was[p.at[l]] = bytes.Clone(h.disk.Durable(p.at[l]))
+	}
+	return h, h.image(nil)
+}
+
+// failing has the headers of bad fail their reads, but for those a write landed over.
+func (p *placesLog) failing(h *harness) {
+	h.failWhen = func(a core.Action) core.DiskError {
+		for _, l := range p.bad {
+			if b := p.at[l]; a.Kind == core.ActDiskRead && b >= a.LBA && b < a.LBA+core.LBA(a.Len/core.BlockSize) && bytes.Equal(h.disk.Durable(b), p.was[b]) {
+				return core.DiskIO
+			}
+		}
+		return core.DiskOK
+	}
+}
+
+// said is what of the acknowledged writes start res drops with no word.
+func (p *placesLog) said(res *recovered) error {
+	if slices.ContainsFunc(res.lostRecords, func(l disklog.LostRecord) bool { return !l.OnlyBlobs() }) {
+		return nil
+	}
+	for i := range p.lanes {
+		if uint64(i+1) != p.raft && !res.accounts(uint32(i)) {
+			return fmt.Errorf("acknowledged LSN %d is gone with no word: %v", i+1, res)
+		}
+	}
+	return nil
+}
+
+// powerCut is the write or flush of a start the power goes at, and which of the writes since the last flush land.
+type powerCut struct{ at, landing int }
+
+// startCut starts the disk with the power going at c. It is false when the start ends before that.
+func (h *harness) startCut(c powerCut) (res *recovered, cut bool, pending int) {
+	n := 0
+	res, cut = h.recoverOnce(disklog.ModeOpen, func(a core.Action) bool {
+		if a.Kind != core.ActDiskWrite && a.Kind != core.ActDiskFsync || a.Settle {
+			return false
+		}
+		if n++; n < c.at {
+			if pending++; a.Kind == core.ActDiskFsync {
+				pending = 0
+			}
+			return false
+		}
+		h.disk.Crash(func(i int, _ core.LBA) bool { return c.landing>>i&1 != 0 })
+		return true
+	})
+	return res, cut, pending
+}
+
+// sum names what im holds.
+func (im diskImage) sum() [sha256.Size]byte {
+	h := sha256.New()
+	for i, l := range im.at {
+		fmt.Fprint(h, l)
+		h.Write(im.blocks[i])
+	}
+	return [sha256.Size]byte(h.Sum(nil))
+}
+
+// walkCuts runs then after a start of the disk im for every power cut in it, and after one that ends.
+func (h *harness) walkCuts(im diskImage, before func(), then func(res *recovered, how string)) {
+	for c := (powerCut{at: 1}); ; {
+		h.load(im)
+		before()
+		res, cut, pending := h.startCut(c)
+		if !cut {
+			h.crashLanding()
+			then(res, "ends")
+			return
+		}
+		then(nil, fmt.Sprintf("is cut at its write or flush %d, landing %b", c.at, c.landing))
+		if c.landing++; c.landing >= 1<<pending {
+			c = powerCut{at: c.at + 1}
+		}
+	}
+}
+
+// places is what the header of each LSN's place names now.
+func (p *placesLog) places(h *harness) (s string) {
+	for i := range p.lanes {
+		b := h.read(p.at[uint64(i+1)], 1)
+		s += fmt.Sprintf(" %q:%d", b[:4], b[lsnByte])
+	}
+	return s
+}
+
+// check starts the disk to the end and once more after a write to each lane, and wants a word of every acknowledged write
+// and no loss taken back.
+var fails int
+
+func (p *placesLog) check(t *testing.T, h *harness, how string) {
+	how += ", which leaves the headers" + p.places(h)
+	first := h.recover(disklog.ModeOpen)
+	if first.err != nil {
+		fails++
+		t.Errorf("%v: %s: refused: %v", p, how, first.err)
+		return
+	}
+	if err := p.said(first); err != nil {
+		fails++
+		t.Errorf("%v: %s: %v", p, how, err)
+	}
+	h.put(disklog.Hot, h.chunkWrite(200, 0, 1, 200))
+	h.put(disklog.Cold, h.chunkWrite(201, 0, 1, 201))
+	h.crashLanding()
+	res := h.recover(disklog.ModeOpen)
+	want := append(slices.Clone(first.lsns()), first.durable+1, first.durable+2)
+	if res.err != nil || !slices.Equal(res.lsns(), want) || !slices.Equal(lostLSNs(res), lostLSNs(first)) {
+		t.Fatalf("%v: %s: %v, and the start after two more writes: %v", p, how, first, res)
+	}
+}
+
+// A start finds headers of two or three acknowledged writes unreadable, calls one lost and writes over every place that may
+// have held it. The power goes at any of its writes and flushes, any of them landing; the blocks it did not write over read
+// well again, at once or one start later, and the next start is cut in each way too. No start drops an acknowledged write
+// without a word: it replays it, has it in doubt, or calls a record lost, with which the disk's word on what it lacks is void.
+var healings = []bool{true, false}
+
+func TestAStartCutAsItWritesOverTheLostDropsNoAcknowledgedWrite(t *testing.T) {
+	starts, from := 0, time.Now()
+	defer func() { t.Logf("%d pairs of starts, %v", starts, time.Since(from)) }()
+	walk := func(p *placesLog) {
+		h, im := p.build(t)
+		h.load(im)
+		p.failing(h)
+		if res := h.recover(disklog.ModeOpen); res.err != nil || len(res.lostRecords) == 0 {
+			return
+		}
+		seen, checked := map[[sha256.Size]byte]bool{}, map[[sha256.Size]byte]bool{}
+		h.walkCuts(im, func() { p.failing(h) }, func(_ *recovered, how1 string) {
+			after := h.image(nil)
+			if seen[after.sum()] {
+				return
+			}
+			seen[after.sum()] = true
+			for _, healed := range healings {
+				fails := func() { h.failWhen = nil }
+				if !healed {
+					fails = func() { p.failing(h) }
+				}
+				h.walkCuts(after, fails, func(res *recovered, how2 string) {
+					how := fmt.Sprintf("the first start %s, the second (healed %v) %s", how1, healed, how2)
+					if starts++; res != nil && res.err == nil {
+						if err := p.said(res); err != nil {
+							t.Fatalf("%v: %s: %v", p, how, err)
+						}
+					}
+					h.failWhen = nil
+					if sum := h.image(nil).sum(); checked[sum] {
+						return
+					} else {
+						checked[sum] = true
+					}
+					p.check(t, h, how)
+				})
+			}
+		})
+	}
+	for lanes := range 1 << 4 {
+		if fails > 20 {
+			return
+		}
+		l := "h"
+		for i := range 4 {
+			l += string("hc"[lanes>>i&1])
+		}
+		for set := range 1 << 5 {
+			var bad []uint64
+			for i := range uint64(5) {
+				if set>>i&1 != 0 {
+					bad = append(bad, i+1)
+				}
+			}
+			if len(bad) < 2 || len(bad) > 3 {
+				continue
+			}
+			for _, depth := range []int{1, 2} {
+				for rotted := range uint64(6) {
+					if rotted == 0 || !slices.Contains(bad, rotted) {
+						walk(&placesLog{depth: depth, lanes: l, paired: depth > 1, bad: bad, rotted: rotted})
+					}
+					if rotted != 0 && !slices.Contains(bad, rotted) {
+						walk(&placesLog{depth: depth, lanes: l, paired: depth > 1, bad: bad, rotted: rotted, raft: rotted})
+					}
+				}
+			}
+		}
+	}
+}

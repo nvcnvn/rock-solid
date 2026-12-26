@@ -1,0 +1,469 @@
+diff --git a/internal/disklog/recovery.go b/internal/disklog/recovery.go
+index 4196c1329..1b0f4c3d2 100644
+--- a/internal/disklog/recovery.go
++++ b/internal/disklog/recovery.go
+@@ -219,7 +219,9 @@ type Recovery struct {
+ 
+ 	durable     uint64
+ 	erase, dead []foundHeader
+-	gone        []LostAt // dead headers found
++	blind       []foundHeader   // places past the end no read got past, each under a dead header that names no LSN
++	steps       [][]foundHeader // the steps of settle left
++	gone        []LostAt        // dead headers found
+ 	eraseLeft   int
+ 	resume      []cursor
+ 	quarantined []uint32
+@@ -381,7 +383,7 @@ func (r *Recovery) OnEvent(ctx *core.Context, ev *core.Event, out *Output) {
+ 	case ioErase:
+ 		r.erased(ctx, p.slot, out)
+ 	case ioMarkSync:
+-		r.eraseRest(ctx, out)
++		r.nextStep(ctx, out)
+ 	case ioEraseSync:
+ 		r.finish(out)
+ 	}
+diff --git a/internal/disklog/recovery_held.go b/internal/disklog/recovery_held.go
+index 04fd6a55b..d46263ef8 100644
+--- a/internal/disklog/recovery_held.go
++++ b/internal/disklog/recovery_held.go
+@@ -261,8 +261,8 @@ func (r *Recovery) failedIO(p pendingIO, err core.DiskError) error {
+ 	switch {
+ 	case p.kind == ioErase:
+ 		return &UnreadError{Rule: RuleErase, LBA: p.lba, Err: err}
+-	case (p.kind == ioMarkSync || p.kind == ioEraseSync) && len(r.erase)+len(r.dead) > 0:
+-		f := slices.Concat(r.erase, r.dead)[0]
++	case (p.kind == ioMarkSync || p.kind == ioEraseSync) && len(r.erase)+len(r.dead)+len(r.blind) > 0:
++		f := slices.Concat(r.erase, r.dead, r.blind)[0]
+ 		return &UnreadError{Rule: RuleErase, LBA: r.sb.LBA(f.segment, f.block), Err: err}
+ 	case p.kind != ioWindow || r.phase != recQuarantine:
+ 		return err
+@@ -355,11 +355,15 @@ func appendDoubt(dst, es []Entry) []Entry {
+ }
+ 
+ // passMark passes a record an earlier recovery dropped and marked in doubt. Its blocks and
+-// slots hold nothing replay needs, so the lane reads on past it, and resumes past it too.
++// slots hold nothing replay needs, so the lane reads on past it, and resumes past it too. Where a header no earlier start
++// could read shows its LSN durable, and no record was given it again, it is the place of a lost record.
+ func (r *Recovery) passMark(st *laneScan, seg, pos uint32, h *RecordHeader) {
+ 	end := pos + uint32(h.Layout.Blocks())
+ 	r.unreadIn(seg, pos, end)
+ 	r.noteMark(seg, h)
++	if lsn := h.Record.LSN; lsn > r.minReplay {
++		r.holes = append(r.holes, hole{seg: seg, block: pos, lo: lsn, hi: lsn, mark: true})
++	}
+ 	r.leaveSlots(&DecodedRecord{RecordHeader: *h})
+ 	st.tail = append(st.tail, tailRecord{seg: seg, end: end})
+ 	st.pos = end
+@@ -437,20 +441,22 @@ func (r *Recovery) marking(t tailRecord) bool {
+ 
+ // erased takes a mark or dead header written (slot 1) or an erase done (slot 0). The next mark goes out once the one before
+ // it has, through window 0's one-block buffer, which replay no longer reads into, so marks take no buffer of their
+-// own; a sync follows the last of them, before the erases if there are any, and the last erase.
++// own; a sync follows the last of them, and the last erase of each step (settle).
+ func (r *Recovery) erased(ctx *core.Context, slot int, out *Output) {
+ 	switch {
+ 	case slot == 0:
+-		if r.eraseLeft--; r.eraseLeft == 0 {
+-			r.issue(ioEraseSync, 0, core.Action{Kind: core.ActDiskFsync}, out)
++		if r.eraseLeft--; r.eraseLeft > 0 {
++			return
+ 		}
+ 	case len(r.markQueue) > 0:
+ 		r.writeMark(ctx, out)
+-	case r.eraseLeft > 0:
+-		r.issue(ioMarkSync, 0, core.Action{Kind: core.ActDiskFsync}, out)
+-	default:
+-		r.issue(ioEraseSync, 0, core.Action{Kind: core.ActDiskFsync}, out)
++		return
++	}
++	kind := ioEraseSync
++	if len(r.steps) > 0 {
++		kind = ioMarkSync
+ 	}
++	r.issue(kind, 0, core.Action{Kind: core.ActDiskFsync}, out)
+ }
+ 
+ func (r *Recovery) writeMark(ctx *core.Context, out *Output) {
+diff --git a/internal/disklog/recovery_lost.go b/internal/disklog/recovery_lost.go
+index fd2c9307a..6a0c38b47 100644
+--- a/internal/disklog/recovery_lost.go
++++ b/internal/disklog/recovery_lost.go
+@@ -32,7 +32,7 @@ func (r *Recovery) lostUnknown() bool {
+ }
+ 
+ // deadHeader is the first block of a record header that every read finds rotted after it landed, and LSN lsn's
+-// (placeRot): a header of no entries at place at whose checksum is inverted. Past its fields it keeps the bytes of
++// (placeRot), or with lsn 0 one that names none: a header of no entries at place at whose checksum is inverted. Past its fields it keeps the bytes of
+ // was, what lay there, for a person to read.
+ func deadHeader(was []byte, at Place, lsn uint64) []byte {
+ 	b := make([]byte, core.BlockSize)
+@@ -45,15 +45,47 @@ func deadHeader(was []byte, at Place, lsn uint64) []byte {
+ 	binary.LittleEndian.PutUint64(b[recLogID:], at.LogID)
+ 	binary.LittleEndian.PutUint64(b[recSeq:], at.Seq)
+ 	binary.LittleEndian.PutUint64(b[recLSN:], lsn)
+-	binary.LittleEndian.PutUint64(b[recDurable:], lsn-1)
++	binary.LittleEndian.PutUint64(b[recDurable:], max(lsn, 1)-1)
+ 	core.PutCRC32C(b[recCRC:], ^headerCRC(b, recCRC))
+ 	return b
+ }
+ 
++func (r *Recovery) placeOf(h *hole) Place {
++	return Place{LogID: r.sb.LogID, Seq: r.segs[h.seg].seq, Offset: h.block}
++}
++
+ func isDead(img []byte, at Place) bool {
+ 	return bytes.Equal(img[:core.BlockSize], deadHeader(img[:core.BlockSize], at, binary.LittleEndian.Uint64(img[recLSN:])))
+ }
+ 
++// landed reports that a lane's scan found the header of LSN lsn whole.
++func (r *Recovery) landed(lsn uint64) bool {
++	return slices.ContainsFunc(r.lanes, func(st laneScan) bool {
++		return slices.ContainsFunc(st.tail, func(t tailRecord) bool { return t.lsn == lsn })
++	})
++}
++
++// strayDead reports a dead header at a place that did not hold the record it names, which this start found whole, or
++// which cannot lie between the records around the place. An earlier start wrote it over every place that may have
++// held that record, and a power cut kept the rest from landing, so what the place did hold no start has told of.
++func (r *Recovery) strayDead(h *hole) bool {
++	return h.dead > r.minReplay && (h.dead < h.lo || h.dead > h.hi || r.landed(h.dead))
++}
++
++// gaveUp reports a dead header that shows a start took a record of LSN g or later for durable: the one it names, or,
++// where that lay elsewhere, the one the place held.
++func (r *Recovery) gaveUp(g uint64) bool {
++	return slices.ContainsFunc(r.holes, func(h hole) bool {
++		switch {
++		case h.used || h.dead == 0 || max(h.dead, h.hi) < g:
++			return false
++		case r.strayDead(&h):
++			return h.hi >= g
++		}
++		return h.dead >= g
++	})
++}
++
+ // again has lane s read block pos of seg from the disk again before its scan believes img, what it read there: once, as
+ // past the last header it finds the lane writes over what there is, and every rereadEvery until the start's rereadFor is
+ // spent when the read failed (unread) or a second one gave other bytes. The same bad bytes twice are what the disk holds.
+@@ -148,16 +180,22 @@ func (r *Recovery) PassLost(ctx *core.Context, after uint64, out *Output) error
+ 	}
+ 	for i := range r.holes {
+ 		h := &r.holes[i]
++		if h.mark {
++			continue
++		}
+ 		k := slices.IndexFunc(r.lost, func(l LostRecord) bool {
+ 			return l.LSN > after && !l.OnlyBlobs() && h.lo <= l.LSN && l.LSN <= h.hi &&
+ 				(l.LSN == h.lost || !h.used && (!h.proven || h.rot == l.LSN))
+ 		})
+ 		if k < 0 || r.cfg.Plants.LostReturns || !h.used && slices.ContainsFunc(r.erase, func(f foundHeader) bool { return f.segment == h.seg && f.block == h.block }) {
++			if k < 0 && !h.used && h.hi > r.durable && r.isUnread(h.seg, h.block, h.block+1) && r.pastEnd(h.seg, h.block) {
++				r.blind = append(r.blind, foundHeader{segment: h.seg, block: h.block, mark: deadHeader(nil, r.placeOf(h), 0)})
++			}
+ 			continue
+ 		}
+ 		b := h.img
+ 		if h.ents == nil {
+-			b = deadHeader(h.img, Place{LogID: r.sb.LogID, Seq: r.segs[h.seg].seq, Offset: h.block}, r.lost[k].LSN)
++			b = deadHeader(h.img, r.placeOf(h), r.lost[k].LSN)
+ 			if bytes.Equal(b, h.img) {
+ 				continue
+ 			}
+@@ -168,39 +206,42 @@ func (r *Recovery) PassLost(ctx *core.Context, after uint64, out *Output) error
+ 	return nil
+ }
+ 
+-// settle writes what recovery changes past the end of the log and over lost records: first the marks in doubt and the dead
+-// headers, and once they are flushed the erasures, then syncs it. A dropped record that failed a block puts those after
+-// it in doubt at every start while its header lies there, so a power cut may not land its erasure and not their marks.
++// settle writes what recovery changes past the end of the log and over lost records, in steps with a flush after each.
++// First go the marks in doubt and the dead headers: a dropped record that failed a block puts those after it in doubt
++// at every start while its header lies there, so a power cut may not land its erasure and not their marks. Next go the
++// places past the end that no read got past (blind), and last the erasures: a header read well at the next start may name
++// durable a record that lay in any of them.
+ func (r *Recovery) settle(ctx *core.Context, out *Output) {
+ 	r.phase = recErase
+-	r.markQueue = append(r.markQueue[:0], r.dead...)
+-	r.eraseLeft = 0
++	marks, erase := slices.Clone(r.dead), []foundHeader(nil)
+ 	for _, f := range r.erase {
+ 		if f.mark != nil {
+-			r.markQueue = append(r.markQueue, f)
++			marks = append(marks, f)
+ 		} else {
+-			r.eraseLeft++
++			erase = append(erase, f)
+ 		}
+ 	}
+-	if len(r.markQueue) > 0 {
+-		r.writeMark(ctx, out)
+-		return
+-	}
+-	r.eraseRest(ctx, out)
++	r.steps = slices.DeleteFunc([][]foundHeader{marks, r.blind, erase}, func(s []foundHeader) bool { return len(s) == 0 })
++	r.nextStep(ctx, out)
+ }
+ 
+-// eraseRest erases each header that takes no mark, then syncs the log.
+-func (r *Recovery) eraseRest(ctx *core.Context, out *Output) {
+-	if r.eraseLeft == 0 {
++// nextStep writes settle's next step, marks one after another and erasures at once, or ends recovery when none is left.
++func (r *Recovery) nextStep(ctx *core.Context, out *Output) {
++	if len(r.steps) == 0 {
+ 		r.issue(ioEraseSync, 0, core.Action{Kind: core.ActDiskFsync}, out)
+ 		return
+ 	}
++	step := r.steps[0]
++	if r.steps = r.steps[1:]; step[0].mark != nil {
++		r.markQueue = step
++		r.writeMark(ctx, out)
++		return
++	}
+ 	zero := r.hdrBufs[0]
+ 	clear(ctx.Pool.Bytes(zero))
+-	for _, f := range r.erase {
+-		if f.mark == nil {
+-			r.issue(ioErase, 0, core.Action{Kind: core.ActDiskWrite, LBA: r.sb.LBA(f.segment, f.block), Buf: zero, Len: core.BlockSize}, out)
+-		}
++	r.eraseLeft = len(step)
++	for _, f := range step {
++		r.issue(ioErase, 0, core.Action{Kind: core.ActDiskWrite, LBA: r.sb.LBA(f.segment, f.block), Buf: zero, Len: core.BlockSize}, out)
+ 	}
+ }
+ 
+@@ -217,8 +258,12 @@ func (r *Recovery) Overwritten() (at []LostAt) {
+ 	return at
+ }
+ 
+-// GivenUp is Overwritten and every dead header an earlier start left that this one found.
+-func (r *Recovery) GivenUp() []LostAt { return append(slices.Clone(r.gone), r.Overwritten()...) }
++// GivenUp is Overwritten and every dead header an earlier start left that this one found, but for those of a record it
++// found whole elsewhere.
++func (r *Recovery) GivenUp() []LostAt {
++	gone := slices.DeleteFunc(slices.Clone(r.gone), func(l LostAt) bool { return l.LSN > r.minReplay && r.landed(l.LSN) })
++	return append(gone, r.Overwritten()...)
++}
+ 
+ // LostAt is a block that may have held lost record LSN.
+ type LostAt struct {
+diff --git a/internal/disklog/recovery_tail.go b/internal/disklog/recovery_tail.go
+index b49df4f69..3c4324dd0 100644
+--- a/internal/disklog/recovery_tail.go
++++ b/internal/disklog/recovery_tail.go
+@@ -58,11 +58,17 @@ type laneScan struct {
+ // take puts the next record in LSN order into the chain, or past its end.
+ func (r *Recovery) take(ctx *core.Context, d *DecodedRecord, seg, block uint32, merge, torn bool, out *Output) {
+ 	lsn := d.Record.LSN
+-	for g := r.expected; g < lsn && !r.gapped && r.vouched(g) && r.fillHoles(g, g+1); g++ {
++	for g := r.expected; g < lsn && !r.gapped && (r.vouched(g) || r.gaveUp(g)) && r.fillHoles(g, g+1); g++ {
+ 		r.lose(g, g+1)
+ 		r.expected++
+ 	}
+ 	switch {
++	case torn && !r.gapped && lsn == r.expected && r.gaveUp(lsn):
++		r.holes = append(r.holes, hole{seg: seg, block: block, img: d.markBlock(recordMagic), lo: lsn, hi: lsn, used: true, lost: lsn, own: true})
++		r.leaveSlots(d)
++		r.lose(lsn, lsn+1)
++		r.expected++
++		return
+ 	case torn || r.gapped:
+ 	case lsn == r.expected:
+ 		r.keep(d)
+@@ -116,18 +122,23 @@ type hole struct {
+ 	seg    uint32
+ 	lo, hi uint64
+ 	used   bool
+-	// lost is the LSN fillHoles used the hole for. block is the place's first block, or with ents the blob block that
++	// lost is the LSN fillHoles used the hole for, and own whether a rotted header proved it. block is the place's first block, or with ents the blob block that
+ 	// failed, and img what it read as, nil when its read failed.
+ 	lost  uint64
++	own   bool
+ 	block uint32
+ 	img   []byte
+ 	// rot is the LSN of the header that failed here when its first sector rotted after it landed, else 0: the one it
+-	// had when proven, or once fillHoles took the hole for it, else as it reads.
++	// had when proven, else as it reads.
+ 	rot    uint64
+ 	proven bool
+ 	// first, unless 0, is the first of the commit_depth LSNs that header may have had, when it reads one it cannot have
+-	// had and no missing LSN took the hole yet.
++	// had.
+ 	first uint64
++	// dead, unless 0, is the lost LSN the dead header here names.
++	dead uint64
++	// mark is set for a record an earlier start marked in doubt here.
++	mark bool
+ 	// ents is the entries of the record here whose header checked and a blob block failed, else nil.
+ 	ents []Entry
+ }
+@@ -162,6 +173,12 @@ func (r *Recovery) rotted(g uint64) bool {
+ // for a round that was in flight costs a refill, and a lost one unreported an acknowledged write. It cannot have had g
+ // when it names an older LSN durable than a record before g does.
+ func (r *Recovery) rottedAt(h *hole, g uint64) bool {
++	if h.used && (h.own || h.lost == g) {
++		return h.own && h.lost == g
++	}
++	if r.strayDead(h) {
++		return !h.used && h.lo <= g && g <= h.hi && !r.landed(g)
++	}
+ 	return h.rot == g || h.first > r.keptDurable && h.first <= g && g-h.first < uint64(r.cfg.CommitDepth) &&
+ 		!slices.ContainsFunc(r.found, func(f foundHeader) bool { return f.lsn == g })
+ }
+@@ -274,8 +291,10 @@ func (r *Recovery) badHeader(s int, seg, pos uint32, rot uint64, img []byte) {
+ 		hdr, depth := img[:min(len(img), int(binary.LittleEndian.Uint16(img[recHeaderBlocks:]))*core.BlockSize)], uint64(r.cfg.CommitDepth)
+ 		first := binary.LittleEndian.Uint64(img[recDurable:]) + 1
+ 		if isDead(img, Place{LogID: r.sb.LogID, Seq: r.segs[seg].seq, Offset: pos}) {
+-			h.proven = true
+-			r.gone = append(r.gone, LostAt{LSN: binary.LittleEndian.Uint64(img[recLSN:]), LBA: r.sb.LBA(seg, pos)})
++			h.proven, h.dead = true, binary.LittleEndian.Uint64(img[recLSN:])
++			if h.dead != 0 {
++				r.gone = append(r.gone, LostAt{LSN: h.dead, LBA: r.sb.LBA(seg, pos)})
++			}
+ 		} else if lsn := provenLSN(hdr, depth); lsn != 0 {
+ 			h.rot, h.proven = lsn, true
+ 		} else if sectorRotted(hdr) && (rot < first || rot-first >= depth) {
+@@ -299,13 +318,15 @@ func (r *Recovery) placeHoles(s int, lsn uint64) {
+ }
+ 
+ // rank orders the holes that may hide missing LSN m: a header proven to have had it, one that rotted and may have, one
+-// that names no LSN, one that names another.
++// that names no LSN, one that names another, one marked in doubt.
+ func (r *Recovery) rank(h *hole, m uint64) int {
+ 	switch rotted := r.rottedAt(h, m); {
+-	case rotted && h.proven:
++	case rotted && h.proven && h.rot == m:
+ 		return 0
+ 	case rotted:
+ 		return 1
++	case h.mark:
++		return 4
+ 	case h.rot == 0:
+ 		return 2
+ 	}
+@@ -314,32 +335,42 @@ func (r *Recovery) rank(h *hole, m uint64) int {
+ 
+ // fillHoles reports whether each missing LSN from g up to lsn has an unused hole placed to hide it,
+ // and uses them, those likeliest to have hidden it first (rank): a hole elsewhere in the log hides no record of
+-// these LSNs.
++// these LSNs. A hole used for another LSN counts when that one has a further hole to go to, so the order they are
++// taken in leaves none without.
+ func (r *Recovery) fillHoles(g, lsn uint64) bool {
+-	var pick []int
++	was := slices.Clone(r.holes)
+ 	for m := g; m < lsn; m++ {
+-		best, rank := -1, 0
+-		for i := range r.holes {
+-			h := &r.holes[i]
+-			if h.used || h.lo > m || m > h.hi || slices.Contains(pick, i) {
+-				continue
+-			}
++		if !r.fill(m, r.rotted(m), make([]bool, len(r.holes))) {
++			r.holes = was
++			return false
++		}
++	}
++	return true
++}
++
++// fill uses a hole for lost LSN m, which its own header proves durable if rotted. tried is the used holes it asked for already.
++func (r *Recovery) fill(m uint64, rotted bool, tried []bool) bool {
++	best, rank := -1, 0
++	for i := range r.holes {
++		if h := &r.holes[i]; !h.used && h.lo <= m && m <= h.hi {
+ 			if n := r.rank(h, m); best < 0 || n < rank {
+ 				best, rank = i, n
+ 			}
+ 		}
+-		if best < 0 {
+-			return false
+-		}
+-		pick = append(pick, best)
+ 	}
+-	for k, i := range pick {
+-		h := &r.holes[i]
+-		if m := g + uint64(k); r.rottedAt(h, m) {
+-			h.rot = m
++	for i := 0; best < 0 && i < len(r.holes); i++ {
++		if h := &r.holes[i]; h.lo <= m && m <= h.hi && !tried[i] {
++			tried[i] = true
++			if r.fill(h.lost, h.own, tried) {
++				best = i
++			}
+ 		}
+-		h.used, h.first, h.lost = true, 0, g+uint64(k)
+ 	}
++	if best < 0 {
++		return false
++	}
++	h := &r.holes[best]
++	h.used, h.lost, h.own = true, m, rotted
+ 	return true
+ }
+ 
+@@ -390,7 +421,7 @@ func (r *Recovery) Headerless() (lsn uint64) {
+ // replay cannot miss a record of a segment the table lists without ending before it.
+ func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
+ 	r.dropPastBlanks()
+-	for g := r.expected; (r.rotted(g) || r.markDurable >= g && !r.deafToMarks) && r.fillHoles(g, g+1); g++ {
++	for g := r.expected; (r.rotted(g) || r.gaveUp(g) || r.markDurable >= g && !r.deafToMarks) && r.fillHoles(g, g+1); g++ {
+ 		r.lose(g, g+1)
+ 		r.expected++
+ 	}
+@@ -486,7 +517,7 @@ func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
+ 		}
+ 	}
+ 	for _, f := range r.halves {
+-		if next, ok := r.appendable(f.segment); ok && f.block >= next {
++		if r.pastEnd(f.segment, f.block) && !slices.ContainsFunc(r.holes, func(h hole) bool { return h.used && h.seg == f.segment && h.block == f.block }) {
+ 			// A header past the log's end that did not decode, as a power cut landing part of it or a
+ 			// misread leaves, would read whole again at a later start, as a dropped round's LSN given
+ 			// out again, or completed by a round writing the same bytes over the part that is missing.
+@@ -509,12 +540,15 @@ func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
+ // unprovenLost is the newest lost LSN that only a header past the end proves durable, 0 for none: recovery
+ // erases that header, so the next start would find the LSN missing with nothing to prove it, and end the log there.
+ func (r *Recovery) unprovenLost() (lsn uint64) {
+-	for _, l := range r.lost {
+-		if max(r.keptDurable, r.markDurable) < l.LSN && r.manifestPos.LSN < l.LSN && !r.rotted(l.LSN) {
+-			lsn = l.LSN
++	for _, l := range slices.Backward(r.lost) {
++		if r.rotted(l.LSN) {
++			break
++		}
++		if max(r.keptDurable, r.markDurable) < l.LSN && r.manifestPos.LSN < l.LSN {
++			return l.LSN
+ 		}
+ 	}
+-	return lsn
++	return 0
+ }
+ 
+ // markProof has a header past the end that names lost LSN l durable marked in doubt in place of its erasure, a mark
+@@ -538,14 +572,22 @@ func (r *Recovery) markProof(l uint64) bool {
+ // appendable reports whether a lane may append to used segment seg past the last record the log keeps there, and
+ // the block past that record, 1 for none.
+ func (r *Recovery) appendable(seg uint32) (next uint32, ok bool) {
++	next, ok = r.keptEnd(seg)
++	// The lane would append over a hole hiding a lost record, which a replay before the next checkpoint must find again.
++	return next, ok && !slices.ContainsFunc(r.holes, func(h hole) bool { return h.used && h.seg == seg })
++}
++
++// pastEnd reports block of used segment seg, where a lane's scan found no record, past every record the log keeps there.
++func (r *Recovery) pastEnd(seg, block uint32) bool {
++	next, ok := r.keptEnd(seg)
++	return ok && block >= next
++}
++
++// keptEnd is the block past the last record the log keeps in used segment seg, false when its newest was not found.
++func (r *Recovery) keptEnd(seg uint32) (next uint32, ok bool) {
+ 	if r.segs[seg].state != segUsed {
+ 		return 0, false
+ 	}
+-	if slices.ContainsFunc(r.holes, func(h hole) bool { return h.used && h.seg == seg }) {
+-		// The lane would append over the hole hiding a lost record, which a replay before the next
+-		// checkpoint must find again.
+-		return 0, false
+-	}
+ 	next, newest := uint32(1), false
+ 	for i := range r.lanes {
+ 		for _, t := range r.lanes[i].tail {
