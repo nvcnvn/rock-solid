@@ -82,6 +82,12 @@ line is linked; this page says what to expect.
       [What to run, and what databases need](../how-to/troubleshoot.md#a-files-reads-fail-with-eio-after-a-daemon-crash).
     - **After that `fsync`,** programs that open the file read what reached the disks. One that had it open
       before gets `EIO` until its own `fsync` has failed or it opens the file again.
+    - **Rarely, all of this happens though nothing was lost.** A change of the metadata leader or a broken
+      connection took the answer of a call that made the file longer or filled a hole in it (a write, `truncate`,
+      `fallocate`, `copy_file_range`); another node changed the file during that call and then truncated it; and the
+      daemon here restarted before it had heard of that truncate. It then counts as lost what the truncate cut off.
+      The file is right, and no synced write is missing. The error looks the same as for a real loss, so treat it
+      as one: the steps linked above end it.
     - **Lost bytes past the file's end can turn up later.** They may have reached the disks though the file's new
       size did not, and can be read once a program makes the file longer. Only cutting the file below its last
       synced size is sure to remove them. After any other `truncate`, or an open with `O_TRUNC` of a file with
