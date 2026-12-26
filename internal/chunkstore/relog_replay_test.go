@@ -52,9 +52,24 @@ func (r *relogRun) put(first, n uint16, v byte) {
 	r.asked = append(r.asked, struct{ request, version uint64 }{uint64(v), r.s.Newest(testPool, r.z)})
 }
 
-// refill orders the recovery write of z, kept at version 1.9, whose source holds blocks.
+// punch orders a gated punch of n blocks of z from first on, sent as the client's request req.
+func (r *relogRun) punch(first, n uint16, req uint64) {
+	r.changed = true
+	r.s.Punch(&r.ctx, Request{Pool: testPool, ID: r.id(), Chunk: r.z, Off: uint32(first) * core.BlockSize, Len: uint32(n) * core.BlockSize,
+		Interval: 2, Gated: true, PGs: 1, Session: 1, Incarnation: 1, Request: req, Oldest: 1}, &r.out)
+	r.take()
+	r.settle()
+}
+
+// refill orders the recovery write of z, kept at version 1.9, whose source holds blocks and, as a source's image says, holes in all others.
 func (r *relogRun) refill(blocks map[uint16]byte) {
-	r.recoverWrite(Request{Pool: testPool, Chunk: r.z, Interval: 2, Gated: true, Ver: MakeVersion(1, 9), Buf: recoveryBuf(r.harness, blocks)})
+	var holes []uint16
+	for b := range uint16(core.BlocksPerChunk) {
+		if _, ok := blocks[b]; !ok {
+			holes = append(holes, b)
+		}
+	}
+	r.recoverWrite(Request{Pool: testPool, Chunk: r.z, Interval: 2, Gated: true, Ver: MakeVersion(1, 9), Buf: recoveryBuf(r.harness, blocks, holes...)})
 	r.settle()
 }
 

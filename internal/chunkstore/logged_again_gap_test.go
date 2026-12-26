@@ -1,6 +1,11 @@
 package chunkstore
 
-import "testing"
+import (
+	"slices"
+	"testing"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
+)
 
 // loggedAgainInPart is an undecided write of z in a record for its writer's entry and one for each of its parts, that the store
 // logged again but for the last part, with a checkpoint past the first records of the others. It returns the write's
@@ -200,5 +205,82 @@ func TestAWriteWithoutItsEndLeavesTheVersionBeforeWhole(t *testing.T) {
 	r.disk.FlipBit(end.lba, 60, 1)
 	if p := r.reportPastLoss(); p.Whole != before || p.Logged != newest || p.Doubt != 0 {
 		t.Errorf("the disk holds version %#x whole and part of %#x, and reports %+v", before, newest, p)
+	}
+}
+
+// A real image names every block of the chunk, written or a hole, but those an earlier write of the interval covers. The disk takes write
+// 2.1 of blocks 0 to 9, a refill of the rest under 2.1, and write 2.2 of block 5, which a checkpoint maps while another chunk's undecided
+// write, logged before the refill (kept) or before 2.1, has the replay start there. 2.2's record rots. The refill alone does not take block 5
+// back, so the disk calls 2.1 whole only if the replay has 2.1 too.
+func TestARefillPastWhichALaterWriteWasLostHoldsWhatItReports(t *testing.T) {
+	t.Parallel()
+	for _, mapped := range []bool{false, true} {
+		r := newRelogRun(t, ChunkVersion{Chunk: chunk(3), Version: MakeVersion(1, 9)})
+		for _, i := range []string{invAcked, invVersions, invUsage, invPools, invRebuild} {
+			r.inv.Off(i)
+		}
+		if !mapped {
+			r.replayFrom()
+		}
+		r.sync(r.memberWrite(r.z, 0, 10, MakeVersion(2, 1), 1))
+		if mapped {
+			r.replayFrom()
+		}
+		var holes []uint16
+		for b := uint16(10); b < core.BlocksPerChunk; b++ {
+			holes = append(holes, b)
+		}
+		r.sync(r.recoverWrite(Request{Pool: testPool, Chunk: r.z, Interval: 2, HasVer: true, Ver: MakeVersion(2, 1), Buf: recoveryBuf(r.harness, nil, holes...)}))
+		r.sync(r.memberWrite(r.z, 5, 1, MakeVersion(2, 2), 2))
+		e, _ := r.s.Index().Lookup(testPool, r.z, 5)
+		r.checkpoint()
+		r.disk.FlipBit(e.Header, 60, 1)
+		restart(r.harness)
+		if r.s.Err() != nil || r.s.LostLSN() == 0 {
+			t.Fatalf("mapped %v: the store opens with %v, lost LSN %d", mapped, r.s.Err(), r.s.LostLSN())
+		}
+		got, _ := r.peerState(0, 1)
+		k := slices.IndexFunc(got, func(p ChunkPeer) bool { return p.Chunk == r.z })
+		t.Logf("mapped %v: %+v", mapped, got[k])
+		if k < 0 || got[k].Whole == 0 || got[k].Doubt != 0 {
+			continue
+		}
+		r.sync(r.persist(0, 1, 3, nil))
+		r.settleChunk(r.z, got[k].Whole)
+		if b := r.block(r.z, 5, 0)[0]; b != 1 {
+			t.Errorf("mapped %v: the disk reports %x whole, and its block 5 holds %d, not 1", mapped, got[k].Whole, b)
+		}
+	}
+}
+
+// The disk refills chunk z at 1.9 from an image with no block 115, then takes write 2.1 of that block, which a checkpoint maps while another
+// chunk's undecided write has the replay start before the refill. 2.1's record rots. The refill's holes take the block back, so the disk holds
+// 1.9 whole, as it reports.
+func TestARefillReplayedOverALostLaterWriteTakesItsBlocksBack(t *testing.T) {
+	t.Parallel()
+	r := newRelogRun(t, ChunkVersion{Chunk: chunk(3), Version: MakeVersion(1, 9)})
+	for _, i := range []string{invAcked, invVersions, invUsage, invPools, invRebuild} {
+		r.inv.Off(i)
+	}
+	r.replayFrom()
+	r.s.Cover(testPool, r.z, 2)
+	r.refill(map[uint16]byte{0: 9})
+	r.commitAll()
+	r.put(115, 1, 1)
+	lba := r.items(r.s.Newest(testPool, r.z))[0].lba
+	r.commitAll()
+	r.checkpoint()
+	r.disk.FlipBit(lba, 60, 1)
+	restart(r.harness)
+	if r.s.Err() != nil || r.s.LostLSN() == 0 {
+		t.Fatalf("the store opens with %v, lost LSN %d", r.s.Err(), r.s.LostLSN())
+	}
+	got, _ := r.peerState(0, 1)
+	k := slices.IndexFunc(got, func(p ChunkPeer) bool { return p.Chunk == r.z })
+	if k < 0 || got[k].Whole != MakeVersion(1, 9) || got[k].Doubt != 0 {
+		t.Fatalf("the disk reports %+v, want 1.9 whole", got)
+	}
+	if e, ok := r.s.Index().Lookup(testPool, r.z, 115); ok && e.LBA != 0 {
+		t.Errorf("block 115, a hole in 1.9, maps %+v", e)
 	}
 }
