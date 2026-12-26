@@ -58,9 +58,13 @@ func (m *Machine) undoes(h *handle) bool {
 	return h != nil && (h.odirect || h.direct && !m.plant.undoFlagAlone)
 }
 
+// mapped reports that r, a WRITE, writes back pages dirtied through a mapping: with no writeback_cache the kernel marks no
+// other so. It goes through any handle that can write, with no open flags.
+func mapped(r *fuseproto.Request) bool { return r.OpFlags&fuseproto.WriteCache != 0 }
+
 // undoesWrite is undoes for the call that sent o, a WRITE.
 func (m *Machine) undoesWrite(o *op) bool {
-	return o.req.Flags&openDirect != 0 || m.undoes(m.handles[o.req.Fh])
+	return !mapped(&o.req) && (o.req.Flags&openDirect != 0 || m.undoes(m.handles[o.req.Fh]))
 }
 
 // mayBeUndoing reports that o, whose caller the driver can't tell, came through a handle whose failed writes the

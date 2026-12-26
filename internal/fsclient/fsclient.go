@@ -662,7 +662,7 @@ func (m *Machine) Request(ctx *core.Context, now int64, r *fuseproto.Request, ou
 		m.node(r.NodeID).last = m.seq
 	}
 	m.mutating(o)
-	if h := m.handles[r.Fh]; h != nil && r.Opcode == fuseproto.OpWrite {
+	if h := m.handles[r.Fh]; h != nil && r.Opcode == fuseproto.OpWrite && !mapped(r) {
 		h.odirect = r.Flags&openDirect != 0 // Before any refusal, as the kernel undoes a refused one too (mayUndo).
 	}
 	if m.fenced(r) || len(m.leftLocks) > 0 && changes(r) {

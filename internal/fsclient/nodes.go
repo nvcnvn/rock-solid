@@ -144,7 +144,7 @@ type handle struct {
 	// O_RDONLY by this daemon: which mode a predecessor's had its state does not say.
 	direct   bool
 	readOnly bool
-	// odirect is set while the kernel's open flags of it hold O_DIRECT, as its open or last WRITE said.
+	// odirect is set while the kernel's open flags of it hold O_DIRECT, as its open or last WRITE but a mapped page's said.
 	odirect bool
 	// counted is set once its release counted its lost.
 	counted bool
