@@ -9,6 +9,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
 	"github.com/nvcnvn/rock-solid/internal/meta"
+	"github.com/nvcnvn/rock-solid/internal/sim"
 )
 
 // lateSize is where the last chunk of the file of twiceBuilt starts.
@@ -86,7 +87,7 @@ func (h *mount) drainsAndPurges(ino uint64) {
 
 // lateFile is a file "f" of three chunks and 5 bytes, whose chunks 1 and 2 are a hole, so that a write in them raises the allocation below the size.
 func lateFile(t *testing.T) (h *mount, ino, fh uint64) {
-	h = newMount(t, Config{})
+	h = newMountOn(t, Config{}, sim.NewPool(4<<20, 1<<16))
 	h.mkdir(meta.RootInode, "warm")
 	ino, _ = h.beside(5).create(meta.RootInode, "f")
 	a := h.attr(ino)
@@ -96,21 +97,10 @@ func lateFile(t *testing.T) (h *mount, ino, fh uint64) {
 	return h, ino, h.open(ino).Fh
 }
 
-// builtTwice sends q, whose first Txn it returns as an old connection holds it, not landed. The copy sent after it met the purge entry of another
-// node's truncate to 3 bytes past the third chunk, read before it by q, whose attributes were read after, so q is built again once the purge ran,
-// for which it waits when builtTwice returns. A call that reads neither before its first Txn (warm) has another refused for a chmod first.
-func (h *mount) builtTwice(ino uint64, q fuseproto.Request, warm bool) (unique uint64, first *meta.Txn) {
+// cutPastItsPurge has another node truncate ino to 3 bytes past the third chunk between the held call's read of its purge entry and that of its
+// attributes, so that the store refuses the call's next Txn, and the one after waits for the purge.
+func (h *mount) cutPastItsPurge(ino uint64) {
 	h.t.Helper()
-	if warm {
-		a := h.attr(ino)
-		a.Ctime++
-		h.setAttr(ino, a)
-	}
-	h.held = true
-	unique = h.send(q)
-	if warm {
-		h.refusedAt(h.nextTxn())
-	}
 	entry := -1
 	for entry < 0 {
 		entry = slices.IndexFunc(h.reads, func(rd Read) bool {
@@ -130,11 +120,52 @@ func (h *mount) builtTwice(ino uint64, q fuseproto.Request, warm bool) (unique u
 			h.answerRead(rd)
 		}
 	}
+}
+
+// builtTwice sends q, whose first Txn it returns as an old connection holds it, not landed. The copy sent after it met the purge entry of another
+// node's truncate to 3 bytes past the third chunk, read before it by q, whose attributes were read after, so q is built again once the purge ran,
+// for which it waits when builtTwice returns. A call that reads neither before its first Txn (warm) has another refused for a chmod first.
+func (h *mount) builtTwice(ino uint64, q fuseproto.Request, warm bool) (unique uint64, first *meta.Txn) {
+	h.t.Helper()
+	if warm {
+		a := h.attr(ino)
+		a.Ctime++
+		h.setAttr(ino, a)
+	}
+	h.held = true
+	unique = h.send(q)
+	if warm {
+		h.refusedAt(h.nextTxn())
+	}
+	h.cutPastItsPurge(ino)
 	s := h.nextTxn()
 	first = copyOf(s.Txn)
 	h.m.TxnDone(&h.ctx, s.Token, nil, raft.ErrProposalDropped, &h.out)
 	h.refusedAt(h.nextTxn())
 	return unique, first
+}
+
+// builtThrice is builtTwice of a q built once more before: its first Txn is lost and never lands, and a copy of it is refused for another node's
+// change. It returns the second.
+func (h *mount) builtThrice(ino uint64, q fuseproto.Request) (unique uint64, second *meta.Txn) {
+	h.t.Helper()
+	h.held = true
+	unique = h.send(q)
+	s := h.nextTxn()
+	h.m.TxnDone(&h.ctx, s.Token, nil, raft.ErrProposalDropped, &h.out)
+	a := h.attr(ino)
+	a.Ctime++
+	if q.Opcode == fuseproto.OpFsync || q.Opcode == fuseproto.OpFlush {
+		a.Size++ // A commit inside the file compares the size alone.
+	}
+	h.setAttr(ino, a)
+	h.refusedAt(h.nextTxn())
+	h.cutPastItsPurge(ino)
+	s = h.nextTxn()
+	second = copyOf(s.Txn)
+	h.m.TxnDone(&h.ctx, s.Token, nil, raft.ErrProposalDropped, &h.out)
+	h.refusedAt(h.nextTxn())
+	return unique, second
 }
 
 // Each call that sets or grows a file's size, or raises its allocation, built again after another node's truncate while its first copy, held on an

@@ -8,7 +8,6 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
 	"github.com/nvcnvn/rock-solid/internal/meta"
-	"github.com/nvcnvn/rock-solid/internal/sim"
 )
 
 func (h *mount) fallocate(ino, fh, off, n uint64, mode uint32) uint64 {
@@ -281,7 +280,7 @@ func (h *mount) beside(i uint64) *mount {
 	m := New(cfg)
 	m.left = meta.SessionLease
 	m.node(meta.RootInode).attr = rootAttr
-	return &mount{t: h.t, m: m, s: h.s, ctx: core.Context{Pool: sim.NewPool(64<<20, 1<<16)}, now: h.now, data: h.data, vers: h.vers}
+	return &mount{t: h.t, m: m, s: h.s, ctx: core.Context{Pool: h.ctx.Pool}, now: h.now, data: h.data, vers: h.vers}
 }
 
 // Four nodes close a file they wrote inside of, each close's Txn built on the same attributes
