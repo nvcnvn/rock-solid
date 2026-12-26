@@ -157,6 +157,7 @@ type Recovery struct {
 	win       []window
 	one       []core.IOBuf
 	markQueue []foundHeader
+	marksLeft []foundHeader // for after the flush of markQueue
 	scratch   []Entry
 
 	segs   []segInfo
@@ -219,8 +220,8 @@ type Recovery struct {
 
 	durable     uint64
 	erase, dead []foundHeader
-	gone        []LostAt        // dead headers found
-	landed      map[uint64]bool // LSNs a lane's scan found the header of whole
+	gone        []LostAt // dead headers found
+	landed      map[uint64]landing
 	eraseLeft   int
 	resume      []cursor
 	quarantined []uint32
@@ -382,7 +383,7 @@ func (r *Recovery) OnEvent(ctx *core.Context, ev *core.Event, out *Output) {
 	case ioErase:
 		r.erased(ctx, p.slot, out)
 	case ioMarkSync:
-		r.eraseRest(ctx, out)
+		r.marksSynced(ctx, out)
 	case ioEraseSync:
 		r.finish(out)
 	}
@@ -750,7 +751,7 @@ func (r *Recovery) Replay(ctx *core.Context, out *Output) error {
 		return nil
 	}
 	r.early = r.reopenedFirst()
-	r.lanes, r.landed = make([]laneScan, lanes), map[uint64]bool{}
+	r.lanes, r.landed = make([]laneScan, lanes), map[uint64]landing{}
 	for i := range r.lanes {
 		r.lanes[i] = laneScan{segs: r.replaySegments(i), pos: 1}
 		if len(r.lanes[i].segs) > 0 && !r.window(ctx, i, r.maxHeader, out) {
@@ -949,11 +950,10 @@ func (r *Recovery) advance(ctx *core.Context, s int, out *Output) {
 		lsn := h.Record.LSN
 		r.maxKnown = max(r.maxKnown, lsn)
 		st.tail = append(st.tail, tailRecord{seg: seg, lsn: lsn, end: pos + n})
-		r.landed[lsn] = true
+		r.landed[lsn] = landedWhole
 		st.pos = pos + n
 		if err != nil {
-			bad.lo, bad.hi, bad.ents = lsn, lsn, blobLost(&d, err)
-			r.holes = append(r.holes, bad)
+			r.badData(bad, lsn, blobLost(&d, err))
 		}
 		switch {
 		case err != nil || lsn <= st.lastLSN:

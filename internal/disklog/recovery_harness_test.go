@@ -493,7 +493,7 @@ func (h *harness) recoverOnce(mode disklog.Mode, crash func(core.Action) bool) (
 				res.index.Apply(ev)
 			}
 		case disklog.LostFound:
-			if h.refuseLost {
+			if h.refuseLost || h.hostsRaft && slices.ContainsFunc(h.rec.LostRecords(), func(l disklog.LostRecord) bool { return l.Entries == nil }) {
 				h.refuseLost, res.err = false, &disklog.CorruptError{LSN: ev.LSN}
 				if err := h.rec.Close(&h.ctx); err != nil {
 					h.t.Fatalf("refuse the log: %v", err)
