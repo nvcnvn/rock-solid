@@ -324,7 +324,7 @@ func (m *Machine) raised(o *op, out *Output) {
 		m.landed(o, n, out)
 	case -1:
 		if o.foreign() && past(o, n) {
-			m.rerun(o, EIO, out)
+			m.recommit(o, out)
 			return
 		}
 		// Its Txn compares no mtime, which another node's commit may have moved.
@@ -841,9 +841,9 @@ func (m *Machine) drain(o *op, out *Output) {
 // finds one. When it finds the file gone, as its owner frees one with no name once it fenced the session, the
 // writes no commit carried are lost with it (commitLost). Left with no writes meanwhile, as by a fence, it commits nothing. One whose handle's
 // session the mount left before it builds its Txn fails EIO, as the owner may have purged past its
-// writes without that drain. A resent one whose first send's commit landed commits again (recommit):
-// writes acknowledged while that send was in flight need a later mtime, and
-// the replayed result is not what its Txn would have set. An FDATASYNC commits the mtime as an FSYNC
+// writes without that drain. One that a record of another Txn than its last answered commits again (foreign, recommit):
+// writes acknowledged while that one was in flight need a later mtime, and
+// the replayed result is not what its last would have set. An FDATASYNC commits the mtime as an FSYNC
 // does, after the bytes landed: another node that cached the file finds them only by it, and the
 // writer may never send another commit. The FLUSH of a handle opened read-only commits nothing, as its
 // process wrote nothing through it: a reader's close waits for no writer's, whose commit may wait for a purge.

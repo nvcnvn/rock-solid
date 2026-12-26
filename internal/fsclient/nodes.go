@@ -451,13 +451,22 @@ func made(o *op) bool {
 	return false
 }
 
-// foreign reports whether o's Txn was answered from the replay record of one that a process before
-// this one sent.
-func (o *op) foreign() bool { return o.replayed && o.req.Unique&fuseproto.UniqueResend != 0 }
+// foreign reports whether the replay record that answered o's Txn may hold another one: one that a process before this one sent, or, of
+// a call that changes the size or commits, one o sent before it built this from later attributes, whose copy landed late.
+func (o *op) foreign() bool {
+	if !o.replayed || o.req.Unique&fuseproto.UniqueResend != 0 {
+		return o.replayed
+	}
+	switch o.req.Opcode {
+	case fuseproto.OpSetattr, fuseproto.OpFallocate, fuseproto.OpWrite, fuseproto.OpFlush, fuseproto.OpFsync:
+		return o.again
+	}
+	return false
+}
 
 // readLeft reads the attributes of ino, which a Txn answered from its replay record changed, before o's last
-// step holds or answers them: that Txn was built from another process's clock, reads and writes, so what
-// o built for it no Txn may have stored, and another node may have changed the file since.
+// step holds or answers them: that Txn was built from other reads and writes, so what o built last no Txn may
+// have stored, and another node may have changed the file since.
 func (m *Machine) readLeft(o *op, ino uint64, out *Output) {
 	o.left, o.step, o.got = ino, stepReread, [len(o.got)]got{}
 	m.fetch(o, ino, false, out)
@@ -479,10 +488,13 @@ func (m *Machine) tookLeft(o *op, out *Output) bool {
 		m.fail(o, errno, out)
 		return false
 	}
-	// The size a raise of another process's stored covers none of the node's writes for certain.
-	n.since = n.claim
-	if o.req.Opcode != fuseproto.OpWrite {
-		n.carries(o.attr.Size)
+	// A size this process set ended the claims from before it, whichever copy landed. The size a raise not built last stored covers
+	// none of the node's writes for certain.
+	if o.req.Unique&fuseproto.UniqueResend != 0 || o.req.Setattr.Valid&fuseproto.AttrSize == 0 {
+		n.since = n.claim
+		if o.req.Opcode != fuseproto.OpWrite {
+			n.carries(o.attr.Size)
+		}
 	}
 	o.step = -1
 	return true
