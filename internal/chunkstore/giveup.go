@@ -212,7 +212,9 @@ func (s *Store) Revert(ctx *core.Context, id uint64, pool core.PoolID, c core.Ch
 }
 
 // revert applies give-up entry e, unless the chunk holds or lists anything later than e's interval: its listing
-// cleared and the resend entries above the version e keeps forgotten, or, for version 0, the chunk dropped whole.
+// cleared and the resend entries above the version e keeps forgotten, or, for version 0, the chunk dropped whole. A
+// recovery above the version e keeps is one an older build dropped in memory alone, which this replay just mapped
+// again: the chunk is listed at that version, for a refill to replace what it holds.
 func (x *Index) revert(e *disklog.Entry) {
 	if ch, ok := x.Chunk(e.Pool, e.Chunk); ch.after(e.Interval) {
 	} else if e.Version == 0 || !ok {
@@ -220,6 +222,9 @@ func (x *Index) revert(e *disklog.Entry) {
 		x.forget(e.Pool, e.Chunk, 0, math.MaxUint32)
 	} else {
 		ch.Listed, ch.ListedIn, ch.Ahead = 0, 0, false
+		if ch.Recovered > e.Version && (x.plant == nil || !x.plant.revertTrustsCopy) {
+			ch.Listed, ch.ListedIn = e.Version, e.Interval
+		}
 		x.putChunk(e.Pool, e.Chunk, ch)
 		x.forget(e.Pool, e.Chunk, e.Version, math.MaxUint32)
 	}

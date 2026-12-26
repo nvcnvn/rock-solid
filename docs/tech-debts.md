@@ -50,6 +50,11 @@
 - **Why:** page slabs grow with the memtables, which flushing bounds per disk at twice `max_replay_bytes`, not with `-memory`. Slabs past the budget less the 64 MiB minimum heap leave `GOMEMLIMIT` at that floor and the process over its budget until the kernel ends it ([Runtime in Go](design/modularity.md#runtime-in-go)).
 - **Remove when:** each tree's memtable cap is derived from `-memory`, so the page slabs a start can reach fit the budget less the minimum heap, and the start refuses a budget that cannot hold them.
 
+## Workaround: a give-up's replay doubts a refill above the version it keeps
+- **Where:** the `ch.Recovered > e.Version` case in `Index.revert`, `internal/chunkstore/giveup.go`
+- **Why:** a build without the fix of #554 dropped a primary's held refill at a give-up in memory alone, while its log kept the record. Replaying such a log maps that refill again under later writes, so two disks would hold different bytes under one version ([Sources](design/epochs.md#recovery)). The replay lists the chunk instead, and it is refilled. A log this build writes never has the case, as a refill lands before the give-up is taken.
+- **Remove when:** no disk can be opened whose log a build without the fix of #554 wrote: the first release that refuses the logs of `v0.0.0-edge`.
+
 ## Workaround: the recorder misses machine outputs off the devices
 - **Where:** `deviceMachine.done` in `cmd/rock-solid/node_linux.go`, the one place a machine's output records reach a loop's rings (`loop.Loop.Note`); `nodeMachine` and `ctlMachine` beside it
 - **Why:** the [flight recorder](design/operator-tools.md#flight-recorder-and-support-bundle) keeps Raft states and leader changes and the control plane's declarations, but only a device's replica emits output records today. The node machine and the control-plane host emit none, and no MetaStore replica's Raft state becomes an `OutRaftState` outside the conformance tests, so a bundle's recorder lines show the data path's membership and the loops' events, not the metadata groups' leadership or a `Lost`.

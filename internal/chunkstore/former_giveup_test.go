@@ -29,11 +29,12 @@ func (c unfoundRig) block(b uint32) byte {
 // An operator gives the chunk up while the primary holds its copy of the refill gated, a client writes another block, and the
 // primary restarts. Then block 0 reads the same from each disk, and nobody wrote it since the give-up: it reads Y, which the
 // primary's log held whole. With lateCopyListed the give-up drops that copy in memory alone and a replay maps it under the later
-// write, so the two disks hold different bytes under one version.
+// write, and with revertTrustsCopy the replay does not doubt it, so the two disks hold different bytes under one version.
 func TestAGiveUpBesideARefillTheLogHoldsLeavesOneCopyAfterARestart(t *testing.T) {
 	t.Parallel()
-	run := func(set func(*replicaPlants)) (after, first, second byte) {
+	run := func(trusts bool, set func(*replicaPlants)) (after, first, second byte) {
 		c := rottedRun(t, set)
+		c.storePlants.revertTrustsCopy = trusts
 		c.cutOff3()
 		c.giveUpGated(4)
 		c.runFor(6 * RetryAfter)
@@ -49,11 +50,11 @@ func TestAGiveUpBesideARefillTheLogHoldsLeavesOneCopyAfterARestart(t *testing.T)
 		c.runFor(6 * RetryAfter)
 		return after, first, c.block(0)
 	}
-	if after, first, second := run(func(*replicaPlants) {}); after != 8 || first != 8 || second != 8 {
+	if after, first, second := run(false, func(*replicaPlants) {}); after != 8 || first != 8 || second != 8 {
 		t.Errorf("after the give-up block 0 reads %d, after a restart %d with disk 1 leading and %d with disk 2: want Y, 8", after, first, second)
 	}
-	if _, first, second := run(func(p *replicaPlants) { p.lateCopyListed = true }); first == second {
-		t.Errorf("with lateCopyListed both disks read block 0 as %d", first)
+	if _, first, second := run(true, func(p *replicaPlants) { p.lateCopyListed = true }); first == second {
+		t.Errorf("with lateCopyListed and revertTrustsCopy both disks read block 0 as %d", first)
 	}
 }
 
@@ -95,5 +96,32 @@ func TestAGiveUpBesideARefillOfTheVersionInDoubtTakesTheRefill(t *testing.T) {
 	c.runFor(6 * RetryAfter)
 	if b := c.block(0); b != 7 {
 		t.Errorf("with disk 1 leading after a restart block 0 reads %d, want 7", b)
+	}
+}
+
+// A build before #554 gave the chunk up to X, 7, beside its primary's held refill of Y, 8, and block 1 was written since. The log
+// still holds the refill, and this build replays it, before a checkpoint passed it or after: both disks read X.
+func TestTheRefillAnOlderBuildDroppedAtAGiveUpIsNotServedAfterARestart(t *testing.T) {
+	t.Parallel()
+	for _, checkpoint := range []bool{false, true} {
+		c := landRig(t, func(p *replicaPlants) { p.lateCopyListed = true })
+		c.untilGated(0)
+		c.cutOff3()
+		c.giveUpGated(4)
+		c.runFor(6 * RetryAfter)
+		c.write1()
+		if checkpoint {
+			c.checkpoint1()
+		}
+		c.plant(func(p *replicaPlants) { p.lateCopyListed = false })
+		c.restart(1)
+		c.onto(5, both...)
+		c.runFor(6 * RetryAfter)
+		first := c.block(0)
+		c.onto(6, Member{Disk: 2}, Member{Disk: 1})
+		c.runFor(6 * RetryAfter)
+		if second := c.block(0); first != 7 || second != 7 {
+			t.Errorf("checkpoint %v: block 0 reads %d with disk 1 leading and %d with disk 2, want X, 7", checkpoint, first, second)
+		}
 	}
 }
