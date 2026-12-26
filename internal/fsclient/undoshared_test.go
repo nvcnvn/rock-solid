@@ -168,3 +168,106 @@ func TestTheUndoingOfAWriteRefusedForALeftLockCutsNothingCommitted(t *testing.T)
 		t.Errorf("answered %d, and the file has %d bytes, not the %d another node committed", errno, size, 2*pieceLen)
 	}
 }
+
+// mappedAt is the kernel's writeback of a page a program dirtied through a mapping: it goes through any handle of the file that can write, with
+// FUSE_WRITE_CACHE and no open flags (fuse_writepage_args_setup).
+func mappedAt(ino, fh, off uint64) fuseproto.Request {
+	return fuseproto.Request{Opcode: fuseproto.OpWrite, NodeID: ino, Fh: fh, Offset: off, Size: pieceLen, Data: words(7, int64(off), pieceLen), OpFlags: fuseproto.WriteCache}
+}
+
+// A ring's write fails, and the kernel writes a mapped page back through the same handle before its truncate to the size it holds comes, whose
+// caller can't be told. The page says nothing of the handle: with O_DIRECT, from its open or an fcntl since, the truncate takes nothing another
+// node committed past that size, and without, or with it taken off, a program's truncate still cuts.
+func TestAMappedPageWrittenBackLeavesItsHandleAsDirectAsItWas(t *testing.T) {
+	buffered := func(ino, fh uint64) fuseproto.Request {
+		r := directAt(ino, fh, 0)
+		r.Flags &^= openDirect
+		return r
+	}
+	for name, tc := range map[string]struct {
+		flags  uint32
+		writes func(ino, fh, off uint64) fuseproto.Request
+		direct bool
+	}{
+		"opened with O_DIRECT":              {2 | openDirect, nil, true},
+		"O_DIRECT turned on by fcntl":       {2, func(ino, fh, _ uint64) fuseproto.Request { return directAt(ino, fh, 0) }, true},
+		"opened without":                    {2, nil, false},
+		"O_DIRECT turned off by fcntl":      {2 | openDirect, func(ino, fh, _ uint64) fuseproto.Request { return buffered(ino, fh) }, false},
+		"without, and written to as it was": {2, func(ino, fh, _ uint64) fuseproto.Request { return buffered(ino, fh) }, false},
+		"with O_DIRECT, and written to so":  {2 | openDirect, func(ino, fh, _ uint64) fuseproto.Request { return directAt(ino, fh, 0) }, true},
+	} {
+		for _, mapped := range []bool{false, true} {
+			h, b, ino, _, bfh := sharedRanges(t)
+			fh := h.openAs(ino, tc.flags).Fh
+			b.ok(b.write(ino, bfh, 8*pieceLen, words(9, 0, pieceLen)))
+			b.ok(b.datasync(ino, bfh))
+			if tc.writes != nil {
+				h.ok(h.send(tc.writes(ino, fh, 0)))
+			}
+			if mapped {
+				h.ok(h.send(mappedAt(ino, fh, 0)))
+			}
+			errno, size := h.cut(ino, fh, pieceLen, CallUnknown)
+			if tc.direct && (errno != int32(EIO) || size != 9*pieceLen) || !tc.direct && (errno != 0 || size != pieceLen) {
+				t.Errorf("%s, a mapped page written back: %t: answered %d, and the file has %d bytes", name, mapped, errno, size)
+			}
+		}
+	}
+}
+
+// As above, between the write that failed and its undoing.
+func TestAMappedPageWrittenBackBeforeAnUndoingCutsNothingCommitted(t *testing.T) {
+	for _, mapped := range []bool{false, true} {
+		h, b, ino, fh, bfh := sharedRanges(t)
+		b.ok(b.write(ino, bfh, 8*pieceLen, words(9, 0, pieceLen)))
+		b.ok(b.datasync(ino, bfh))
+		h.failDirect([]fuseproto.Request{directAt(ino, fh, pieceLen)}, 0, 1)
+		if mapped {
+			h.ok(h.send(mappedAt(ino, fh, 0)))
+		}
+		if errno, size := h.cut(ino, fh, pieceLen, CallUnknown); errno != int32(EIO) || size != 9*pieceLen {
+			t.Errorf("a mapped page written back: %t: answered %d, and the file has %d bytes, not the %d another node committed", mapped, errno, size, 9*pieceLen)
+		}
+	}
+}
+
+// As above, with every WRITE refused for a lock left behind, through a handle opened with O_DIRECT.
+func TestAMappedPageRefusedForALeftLockKeepsTheHandleDirect(t *testing.T) {
+	for _, mapped := range []bool{false, true} {
+		h := newMount(t, Config{})
+		h.ctx.Now = 1
+		lock, lfh := h.create(meta.RootInode, "lock")
+		ino, fh := h.create(meta.RootInode, "f")
+		h.ok(h.write(ino, fh, 0, words(1, 0, pieceLen)))
+		h.close(ino, fh, 0)
+		h.ok(h.send(lk(fuseproto.OpSetlk, lock, lfh, 1, 0, wholeFile, fuseproto.LockWrite, true)))
+		h.m.SetSession(8, &h.out)
+		h.serve()
+		fh = h.openAs(ino, 2|openDirect).Fh
+		b := otherNode(h)
+		b.m.cfg.Session = 9
+		bfh := b.open(ino).Fh
+		b.ok(b.write(ino, bfh, pieceLen, words(9, 0, pieceLen)))
+		b.ok(b.datasync(ino, bfh))
+		h.errno(h.send(directAt(ino, fh, pieceLen)), EIO)
+		if mapped {
+			h.errno(h.send(mappedAt(ino, fh, 0)), EIO)
+		}
+		h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: lock, Fh: lfh, LockOwner: 1, OpFlags: fuseproto.ReleaseFlockUnlock}))
+		if errno, size := h.cut(ino, fh, pieceLen, CallUnknown); errno != int32(EIO) || size != 2*pieceLen {
+			t.Errorf("a mapped page refused: %t: answered %d, and the file has %d bytes, not the %d another node committed", mapped, errno, size, 2*pieceLen)
+		}
+	}
+}
+
+// The kernel undoes no mapped page it could not write back, so a program's truncate through a ring after one, to less than the size its kernel was
+// told, cuts, though the handle has O_DIRECT.
+func TestAProgramsTruncateAfterAMappedPageFailedCuts(t *testing.T) {
+	h, _, ino, _, _ := sharedRanges(t)
+	fh := h.openAs(ino, 2|openDirect).Fh
+	h.failDirect([]fuseproto.Request{mappedAt(ino, fh, 0)}, 0, 1)
+	h.getattrSize(ino)
+	if errno, size := h.cut(ino, fh, 64, CallUnknown); errno != 0 || size != 64 {
+		t.Errorf("answered %d, and the file has %d bytes, not 64", errno, size)
+	}
+}
