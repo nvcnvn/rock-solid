@@ -1,9 +1,10 @@
-RUNNING. Handoff from the cloud coordinator to a new coordinator session on the Mac. State of 2026-12-26, 08:10 UTC (15:10 +07).
+RUNNING. Handoff from the cloud coordinator to a new coordinator session on the Mac. State of 2026-12-26, 07:50 UTC (14:50 +07).
 
 This page and `cloud-handoff/` are the last commit of `claude/cool-knuth-i9xqca`; drop every commit that touches only them before landing. The cloud session goes on working and pushes
 here, so fetch before you act and read this page again. `$S` in the files of `cloud-handoff/` is a folder of the cloud machine that you can't reach; what matters of it is in that folder.
 
 # Do first
+**HOLD, 07:50 UTC: don't ship `9c08864db` yet either.** A third review, of the commits above it, reports a case where a disk with one lost record can refuse every later start, and says a narrower form of it is in `9c08864db` and not in z or main. It is being settled; this line goes when it is.
 1. **Do not ship batch1225z (w, x, y, z; `05fb4e19f`) alone, nor resume the old "Checklist run" session, which was about to.** Its commit `8f15ffc19` (#405) can lose an acknowledged write with no word, which main does not do.
    Ship it with the repair on top: **`9c08864db`**, one commit directly on `05fb4e19f`, reviewed twice, second verdict LAND. It is in this branch's history under that id. Set the lane's note to that. It still needs what the cloud can't do: pregate, round and gate of the 43 commits.
 2. Read the project's handoff folder, newest first: `resume-2026-12-25b.md` and `later.md`. They hold what this page can't know.
@@ -23,7 +24,7 @@ If the cloud session has pushed nothing here for three hours, take its half over
 | Piece | Commits | Verdict | Left to do |
 |---|---|---|---|
 | z | `05fb4e19f`, 42 commits on be0e73cf8 | ship with the repair on top | Its owed model checks are done: all 379 configurations its models affect have passed. Passes are cached at GitHub, and the repair changes no model, so they stand. |
-| disk log, data loss | `9c08864db` on z (replaces `8abb982d7`) | LAND | Both regressions of the first review are gone. In 15,000 fresh damaged-disk histories 8 lose a record silently, each of them on z too; z has 17. What is left is the two older faults below, whose fixes are written (`00558cd2a`, `25f2c0a5d`, not pushed yet) and in review. `review-disklog-2.txt`. |
+| disk log, data loss | `9c08864db` on z (replaces `8abb982d7`) | HOLD (second review: LAND; see the top) | Both regressions of the first review are gone. In 15,000 fresh damaged-disk histories 8 lose a record silently, each of them on z too; z has 17. What is left is the two older faults below, whose fixes are written (`00558cd2a`, `25f2c0a5d`, not pushed yet) and in review. `review-disklog-2.txt`. |
 | #531, #559 | `5095b67e2^..66983feba` | LAND, with follow-ups | goes on top of the repair; `cloud/review-logjoin` |
 | #556 | `9c07aa929`, `76bb8e83e` | LAND | on this branch, with fixes for the two older losses of synced writes its review found |
 | #550, and the fixes on both | on this branch, up to `671dce031` | in its second review | The first review's two blockers are fixed and the author's checks pass: `fsclient3-handoff.md`. All 96 ci and negative configurations of models/recall passed, and the passes are cached. |
