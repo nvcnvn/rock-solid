@@ -1,0 +1,116 @@
+9c08864db
+=========
+VERDICT: DO NOT LAND as it stands. One condition more fixes it (4). Found in this round; rounds 1 and 2 missed it, so the LAND of round 2 is withdrawn.
+A store that hosts Raft shards opens past two bad blocks at one start and refuses every later one: "log corrupt at LSN n", for an LSN no record ever had.
+(1) Tests [run]
+  internal/disklog TestReview3ARotRoundAndABadFreeBlockInAnIdleLane (review3_9c08_test.go): four records, commit_depth 1. FAILS on 9c08864db at start 2 and on the tip; passes on
+  05fb4e19f and origin/main be0e73cf8.
+  internal/chunkstore TestReview3AStoreThatHaltedOneReplicaOpensAgain, case {freeBad idle} (review3_test.go): a real store, idle slot lane. 9c08864db: start 1 serves, starts 2 and 3
+  "log corrupt at LSN 6" (newest record: 5). 05fb4e19f: serves each time. Not run on main at the store.
+  Cause: recovery_lost.go, strayDead: `r.landed[h.dead]`. The first start loses LSN 3, whose header reads and whose Raft block does not, and writes a dead header naming 3 over the
+  bad free block too. The next start finds the header of 3, so it takes that dead header for a stray that hid some other record, and loses the LSN past the log's end, with no header.
+  A store hosting Raft shards refuses a record lost with no header (loseRounds).
+(2) What a user sees [run]
+  The first start serves, with one replica halted, as designed. The second start and all after it fail; a refusal writes nothing, so it does not heal. No acknowledged write is lost in
+  silence, and the bytes stay: 05fb4e19f and main open the very disk 9c08864db refuses. But with 9c08864db the disk is gone and must be refilled. It ends sooner only if the control plane
+  has replaced the halted replica and a checkpoint has passed the record before the second start (read).
+  9c08864db also refuses, at its FIRST start, a disk that a start of 05fb4e19f left so (05fb writes the same dead headers). 05fb4e19f is not on main.
+  A disk with no Raft shard opens; one LSN that never was is called lost, and the disk is read as lost anyway.
+(3) Conditions
+  All needed: a store hosting Raft shards; a record with a client write and a Raft round together (the store test gets one by sending two writes and a round at once), whose
+  round's block is bad; a second bad block in the free part of an open segment of a lane whose last record is older than the lost one (idle cold or slot lane; a block
+  nothing was ever written to is enough). Two bad blocks, NO power cut, any commit_depth (1 and 2 run).
+  Given both bad blocks: 104 of 496 layouts refused at the next start on 9c08864db, 0 on 05fb4e19f (TestReview3Layouts).
+  Random lives: 0 in 4,500 lives of a Raft store as rounds 1 and 2 drew them (no round shared a record with a write). With shared records, one rotted round and bad free blocks
+  (RV_HOSTS=1 RV_MIX=1 RV_ROT=1 RV_FREE=1, 1,500 lives): refused 338 on 9c08864db, 321 on 05fb4e19f and 321 with the fix, so 17 more (1.1%). I did not
+  sort the 321 by cause; the harness's owner refuses any record lost with no header, as a Raft store does.
+  Against it, what 9c08864db cures: silent losses on 05fb4e19f 2 of 6,000 fresh lives (0 on 9c08864db); refusals without Raft 75 and 74.
+(4) Smallest fix, tried on 9c08864db alone [run], strayDead in recovery_lost.go:
+      return h.dead > r.minReplay && (h.dead > h.hi || r.landed[h.dead]) &&
+          !slices.ContainsFunc(r.lost, func(l LostRecord) bool { return l.LSN == h.dead && l.Entries != nil })
+  A dead header naming a record that is lost although its header reads proves nothing more. Both tests pass, layouts 0 of 496, lives 321 as 05fb4e19f, 05fb's and 9c08's disks open again;
+  internal/disklog passes whole but for the tests that belong to B and C. It must be on the reading side: not writing such headers (tried) still refuses 05fb4e19f's disks and 44 layouts.
+  r.lost is short, but strayDead runs per hole per LSN: keep it a set, as landed is, or a bad range is slow again. Not timed.
+  The 12 shapes with this fix: 0 silent, refused 1 (d1ccc) and 22 + 22 (d4b, d4raft), the counts round 2 gave for 9c08864db without it.
+(5) DO NOT LAND 9c08864db without it. If the stack cannot wait, it is still better than 05fb4e19f for disks without Raft shards.
+
+ROUND 3: B and C
+================
+VERDICTS   B 00558cd2a: DO NOT LAND as it stands (F1, F2).   C 25f2c0a5d: DO NOT LAND as it stands (F3).
+Each fault has a fix of one condition. The three together [run]: my tests pass, the package's whole test set passes, the 12 shapes give 0 silent and 0 refused.
+Tests: review-disklog-3-tests.patch, on 25f2c0a5d. Line numbers are of 25f2c0a5d. "9c08" = 9c08864db, "05fb" = 05fb4e19f, "main" = be0e73cf8.
+
+FINDINGS
+F1 B, BLOCKING [run]. recovery_lost.go:198-201 (PassLost, newestUnknown at 35).
+   A bad free block gets a dead header naming the newest lost LSN even when that record's own header reads. The next start takes it for a stray and loses an LSN that never was; a store
+   hosting Raft shards then refuses every start. 9c08 has the same fault in an idle lane only (section above); B brings it to every lane: 496 of 496 layouts refused, 9c08 104, 05fb 0.
+   Repro: disklog TestReview3ARecordLostWithItsHeaderMakesNoFurtherLoss (its same-lane form passes on 9c08; its other-lane form fails there too);
+   chunkstore TestReview3AStoreThatHaltedOneReplicaOpensAgain, case {freeBad}: start 1 serves, starts 2 and 3 "log corrupt at LSN 5", newest record 4; 9c08 and 05fb serve each time.
+   Two bad blocks, no power cut. The second may be one that nothing was ever written to.
+   Fix: the one for 9c08864db above (strayDead). It cures both.
+F2 B, BLOCKING [run]. recovery_tail.go:539 (the check), 526-528 (what now reaches it).
+   An unreadable free block now joins r.erase, and with r.unproven not empty the start fails. So a slot segment whose blocks 0 and 1 are bad, which opens on 9c08, 05fb and main, plus one
+   bad free block in an open segment, never opens: nothing lost, no cut, and the error names the slot head, not the block. With a lost record too, start 1 opens and start 2 refuses for good.
+   Repro: TestReview3ABadFreeBlockBesideABadSlotHeadOpens.
+   Fix: in the loop over r.holes, before `case h.unread`: `case len(r.unproven) > 0 && (h.unread || h.dead != 0): kept[r.sb.LBA(h.seg, h.block)] = true`. The start then leaves the block, as 9c08 does.
+F3 C, BLOCKING [run]. recovery_tail.go:301 (h.after), recovery_lost.go:85 (gaveUp).
+   The durable LSN of a header that failed its checksum is believed with nothing to check it. If the rot changed it and one field more, a far LSN counts as proved durable, and the start ends in
+   "log corrupt at LSN 36", every time; also for an old header behind the replay point of a checkpointed log, where nothing needed is damaged. 9c08 and B open and lose nothing.
+   Repro: TestReview3ARottedHeaderBehindTheReplayPointLosesNothing.
+   Garble run (TestReview3Garble; one header gets n random aligned bytes; 900 starts a cell): checkpointed, refused 16 at 16 bytes and 38 at 32 bytes, 9c08 0 and 0. 1, 4 and 8 bytes: as 9c08.
+   Not checkpointed, 32 bytes: refused 249 (9c08 202), silent 25 (9c08 72), so C does help there.
+   Rot in one field is safe: provenLSN repairs it. I got no flood of ghosts from a far LSN: it ends in a refusal.
+   Fix: `if !h.proven && (h.rot <= h.after || h.rot-h.after > CommitDepth) { h.after = 0 }`: the two fields must agree.
+F4 B, FOLLOW-UP [run]. recovery_tail.go endReplay, the erase. TestReview3ADeadFreeBlock (logs only).
+   A free block that takes neither read nor write: B fails every start, "a record header past the end of the log or of a lost record, which recovery writes over before the log opens, was not
+   written: block N: I/O error". 9c08 and main start, and the log fails when the lane reaches the block (0 to 10 writes in the test); one of three layouts then refuses starts as well.
+   So B brings a failure forward. A drive remaps on a write unless it is out of spares, so it is rare and the disk is to be replaced anyway: right to block. The message should not say a header is there, and
+   the operator pages do not have it (grep). No cheap way round: a lane that merely avoids the block leaves the old record to read well later.
+F5 OLD, FOLLOW-UP [run]. recovery.go pumpFollow. TestReview3ABadBlockBehindAWholeChunksHeader (logs only). The author's open "plain I/O error".
+   One bad block anywhere in the first 1 MiB of a segment opened since the manifest, whose first record has a header of more than one block (a whole chunk, so a slot-lane segment), fails every start with
+   "I/O error" and no block named. Tip and main alike. One bad block, no cut: likelier than all the faults of this lane. It should be next: split that read as the scan does.
+F6 B and C, NIT: conditions no test holds, see 7.
+
+THE BRIEF'S POINTS
+1. Writes over places past the end. 12 shapes, cuts at each write and a second cut, tip: 0 silent, 0 refused, 0 refused after opening in all. Read: writes go only past keptEnd of a used segment, and not
+   when its newest record was not found. I found no needed record written over.
+2. F4.
+3. F3. The depth-2 silent case (both rounds in flight together; the bytes are the same either way): I read the argument and agree. With a blank header at N and a rotted one at N+1 the tip refuses, 9c08 is
+   silent, depth 1 and 2: TestReview3ARottedNewestHeaderBehindABlankOneIsNotSilent [run].
+4. Old and new builds. 349 disks the tip left, opened by tip / 9c08 / 05fb / main: silent 0/0/43/43, refused 0/0/2/20, all from cut starts; the 87 from starts that ended are fine on all, but one main start
+   changed what it said once. Disks of 9c08 (295), 05fb (294) and main (43): the tip answers as 9c08 does. No new format. Going back to main after a cut start is not safe, as before.
+5. Time, 12,000 records, 4,096 bad blocks past the end (simulator, busy machine). Nothing lost: 0.27 s and 4,096 writes, 9c08 0.22 s and 0. One lost: starts 1 to 3: 0.21 / 0.89 / 0.14 s, writes 4,097 / 4,096 / 0;
+   9c08 0.20 / 0.28 / 0.23 s, writes 1 / 0 / 0. The zeros go to the driver all at once (read). Acceptable.
+6. F5.
+7. Mutants: [run] 28, one condition each, against the package's own tests. 17 are caught:
+   passMark's hole for a mark dropped: TestAStartCutAsItWritesOverTheLostDropsNoAcknowledgedWrite. `unread` not set, or its case in endReplay dropped: TestADroppedRoundItsStartCouldNotReadDoesNotComeBack.
+   PassLost's skip of h.mark: TestALossOnlyAMarkProvesOpensAgainBeforeTheNextRound. PassLost's new block dropped: TestANewRecordIsReplayedBesideADeadHeaderOfItsLSNInAnotherLane.
+   endReplay `h.used` dropped: TestALostRecordStaysLostOnceItsBlocksReadWell; every place kept: TestAHalfLandedHeaderIsNotCompletedByALaterRound; `f.block >= next`:
+   TestAMisreadHeaderALaterRoundOfItsLaneFollowsIsNotErased; `!kept`: TestTheCleanerLeavesALostRecordsSegmentUntilACheckpointAfterTheRestart. appendable's h.used: TestANewRecordIsReplayedBesideADeadHeaderOfItsLSN.
+   keptEnd's newest: TestOneBadReadOfAnAcknowledgedHeaderCostsNothing. C: h.after not used, not read, not set by provenLSN, or provenLSN's durable not repaired:
+   TestARottedNewestHeaderBehindBadDataIsNotSilent (one test holds all four). gaveUp's h.used: TestAStartCutAsItWritesOverTheLostDropsNoAcknowledgedWrite; `after` plus CommitDepth:
+   TestATornRoundBehindALostRecordIsNotLostToo.
+   NO test holds these 11 (each passes all the package's tests, the last only the tests that touch recovery):
+   recovery_held.go:373 `lsn > r.minReplay` | recovery_lost.go newestUnknown: skip a loss of blobs only; the newest and not the first (201) | recovery_lost.go:198 `!h.used`; `h.ents == nil`;
+   `h.hi > r.durable`; the `ends` check after it | recovery_tail.go:339 a mark's rank | recovery_tail.go:523 `h.dead == 0` | recovery_tail.go:301 `if rot != 0` | recovery_tail.go:532 ends and not appendable.
+   Five of them are in the four lines F1 is about. Each needs a test, or should go. The three the author named as uncaught I did not run again.
+Random lives, tip against 9c08, same seeds:
+   seeds (lives)                     tip                                    9c08
+   5200000 (6000)                    clean                                  refused 74, back 2
+   5210000 (4000, P=3 Q=4)           1 loss of no record                    refused 72, back 2, 1 loss of no record
+   5220000 (3000, ROT=1)             refused 1 [5220838]                    refused 46 (5220838 too), back 1
+   5230000 (2000, ROT=2)             refused 1 [5231360]                    refused 23 (5231360 too), silent 1
+   5240000 (3000, HOSTS=1)           clean                                  clean
+   5250000 (200, BIG=1)              clean                                  refused 3
+   with bad blocks put just past the records (RV_FREE=1):
+   6100000 (1500)                    2 losses of no record                  refused 11, 1 loss of no record
+   6110000 (1500, HOSTS=1)           clean                                  clean
+   6120000 (1000, ROT=1 HOSTS=1)     refused 449, silent 1 [6120791]        refused 450, silent 1, the same
+   6130000 (1000, ROT=1)             silent 2 [6130222 6130261]             refused 6, silent 2, the same
+   6300000 (1500, HOSTS=1 MIX=1 ROT=1)  refused 367 (F1)                    refused 338; 05fb 321; tip with the fixes 320
+   So B and C are a large gain in lives without Raft. The silent ones are on both and were not traced.
+
+NOT CHECKED
+   Real drives and the uring driver; TLC; -race; lint; the whole chunkstore and node suites with the trial fixes; the chunkstore test on main; the time of the strayDead fix on a bad range.
+   A cut at each write with bad blocks that were never written ran only in the random lives. Causes of the refusals with HOSTS=1 were not sorted. The first two rounds missed the fault in 9c08864db because
+   neither the lives nor the shapes ever put a client write and a Raft round in one record.

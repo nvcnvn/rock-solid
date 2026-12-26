@@ -14,7 +14,40 @@ One commit on 05fb4e19f, amended from 8abb982d7; message corrected (what stays o
 - recovery.go is on the size allowlist, so `window` moved to recovery_held.go and the allowance went down to 1035.
 - Checks on exactly that commit, all run, all pass: lint (MODEL_GATE_BASE=05fb4e19f), vet, sizes; internal/disklog whole; 100 fresh seeds from 6292340870 of each of
   10 seeded tests of internal/disklog and 10 of internal/chunkstore (sticky-bad and rot runs on both disk kinds, lost-record restarts, give-ups, crash oracle,
-  rebuild, cleaner crashes). READY TO LAND. Not run: TLC and conformance traces (no spec and no traced step changed), internal/node.
+  rebuild, cleaner crashes). NOT to land without A2 (round 3). Not run: TLC and conformance traces (no spec and no traced step changed), internal/node.
+
+## A2. e9358992b846879d568cca29363f5ce337f784d3, on 9c08864db; worktree S/disklogA, branch wip/disklog-a (round 3's fault)
+- Fault: a dead header D at place P names LSN L; strayDead took "L's header was found" for "L is safe, so P hid another record", and lost the LSN past the end. A record lost with
+  its header known (a write and a Raft round in one record, the round bad) is found AND lost at every start. A Raft host refuses a loss with no header, so for good.
+- How L can be accounted for, each with a run unless said:
+  1 found whole: D is a stray, as before (TestAWriteOverTwoPlaces..., walks).
+  2 lost, its header reads and it holds a write: D says nothing more. New (TestARoundLostWithItsHeaderKnown...).
+  3 lost, its header reads and it holds Raft rounds alone: D is still a stray (TestADeadHeaderNamingALostRoundAlone...). See below.
+  4 before the replay point: quiet (TestASettledDeadHeaderIsQuiet). Before the chunk index's replay LSN but kept by a halted replica: as 2 (TestARoundAHaltedReplicaPins...).
+  5 lost for its own torn chunk data behind another dead header: still a stray. Changing it alters 96 of 2,970 false losses, all on disks that have one already. Left alone.
+  6 dropped and its LSN given out again: 9c08864db's stated false loss; B removes it. 7 a mark in doubt (read): not in `landed`. 8 not found (read): lost at its own place, no stray.
+- Why not the reviewer's condition (every lost record with entries): PassLost never writes over a lost record of rounds alone when it reads its header. So a D that names one was
+  written by a start that could not read that header and did not know the place: P may hide an acknowledged record. And the loss of rounds alone is no word to the PGs, so
+  skipping D is silence. Run, commit_depth 1, lanes hccch: LSN 1 a Raft round alone with bad data, headers of 1 and 5 unreadable, start 1 cut with D (naming 1) landed over 5 only,
+  then all headers read. His condition: "replayed [2 3 4] up to 4, lost [1]", acknowledged LSN 5 gone with no word. e9358992b: lost [1 5]. In TestDl2AllLayouts with DL_BADROT=1 his
+  condition fails 28 of the 32 lane and depth cases. His own tests cannot see it: none loses a record of rounds alone.
+- Second way to the refusal, after a cut: D landed, the write over L's bad block did not, L reads well again. His condition leaves it. Fix: a place whose header this start read is
+  written and flushed first (settle, `sure`); one flush more, in such a start alone.
+- My walk (roundLog; 32 lane sets, both depths, bad free block in either lane or both, cut at every write of starts 1 and 2), as a Raft host, 1,840 logs with a bad one: 05fb4e19f 0,
+  9c08864db 640, his condition 320, e9358992b 0. The committed test runs a part of it, all lanes and both depths.
+- Round 3's tests on e9358992b: TestReview3ARotRound... passes; TestReview3Layouts 0 refused of 496 (104 on 9c08864db), also when I run four starts each; the store test passes, all
+  3 cases. From the patch in S/dl3/r3tree, its refuseUnknown renamed to my hostsRaft.
+- Random lives as a Raft host (9,000 in six ranges): refused at the same seeds as 05fb4e19f in the five I compared by seed, the same count in the sixth; 9c08864db 44 more.
+- Old disks: 528 left by a start of 05fb4e19f or 9c08864db that ended all open (9c08864db refuses 160). Of 2,224 left by a CUT start of those builds 94 are refused: the bytes do not tell.
+- Left: a disk with no Raft shard, bad reads and a cut start gets a false loss (2,970 of 31,016 starts of logs built for it, 0 on 05fb4e19f), then takes its first replica and restarts
+  before a checkpoint ends: refused for good. After the checkpoint it opens. Run: dl3/rv/dl3_later_test.go.
+- Found, old, on 05fb4e19f too [run, disklog level], not fixed: beside a record lost with its header known, a start passes the NEWEST record's unreadable header. If that was a Raft
+  round, it is forgotten and a Raft host opens (dl3/rv/dl3_newest_test.go).
+- Checks on exactly e9358992b, all run, all pass: lint (MODEL_GATE_BASE=05fb4e19f), with vet and sizes; internal/disklog whole; internal/chunkstore whole (1,251 tests); 100 seeds from
+  11413213113 of each of the 20 seeded tests; the 16-layout walks, 63,087 and 50,402 starts; the 12 shapes: 0 silent, refused 1 (d1ccc), 22 (d4b), 22 (d4raft), as 9c08864db.
+- Time, 4,096 bad blocks, busy machine: starts 2 and 3 take 0.70 to 0.86 s, 9c08864db 0.70 to 1.17 s, 05fb4e19f 0.66 to 0.69 s.
+- Not run: TLC, internal/node, cmd/rock-solid. B and C are not rebased on this commit: they touch the same lines, and F1 of round 3 is this fault in B's own form.
+- Tools: S/dl3/build.sh NAME [CODEDIR] [r3], S/dl3/rv (walk, old disks, later replica), S/dl3/cmp.sh.
 
 ## B. 00558cd2a: a header past the log's end that reads well again (findings 3, 4)
 - Every place past the end where the scan found no readable record is written over before the log opens. With a loss: a dead header with a lost LSN, also

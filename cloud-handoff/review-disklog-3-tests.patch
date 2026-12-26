@@ -1,0 +1,2744 @@
+diff --git a/internal/chunkstore/review3_test.go b/internal/chunkstore/review3_test.go
+new file mode 100644
+index 000000000..edb3862c5
+--- /dev/null
++++ b/internal/chunkstore/review3_test.go
+@@ -0,0 +1,96 @@
++package chunkstore
++
++import (
++	"encoding/binary"
++	"slices"
++	"testing"
++
++	"github.com/nvcnvn/rock-solid/internal/core"
++	"github.com/nvcnvn/rock-solid/internal/disklog"
++	"github.com/nvcnvn/rock-solid/internal/sim"
++)
++
++var review3Geometry = disklog.Geometry{SegmentBlocks: 4096, SegmentCount: 16}
++
++// A store with a Raft shard on the round driver. One record mid-log holds a client's write and a round of the shard, and the round's block rots. The start
++// halts that replica and serves on. A block behind the log's newest record, on which nothing was ever written, failed its read at that start. The
++// store opens at the next start too: it knows what the one lost record held.
++func TestReview3AStoreThatHaltedOneReplicaOpensAgain(t *testing.T) {
++	for _, c := range []struct{ freeBad, idle bool }{{false, false}, {true, false}, {true, true}} {
++		freeBad := c.freeBad
++		// The first life writes the shard's round as a hosted one, whose blobs are the same.
++		r := newRaftRig(t, raftConfig(), review3Geometry, 9)
++		rep := disklog.Replica{Group: 10, ID: 2}
++		k := r.shards[0]
++		if c.idle { // a whole chunk's record opens the slot lane, which is idle from then on
++			r.chunkWrite(chunk(9), pattern(9, core.ChunkSize))
++			r.settle()
++		}
++		r.chunkWrite(chunk(0), fill(core.BlockSize, 1))
++		r.settle()
++		r.chunkWrite(chunk(1), fill(core.BlockSize, 2))
++		r.chunkWrite(chunk(2), fill(core.BlockSize, 3))
++		r.write(k, 2, 300)
++		r.settle()
++		r.chunkWrite(chunk(3), fill(core.BlockSize, 4))
++		r.settle()
++		var blob, end, slotEnd core.LBA
++		var newest uint64
++		for lba := core.LBA(0); uint64(lba) < r.disk.Blocks(); lba++ {
++			b := r.disk.Durable(lba)
++			if b == nil || string(b[:4]) != "RSRC" {
++				continue
++			}
++			at := disklog.Place{Offset: binary.LittleEndian.Uint32(b[12:]), LogID: binary.LittleEndian.Uint64(b[16:]), Seq: binary.LittleEndian.Uint64(b[24:])}
++			h, err := disklog.DecodeHeader(r.disk.Read(lba, 16), at, uint32(review3Geometry.SegmentBlocks)-at.Offset, nil)
++			if err != nil {
++				continue
++			}
++			if len(h.Entries) > 1 && slices.ContainsFunc(h.Entries, func(e disklog.Entry) bool { return e.IsRaft() }) {
++				blob = lba + core.LBA(h.Layout.Blocks()) - 1
++			}
++			if slices.ContainsFunc(h.Entries, func(e disklog.Entry) bool { return e.Kind == disklog.EntrySlot }) {
++				slotEnd = lba + core.LBA(h.Layout.Blocks())
++			}
++			if h.Record.LSN > newest {
++				newest, end = h.Record.LSN, lba+core.LBA(h.Layout.Blocks())
++			}
++		}
++		if blob == 0 {
++			t.Fatal("no record holds a write and a round")
++		}
++		r.shards = nil
++		r.disk.FlipBit(blob, 60, 1)
++		if c.idle {
++			if end = slotEnd + 300; slotEnd == 0 { // past the 1 MiB whose read fails the start (TestReview3ABadBlockBehindAWholeChunksHeader)
++				t.Fatal("no slot record")
++			}
++		}
++		if freeBad {
++			r.disk.StickyBad(end+3, end+3, sim.FailIO)
++		}
++		for start := 1; start <= 3; start++ {
++			r.s.Close()
++			r.queue, r.timerAt, r.out, r.held = nil, 0, Output{}, nil
++			r.pool = sim.NewPool(32<<20, 0)
++			r.ctx.Pool = r.pool
++			var err error
++			if r.s, err = Open(&r.ctx, r.cfg, r.disk.Blocks(), &r.out); err != nil {
++				t.Fatal(err)
++			}
++			r.s.AddRemote(9, 2, 4, rep)
++			r.take()
++			for n := 0; n < settleSteps && (r.step() || r.timerAt != 0); n++ {
++				if len(r.queue) == 0 && r.timerAt != 0 {
++					r.ctx.Now, r.timerAt = max(r.ctx.Now, r.timerAt), 0
++					r.s.OnEvent(&r.ctx, &core.Event{Kind: core.EvTimer, Timer: disklog.TrimTimer}, &r.out)
++					r.take()
++				}
++			}
++			t.Logf("%+v, start %d: serving %v, %v", c, start, r.s.Serving(), r.s.Err())
++			if err := r.s.Err(); err != nil || !r.s.Serving() {
++				t.Errorf("%+v, start %d: serving %v, %v", c, start, r.s.Serving(), err)
++			}
++		}
++	}
++}
+diff --git a/internal/disklog/harness_test.go b/internal/disklog/harness_test.go
+index 583bba663..63141e40c 100644
+--- a/internal/disklog/harness_test.go
++++ b/internal/disklog/harness_test.go
+@@ -77,6 +77,7 @@ type harness struct {
+ 	plant func(*disklog.Recovery)
+ 	// poolBytes, when set, sizes the pool of every recovery the harness starts.
+ 	poolBytes int
++	poolMem   []byte
+ 	// resized, when set, is the size in blocks recovery is told the disk has, as of a device resized since its format.
+ 	resized uint64
+ 	// oracle, when set, is handed every round the log writes and every LSN it reports durable.
+@@ -98,7 +99,9 @@ type harness struct {
+ 	timerAt core.Tick
+ 	// refuseLost has the next recovery's owner refuse a log past a lost record.
+ 	refuseLost bool
+-	holdTrims  bool
++	// refuseUnknown has every recovery's owner refuse a log past a record lost with its header.
++	refuseUnknown bool
++	holdTrims     bool
+ }
+ 
+ func newHarness(t testing.TB, diskBytes uint64, poolBytes int, cfg disklog.Config) *harness {
+@@ -501,7 +504,10 @@ func (h *harness) record(ev disklog.Event) disklog.DecodedRecord {
+ 	seq := h.segmentSeq(ev.Segment)
+ 	left := h.geo.SegmentBlocks - ev.Block
+ 	place := disklog.Place{LogID: h.logID, Seq: seq, Offset: ev.Block}
+-	headerBlocks := uint64(binary.LittleEndian.Uint16(h.read(ev.LBA, 1)[6:]))
++	headerBlocks := uint64(ev.HeaderBlocks)
++	if headerBlocks == 0 {
++		headerBlocks = uint64(binary.LittleEndian.Uint16(h.read(ev.LBA, 1)[6:]))
++	}
+ 	hdr, err := disklog.DecodeHeader(h.read(ev.LBA, headerBlocks), place, left, nil)
+ 	if err != nil {
+ 		h.t.Fatalf("LSN %d header at LBA %d: %v", ev.LSN, ev.LBA, err)
+diff --git a/internal/disklog/recovery_harness_test.go b/internal/disklog/recovery_harness_test.go
+index 471d44d1c..3ff07767a 100644
+--- a/internal/disklog/recovery_harness_test.go
++++ b/internal/disklog/recovery_harness_test.go
+@@ -389,7 +389,11 @@ func (h *harness) resetIO() {
+ 	h.writes, h.fsyncs, h.unlinked, h.maxPending = 0, 0, 0, 0
+ 	h.log, h.rec = nil, nil
+ 	if h.sched == nil {
+-		h.pool = sim.NewPool(cmp.Or(h.poolBytes, 64<<20), 0)
++		if h.poolMem != nil {
++			h.pool = &sim.Pool{Pool: core.NewPool([][]byte{h.poolMem}, 0)}
++		} else {
++			h.pool = sim.NewPool(cmp.Or(h.poolBytes, 64<<20), 0)
++		}
+ 		h.ctx.Pool = h.pool
+ 		return
+ 	}
+@@ -493,7 +497,7 @@ func (h *harness) recoverOnce(mode disklog.Mode, crash func(core.Action) bool) (
+ 				res.index.Apply(ev)
+ 			}
+ 		case disklog.LostFound:
+-			if h.refuseLost {
++			if h.refuseLost || h.refuseUnknown && slices.ContainsFunc(h.rec.LostRecords(), func(l disklog.LostRecord) bool { return l.Entries == nil }) {
+ 				h.refuseLost, res.err = false, &disklog.CorruptError{LSN: ev.LSN}
+ 				if err := h.rec.Close(&h.ctx); err != nil {
+ 					h.t.Fatalf("refuse the log: %v", err)
+diff --git a/internal/disklog/review3_9c08_test.go b/internal/disklog/review3_9c08_test.go
+new file mode 100644
+index 000000000..a50e7a522
+--- /dev/null
++++ b/internal/disklog/review3_9c08_test.go
+@@ -0,0 +1,150 @@
++package disklog_test
++
++import (
++	"os"
++	"slices"
++	"testing"
++
++	"encoding/gob"
++
++	"github.com/nvcnvn/rock-solid/internal/core"
++	"github.com/nvcnvn/rock-solid/internal/disklog"
++	"github.com/nvcnvn/rock-solid/internal/sim"
++)
++
++// commit_depth 1, no power cut, four acknowledged records. LSN 3 holds a client's write and a Raft round, and the round's block rots. In the cold lane,
++// idle since LSN 1, the block behind the free one fails its reads until it is written; nothing was ever written there. The first start names what
++// LSN 3 held, so an owner that hosts Raft shards opens with one replica halted. No other record is lost at a later start, as there never was one.
++func TestReview3ARotRoundAndABadFreeBlockInAnIdleLane(t *testing.T) {
++	h, at, blob, _ := mixedLost(t, disklog.Hot)
++	h.disk.FlipBit(blob, 60, 1)
++	h.disk.StickyBad(at[1]+3, at[1]+3, sim.FailIO)
++	h.refuseUnknown = true
++	for start := 1; start <= 4; start++ {
++		res := h.recover(disklog.ModeOpen)
++		if res.err != nil || res.durable != 4 || !slices.Equal(lostLSNs(res), []uint64{3}) {
++			t.Fatalf("start %d: %v; want LSN 3 alone lost of 4", start, res)
++		}
++		h.crashLanding()
++		if p := os.Getenv("RV_DISK"); p != "" && start == 1 {
++			im := h.image(nil)
++			f, err := os.Create(p)
++			if err != nil {
++				t.Fatal(err)
++			}
++			if err := gob.NewEncoder(f).Encode(struct {
++				At     []core.LBA
++				Blocks [][]byte
++			}{im.at, im.blocks}); err != nil {
++				t.Fatal(err)
++			}
++			f.Close()
++		}
++	}
++}
++
++// RV_LOAD is a disk RV_DISK left: whether this build opens it.
++func TestReview3OpenThatDisk(t *testing.T) {
++	p := os.Getenv("RV_LOAD")
++	if p == "" {
++		t.Skip()
++	}
++	f, err := os.Open(p)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer f.Close()
++	var d struct {
++		At     []core.LBA
++		Blocks [][]byte
++	}
++	if err := gob.NewDecoder(f).Decode(&d); err != nil {
++		t.Fatal(err)
++	}
++	h, _, _, _ := mixedLost(t, disklog.Hot)
++	h.disk = sim.NewDisk(h.geo.DiskBlocks())
++	for i, l := range d.At {
++		h.disk.Put(l, d.Blocks[i])
++	}
++	h.refuseUnknown = os.Getenv("RV_ANY") == ""
++	for start := 1; start <= 3; start++ {
++		t.Logf("start %d: %v", start, h.recover(disklog.ModeOpen))
++		h.crashLanding()
++	}
++}
++
++// Every layout of a mixed record with a rotted round among four or five records in two lanes, commit_depth 1 or 2, and one or no bad free block behind either lane's
++// newest record: how many disks open once and are refused, or lose a record that never was, at a later start.
++func TestReview3Layouts(t *testing.T) {
++	n, refused, ghosts := map[bool]int{}, map[bool]int{}, map[bool]int{}
++	for _, depth := range []int{1, 2} {
++		for set := range 32 {
++			for mixed := range 4 {
++				for _, where := range []int{-1, 0, 1} {
++					cfg := testConfig(8)
++					cfg.CommitDepth = depth
++					h := slotHarness(t, 64, 16, cfg)
++					put := func(i int, mix bool) {
++						s := []disklog.Stream{disklog.Hot, disklog.Cold}[set>>i&1]
++						if mix {
++							// One write goes out at once, so what follows it in the lane waits and goes out together.
++							for range depth {
++								h.submit(s, h.chunkWrite(uint32(100+len(h.pending)), 0, 1, 1))
++							}
++							h.submit(s, h.chunkWrite(uint32(i), 0, 1, uint64(i+1)))
++							h.submit(s, h.blob(disklog.BlobRaftEntries, 9, 100, 3))
++						} else {
++							h.submit(s, h.chunkWrite(uint32(i), 0, 1, uint64(i+1)))
++						}
++						h.run()
++					}
++					for i := range 5 {
++						put(i, i == mixed)
++					}
++					var blob core.LBA
++					end := map[uint32]core.LBA{}
++					last := uint64(0)
++					for _, ev := range h.eventsOf(disklog.Durable) {
++						d := h.record(ev)
++						end[ev.Segment] = ev.LBA + core.LBA(d.Layout.Blocks())
++						if len(d.Entries) > 1 {
++							blob = end[ev.Segment] - 1
++						}
++						last = ev.LSN
++					}
++					if blob == 0 {
++						t.Fatal("no mixed record")
++					}
++					h.crashLanding()
++					h.disk.FlipBit(blob, 60, 1)
++					if where >= 0 {
++						var ends []core.LBA
++						for s := range h.geo.SegmentCount {
++							if e, ok := end[s]; ok {
++								ends = append(ends, e)
++							}
++						}
++						if where >= len(ends) {
++							continue
++						}
++						h.disk.StickyBad(ends[where]+1, ends[where]+1, sim.FailIO)
++					}
++					h.refuseUnknown = true
++					if res := h.recover(disklog.ModeOpen); res.err != nil {
++						continue
++					}
++					n[where >= 0]++
++					h.crashLanding()
++					if res := h.recover(disklog.ModeOpen); res.err != nil {
++						refused[where >= 0]++
++						h.refuseUnknown = false
++						if res := h.recover(disklog.ModeOpen); res.err == nil && lostLSNs(res)[len(res.lostRecords)-1] > last {
++							ghosts[where >= 0]++
++						}
++					}
++				}
++			}
++		}
++	}
++	t.Logf("with a bad free block: %d opened, %d refused at the next start, %d of them for a record that never was; without: %d, %d, %d", n[true], refused[true], ghosts[true], n[false], refused[false], ghosts[false])
++}
+diff --git a/internal/disklog/review3_blank_test.go b/internal/disklog/review3_blank_test.go
+new file mode 100644
+index 000000000..e01eacbf7
+--- /dev/null
++++ b/internal/disklog/review3_blank_test.go
+@@ -0,0 +1,39 @@
++package disklog_test
++
++import (
++	"slices"
++	"testing"
++
++	"github.com/nvcnvn/rock-solid/internal/core"
++	"github.com/nvcnvn/rock-solid/internal/disklog"
++)
++
++// Four acknowledged writes. The header of the newest, LSN 4, rots in one byte and still names LSN 3 durable, and the header block of LSN 3 reads as zeros,
++// as after a write the drive dropped, or as noise. The start says something of both.
++func TestReview3ARottedNewestHeaderBehindABlankOneIsNotSilent(t *testing.T) {
++	for _, depth := range []int{1, 2} {
++		for _, lanes := range []string{"hhhh", "hhhc", "hhch", "hcch"} {
++			for _, noise := range []bool{false, true} {
++				p := placesLog{depth: depth, lanes: lanes}
++				h, _ := p.build(t)
++				b := make([]byte, core.BlockSize)
++				if noise {
++					copy(b, pattern(5, len(b)))
++				}
++				h.disk.Put(p.at[3], b)
++				h.disk.FlipBit(p.at[4], 60, 1)
++				for start := 1; start <= 2; start++ {
++					res := h.recover(disklog.ModeOpen)
++					if res.err == nil && len(res.lostRecords) == 0 {
++						t.Errorf("depth %d, lanes %s, noise %v, start %d: %v; want a word of LSN 3 or 4", depth, lanes, noise, start, res)
++					} else if start == 1 {
++						t.Logf("depth %d, lanes %s, noise %v: %v", depth, lanes, noise, res)
++					} else if !slices.Contains(lostLSNs(res), 3) && res.err == nil {
++						t.Errorf("depth %d, lanes %s, noise %v, start %d: %v; LSN 3 not named", depth, lanes, noise, start, res)
++					}
++					h.crashLanding()
++				}
++			}
++		}
++	}
++}
+diff --git a/internal/disklog/review3_dead_test.go b/internal/disklog/review3_dead_test.go
+new file mode 100644
+index 000000000..7d318e558
+--- /dev/null
++++ b/internal/disklog/review3_dead_test.go
+@@ -0,0 +1,45 @@
++package disklog_test
++
++import (
++	"testing"
++
++	"github.com/nvcnvn/rock-solid/internal/core"
++	"github.com/nvcnvn/rock-solid/internal/disklog"
++)
++
++// Three acknowledged writes and no damage to any. A block in the free part of the hot lane's segment, on which nothing was ever written, takes no
++// read and no write any more. It logs how far each build gets: whether the disk starts, and how many writes it then takes before the log fails.
++func TestReview3ADeadFreeBlock(t *testing.T) {
++	for _, away := range []core.LBA{1, 5, 20} {
++		h := slotHarness(t, 64, 16, testConfig(8))
++		for i := range uint32(3) {
++			h.put(disklog.Hot, h.chunkWrite(i, 0, 1, uint64(i+1)))
++		}
++		dead := placesOf(h)[3] + 2 + away
++		h.crashLanding()
++		h.failWhen = func(a core.Action) core.DiskError {
++			n := a.Len
++			if (a.Kind == core.ActDiskRead || a.Kind == core.ActDiskWrite) && dead >= a.LBA && dead < a.LBA+core.LBA(n/core.BlockSize) {
++				return core.DiskIO
++			}
++			return core.DiskOK
++		}
++		for start := 1; start <= 4; start++ {
++			res := h.recover(disklog.ModeOpen)
++			took := 0
++			if res.err == nil {
++				for i := uint32(0); i < 60 && h.log.Err() == nil; i++ {
++					h.submit(disklog.Hot, h.chunkWrite(uint32(start)*100+i, 0, 1, 9))
++					h.run()
++					if h.log.Err() == nil {
++						took++
++					}
++				}
++				t.Logf("dead block %d past the end, start %d: %v; %d writes, then %v", away, start, res, took, h.log.Err())
++			} else {
++				t.Logf("dead block %d past the end, start %d: %v", away, start, res.err)
++			}
++			h.crashLanding()
++		}
++	}
++}
+diff --git a/internal/disklog/review3_follow_test.go b/internal/disklog/review3_follow_test.go
+new file mode 100644
+index 000000000..014e448a0
+--- /dev/null
++++ b/internal/disklog/review3_follow_test.go
+@@ -0,0 +1,30 @@
++package disklog_test
++
++import (
++	"testing"
++
++	"github.com/nvcnvn/rock-solid/internal/core"
++	"github.com/nvcnvn/rock-solid/internal/disklog"
++	"github.com/nvcnvn/rock-solid/internal/sim"
++)
++
++// Acknowledged writes, no power cut, and one block that fails its reads until it is written: the header, a data block or a free block within what one read
++// takes from block 1 of a segment whose first record is a whole chunk's. The chunk goes to a slot, its record holding the header alone.
++func TestReview3ABadBlockBehindAWholeChunksHeader(t *testing.T) {
++	for _, bad := range []core.LBA{0, 1, 2, 4, 9, 40} {
++		h := slotHarness(t, 4096, 8, testConfig(0))
++		h.put(disklog.Hot, h.whole(1, 1, chunkData(1, 1)))
++		h.put(disklog.Hot, h.chunkWrite(2, 0, 1, 2))
++		h.put(disklog.Hot, h.whole(3, 1, chunkData(3, 1)))
++		at := placesOf(h)
++		h.crashLanding()
++		h.disk.StickyBad(at[1]+bad, at[1]+bad, sim.FailIO)
++		var said [2]string
++		for start := range said {
++			res := h.recover(disklog.ModeOpen)
++			said[start] = res.String()
++			h.crashLanding()
++		}
++		t.Logf("LSN 1 at block %d, bad block %d behind it: %.90s; then %.90s", uint64(at[1])%uint64(h.geo.SegmentBlocks), bad, said[0], said[1])
++	}
++}
+diff --git a/internal/disklog/review3_garble_test.go b/internal/disklog/review3_garble_test.go
+new file mode 100644
+index 000000000..626d7481e
+--- /dev/null
++++ b/internal/disklog/review3_garble_test.go
+@@ -0,0 +1,74 @@
++package disklog_test
++
++import (
++	"fmt"
++	"math/rand/v2"
++	"testing"
++
++	"github.com/nvcnvn/rock-solid/internal/disklog"
++)
++
++// One header of a log gets n random bytes in a row, aligned to n, as a damaged transfer leaves, and nothing else happens. checkpointed has the replay
++// point past every record but the last two. It counts what the start says.
++func TestReview3Garble(t *testing.T) {
++	for _, checkpointed := range []bool{false, true} {
++		for _, n := range []int{1, 4, 8, 16, 32} {
++			count := map[string]int{}
++			r := rand.New(rand.NewPCG(uint64(envInt("RV_FIRST", 77)), uint64(n)))
++			for _, depth := range []int{1, 2, 4} {
++				cfg := testConfig(8)
++				cfg.CommitDepth, cfg.ReadDepth = depth, 4
++				h := slotHarness(t, 64, 16, cfg)
++				h.poolBytes = 5 << 20
++				lanes := "hchhch"
++				for i := range lanes {
++					h.put(map[byte]disklog.Stream{'h': disklog.Hot, 'c': disklog.Cold}[lanes[i]], h.chunkWrite(uint32(i), 0, 1, uint64(i+1)))
++				}
++				at := placesOf(h)
++				newest := uint64(len(lanes))
++				if checkpointed {
++					if err := h.log.BeginCheckpoint([]disklog.CheckpointIndex{{Owner: indexOwner, ReplayLSN: newest}}); err != nil {
++						t.Fatal(err)
++					}
++					if err := h.log.EndCheckpoint(&h.ctx, &h.out); err != nil {
++						t.Fatal(err)
++					}
++					h.absorb()
++					h.run()
++					seg := h.eventsOf(disklog.Durable)[0].Segment
++					for i := uint32(6); ; i++ {
++						h.events = nil
++						h.put(disklog.Hot, h.chunkWrite(i, 0, 1, uint64(i+1)))
++						if h.eventsOf(disklog.Durable)[0].Segment != seg {
++							break
++						}
++					}
++				}
++				h.crashLanding()
++				im := h.image(nil)
++				for range envInt("RV_N", 300) {
++					h.load(im)
++					lsn := 1 + r.Uint64N(newest)
++					off := r.IntN(128/n) * n
++					for b := range n {
++						h.disk.FlipBit(at[lsn], off+b, byte(r.IntN(255)+1))
++					}
++					res := h.recover(disklog.ModeOpen)
++					what := "all replayed"
++					switch {
++					case res.err != nil:
++						what = "refused"
++					case len(res.lostRecords) == 1 && lostLSNs(res)[0] == lsn:
++						what = "that one lost"
++					case len(res.lostRecords) > 0:
++						what = "others lost"
++					case !checkpointed && len(res.lsns()) < len(lanes):
++						what = "silent"
++					}
++					count[what]++
++				}
++			}
++			t.Logf("%s", fmt.Sprintf("checkpointed %v, %d bytes: %v", checkpointed, n, count))
++		}
++	}
++}
+diff --git a/internal/disklog/review3_rot_test.go b/internal/disklog/review3_rot_test.go
+new file mode 100644
+index 000000000..b868cddb2
+--- /dev/null
++++ b/internal/disklog/review3_rot_test.go
+@@ -0,0 +1,77 @@
++package disklog_test
++
++import (
++	"slices"
++	"testing"
++
++	"github.com/nvcnvn/rock-solid/internal/core"
++	"github.com/nvcnvn/rock-solid/internal/disklog"
++)
++
++// commit_depth 1. Six acknowledged writes and a checkpoint that holds them all, then a seventh. The header of LSN 2, the only record of the cold lane and
++// long behind the replay point, rots in two places of one sector, one the LSN it names durable. Nothing replay needs is damaged.
++func TestReview3ARottedHeaderBehindTheReplayPointLosesNothing(t *testing.T) {
++	for _, high := range []int{0, 1, 2, 5} {
++		h := slotHarness(t, 64, 16, testConfig(8))
++		for i := range uint32(6) {
++			s := disklog.Hot
++			if i == 1 {
++				s = disklog.Cold
++			}
++			h.put(s, h.chunkWrite(i, 0, 1, uint64(i+1)))
++		}
++		at := placesOf(h)
++		if err := h.log.BeginCheckpoint([]disklog.CheckpointIndex{{Owner: indexOwner, ReplayLSN: 6}}); err != nil {
++			t.Fatal(err)
++		}
++		if err := h.log.EndCheckpoint(&h.ctx, &h.out); err != nil {
++			t.Fatal(err)
++		}
++		h.absorb()
++		h.run()
++		// The next segment opened names the checkpoint's manifest.
++		seg := h.eventsOf(disklog.Durable)[0].Segment
++		for i := uint32(6); ; i++ {
++			h.events = nil
++			h.put(disklog.Hot, h.chunkWrite(i, 0, 1, uint64(i+1)))
++			if ev := h.eventsOf(disklog.Durable)[0]; ev.Segment != seg {
++				break
++			}
++		}
++		h.put(disklog.Hot, h.chunkWrite(200, 0, 1, 7))
++		h.crashLanding()
++		h.disk.FlipBit(at[2], 60, 1)
++		h.disk.FlipBit(at[2], lsnByte+16+high, 5)
++		for start := 1; start <= 3; start++ {
++			res := h.recover(disklog.ModeOpen)
++			t.Logf("byte %d, start %d: %v, replay LSN %d", high, start, res, res.replayLSN)
++			if res.err != nil || len(res.lostRecords) != 0 {
++				t.Errorf("byte %d, start %d: %v; want none lost", high, start, res)
++			}
++			h.crashLanding()
++		}
++	}
++}
++
++// commit_depth 1, five acknowledged writes. The newest header rots in two places of one sector, its LSN and the one it names durable, and a run of blocks past the end, on which
++// nothing was ever written, fails its reads. At most LSN 5 is lost.
++func TestReview3ARottedHeaderAndABadRangeLoseNoGhosts(t *testing.T) {
++	h := slotHarness(t, 4096, 16, testConfig(8))
++	for i := range uint32(5) {
++		h.put(disklog.Hot, h.chunkWrite(i, 0, 1, uint64(i+1)))
++	}
++	at := placesOf(h)
++	h.crashLanding()
++	h.disk.FlipBit(at[5], lsnByte+3, 1)
++	h.disk.FlipBit(at[5], lsnByte+16+2, 5)
++	var bad []core.LBA
++	for i := range core.LBA(300) {
++		bad = append(bad, at[5]+100+i)
++	}
++	h.failReads(bad...)
++	res := h.recover(disklog.ModeOpen)
++	t.Logf("%d lost, up to %d, %v", len(res.lostRecords), res.durable, res.err)
++	if ghosts := slices.DeleteFunc(lostLSNs(res), func(l uint64) bool { return l <= 5 }); len(ghosts) > 0 {
++		t.Errorf("%d records lost that never were: %v", len(ghosts), ghosts[:min(9, len(ghosts))])
++	}
++}
+diff --git a/internal/disklog/review3_slot_test.go b/internal/disklog/review3_slot_test.go
+new file mode 100644
+index 000000000..eceed7dfc
+--- /dev/null
++++ b/internal/disklog/review3_slot_test.go
+@@ -0,0 +1,40 @@
++package disklog_test
++
++import (
++	"testing"
++
++	"github.com/nvcnvn/rock-solid/internal/core"
++	"github.com/nvcnvn/rock-solid/internal/disklog"
++	"github.com/nvcnvn/rock-solid/internal/sim"
++)
++
++// Four acknowledged writes and no power cut. The first two blocks of slot segment 2, a client's chunk in use, fail their reads, which opens the disk
++// (TestAnUnreadableHeadBlockOfASlotSegmentOpens), and so does a block in the free part of the hot lane's segment, on which nothing was ever
++// written (TestAnUnreadableBlockPastTheTailOpens). Nothing is lost, so the two together open the disk as well. The free block takes writes.
++func TestReview3ABadFreeBlockBesideABadSlotHeadOpens(t *testing.T) {
++	for _, lost := range []bool{false, true} {
++		h := slotHarness(t, 4096, 8, testConfig(0))
++		h.put(disklog.Hot, h.write(1, 1, 1))
++		h.put(disklog.Hot, h.whole(2, 2, chunkData(2, 2)))
++		h.put(disklog.Hot, h.write(3, 1, 3))
++		h.put(disklog.Hot, h.write(4, 1, 4))
++		h.put(disklog.Hot, h.write(5, 1, 5))
++		h.wantSlots(h.geo.SlotLBA(2, 0))
++		at := placesOf(h)
++		h.crashLanding()
++		h.disk.StickyBad(h.geo.LBA(2, 0), h.geo.LBA(2, 1), sim.FailIO)
++		bad := []core.LBA{at[5] + 2 + 5}
++		if lost {
++			bad = append(bad, at[4])
++		}
++		h.failReads(bad...)
++		for start := 1; start <= 3; start++ {
++			res := h.recover(disklog.ModeOpen)
++			t.Logf("a record lost too %v, start %d: %v", lost, start, res)
++			if res.err != nil {
++				t.Errorf("a record lost too %v, start %d: %v", lost, start, res.err)
++			}
++			h.crashLanding()
++		}
++	}
++}
+diff --git a/internal/disklog/review3_test.go b/internal/disklog/review3_test.go
+new file mode 100644
+index 000000000..3abd4bc12
+--- /dev/null
++++ b/internal/disklog/review3_test.go
+@@ -0,0 +1,71 @@
++package disklog_test
++
++import (
++	"encoding/binary"
++	"slices"
++	"testing"
++
++	"github.com/nvcnvn/rock-solid/internal/core"
++	"github.com/nvcnvn/rock-solid/internal/disklog"
++)
++
++// mixedLost is four acknowledged records at commit_depth 1 whose LSN 3 holds a client write and a Raft round, whose data block fails its
++// read; its header reads. unread is a block past the log's end in the hot lane that fails its read too, on which nothing was written.
++func mixedLost(t *testing.T, lane disklog.Stream) (h *harness, at map[uint64]core.LBA, blob, unread core.LBA) {
++	h = slotHarness(t, 64, 16, testConfig(8))
++	h.put(disklog.Cold, h.chunkWrite(0, 0, 1, 1))
++	h.submit(lane, h.chunkWrite(1, 0, 1, 2))
++	h.submit(lane, h.chunkWrite(2, 0, 1, 3))
++	h.submit(lane, h.blob(disklog.BlobRaftEntries, 9, 100, 3))
++	h.run()
++	h.put(lane, h.chunkWrite(3, 0, 1, 4))
++	at = placesOf(h)
++	var end core.LBA
++	for _, ev := range h.eventsOf(disklog.Durable) {
++		d := h.record(ev)
++		if ev.LSN == 3 {
++			if len(d.Entries) != 2 || d.Layout.DataBlocks != 2 {
++				t.Fatalf("LSN 3 holds %+v", d.Entries)
++			}
++			blob = ev.LBA + core.LBA(d.Layout.HeaderBlocks) + 1
++		}
++		if ev.LSN == 4 {
++			end = ev.LBA + core.LBA(d.Layout.Blocks())
++		}
++	}
++	h.crashLanding()
++	return h, at, blob, end
++}
++
++// The start names what LSN 3 held, so a store hosting Raft shards opens with the one replica halted. It opens again at each later start: no record
++// is lost whose header is gone, as none ever was.
++func TestReview3ARecordLostWithItsHeaderMakesNoFurtherLoss(t *testing.T) {
++	for _, other := range []bool{false, true} {
++		for _, heals := range []bool{false, true} {
++			h, firstPlaces, blob, unread := mixedLost(t, disklog.Hot)
++			if other { // behind the cold lane's one record
++				unread = 0
++				for l, b := range firstPlaces {
++					if l == 1 {
++						unread = b + 2
++					}
++				}
++			}
++			heal := h.failReads(blob, unread)
++			h.refuseUnknown = true
++			for start := 1; start <= 4; start++ {
++				res := h.recover(disklog.ModeOpen)
++				t.Logf("other lane %v, heals %v, start %d: %v", other, heals, start, res)
++				if res.err != nil || !slices.Equal(lostLSNs(res), []uint64{3}) {
++					t.Errorf("other lane %v, heals %v, start %d: %v; want LSN 3 alone lost", other, heals, start, res)
++				}
++				if heals {
++					heal()
++				}
++				h.crashLanding()
++			}
++		}
++	}
++}
++
++var _ = binary.LittleEndian
+diff --git a/internal/disklog/review3_time_test.go b/internal/disklog/review3_time_test.go
+new file mode 100644
+index 000000000..2f8f29720
+--- /dev/null
++++ b/internal/disklog/review3_time_test.go
+@@ -0,0 +1,65 @@
++package disklog_test
++
++import (
++	"testing"
++	"time"
++
++	"github.com/nvcnvn/rock-solid/internal/core"
++	"github.com/nvcnvn/rock-solid/internal/disklog"
++)
++
++// 16,000 acknowledged records and n blocks past the log's end, on which nothing was ever written, that fail their reads until written; with lost, the header of one record
++// mid-log fails too. It logs, for three starts, the time, and the writes.
++func TestReview3TimeOfABadRangePastTheEnd(t *testing.T) {
++	const records = 16000
++	cfg := testConfig(0)
++	cfg.MaxReplayBytes = 256 << 20
++	h := slotHarness(t, 16384, 16, cfg)
++	h.poolBytes = 24 << 20
++	var at []core.LBA
++	for i := range records {
++		h.events = nil
++		h.put([]disklog.Stream{disklog.Hot, disklog.Cold}[i%2], h.chunkWrite(uint32(i), 0, 1, uint64(i+1)))
++		at = append(at, h.eventsOf(disklog.Durable)[0].LBA)
++	}
++	h.crashLanding()
++	im := h.image(nil)
++	{
++		const records = 12000
++		for _, blocks := range []int{0, 1024, 4096} {
++			for _, lost := range []bool{false, true} {
++				h.load(im)
++				end := at[records-1]
++				for _, l := range at[records:] { // the log ends sooner, so the range lies in one segment
++					h.disk.Put(l, make([]byte, core.BlockSize))
++					h.disk.Put(l+1, make([]byte, core.BlockSize))
++				}
++				written := map[core.LBA]bool{}
++				bad := func(l core.LBA) bool {
++					return !written[l] && (l >= end+5 && l < end+5+core.LBA(blocks) || lost && l == at[1000])
++				}
++				h.failWhen = func(a core.Action) core.DiskError {
++					if a.Kind == core.ActDiskWrite {
++						written[a.LBA] = true
++					}
++					if a.Kind == core.ActDiskRead {
++						for l := a.LBA; l < a.LBA+core.LBA(a.Len/core.BlockSize); l++ {
++							if bad(l) {
++								return core.DiskIO
++							}
++						}
++					}
++					return core.DiskOK
++				}
++				for start := 1; start <= 3; start++ {
++					begin := time.Now()
++					before := len(written)
++					res := h.recover(disklog.ModeOpen)
++					took := time.Since(begin).Round(time.Millisecond)
++					t.Logf("%d records, %d bad past the end, one lost %v, start %d: %v, %d erased, %d blocks newly written, lost %d, err %v", records, blocks, lost, start, took, res.erased, len(written)-before, len(res.lostRecords), res.err)
++					h.crashLanding()
++				}
++			}
++		}
++	}
++}
+diff --git a/internal/disklog/review_cuts_test.go b/internal/disklog/review_cuts_test.go
+new file mode 100644
+index 000000000..2b8b097f5
+--- /dev/null
++++ b/internal/disklog/review_cuts_test.go
+@@ -0,0 +1,107 @@
++package disklog_test
++
++import (
++	"fmt"
++	"slices"
++	"testing"
++
++	"github.com/nvcnvn/rock-solid/internal/core"
++	"github.com/nvcnvn/rock-solid/internal/disklog"
++	"github.com/nvcnvn/rock-solid/internal/sim"
++	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
++)
++
++// cutTornDisk is startTornDisk with up to three starts in a row cut, each at any of its writes and flushes, and any sectors of what it wrote
++// landing. A start that ended without writing a round is followed by others that a cut ends too. It leaves out disks with two headers that do
++// not read, which TestReviewAWriteOverTwoPlacesCutShortDropsNoAcknowledgedWrite shows to lose a write.
++func cutTornDisk(t *testing.T, seed uint64, twoUnread bool, cuts *int) error {
++	r := core.NewRand(seed)
++	d := drawTornDisk(r)
++	if d.how == "unread" && len(d.rot) > 1 && !twoUnread {
++		return nil
++	}
++	h, im, ok := d.build(t)
++	if !ok {
++		return nil
++	}
++	h.poolMem = make([]byte, 12<<20)
++	h.load(im)
++	uncut := h.recover(disklog.ModeOpen)
++	if uncut.err != nil {
++		return d.judge(uncut, nil)
++	}
++	for try := range 6 {
++		h.load(im)
++		how, torn := "", 0
++		var first *recovered
++		for start := range 7 {
++			if start < 6 && torn < 3 && r.Chance(2, 3) {
++				stop, n := int(r.Range(1, 12)), 0
++				_, crashed := h.recoverOnce(disklog.ModeOpen, func(a core.Action) bool {
++					if n += recoveryWrite(a); n < stop {
++						return false
++					}
++					h.disk.CrashSectors(func(int, core.LBA, int) bool { return r.Chance(1, 2) })
++					return true
++				})
++				if crashed {
++					torn, how = torn+1, how+fmt.Sprintf("\nstart %d cut at its write or flush %d", start+1, stop)
++					*cuts++
++					for _, l := range im.bad {
++						if first == nil && slices.Equal(h.disk.Durable(l), im.blocks[slices.Index(im.at, l)]) {
++							h.disk.StickyBad(l, l, sim.FailIO)
++						}
++					}
++					continue
++				}
++				h.crashLanding()
++			}
++			res := h.recover(disklog.ModeOpen)
++			how += fmt.Sprintf("\nstart %d: %v", start+1, res)
++			if err := d.judge(res, first); err != nil {
++				return fmt.Errorf("try %d, %v: %w%s", try, d, err, how)
++			}
++			if res.err != nil {
++				break
++			}
++			if first == nil {
++				first = res
++			}
++			h.crashLanding()
++		}
++	}
++	return nil
++}
++
++// A disk that lost power with rounds in flight, and up to three of whose acknowledged records then rotted, says the same at every start,
++// also after three starts in a row that a power cut ended, with any sectors of their writes landing.
++func TestReviewStartsCutThreeTimesOverTornAndRottedRecordsSayTheSame(t *testing.T) {
++	t.Parallel()
++	cuts := 0
++	seeds.Run(t, 1, 200, func(seed uint64) {
++		if err := cutTornDisk(t, seed, true, &cuts); err != nil {
++			t.Fatalf("seed %d: %v", seed, err)
++		}
++	})
++	t.Logf("%d starts cut", cuts)
++}
++
++func recoveryWrite(a core.Action) int {
++	if a.Kind != core.ActDiskWrite && a.Kind != core.ActDiskFsync || a.Settle {
++		return 0
++	}
++	return 1
++}
++
++var sectorDamage = map[string]func(r *core.Rand, b []byte){
++	"a bit":       func(r *core.Rand, b []byte) { b[r.Below(uint64(len(b)))] ^= 1 << r.Below(8) },
++	"zeros":       func(_ *core.Rand, b []byte) { clear(b) },
++	"other bytes": func(r *core.Rand, b []byte) { r.Fill(b) },
++}
++
++func (h *harness) damageSector(r *core.Rand, lba core.LBA, s int, damage func(*core.Rand, []byte)) {
++	lba += core.LBA(s * sim.SectorSize / core.BlockSize)
++	b := h.read(lba, 1)
++	damage(r, b[s*sim.SectorSize%core.BlockSize:][:sim.SectorSize])
++	h.disk.Put(lba, b)
++}
+diff --git a/internal/disklog/review_exchange_test.go b/internal/disklog/review_exchange_test.go
+new file mode 100644
+index 000000000..66cbba8b2
+--- /dev/null
++++ b/internal/disklog/review_exchange_test.go
+@@ -0,0 +1,155 @@
++package disklog_test
++
++import (
++	"crypto/sha256"
++	"encoding/gob"
++	"fmt"
++	"os"
++	"path/filepath"
++	"slices"
++	"testing"
++
++	"github.com/nvcnvn/rock-solid/internal/core"
++	"github.com/nvcnvn/rock-solid/internal/disklog"
++)
++
++type reviewDisk struct {
++	Name, How    string
++	Shape, Depth int
++	Kinds        string
++	At           []core.LBA
++	Blocks       [][]byte
++	Whole        bool     // the exporting version opened it
++	Lost         []uint64 // and called these lost
++	Durable      uint64
++}
++
++func reviewShapes() []reviewLog {
++	small := reviewLog{seg: 64, segs: 12, pool: 5 << 20}
++	mk := func(depth int, kinds, lanes string, groups ...int) reviewLog {
++		p := small
++		p.depth, p.kinds, p.lanes, p.groups = depth, kinds, lanes, groups
++		return p
++	}
++	return []reviewLog{mk(1, "ddddd", "hhchc", 1, 1, 1, 1, 1), mk(1, "ddddd", "hhhch", 1, 1, 1, 1, 1), mk(2, "ddddd", "hhchc", 1, 2, 2), mk(4, "dddddd", "hhchch", 2, 4)}
++}
++
++// RV_EXPORT=dir writes the disks this version leaves: after a start cut each way, and after a start that ended and two writes.
++func TestReviewExport(t *testing.T) {
++	dir := os.Getenv("RV_EXPORT")
++	if dir == "" {
++		t.Skip()
++	}
++	var out []reviewDisk
++	seen := map[[sha256.Size]byte]bool{}
++	for si, p := range reviewShapes() {
++		for set := range 1 << len(p.kinds) {
++			p.bad = nil
++			for i := range uint64(len(p.kinds)) {
++				if set>>i&1 != 0 {
++					p.bad = append(p.bad, i+1)
++				}
++			}
++			if len(p.bad) < 1 || len(p.bad) > 3 {
++				continue
++			}
++			h, im := p.build(t)
++			h.load(im)
++			p.failing(h, p.bad)
++			if res := h.recover(disklog.ModeOpen); res.err != nil || len(res.lostRecords) == 0 {
++				continue
++			}
++			h.walkCuts(im, func() { p.failing(h, p.bad) }, func(res *recovered, how string) {
++				h.failWhen = nil
++				d := reviewDisk{Name: p.String(), How: how, Shape: si, Depth: p.depth, Kinds: p.kinds}
++				if res != nil && res.err == nil {
++					h.put(disklog.Hot, h.chunkWrite(200, 0, 1, 200))
++					h.put(disklog.Cold, h.chunkWrite(201, 0, 1, 201))
++					h.crashLanding()
++					d.Whole, d.Durable = true, res.durable+2
++					d.Lost = lostLSNs(res)
++				}
++				im := h.image(nil)
++				if s := im.sum(); !seen[s] {
++					seen[s] = true
++					d.At, d.Blocks = im.at, im.blocks
++					out = append(out, d)
++				}
++			})
++		}
++	}
++	f, err := os.Create(filepath.Join(dir, os.Getenv("RV_NAME")+".gob"))
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer f.Close()
++	if err := gob.NewEncoder(f).Encode(out); err != nil {
++		t.Fatal(err)
++	}
++	t.Logf("%d disks", len(out))
++}
++
++// RV_IMPORT=file starts each of those disks.
++func TestReviewImport(t *testing.T) {
++	file := os.Getenv("RV_IMPORT")
++	if file == "" {
++		t.Skip()
++	}
++	f, err := os.Open(file)
++	if err != nil {
++		t.Fatal(err)
++	}
++	defer f.Close()
++	var in []reviewDisk
++	if err := gob.NewDecoder(f).Decode(&in); err != nil {
++		t.Fatal(err)
++	}
++	ps := reviewShapes()
++	var hs []*harness
++	for i := range ps {
++		h, _ := ps[i].build(t)
++		hs = append(hs, h)
++	}
++	count := map[string]int{}
++	first := map[string]string{}
++	add := func(c, how string) {
++		count[c]++
++		if first[c] == "" {
++			first[c] = how
++		}
++	}
++	for _, d := range in {
++		h, p := hs[d.Shape], &ps[d.Shape]
++		h.failWhen = nil
++		h.load(diskImage{at: d.At, blocks: d.Blocks})
++		res := h.recover(disklog.ModeOpen)
++		kind := "cut"
++		if d.Whole {
++			kind = "whole"
++		}
++		how := fmt.Sprintf("%s; %s; %v", d.Name, d.How, res)
++		switch {
++		case res.err != nil:
++			add(kind+" refused", how)
++			continue
++		case p.said(res) != nil:
++			add(kind+" silent", how)
++			continue
++		case d.Whole && (res.durable != d.Durable || !slices.Equal(lostLSNs(res), d.Lost)):
++			add("whole, told otherwise", how+fmt.Sprintf(" want lost %v, durable %d", d.Lost, d.Durable))
++			continue
++		}
++		h.crashLanding()
++		if again := h.recover(disklog.ModeOpen); again.err != nil || !slices.Equal(lostLSNs(again), lostLSNs(res)) || again.durable != res.durable {
++			add(kind+" changed at the next start", how+fmt.Sprintf(" then %v", again))
++			continue
++		}
++		add(kind+" fine", "")
++	}
++	t.Logf("%d disks: %v", len(in), count)
++	for c, how := range first {
++		if how != "" {
++			t.Logf("first %s: %s", c, how)
++		}
++	}
++}
+diff --git a/internal/disklog/review_fill_test.go b/internal/disklog/review_fill_test.go
+new file mode 100644
+index 000000000..f17f78df6
+--- /dev/null
++++ b/internal/disklog/review_fill_test.go
+@@ -0,0 +1,97 @@
++package disklog
++
++import (
++	"slices"
++	"testing"
++	"time"
++
++	"github.com/nvcnvn/rock-solid/internal/core"
++)
++
++// Lost LSNs taken in order get a place each exactly while a perfect matching of them exists, every place holds one LSN of its range, and a
++// place proven to have held an LSN keeps it unless no other matching exists.
++func TestReviewFillHoleIsAMatching(t *testing.T) {
++	r := core.NewRand(77)
++	moved := 0
++	for i := range 200000 {
++		rec := &Recovery{cfg: Config{CommitDepth: 1}}
++		n := int(r.Range(1, 7))
++		for range n {
++			lo := r.Range(1, 7)
++			h := hole{lo: lo, hi: r.Range(lo, 8)}
++			if r.Chance(1, 3) {
++				h.rot, h.proven = r.Range(lo, h.hi), true
++			}
++			rec.holes = append(rec.holes, h)
++		}
++		var lsns []uint64
++		for g := uint64(1); g <= 8; g++ {
++			if !r.Chance(2, 3) {
++				continue
++			}
++			want := matches(rec.holes, append(slices.Clone(lsns), g), nil)
++			if got := rec.fillHole(g); got != want {
++				t.Fatalf("case %d: LSN %d after %v: %v, want %v: %+v", i, g, lsns, got, want, rec.holes)
++			} else if got {
++				lsns = append(lsns, g)
++			} else {
++				break
++			}
++		}
++		var used []uint64
++		for _, h := range rec.holes {
++			if h.used {
++				used = append(used, h.lost)
++				if h.lost < h.lo || h.lost > h.hi {
++					t.Fatalf("case %d: LSN %d outside its place: %+v", i, h.lost, rec.holes)
++				}
++				if h.rot != h.lost && slices.Contains(lsns, h.rot) && h.proven {
++					moved++
++				}
++			}
++		}
++		slices.Sort(used)
++		if !slices.Equal(used, lsns) {
++			t.Fatalf("case %d: lost %v, places hold %v", i, lsns, used)
++		}
++	}
++	t.Logf("%d places proven to have held a lost LSN were taken for another", moved)
++}
++
++func matches(hs []hole, lsns []uint64, taken []int) bool {
++	if len(lsns) == 0 {
++		return true
++	}
++	for i, h := range hs {
++		if !slices.Contains(taken, i) && h.lo <= lsns[0] && lsns[0] <= h.hi && matches(hs, lsns[1:], append(slices.Clone(taken), i)) {
++			return true
++		}
++	}
++	return false
++}
++
++// The longest moves: every LSN from the second half needs all before it to move one place on.
++func TestReviewFillHoleTime(t *testing.T) {
++	for _, n := range []uint64{500, 1000, 2000, 4000} {
++		rec := &Recovery{cfg: Config{CommitDepth: 1}}
++		// Place k fits LSNs k and k+1 .. so that taking first k+1 .. n and then 1 moves all; extra places fit only the first LSNs.
++		for k := uint64(1); k <= n; k++ {
++			rec.holes = append(rec.holes, hole{lo: 1, hi: 2 * n})
++		}
++		for k := uint64(1); k <= n; k++ {
++			rec.holes = append(rec.holes, hole{lo: k, hi: k})
++		}
++		begin := time.Now()
++		for g := uint64(1); g <= 2*n; g++ {
++			if !rec.fillHole(g) {
++				t.Fatalf("LSN %d has no place", g)
++			}
++		}
++		took := time.Since(begin)
++		begin = time.Now()
++		if rec.fillHole(2 * n) {
++			t.Fatal("a place too many")
++		}
++		t.Logf("%d lost LSNs over %d places: %v; one with no place: %v", 2*n, 2*n, took, time.Since(begin))
++	}
++}
+diff --git a/internal/disklog/review_flaky_test.go b/internal/disklog/review_flaky_test.go
+new file mode 100644
+index 000000000..e1331a1c7
+--- /dev/null
++++ b/internal/disklog/review_flaky_test.go
+@@ -0,0 +1,516 @@
++package disklog_test
++
++import (
++	"bytes"
++	"errors"
++	"fmt"
++	"os"
++	"slices"
++	"strconv"
++	"strings"
++	"testing"
++
++	"github.com/nvcnvn/rock-solid/internal/core"
++	"github.com/nvcnvn/rock-solid/internal/disklog"
++)
++
++type flakyItem struct {
++	id      uint32
++	kind    byte
++	lsn     uint64
++	at      core.LBA
++	hdr, n  uint64
++	acked   bool
++	dropped bool // a whole start did not replay it
++	moved   bool // and the log took a record since
++	settled bool // a checkpoint since holds what became of it
++}
++
++type flakyBlock struct {
++	at  core.LBA
++	was []byte
++	now bool
++}
++
++type flakyRun struct {
++	*harness
++	r                       *core.Rand
++	depth                   int
++	big                     bool
++	items                   []*flakyItem
++	next                    uint32
++	flaky                   []flakyBlock
++	rots                    int
++	maxRots                 int
++	bads                    int
++	maxBad                  int
++	floor                   uint64
++	said                    []string
++	steady                  *recovered
++	starts                  int
++	losses                  int
++	backs                   int
++	hosts                   bool
++	ghosts                  []uint64
++	ghostStarts, onlyGhosts int
++}
++
++func (f *flakyRun) submitOne() {
++	f.next++
++	kinds := "dddddb"
++	if f.big {
++		kinds = "dddwwsb"
++	}
++	it := &flakyItem{id: f.next, kind: kinds[f.r.Below(uint64(len(kinds)))]}
++	lane := []disklog.Stream{disklog.Hot, disklog.Cold}[f.r.Below(2)]
++	v := uint64(it.id)
++	f.items = append(f.items, it)
++	switch it.kind {
++	case 'd':
++		f.submit(lane, f.chunkWrite(it.id, 0, uint16(f.r.Range(1, 2)), v))
++	case 'w':
++		f.submit(lane, f.chunkWrite(it.id, 0, 200, v))
++	case 'b':
++		if envInt("RV_MIX", 0) != 0 { // a write goes out at once in each free round, so the next one and the Raft round share a record
++			for i := range uint32(f.depth + 1) {
++				f.submit(lane, f.chunkWrite(20000+10*it.id+i, 0, 1, v))
++			}
++		}
++		f.submit(lane, f.blob(disklog.BlobRaftEntries, 1000+it.id, 600, v))
++	case 's':
++		f.submit(disklog.Hot, f.whole(it.id, v, chunkData(it.id, v)))
++	}
++}
++
++func (it *flakyItem) in(es []disklog.Entry) bool {
++	return slices.ContainsFunc(es, func(e disklog.Entry) bool {
++		if it.kind == 'b' {
++			return e.Kind == disklog.EntryBlob && e.Owner == 1000+it.id
++		}
++		return (e.Kind == disklog.EntryWrite || e.Kind == disklog.EntrySlot) && e.Chunk == chunkOf(it.id)
++	})
++}
++
++func (f *flakyRun) note() {
++	for _, ev := range f.eventsOf(disklog.Durable) {
++		for _, it := range f.items {
++			if !it.acked && it.in(ev.Entries) {
++				d := f.record(ev)
++				it.lsn, it.acked, it.at, it.hdr, it.n = ev.LSN, true, ev.LBA, uint64(d.Layout.HeaderBlocks), uint64(d.Layout.Blocks())
++				for _, o := range f.items {
++					o.moved = o.moved || o.dropped
++				}
++				f.said = append(f.said, fmt.Sprintf("  item %d %c LSN %d at %d+%d", it.id, it.kind, it.lsn, it.at, it.n))
++			}
++		}
++	}
++	f.events = nil
++}
++
++func (f *flakyRun) newest(n int) []*flakyItem {
++	var c []*flakyItem
++	for i := len(f.items) - 1; i >= 0 && len(c) < n; i-- {
++		if f.items[i].at != 0 && !f.items[i].dropped {
++			c = append(c, f.items[i])
++		}
++	}
++	return c
++}
++
++func (f *flakyRun) damage() {
++	c := f.newest(6)
++	if len(c) == 0 {
++		return
++	}
++	for range f.r.Range(1, 3) {
++		if f.bads >= f.maxBad {
++			break
++		}
++		it := c[f.r.Below(uint64(len(c)))]
++		at := it.at
++		if envInt("RV_FREE", 0) != 0 && f.r.Chance(1, 3) {
++			at += core.LBA(it.n + f.r.Below(6))
++			if int(at)%int(f.geo.SegmentBlocks) < 2 {
++				continue
++			}
++		} else if f.r.Chance(1, 6) {
++			at += core.LBA(f.r.Below(min(it.n, 3)))
++		}
++		if slices.ContainsFunc(f.flaky, func(b flakyBlock) bool { return b.at == at }) {
++			continue
++		}
++		f.bads++
++		f.flaky = append(f.flaky, flakyBlock{at: at, was: bytes.Clone(f.disk.Durable(at))})
++		f.said = append(f.said, fmt.Sprintf("  block %d (item %d LSN %d) turns flaky", at, it.id, it.lsn))
++	}
++	if envInt("RV_MIX", 0) != 0 && f.rots < f.maxRots && f.r.Chance(1, 2) {
++		if i := slices.IndexFunc(c, func(it *flakyItem) bool { return it.kind == 'b' && it.n > it.hdr+1 }); i >= 0 {
++			f.rots++
++			f.disk.FlipBit(c[i].at+core.LBA(c[i].n-1), 7, 1)
++			f.said = append(f.said, fmt.Sprintf("  the round of item %d LSN %d rots", c[i].id, c[i].lsn))
++		}
++	} else if f.rots < f.maxRots && f.r.Chance(1, 2) {
++		it := c[f.r.Below(uint64(len(c)))]
++		f.rots++
++		if it.n > it.hdr && f.r.Chance(1, 2) {
++			f.disk.FlipBit(it.at+core.LBA(it.hdr), 7, 1)
++			f.said = append(f.said, fmt.Sprintf("  data of item %d LSN %d rots", it.id, it.lsn))
++		} else {
++			f.disk.FlipBit(it.at, 60, 1)
++			f.said = append(f.said, fmt.Sprintf("  header of item %d LSN %d rots", it.id, it.lsn))
++		}
++		for i := range f.flaky {
++			f.flaky[i].was = bytes.Clone(f.disk.Durable(f.flaky[i].at))
++		}
++	}
++}
++
++func (f *flakyRun) mood(all bool) {
++	s := ""
++	for i := range f.flaky {
++		b := &f.flaky[i]
++		b.now = !all && f.r.Chance(flakyMoods[0], flakyMoods[1])
++		if b.now && bytes.Equal(f.disk.Durable(b.at), b.was) {
++			s += fmt.Sprintf(" %d", b.at)
++		}
++	}
++	if s != "" {
++		f.said = append(f.said, "  failing:"+s)
++	}
++	f.failWhen = func(a core.Action) core.DiskError {
++		for _, b := range f.flaky {
++			if b.now && a.Kind == core.ActDiskRead && b.at >= a.LBA && b.at < a.LBA+core.LBA(a.Len/core.BlockSize) && bytes.Equal(f.disk.Durable(b.at), b.was) {
++				return core.DiskIO
++			}
++		}
++		return core.DiskOK
++	}
++}
++
++var bigMem = make([]byte, 24<<20)
++
++var flakyMoods [2]uint64
++
++type flakyErr struct {
++	class string
++	err   error
++}
++
++func (e flakyErr) Error() string { return e.class + ": " + e.err.Error() }
++
++func bad(class, format string, a ...any) error { return flakyErr{class, fmt.Errorf(format, a...)} }
++
++func (f *flakyRun) cutStart(stop int) (*recovered, bool) {
++	n := 0
++	res, cut := f.recoverOnce(disklog.ModeOpen, func(a core.Action) bool {
++		if a.Kind != core.ActDiskWrite && a.Kind != core.ActDiskFsync || a.Settle {
++			return false
++		}
++		if n++; n < stop {
++			return false
++		}
++		s := ""
++		f.disk.Crash(func(_ int, l core.LBA) bool {
++			ok := f.r.Chance(1, 2)
++			if ok {
++				s += fmt.Sprintf(" %d", l)
++			}
++			return ok
++		})
++		f.said = append(f.said, fmt.Sprintf("start cut at write %d, landing%s", stop, s))
++		return true
++	})
++	return res, cut
++}
++
++func (f *flakyRun) judge(res *recovered, healthy bool) error {
++	if res.err != nil {
++		if healthy {
++			return bad("REFUSED", "%w", res.err)
++		}
++		return nil
++	}
++	if f.hosts && slices.ContainsFunc(res.lostRecords, func(l disklog.LostRecord) bool { return l.Entries == nil }) {
++		return bad("HOST", "not refused")
++	}
++	f.starts++
++	f.floor = max(f.floor, res.replayLSN)
++	lost := lostLSNs(res)
++	f.losses += len(lost)
++	if len(lost) > 0 && f.bads+f.rots == 0 {
++		return bad("FALSELOSS", "no block was ever bad, and %v are lost", lost)
++	}
++	real, ghosts := 0, 0
++	for _, l := range lost {
++		switch {
++		case l <= res.replayLSN || slices.Contains(f.ghosts, l):
++		case slices.ContainsFunc(f.items, func(it *flakyItem) bool { return it.lsn == l }):
++			real++
++		default:
++			ghosts++
++			f.ghosts = append(f.ghosts, l)
++			f.said = append(f.said, fmt.Sprintf("  LSN %d is a ghost", l))
++		}
++	}
++	if ghosts > 0 {
++		f.ghostStarts++
++		if real == 0 {
++			f.onlyGhosts++
++		}
++	}
++	void := slices.ContainsFunc(res.lostRecords, func(l disklog.LostRecord) bool { return l.LSN > res.replayLSN && !l.OnlyBlobs() })
++	if s := f.steady; s != nil && healthy {
++		for _, l := range lost {
++			if l > res.replayLSN && !slices.Contains(lostLSNs(s), l) {
++				return bad("NEWLOSS", "a start that read all well called %v lost, and the next one %v", lostLSNs(s), lost)
++			}
++		}
++		for _, l := range lostLSNs(s) {
++			if l > res.replayLSN && !slices.Contains(lost, l) {
++				return bad("UNLOST", "a start called %v lost, and the next one %v", lostLSNs(s), lost)
++			}
++		}
++	}
++	for _, it := range f.items {
++		back := slices.IndexFunc(res.replayed, func(ev disklog.Event) bool { return it.in(ev.Entries) })
++		if back >= 0 {
++			ev := res.replayed[back]
++			if it.dropped && !it.moved {
++				f.backs++
++				it.dropped = false
++			}
++			if it.dropped && (it.kind != 'b' || !it.acked) && ev.LSN > res.replayLSN {
++				return bad("BACK", "item %d (%c) LSN %d, which a whole start did not replay, is back", it.id, it.kind, ev.LSN)
++			}
++			if !it.acked && (it.kind == 'd' || it.kind == 'w') {
++				for i, e := range ev.Entries {
++					if e.Kind != disklog.EntryWrite || e.Chunk != chunkOf(it.id) {
++						continue
++					}
++					for b := range e.Count {
++						at := ev.LBA + core.LBA(ev.HeaderBlocks) + core.LBA(ev.Payloads[i]/core.BlockSize) + core.LBA(b)
++						if !bytes.Equal(f.read(at, 1), blockData(e.Chunk, e.Version, e.First+b)) {
++							return bad("KEPTTORN", "item %d LSN %d was in flight and is kept without its data", it.id, ev.LSN)
++						}
++					}
++				}
++			}
++			if !it.acked {
++				it.lsn, it.acked, it.at, it.hdr, it.n = ev.LSN, true, ev.LBA, uint64(ev.HeaderBlocks), uint64(ev.HeaderBlocks)
++			}
++			continue
++		}
++		if it.lsn != 0 && it.lsn <= res.replayLSN || it.settled {
++			continue
++		}
++		if it.acked && it.kind != 'b' && !void && !it.in(res.doubted) {
++			c := "SILENT"
++			if it.dropped {
++				c = "FORGOTTEN"
++			}
++			return bad(c, "item %d (%c) LSN %d was acknowledged and is gone with no word", it.id, it.kind, it.lsn)
++		}
++		it.dropped = true
++	}
++	f.steady = nil
++	if healthy {
++		f.steady = res
++	}
++	return nil
++}
++
++func (f *flakyRun) start(healthy bool) error {
++	if !healthy {
++		f.steady = nil
++	}
++	f.mood(healthy)
++	res := f.recover(disklog.ModeOpen)
++	f.said = append(f.said, fmt.Sprintf("start (well %v): %v, floor %d", healthy, res, res.replayLSN))
++	if err := f.judge(res, healthy); err != nil {
++		return err
++	}
++	if res.err != nil {
++		f.crashLanding()
++		return f.start(true)
++	}
++	return nil
++}
++
++func (f *flakyRun) checkpoint() error {
++	d := f.log.DurableLSN()
++	ix := []disklog.CheckpointIndex{{Owner: indexOwner, ReplayLSN: d}}
++	how := "whole"
++	k := f.r.Below(4)
++	if k == 1 && !f.hosts {
++		k = 2
++	}
++	switch k {
++	case 0:
++		if d > f.floor+1 {
++			ix[0].ReplayLSN = f.r.Range(f.floor, d)
++		}
++		how = fmt.Sprintf("index at %d", ix[0].ReplayLSN)
++	case 1:
++		back := f.r.Range(min(f.floor, d), d)
++		if m, ok := f.manifestFloor(); ok {
++			back = max(back, m)
++		}
++		ix = append(ix, disklog.CheckpointIndex{Owner: runOwner, ReplayLSN: back})
++		how = fmt.Sprintf("a shard at %d", back)
++	}
++	if err := f.log.BeginCheckpoint(ix); err != nil {
++		f.said = append(f.said, "no checkpoint: "+err.Error())
++		return nil
++	}
++	if err := f.log.EndCheckpoint(&f.ctx, &f.out); err != nil {
++		return bad("CKPT", "%w", err)
++	}
++	f.absorb()
++	f.run()
++	f.said = append(f.said, fmt.Sprintf("checkpoint at %d, %s, manifest %d", d, how, f.log.Manifest().LSN))
++	for _, it := range f.items {
++		if it.dropped {
++			it.settled = true
++		}
++	}
++	return nil
++}
++
++func (f *flakyRun) manifestFloor() (uint64, bool) { return f.floor, f.floor > 0 }
++
++func flakyOf(t *testing.T, seed uint64, big bool, maxBad, maxRots int) (f *flakyRun, err error) {
++	r := core.NewRand(seed)
++	cfg := testConfig(8)
++	seg, segs, pool := uint32(64), uint32(64), 5<<20
++	if big {
++		cfg, seg, segs, pool = testConfig(0), 2048, 14, 24<<20
++	}
++	cfg.ReadDepth = 4
++	cfg.CommitDepth = []int{1, 2, 2, 4}[r.Below(4)]
++	f = &flakyRun{harness: slotHarness(t, seg, segs, cfg), r: r, depth: cfg.CommitDepth, big: big, maxBad: maxBad, maxRots: maxRots}
++	f.poolBytes = pool
++	if big {
++		f.poolMem = bigMem
++	}
++	f.hosts = envInt("RV_HOSTS", 0) != 0
++	f.refuseUnknown = f.hosts
++	if v := r.Below(5); v == 0 {
++		f.maxBad = 0
++	}
++	for life := range int(r.Range(2, 5)) {
++		f.said = append(f.said, fmt.Sprintf("life %d", life))
++		for range r.Range(1, 5) {
++			for range r.Range(1, uint64(f.depth)) {
++				f.submitOne()
++			}
++			f.run()
++			if r.Chance(1, 6) {
++				if err := f.checkpoint(); err != nil {
++					return f, err
++				}
++			}
++		}
++		f.note()
++		if r.Chance(1, 2) {
++			for range r.Range(1, uint64(f.depth)) {
++				f.submitOne()
++			}
++			for range r.Below(uint64(len(f.pending) + 1)) {
++				f.step(0)
++			}
++			f.note()
++			s := ""
++			f.disk.Crash(func(_ int, l core.LBA) bool {
++				ok := r.Chance(1, 2)
++				if ok {
++					s += fmt.Sprintf(" %d", l)
++				}
++				return ok
++			})
++			f.said = append(f.said, "power cut landing"+s)
++		} else {
++			f.crashLanding()
++		}
++		f.steady = nil
++		f.damage()
++		for range r.Range(1, 3) {
++			for range r.Below(3) {
++				healthy := r.Chance(1, 3)
++				f.steady = nil
++				f.mood(healthy)
++				res, cut := f.cutStart(int(r.Range(1, 6)))
++				if cut {
++					if r.Chance(1, 8) {
++						f.damage()
++					}
++					continue
++				}
++				f.said = append(f.said, fmt.Sprintf("start, uncut (well %v): %v, floor %d", healthy, res, res.replayLSN))
++				if err := f.judge(res, healthy); err != nil {
++					return f, err
++				}
++				f.crashLanding()
++				break
++			}
++			if err := f.start(r.Chance(1, 2)); err != nil {
++				return f, err
++			}
++			if r.Chance(1, 2) {
++				f.crashLanding()
++				if err := f.start(true); err != nil {
++					return f, err
++				}
++			}
++			if r.Chance(1, 2) {
++				break
++			}
++			f.crashLanding()
++		}
++	}
++	return f, nil
++}
++
++func envInt(name string, def int) int {
++	if v, err := strconv.Atoi(os.Getenv(name)); err == nil {
++		return v
++	}
++	return def
++}
++
++func TestReviewFlaky(t *testing.T) {
++	first, n, show := envInt("RV_FIRST", 1), envInt("RV_N", 2000), envInt("RV_SHOW", 0)
++	big, maxBad, maxRots := envInt("RV_BIG", 0) != 0, envInt("RV_BAD", 4), envInt("RV_ROT", 0)
++	class := map[string][]int{}
++	flakyMoods = [2]uint64{uint64(envInt("RV_P", 1)), uint64(envInt("RV_Q", 2))}
++	starts, losses, backs := 0, 0, 0
++	var ghosted, only []int
++	for s := first; s < first+n; s++ {
++		f, err := flakyOf(t, uint64(s), big, maxBad, maxRots)
++		starts, losses, backs = starts+f.starts, losses+f.losses, backs+f.backs
++		if f.ghostStarts > 0 {
++			ghosted = append(ghosted, s)
++		}
++		if f.onlyGhosts > 0 {
++			only = append(only, s)
++		}
++		if show > 1 {
++			t.Logf("seed %d\n%s", s, strings.Join(f.said, "\n"))
++		}
++		if err != nil {
++			var e flakyErr
++			errors.As(err, &e)
++			class[e.class] = append(class[e.class], s)
++			if show != 0 {
++				t.Logf("seed %d depth %d: %v\n%s", s, f.depth, err, strings.Join(f.said, "\n"))
++			}
++		}
++	}
++	t.Logf("runs with a loss of no record: %d %v; with no other loss in that start: %d %v", len(ghosted), ghosted[:min(20, len(ghosted))], len(only), only[:min(20, len(only))])
++	for c, l := range class {
++		t.Logf("%s %d: %v", c, len(l), l[:min(len(l), 40)])
++		if p := os.Getenv("RV_OUT"); p != "" {
++			os.WriteFile(p+"."+c, []byte(strings.Trim(fmt.Sprint(l), "[]")), 0o644)
++		}
++	}
++	t.Logf("%d runs, %d whole starts, %d losses, %d back with nothing written since", n, starts, losses, backs)
++}
+diff --git a/internal/disklog/review_lives_test.go b/internal/disklog/review_lives_test.go
+new file mode 100644
+index 000000000..26f309de2
+--- /dev/null
++++ b/internal/disklog/review_lives_test.go
+@@ -0,0 +1,376 @@
++package disklog_test
++
++import (
++	"bytes"
++	"errors"
++	"fmt"
++	"slices"
++	"strings"
++	"testing"
++
++	"github.com/nvcnvn/rock-solid/internal/core"
++	"github.com/nvcnvn/rock-solid/internal/disklog"
++	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
++)
++
++// livesItem is one item of a disk that lives through many power cuts. lsn is 0 until a round of it is known durable; said is what the
++// last whole start since the fault said of it.
++type livesItem struct {
++	id      uint32
++	kind    byte
++	lsn     uint64
++	acked   bool
++	said    string
++	dropped bool
++	// until is the first LSN of the log the start that put it in doubt resumed: its mark counts until the replay floor is there.
++	until uint64
++}
++
++type livesPlace struct {
++	at     core.LBA
++	header uint64
++	blocks uint64
++}
++
++// livesRun is a log that goes through several lives, each of acknowledged rounds, rounds in flight and a power cut landing any sectors,
++// and of starts cut at any write; one sector of the disk rots once, at any point between them.
++type livesRun struct {
++	*harness
++	r         *core.Rand
++	depth     int
++	items     []*livesItem
++	places    []livesPlace
++	next      uint32
++	faults    int
++	hit       string
++	said      []string
++	floor     uint64
++	checked   int
++	manifests []uint64
++}
++
++func (l *livesRun) submitOne() {
++	l.next++
++	it := &livesItem{id: l.next, kind: "ddddbbwws"[l.r.Below(9)]}
++	lane := []disklog.Stream{disklog.Hot, disklog.Hot, disklog.Cold}[l.r.Below(3)]
++	v := uint64(it.id)
++	l.items = append(l.items, it)
++	switch it.kind {
++	case 'd':
++		l.submit(lane, l.chunkWrite(it.id, 0, 1, v))
++	case 'w':
++		l.submit(lane, l.chunkWrite(it.id, 0, uint16(l.r.Range(100, 250)), v))
++	case 'b':
++		l.submit(lane, l.blob(disklog.BlobRaftEntries, 1000+it.id, int(l.r.Range(1, 9000)), v))
++	case 's':
++		l.submit(disklog.Hot, l.whole(it.id, v, chunkData(it.id, v)))
++	}
++}
++
++func (it *livesItem) in(es []disklog.Entry) bool {
++	return slices.ContainsFunc(es, func(e disklog.Entry) bool {
++		if it.kind == 'b' {
++			return e.Kind == disklog.EntryBlob && e.Owner == 1000+it.id
++		}
++		return (e.Kind == disklog.EntryWrite || e.Kind == disklog.EntrySlot) && e.Chunk == chunkOf(it.id) && e.Version == uint64(it.id)
++	})
++}
++
++// note takes what the log acknowledged.
++func (l *livesRun) note() {
++	for _, ev := range l.eventsOf(disklog.Durable) {
++		for _, it := range l.items {
++			if it.lsn == 0 && it.in(ev.Entries) {
++				it.lsn, it.acked = ev.LSN, true
++			}
++		}
++		l.place(ev.LBA, uint64(ev.HeaderBlocks), uint64(l.record(ev).Layout.Blocks()))
++	}
++	l.events = nil
++}
++
++func (l *livesRun) place(at core.LBA, header, blocks uint64) {
++	p := livesPlace{at, header, blocks}
++	l.places = append(slices.DeleteFunc(l.places, func(q livesPlace) bool { return q.at == at }), p)
++	if len(l.places) > 9 {
++		l.places = l.places[1:]
++	}
++}
++
++func (l *livesRun) cut() {
++	for _, p := range l.pending {
++		if p.act.Kind == core.ActDiskWrite {
++			n := uint64(p.act.Len / core.BlockSize)
++			l.place(p.act.LBA, 1, n)
++		}
++	}
++	for range l.r.Below(uint64(len(l.pending) + 1)) {
++		l.step(0)
++	}
++	l.note()
++	how := l.r.Below(4)
++	l.disk.CrashSectors(func(i int, _ core.LBA, s int) bool {
++		switch how {
++		case 0:
++			return false
++		case 1:
++			return l.r.Chance(1, 2)
++		case 2:
++			return l.r.Chance(7, 8)
++		}
++		return i%2 == 0
++	})
++}
++
++func (l *livesRun) rot(f int) {
++	if f <= l.faults || len(l.places) == 0 {
++		return
++	}
++	l.faults++
++	p := l.places[l.r.Below(uint64(len(l.places)))]
++	at, n := p.at, p.blocks
++	if l.r.Chance(2, 3) {
++		n = p.header
++	}
++	s := int(l.r.Below(n * 8))
++	how := []string{"a bit", "zeros", "other bytes"}[l.r.Below(3)]
++	l.damageSector(l.r, at, s, sectorDamage[how])
++	l.hit = fmt.Sprintf("sector %d from LBA %d reads %s", s, at, how)
++	l.said = append(l.said, "rot: "+l.hit)
++	for _, it := range l.items {
++		it.said = ""
++	}
++}
++
++// misread has one start or more, some cut, read a block of the log as damaged, in one sector or whole, and those after read it
++// well again but where a start wrote over it.
++func (l *livesRun) misread(f int) error {
++	if l.faults >= f || len(l.places) == 0 {
++		return l.start(f)
++	}
++	l.faults++
++	p := l.places[l.r.Below(uint64(len(l.places)))]
++	n := p.blocks
++	if l.r.Chance(3, 4) {
++		n = p.header
++	}
++	at := p.at + core.LBA(l.r.Below(n))
++	sound := l.read(at, 1)
++	how := l.r.Below(2)
++	if how == 0 {
++		defer l.failReads(at)()
++	}
++	for range how {
++		l.damageSector(l.r, at, int(l.r.Below(8)), sectorDamage[[]string{"a bit", "zeros", "other bytes"}[l.r.Below(3)]])
++	}
++	wrong := l.read(at, 1)
++	l.said = append(l.said, fmt.Sprintf("LBA %d misreads, %d sectors", at, how))
++	for _, it := range l.items {
++		it.said = ""
++	}
++	err := l.start(f)
++	l.disk.Flush()
++	if bytes.Equal(l.read(at, 1), wrong) {
++		l.disk.Put(at, sound)
++		l.said = append(l.said, "it reads well again")
++	}
++	if errors.Is(err, core.DiskIO) && how == 0 || errors.Is(err, disklog.ErrCorrupt) && (how == 0 || uint32(at)%l.geo.SegmentBlocks == 0) {
++		// It refuses the disk, which costs nothing once the block reads well.
++		l.failWhen = nil
++		return l.start(f)
++	}
++	return err
++}
++
++// start recovers, cut at some writes first, and judges the start that ends.
++func (l *livesRun) start(f int) error {
++	for range l.r.Below(3) {
++		stop, n := int(l.r.Range(1, 8)), 0
++		_, crashed := l.recoverOnce(disklog.ModeOpen, func(a core.Action) bool {
++			if n += recoveryWrite(a); n < stop {
++				return false
++			}
++			l.disk.CrashSectors(func(int, core.LBA, int) bool { return l.r.Chance(1, 2) })
++			return true
++		})
++		if crashed {
++			l.said = append(l.said, fmt.Sprintf("start cut at write %d", stop))
++			if l.r.Chance(1, 4) {
++				l.rot(f)
++			}
++			continue
++		}
++		l.crashLanding()
++	}
++	res := l.recover(disklog.ModeOpen)
++	l.said = append(l.said, res.String())
++	return l.check(res)
++}
++
++func (l *livesRun) check(res *recovered) error {
++	var corrupt *disklog.CorruptError
++	if errors.As(res.err, &corrupt) && slices.Contains(l.manifests, corrupt.LSN) {
++		return errManifest
++	}
++	if res.err != nil {
++		return fmt.Errorf("the disk does not open: %w", res.err)
++	}
++	l.checked++
++	for _, ix := range res.loaded.Indexes {
++		l.floor = max(l.floor, ix.ReplayLSN)
++	}
++	lost := lostLSNs(res)
++	if len(lost) > 0 && l.faults == 0 {
++		return fmt.Errorf("an undamaged log calls %v lost", lost)
++	}
++	for _, x := range lost {
++		if x > l.floor && !slices.ContainsFunc(l.items, func(it *livesItem) bool { return it.lsn == x && !it.dropped }) && x > res.durable {
++			return fmt.Errorf("LSN %d lost past the end", x)
++		}
++	}
++	for _, it := range l.items {
++		said := ""
++		at := slices.IndexFunc(res.replayed, func(ev disklog.Event) bool { return it.in(ev.Entries) })
++		switch {
++		case at >= 0:
++			said = "replayed"
++		case it.lsn != 0 && slices.Contains(lost, it.lsn):
++			said = "lost"
++		case it.kind != 'b' && it.in(res.doubted):
++			said = "in doubt"
++		}
++		if it.dropped {
++			if said == "replayed" {
++				return fmt.Errorf("item %d (%c), which a start dropped, is back at LSN %d", it.id, it.kind, res.replayed[at].LSN)
++			}
++			if it.said == "in doubt" && said == "" && l.floor < it.until {
++				return fmt.Errorf("item %d (%c), in doubt at a start, is in no doubt at a later one", it.id, it.kind)
++			}
++			continue
++		}
++		if it.lsn != 0 && it.lsn <= l.floor {
++			continue
++		}
++		switch {
++		case it.kind == 'b' && it.said == "lost" && said == "replayed":
++			// Only its halted replica would have needed it.
++		case it.said != "" && said != it.said:
++			return fmt.Errorf("item %d (%c, LSN %d): a start said %q and a later one %q", it.id, it.kind, it.lsn, it.said, said)
++		case said == "" && it.acked && (it.kind != 'b' || l.faults == 0):
++			return fmt.Errorf("item %d (%c, LSN %d) was acknowledged and is gone without a word", it.id, it.kind, it.lsn)
++		case said == "":
++			it.dropped = true
++		case said == "in doubt" && !it.acked, said == "in doubt" && it.lsn > res.durable:
++			it.dropped, it.until = true, res.durable+1
++		}
++		if at >= 0 {
++			if it.acked && it.lsn != res.replayed[at].LSN {
++				return fmt.Errorf("item %d moved from LSN %d to %d", it.id, it.lsn, res.replayed[at].LSN)
++			}
++			it.lsn, it.acked = res.replayed[at].LSN, true
++		}
++		it.said = said
++	}
++	return nil
++}
++
++func livesOf(t *testing.T, seed uint64, faults int, misread bool, plant func(*harness)) error {
++	r := core.NewRand(seed)
++	cfg := testConfig(0)
++	cfg.CommitDepth = []int{1, 2, 2, 3, 4}[r.Below(5)]
++	l := &livesRun{harness: slotHarness(t, 2048, 16, cfg), r: r, depth: cfg.CommitDepth}
++	l.poolMem = make([]byte, 48<<20)
++	if plant != nil {
++		plant(l.harness)
++	}
++	fail := func(err error) error {
++		if errors.Is(err, errManifest) {
++			return nil
++		}
++		return fmt.Errorf("depth %d: %w\n%s", l.depth, err, strings.Join(l.said, "\n"))
++	}
++	for life := range int(r.Range(2, 6)) {
++		for range r.Below(4) {
++			for range r.Range(1, uint64(l.depth)) {
++				l.submitOne()
++			}
++			l.run()
++		}
++		if r.Chance(1, 8) {
++			l.note()
++			l.manifests = append(l.manifests, l.log.DurableLSN()+1, l.log.DurableLSN()+2)
++			l.checkpointRuns(nil, 1)
++			l.manifests = append(l.manifests, l.log.Manifest().LSN)
++			if r.Chance(1, 2) {
++				l.nameManifest()
++			}
++			l.said = append(l.said, "checkpoint")
++		}
++		l.note()
++		for range r.Below(uint64(l.depth) + 1) {
++			l.submitOne()
++		}
++		l.said = append(l.said, fmt.Sprintf("life %d: acknowledged up to %d", life, l.log.DurableLSN()))
++		l.cut()
++		for range r.Range(1, 3) {
++			if misread && r.Chance(1, 2) {
++				if err := l.misread(faults); err != nil {
++					return fail(err)
++				}
++			} else if !misread && r.Chance(1, 3) {
++				l.rot(faults)
++			}
++			if err := l.start(faults); err != nil {
++				return fail(err)
++			}
++			if r.Chance(1, 2) {
++				l.crashLanding()
++			} else {
++				break
++			}
++		}
++		if l.log == nil || l.disk == nil {
++			return nil
++		}
++		if err := l.start(faults); err != nil {
++			return fail(err)
++		}
++	}
++	return nil
++}
++
++// A log lives through several power cuts, some of its starts cut short too, and at most one of its sectors rots.
++func TestReviewManyLivesWithOneRottedSectorForgetNothing(t *testing.T) {
++	seeds.Run(t, 1, 200, func(seed uint64) {
++		if err := livesOf(t, seed, int(seed%4+3)/4, false, nil); err != nil {
++			t.Fatalf("seed %d: %v", seed, err)
++		}
++	})
++}
++
++// The same log, one block of which one start misreads, or cannot read, and later ones read well: what a start said stands at every later one.
++func TestReviewManyLivesWithOneMisreadBlockForgetNothing(t *testing.T) {
++	seeds.Run(t, 1, 200, func(seed uint64) {
++		if err := livesOf(t, seed, 1, true, nil); err != nil {
++			t.Fatalf("seed %d: %v", seed, err)
++		}
++	})
++}
++
++// errManifest ends a run whose rot hit the manifest a segment header names, which fails a disk.
++var errManifest = errors.New("the manifest rotted")
++
++func TestReviewLivesAll(t *testing.T) {
++	first, n := envInt("RV_FIRST", 1), envInt("RV_N", 500)
++	for _, misread := range []bool{false, true} {
++		for s := first; s < first+n; s++ {
++			faults := int(uint64(s)%4+3) / 4
++			if misread {
++				faults = 1
++			}
++			if err := livesOf(t, uint64(s), faults, misread, nil); err != nil {
++				t.Logf("misread %v seed %d %s", misread, s, strings.SplitN(err.Error(), "\n", 2)[0])
++			}
++		}
++	}
++}
+diff --git a/internal/disklog/review_places_walk_test.go b/internal/disklog/review_places_walk_test.go
+new file mode 100644
+index 000000000..8c25734b1
+--- /dev/null
++++ b/internal/disklog/review_places_walk_test.go
+@@ -0,0 +1,270 @@
++package disklog_test
++
++import (
++	"bytes"
++	"crypto/sha256"
++	"errors"
++	"fmt"
++	"os"
++	"slices"
++	"testing"
++
++	"github.com/nvcnvn/rock-solid/internal/core"
++	"github.com/nvcnvn/rock-solid/internal/disklog"
++)
++
++// reviewLog is a log of acknowledged records, LSN i+1 of kinds[i] in lane lanes[i]; groups are how many go out together.
++type reviewLog struct {
++	depth        int
++	kinds, lanes string
++	groups       []int
++	bad          []uint64
++	seg, segs    uint32
++	pool         int
++	big          bool
++	lsns         []uint64
++	at           map[uint64]core.LBA
++	was          map[core.LBA][]byte
++}
++
++func (p *reviewLog) String() string {
++	return fmt.Sprintf("depth %d, kinds %s, lanes %s, together %v, unreadable %v", p.depth, p.kinds, p.lanes, p.groups, p.bad)
++}
++
++func (p *reviewLog) build(t *testing.T) (*harness, diskImage) {
++	cfg := testConfig(8)
++	if p.big {
++		cfg = testConfig(0)
++	}
++	cfg.CommitDepth, cfg.ReadDepth = p.depth, 4
++	h := slotHarness(t, p.seg, p.segs, cfg)
++	h.poolBytes = p.pool
++	i := 0
++	for _, g := range p.groups {
++		for range g {
++			s := disklog.Hot
++			if p.lanes[i] == 'c' {
++				s = disklog.Cold
++			}
++			v := uint32(i)
++			switch p.kinds[i] {
++			case 'd':
++				h.submit(s, h.chunkWrite(v, 0, 1, uint64(i+1)))
++			case 'w':
++				h.submit(s, h.chunkWrite(v, 0, 200, uint64(i+1)))
++			case 's':
++				h.submit(disklog.Hot, h.whole(v, uint64(i+1), chunkData(v, uint64(i+1))))
++			case 'b':
++				h.submit(s, h.blob(disklog.BlobRaftEntries, 9, 100, 1))
++			}
++			i++
++		}
++		h.run()
++	}
++	p.at, p.was, p.lsns = map[uint64]core.LBA{}, map[core.LBA][]byte{}, nil
++	for _, ev := range h.eventsOf(disklog.Durable) {
++		p.at[ev.LSN] = ev.LBA
++		p.lsns = append(p.lsns, ev.LSN)
++	}
++	h.crashLanding()
++	for _, l := range p.bad {
++		p.was[p.at[l]] = bytes.Clone(h.disk.Durable(p.at[l]))
++	}
++	return h, h.image(nil)
++}
++
++func (p *reviewLog) failing(h *harness, bad []uint64) {
++	h.failWhen = func(a core.Action) core.DiskError {
++		for _, l := range bad {
++			if b := p.at[l]; a.Kind == core.ActDiskRead && b >= a.LBA && b < a.LBA+core.LBA(a.Len/core.BlockSize) && bytes.Equal(h.disk.Durable(b), p.was[b]) {
++				return core.DiskIO
++			}
++		}
++		return core.DiskOK
++	}
++}
++
++func (p *reviewLog) said(res *recovered) error {
++	if slices.ContainsFunc(res.lostRecords, func(l disklog.LostRecord) bool { return !l.OnlyBlobs() }) {
++		return nil
++	}
++	for i := range p.kinds {
++		if p.kinds[i] == 'b' {
++			continue
++		}
++		names := func(e disklog.Entry) bool {
++			return (e.Kind == disklog.EntryWrite || e.Kind == disklog.EntrySlot) && e.Chunk == chunkOf(uint32(i))
++		}
++		if !slices.ContainsFunc(res.doubted, names) &&
++			!slices.ContainsFunc(res.replayed, func(ev disklog.Event) bool { return slices.ContainsFunc(ev.Entries, names) }) {
++			return fmt.Errorf("write %d is gone with no word: %v", i, res)
++		}
++	}
++	return nil
++}
++
++type reviewTally struct {
++	starts, silent, refused, afterOpen int
++	first                              map[string]string
++}
++
++func (y *reviewTally) add(class string, format string, a ...any) {
++	if y.first == nil {
++		y.first = map[string]string{}
++	}
++	switch class {
++	case "silent":
++		y.silent++
++	case "refused":
++		y.refused++
++	case "refused after it opened":
++		y.afterOpen++
++	}
++	if y.first[class] == "" {
++		y.first[class] = fmt.Sprintf(format, a...)
++	}
++}
++
++// walk: start 1 fails all of bad and is cut every way; start 2 fails every subset of those and is cut every way or ends; start 3 reads all
++// well and ends, then two writes, and start 4.
++func (p *reviewLog) walk(t *testing.T, y *reviewTally) {
++	h, im := p.build(t)
++	h.load(im)
++	p.failing(h, p.bad)
++	if res := h.recover(disklog.ModeOpen); res.err != nil || len(res.lostRecords) == 0 {
++		return
++	}
++	seen, checked := map[[sha256.Size]byte]bool{}, map[[sha256.Size]byte]bool{}
++	h.walkCuts(im, func() { p.failing(h, p.bad) }, func(_ *recovered, how1 string) {
++		h.failWhen = nil
++		after := h.image(nil)
++		if sum := after.sum(); seen[sum] {
++			return
++		} else {
++			seen[sum] = true
++		}
++		for set := range 1 << len(p.bad) {
++			var still []uint64
++			for i, l := range p.bad {
++				if set>>i&1 != 0 {
++					still = append(still, l)
++				}
++			}
++			if slices.ContainsFunc(still, func(l uint64) bool { return !bytes.Equal(im.of(p.at[l]), after.of(p.at[l])) }) {
++				continue
++			}
++			h.walkCuts(after, func() { p.failing(h, still) }, func(res *recovered, how2 string) {
++				y.starts++
++				h.failWhen = nil
++				opened := res != nil && res.err == nil
++				how := fmt.Sprintf("%v: start 1 %s; start 2 fails %v and %s", p, how1, still, how2)
++				if opened {
++					how += fmt.Sprintf(" (%v)", res)
++					if err := p.said(res); err != nil {
++						y.add("silent", "%s: %v", how, err)
++						return
++					}
++				}
++				sum := h.image(nil).sum()
++				if !opened {
++					if checked[sum] {
++						return
++					}
++					checked[sum] = true
++				}
++				refused := "refused"
++				if opened {
++					refused = "refused after it opened"
++				}
++				third := h.recover(disklog.ModeOpen)
++				if third.err != nil {
++					y.add(refused, "%s; start 3: %v", how, third)
++					return
++				}
++				if err := p.said(third); err != nil {
++					y.add("silent", "%s; start 3: %v", how, err)
++					return
++				}
++				if opened {
++					for _, l := range lostLSNs(res) {
++						if !slices.Contains(lostLSNs(third), l) {
++							y.add("unlost", "%s; start 3: %v", how, third)
++						}
++					}
++				}
++				h.put(disklog.Hot, h.chunkWrite(200, 0, 1, 200))
++				h.put(disklog.Cold, h.chunkWrite(201, 0, 1, 201))
++				h.crashLanding()
++				fourth := h.recover(disklog.ModeOpen)
++				want := append(slices.Clone(third.lsns()), third.durable+1, third.durable+2)
++				if fourth.err != nil || !slices.Equal(fourth.lsns(), want) || !slices.Equal(lostLSNs(fourth), lostLSNs(third)) {
++					y.add("changed", "%s; start 3: %v; start 4 after two writes: %v", how, third, fourth)
++				}
++			})
++		}
++	})
++}
++
++func (im diskImage) of(l core.LBA) []byte {
++	if i := slices.Index(im.at, l); i >= 0 {
++		return im.blocks[i]
++	}
++	return nil
++}
++
++var _ = errors.Is
++
++func TestReviewWalkSecondStartFails(t *testing.T) {
++	type shape struct {
++		name string
++		p    reviewLog
++	}
++	small := reviewLog{seg: 64, segs: 12, pool: 5 << 20}
++	mk := func(depth int, kinds, lanes string, groups ...int) reviewLog {
++		p := small
++		p.depth, p.kinds, p.lanes, p.groups = depth, kinds, lanes, groups
++		return p
++	}
++	tiny := func(p reviewLog, seg uint32) reviewLog { p.seg = seg; return p }
++	big := func(p reviewLog, pool int) reviewLog { p.seg, p.segs, p.pool, p.big = 2048, 10, pool, true; return p }
++	shapes := []shape{
++		{"d1", mk(1, "ddddd", "hhchc", 1, 1, 1, 1, 1)},
++		{"d1b", mk(1, "ddddd", "hhhch", 1, 1, 1, 1, 1)},
++		{"d1cc", mk(1, "ddddd", "hhhcc", 1, 1, 1, 1, 1)},
++		{"d1ccc", mk(1, "dddddd", "hhcchc", 1, 1, 1, 1, 1, 1)},
++		{"d2", mk(2, "ddddd", "hhchc", 1, 2, 2)},
++		{"d2b", mk(2, "ddddd", "hchhh", 1, 2, 2)},
++		{"d4", mk(4, "dddddd", "hhchch", 2, 4)},
++		{"d4b", mk(4, "dddddd", "hchhch", 1, 4, 1)},
++		{"d4raft", mk(4, "dbdddd", "hchhch", 1, 4, 1)},
++		{"segs", tiny(mk(2, "dddddd", "hhchhh", 1, 1, 2, 2), 16)},
++		{"long", big(mk(2, "dwdwd", "hhchh", 1, 2, 2), 14<<20)},
++		{"slots", big(mk(1, "dsdsd", "hhchh", 1, 1, 1, 1, 1), 14<<20)},
++	}
++	only := os.Getenv("RV_SHAPE")
++	for _, s := range shapes {
++		if only != "" && only != s.name {
++			continue
++		}
++		t.Run(s.name, func(t *testing.T) {
++			var y reviewTally
++			n := len(s.p.kinds)
++			for set := range 1 << n {
++				s.p.bad = nil
++				for i := range uint64(n) {
++					if set>>i&1 != 0 {
++						s.p.bad = append(s.p.bad, i+1)
++					}
++				}
++				if len(s.p.bad) < 1 || len(s.p.bad) > 3 {
++					continue
++				}
++				s.p.walk(t, &y)
++			}
++			t.Logf("%s: %d starts, %d silent, %d refused, %d refused after opening", s.name, y.starts, y.silent, y.refused, y.afterOpen)
++			for c, how := range y.first {
++				t.Logf("first %s: %s", c, how)
++			}
++		})
++	}
++}
+diff --git a/internal/disklog/review_round2_test.go b/internal/disklog/review_round2_test.go
+new file mode 100644
+index 000000000..3c6f21429
+--- /dev/null
++++ b/internal/disklog/review_round2_test.go
+@@ -0,0 +1,51 @@
++package disklog_test
++
++import (
++	"slices"
++	"testing"
++
++	"github.com/nvcnvn/rock-solid/internal/core"
++	"github.com/nvcnvn/rock-solid/internal/disklog"
++)
++
++// commit_depth 2. LSNs 1 to 3 in the hot lane, 4 to 6 in the cold one, all acknowledged. The headers of 4 and 6 fail their reads: a start
++// loses 4, ends at 5 and so drops 6. New writes take LSNs 6 to 9 in the hot lane, the new LSN 6 is a blob whose data rots, and every block reads
++// well again: the dropped record of LSN 6 must not be replayed.
++func TestReviewADroppedRecordStaysDroppedOnceTheNewOneOfItsLSNRots(t *testing.T) {
++	cfg := testConfig(8)
++	cfg.CommitDepth = 2
++	h := slotHarness(t, 64, 16, cfg)
++	for i := range uint32(6) {
++		lane := disklog.Hot
++		if i >= 3 {
++			lane = disklog.Cold
++		}
++		h.put(lane, h.chunkWrite(i, 0, 1, uint64(i+1)))
++	}
++	at := reviewPlacesOf(h)
++	h.crashLanding()
++	heal := h.failingWhile(at[4], at[6])
++	first := h.recover(disklog.ModeOpen)
++	t.Logf("start 1: %v", first)
++	if first.err != nil {
++		t.Skip("refused")
++	}
++	h.events = nil
++	h.put(disklog.Hot, h.blob(disklog.BlobRaftEntries, 9, 100, 1))
++	for i := range uint32(3) {
++		h.put(disklog.Hot, h.chunkWrite(100+i, 0, 1, uint64(100+i)))
++	}
++	news := reviewPlacesOf(h)
++	h.crashLanding()
++	h.disk.FlipBit(news[6]+1, 7, 1)
++	heal()
++	res := h.recover(disklog.ModeOpen)
++	t.Logf("start 2: %v", res)
++	if slices.ContainsFunc(res.replayed, func(ev disklog.Event) bool {
++		return slices.ContainsFunc(ev.Entries, func(e disklog.Entry) bool { return e.Chunk == chunkOf(5) })
++	}) {
++		t.Errorf("the dropped write of LSN 6 is replayed behind LSNs %v", res.lsns())
++	}
++}
++
++var _ core.LBA
+diff --git a/internal/disklog/review_scripted_test.go b/internal/disklog/review_scripted_test.go
+new file mode 100644
+index 000000000..a6ff82895
+--- /dev/null
++++ b/internal/disklog/review_scripted_test.go
+@@ -0,0 +1,316 @@
++package disklog_test
++
++import (
++	"bytes"
++	"fmt"
++	"testing"
++	"time"
++
++	"github.com/nvcnvn/rock-solid/internal/core"
++	"github.com/nvcnvn/rock-solid/internal/disklog"
++)
++
++// failingWhile fails reads of the blocks at whose bytes are still those they hold now.
++func (h *harness) failingWhile(at ...core.LBA) (heal func()) {
++	var was [][]byte
++	for _, l := range at {
++		was = append(was, bytes.Clone(h.disk.Durable(l)))
++	}
++	h.failWhen = func(a core.Action) core.DiskError {
++		for i, l := range at {
++			if a.Kind == core.ActDiskRead && l >= a.LBA && l < a.LBA+core.LBA(a.Len/core.BlockSize) && bytes.Equal(h.disk.Durable(l), was[i]) {
++				return core.DiskIO
++			}
++		}
++		return core.DiskOK
++	}
++	return func() { h.failWhen = nil }
++}
++
++func reviewPlacesOf(h *harness) map[uint64]core.LBA {
++	at := map[uint64]core.LBA{}
++	for _, ev := range h.eventsOf(disklog.Durable) {
++		at[ev.LSN] = ev.LBA
++	}
++	return at
++}
++
++// commit_depth 1. Two headers fail their reads at one start, one of them the newest record's: the first is lost, and the log ends before the
++// other. The disk serves and takes a write in the other lane, which has the newest record's LSN. Then the header reads well. The disk opened,
++// so it opens again.
++func TestReviewAnUnreadHeaderPastTheEndReadsWellAfterAWriteInAnotherLane(t *testing.T) {
++	h := slotHarness(t, 64, 16, testConfig(8))
++	for i := range uint32(5) {
++		h.put(disklog.Hot, h.chunkWrite(i, 0, 1, uint64(i+1)))
++	}
++	at := reviewPlacesOf(h)
++	h.crashLanding()
++	heal := h.failingWhile(at[2], at[5])
++	res := h.reopen()
++	t.Logf("start 1: %v", res)
++	h.put(disklog.Cold, h.chunkWrite(90, 0, 1, 90))
++	h.crashLanding()
++	heal()
++	res = h.recover(disklog.ModeOpen)
++	t.Logf("start 2: %v", res)
++	if res.err != nil {
++		t.Errorf("a disk that opened and served is refused: %v", res.err)
++	}
++}
++
++// The same with the last two headers failing and one write in their own lane: it takes the first one's place, block for block, and the
++// record behind it, which the disk said nothing of but that it lost some record, is replayed behind the new write once it reads well.
++func TestReviewAnUnreadHeaderPastTheEndIsReplayedBehindANewWrite(t *testing.T) {
++	cfg := testConfig(8)
++	for _, depth := range []int{1, 2} {
++		cfg.CommitDepth = depth
++		h := slotHarness(t, 64, 16, cfg)
++		for i := range uint32(3) {
++			h.put(disklog.Hot, h.chunkWrite(i, 0, 1, uint64(i+1)))
++		}
++		for i := range uint32(3) {
++			h.put(disklog.Cold, h.chunkWrite(3+i, 0, 1, uint64(i+4)))
++		}
++		at := reviewPlacesOf(h)
++		h.crashLanding()
++		heal := h.failingWhile(at[2], at[5], at[6])
++		res := h.recover(disklog.ModeOpen)
++		t.Logf("depth %d, start 1: %v", depth, res)
++		h.put(disklog.Cold, h.chunkWrite(90, 0, 1, 90))
++		h.crashLanding()
++		heal()
++		res = h.recover(disklog.ModeOpen)
++		t.Logf("depth %d, start 2: %v", depth, res)
++		if res.holds(5) {
++			t.Errorf("depth %d: the write of LSN 6, which the disk lost and took a new write over, is back", depth)
++		}
++	}
++}
++
++// A run of blocks of one lane fails its reads, as a bad range of a drive, in a log of 16,000 records, near what a start replays at most. Each
++// record there has two blocks, so there are twice as many places as lost records. The time is recovery's own, with no wait for a read.
++func TestReviewABadRangeTakesLittleTime(t *testing.T) {
++	const records = 16000
++	cfg := testConfig(0)
++	cfg.MaxReplayBytes = 256 << 20
++	h := slotHarness(t, 16384, 16, cfg)
++	h.poolBytes = 24 << 20
++	var at []core.LBA
++	for i := range records {
++		h.events = nil
++		h.put([]disklog.Stream{disklog.Hot, disklog.Cold}[i%2], h.chunkWrite(uint32(i), 0, 1, uint64(i+1)))
++		at = append(at, h.eventsOf(disklog.Durable)[0].LBA)
++	}
++	h.crashLanding()
++	im := h.image(nil)
++	for _, blocks := range []int{0, 128, 256, 512, 1024, 2048, 4096} {
++		h.load(im)
++		lo, hi := at[1000], at[1000]+core.LBA(blocks)
++		written := map[core.LBA]bool{}
++		h.failWhen = func(a core.Action) core.DiskError {
++			if a.Kind == core.ActDiskWrite {
++				written[a.LBA] = true
++			}
++			if a.Kind == core.ActDiskRead {
++				for l := max(a.LBA, lo); l < min(hi, a.LBA+core.LBA(a.Len/core.BlockSize)); l++ {
++					if !written[l] {
++						return core.DiskIO
++					}
++				}
++			}
++			return core.DiskOK
++		}
++		var took [3]time.Duration
++		var lost [3]int
++		for start := range 3 {
++			begin := time.Now()
++			res := h.recover(disklog.ModeOpen)
++			took[start], lost[start] = time.Since(begin).Round(time.Millisecond), len(res.lostRecords)
++			if res.err != nil {
++				t.Fatalf("%d bad blocks, start %d: %v", blocks, start+1, res.err)
++			}
++			h.crashLanding()
++		}
++		t.Logf("%d bad blocks: %d lost, starts took %v", blocks, lost, took)
++	}
++}
++
++// commit_depth 1, four acknowledged writes. The data of LSN 3 and the header of LSN 4 rot, and nothing else happens. The rotted header proves
++// that LSN 4 landed (placeRot), so the start says something of it: here it is neither replayed, in doubt nor lost.
++func TestReviewARottedHeaderBehindBadDataIsNotSilent(t *testing.T) {
++	h := slotHarness(t, 64, 16, testConfig(8))
++	for i := range uint32(4) {
++		h.put(disklog.Hot, h.chunkWrite(i, 0, 1, uint64(i+1)))
++	}
++	at := reviewPlacesOf(h)
++	h.crashLanding()
++	h.disk.FlipBit(at[3]+1, 7, 1)
++	h.disk.FlipBit(at[4], 60, 1)
++	res := h.recover(disklog.ModeOpen)
++	t.Logf("%v", res)
++	if res.err == nil && !res.accounts(3) && len(res.lostRecords) == 0 {
++		t.Errorf("acknowledged LSN 4 is gone with no word: %v", res)
++	}
++}
++
++// The headers of three acknowledged records fail their reads at one start, no power goes in any start, and the disk serves two writes. The
++// next start, reading all well, tells what the first told, of which PGs may have decided since: no further record is lost.
++func TestReviewNoFurtherLossWithoutAPowerCut(t *testing.T) {
++	for _, depth := range []int{4, 2, 1} {
++		for _, lanes := range []string{"hhchch", "hhchc", "hhhch", "hchhh"} {
++			n := len(lanes)
++			for set := range 1 << n {
++				cfg := testConfig(8)
++				cfg.CommitDepth = depth
++				h := slotHarness(t, 64, 16, cfg)
++				lane := func(c byte) disklog.Stream {
++					if c == 'h' {
++						return disklog.Hot
++					}
++					return disklog.Cold
++				}
++				for i := range n {
++					h.submit(lane(lanes[i]), h.chunkWrite(uint32(i), 0, 1, uint64(i+1)))
++					if i%depth == depth-1 {
++						h.run()
++					}
++				}
++				h.run()
++				at := reviewPlacesOf(h)
++				h.crashLanding()
++				var bad []core.LBA
++				var names []uint64
++				for i := range n {
++					if set>>i&1 != 0 {
++						bad, names = append(bad, at[uint64(i+1)]), append(names, uint64(i+1))
++					}
++				}
++				if len(bad) == 0 || len(bad) > 4 {
++					continue
++				}
++				heal := h.failingWhile(bad...)
++				first := h.recover(disklog.ModeOpen)
++				if first.err != nil {
++					continue
++				}
++				said := first.String()
++				h.put(disklog.Hot, h.chunkWrite(200, 0, 1, 200))
++				h.put(disklog.Cold, h.chunkWrite(201, 0, 1, 201))
++				h.crashLanding()
++				heal()
++				for start := 2; start <= 3; start++ {
++					res := h.recover(disklog.ModeOpen)
++					said += "; " + res.String()
++					if res.err != nil {
++						break
++					}
++					if !bytes.Equal([]byte(lostText(res)), []byte(lostText(first))) {
++						t.Errorf("depth %d, lanes %s, headers %v unreadable at start 1, two writes behind it: %s", depth, lanes, names, said)
++						break
++					}
++					h.crashLanding()
++				}
++			}
++		}
++	}
++}
++
++func lostText(r *recovered) string { return fmt.Sprint(lostLSNs(r)) }
++
++// commit_depth 1, the default. One start loses the record of one unreadable header, and a run of three more unreadable blocks lies where the
++// other lane goes on, where no record was ever written. No power goes in any start. The disk serves, takes a write in that lane, and is
++// started again while every block reads well: LSN 2 is lost, as the first start said, and nothing else is.
++func TestReviewAWriteInFrontOfADeadHeaderMakesNoFurtherLoss(t *testing.T) {
++	h := slotHarness(t, 64, 16, testConfig(8))
++	h.put(disklog.Cold, h.chunkWrite(0, 0, 1, 1))
++	for i := range uint32(3) {
++		h.put(disklog.Hot, h.chunkWrite(1+i, 0, 1, uint64(i+2)))
++	}
++	at := reviewPlacesOf(h)
++	h.crashLanding()
++	end := at[1] + 2
++	heal := h.failingWhile(at[2], end, end+1, end+2)
++	first := h.reopen()
++	t.Logf("start 1: %v", first)
++	h.put(disklog.Cold, h.chunkWrite(90, 0, 1, 90))
++	h.crashLanding()
++	heal()
++	for start := 2; start <= 4; start++ {
++		res := h.recover(disklog.ModeOpen)
++		t.Logf("start %d: %v", start, res)
++		if lostText(res) != lostText(first) {
++			t.Errorf("start %d calls %v lost, and start 1 called %v", start, lostLSNs(res), lostLSNs(first))
++		}
++		if res.err != nil {
++			return
++		}
++		h.put(disklog.Cold, h.chunkWrite(uint32(90+start), 0, 1, 90))
++		h.crashLanding()
++	}
++}
++
++// The same, with a checkpoint past the loss that a segment header names before the restart: the dead headers left are settled, and no start
++// says a word of them.
++func TestReviewASettledDeadHeaderIsQuiet(t *testing.T) {
++	h := slotHarness(t, 64, 16, testConfig(8))
++	h.put(disklog.Cold, h.chunkWrite(0, 0, 1, 1))
++	for i := range uint32(3) {
++		h.put(disklog.Hot, h.chunkWrite(1+i, 0, 1, uint64(i+2)))
++	}
++	at := reviewPlacesOf(h)
++	h.crashLanding()
++	end := at[1] + 2
++	heal := h.failingWhile(at[2], end, end+1, end+2)
++	if first := h.reopen(); lostText(first) != "[2]" {
++		t.Fatalf("start 1: %v", first)
++	}
++	heal()
++	h.put(disklog.Cold, h.chunkWrite(90, 0, 1, 90))
++	h.run()
++	h.checkpointRuns(nil, 0)
++	h.nameManifest()
++	h.crashLanding()
++	res := h.reopen()
++	t.Logf("after the checkpoint: %v, replay LSN %d", res, res.replayLSN)
++	if len(res.lostRecords) != 0 {
++		t.Errorf("a settled dead header has %v called lost", lostLSNs(res))
++	}
++}
++
++// The same with a longer run of unreadable blocks past the end, every block reading well from start 2 on, and one write before each
++// restart: only start 1 has anything to lose.
++func TestReviewNoFurtherLossAtEachStart(t *testing.T) {
++	h := slotHarness(t, 64, 16, testConfig(8))
++	h.put(disklog.Cold, h.chunkWrite(0, 0, 1, 1))
++	for i := range uint32(3) {
++		h.put(disklog.Hot, h.chunkWrite(1+i, 0, 1, uint64(i+2)))
++	}
++	at := reviewPlacesOf(h)
++	h.crashLanding()
++	bad := []core.LBA{at[2]}
++	for i := range core.LBA(16) {
++		bad = append(bad, at[1]+2+i)
++	}
++	heal := h.failingWhile(bad...)
++	first := h.reopen()
++	t.Logf("start 1: %v", first)
++	heal()
++	last := lostText(first)
++	again := 0
++	for start := 2; start <= 8; start++ {
++		h.put(disklog.Cold, h.chunkWrite(uint32(90+start), 0, 1, 90))
++		h.crashLanding()
++		res := h.recover(disklog.ModeOpen)
++		t.Logf("start %d: %v", start, res)
++		if res.err != nil {
++			t.Fatal(res.err)
++		}
++		if lostText(res) != last {
++			again++
++		}
++		last = lostText(res)
++	}
++	if again != 0 {
++		t.Errorf("%d of 7 later starts called a further record lost, and none was", again)
++	}
++}
