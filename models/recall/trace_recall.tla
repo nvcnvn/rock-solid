@@ -42,6 +42,13 @@ AsStep == InSteps /\ mark' = Marked
 Rest == UNCHANGED <<lk, rel, cm, mark>>
 
 Ask(n, a) == ask' = [ask EXCEPT ![n] = a]
+
+\* The Txn of a cut compares every attribute it read, as does that of a utimes that stores no new size, so the owner refuses
+\* it once any other change landed. That of a call that grows the file compares the size, the allocation and the ctime, which a commit
+\* inside the size leaves.
+ComparesAll(a) == (a.tx \in {"truncate", "resize"} /\ a.s < a.c) \/ (a.tx = "times" /\ a.s = a.c)
+Changed(asks) == ask' = [m \in Nodes |-> IF ComparesAll(asks[m]) THEN [asks[m] EXCEPT !.tx = "no"] ELSE asks[m]]
+AskChanged(n, a) == Changed([ask EXCEPT ![n] = a])
 Same == UNCHANGED vars
 
 \* A write is one step of the spec, from its send to its end.
@@ -138,7 +145,7 @@ Line(l) ==
            /\ \/ CommitRefused(n) /\ took' = "CommitRefused"
               \/ cm[n].on /\ CommitLost(n, FALSE, FALSE) /\ took' = "CommitLost"
            /\ UNCHANGED ask
-        \* One with no answer may also be on its way still, and lands until the node's next, or its fence.
+        \* One with no answer may also be on its way still, and lands until the node's next, its fence, or a change it compares (Changed).
         \/ /\ l.k = "refused" /\ l.of \in {"truncate", "resize", "times"}
            /\ l.known => a.tx # "done"
            /\ Same /\ took' = "stutter"
@@ -247,7 +254,7 @@ Grows(n, s) ==
 \* on it, so it covers the node's writes as any other, or cuts them where it is below them.
 TruncateLands(n) ==
     LET a == ask[n]
-        done == Ask(n, [a EXCEPT !.tx = "done"])
+        done == AskChanged(n, [a EXCEPT !.tx = "done"])
     IN  /\ a.tx \in {"truncate", "resize"} /\ DSize(n) = a.c
         /\ \/ a.s = a.c /\ a.s = size /\ Serving(n) /\ Covered(n) /\ UNCHANGED <<size, kmt, kpo>> /\ done /\ took' = "stutter"
            \/ a.s > a.c /\ Grows(n, a.s) /\ done /\ took' = "Grows"
@@ -267,7 +274,7 @@ TimesLand(n) ==
     IN  /\ a.tx = "times" /\ size = a.c
         /\ IF mark[n] THEN SetTimes(n) /\ size' = a.s /\ AsStep /\ took' = "SetTimes"
                       ELSE Same /\ took' = "stutter"
-        /\ Ask(n, Left(n, [a EXCEPT !.tx = "done"]))
+        /\ AskChanged(n, Left(n, [a EXCEPT !.tx = "done"]))
 
 \* The answer to an ask that found the file closed, whose node the owner waits for no more, is a read
 \* of its attributes.
@@ -291,10 +298,10 @@ DrainLands(n) ==
               /\ Rest /\ answered /\ took' = "stutter"
 
 Lands ==
-    \/ \E n \in Nodes : \/ CommitLand(n) /\ UNCHANGED ask /\ took' = "CommitLand"
+    \/ \E n \in Nodes : \/ CommitLand(n) /\ Changed(ask) /\ took' = "CommitLand"
                         \/ /\ ask[n].free /\ ~rel.peer /\ ReleaseEnd(n)
                            /\ UNCHANGED ask /\ took' = "ReleaseEnd"
-                        \/ /\ ~fenced[n] /\ \E to \in ask[n].gaps : GapSettle(n, to) /\ Ask(n, [ask[n] EXCEPT !.gaps = @ \ {to}])
+                        \/ /\ ~fenced[n] /\ \E to \in ask[n].gaps : GapSettle(n, to) /\ AskChanged(n, [ask[n] EXCEPT !.gaps = @ \ {to}])
                            /\ Rest /\ took' = "GapSettle"
                         \/ OpenLands(n) \/ TruncateLands(n) \/ TimesLand(n) \/ DrainLands(n)
     \/ DrainAsk /\ Rest /\ UNCHANGED ask /\ took' = "DrainAsk"
