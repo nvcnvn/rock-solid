@@ -490,13 +490,9 @@ func (m *Machine) tookLeft(o *op, out *Output) bool {
 		return false
 	}
 	// The copy that landed may be from before a write the last build covers or cuts, so the node claims all it wrote past the size read. A
-	// drain ends the claim on what a truncate cut. The size a raise not built last stored covers none of the node's writes for certain. A
-	// LINK does not hold the file, so since is that of the call that does.
+	// drain ends the claim on what a truncate cut. A LINK does not hold the file, so since is that of the call that does.
 	if n.busy == o {
-		n.since = n.claim
-		if o.req.Opcode != fuseproto.OpWrite {
-			n.carries(o.attr.Size)
-		}
+		n.carries(o.attr.Size)
 	}
 	o.step = -1
 	return true
