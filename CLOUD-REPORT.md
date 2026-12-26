@@ -1,4 +1,4 @@
-READY PART 1. RUNNING part 2: all repairs and their proof are in; the last checks are running
+READY (part 1 and part 2). The repaired tests miss 0 floors and 0 scans over 20 fresh salts. One test still fails at one of them (1016), on purpose: it found a real bug, below. chunkstore's three files are left as they are, with a proposal.
 
 ## Real bugs found
 **1. New: a program that only writes with `O_DSYNC` can close a file cleanly though its data was lost.** Not fixed, as found; no issue filed.
@@ -26,7 +26,7 @@ closed, _ := h.reply(h.sync(fuseproto.OpFlush, ino, fh))
 Every other failure below was run down to the test, its harness or its seed. Worth knowing: a stale `ScrubTimer`, which the simulator fires for 1 timer in 8, earns the scrub one more tick of reads, so a store reads faster than `scrub_period` says by as much. I did not look whether a real driver ever fires one.
 
 ## The second table: the repaired tests at 20 fresh salts, 1000 to 1019
-Of all eight packages, without the five tests of the three files below. **0 floors and 0 scans are missed on the final code.** One test still fails at one salt, for real bug 1.
+All eight packages, without the five tests of the three files below. **0 floors and 0 scans are missed on the final code.** One test still fails at one salt, for real bug 1.
 
 | Package | Tests | Failed at some salt | Now |
 | --- | --- | --- | --- |
@@ -135,12 +135,21 @@ Before a row goes, read whether the test named fails for the row's rule or for a
 
 chunkstore TestEveryFreedChunkIsInAStoppedDisksList fails on the base with no salt too ("0 chunks read zeros"). It is repaired.
 
+## Floors fail without their fault
+The 20 floors that now run seeds until met were each run with one of their faults taken out of the test's run, never the counter: all 20 fail, naming the floor. For a floor of several counters that shows it for one of them. No other floor was tried so.
+
 ## Checks
 - `scripts/lint.sh` with `MODEL_GATE_BASE` at the base: every check passed.
-- Every package touched, whole: passed (the "After" column above, at 869a66d27; the two commits since move six tests to a file of their own and drop an unused variable).
-- Every package that imports `internal/sim`, and `cmd/rock-solid`: all passed but `cmd/rock-solid` TestTheOperatorsCommandLineOverTCP, once ("disk 2: chunkstore: disk not down"). It runs real sockets on the real clock beside other packages. Its replay is queued.
-- Fresh seeds, `scripts/seeds.sh`: 135 tests over 200 seeds each from 660039343, and the 36 tests whose own count is under 100 over a fresh range of that count: 0 failed.
-- `scripts/seeds.sh` with its own seeds, and the conformance traces on seeds 0 to 39 and 10 fresh: running.
-- No path cost or fault cost was run: only tests, the simulator and tools change.
+- Every package touched, whole: passed (the "After" column, at 869a66d27; the two code commits since move six tests to a file of their own and drop an unused variable).
+- Every package that imports `internal/sim`: passed, but for one run of `cmd/rock-solid` TestTheOperatorsCommandLineOverTCP ("disk 2: chunkstore: disk not down"), which uses real sockets and the real clock, with other packages beside it. Alone it passes 5 of 5 on this branch and 5 of 5 on the base. As read, it waits for one of two dead disks to leave a group, then declares both lost, so the second may still count as up. The branch changes nothing under `cmd/`; not repaired.
+- `scripts/seeds.sh`, its whole list with its own seeds: 213,202 seeds, 0 failed.
+- Fresh seeds: 135 tests over 200 seeds each from 660039343, and the 36 tests whose own count is under 100 over a fresh range of that count: 0 failed.
+- `scripts/conform.sh`: seeds 0 to 39 pass but for recall-truncate-2-3, the expected failure of #550; 10 fresh seeds from 14237 pass.
+
+## Not checked
+- Path cost and fault cost: no product code changes, only tests, the simulator and tools.
+- Salts for tests with a fixed list of events or a pure function: they make no simulated run, so a salt does not reach them. Fault plans a harness draws from the seed itself keep their draw at every salt, on purpose.
+- The five tests of chunkstore's three files are not in the second table.
+- raftshard's seeded run no longer shows that its check of an old answer's lease can fail; the scripted tests hold the rule.
 
 No note was found on cloud/briefs.
