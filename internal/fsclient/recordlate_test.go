@@ -280,7 +280,8 @@ func TestAWriteWhoseRaisesAreCutBeforeTheirRecordsAnswerFailsNever(t *testing.T)
 	fh := h.open(ino).Fh
 	a := h.attr(ino)
 	a.Ctime++
-	h.setAttr(ino, a) // Another node's chmod, say: the first raise fails, and the next is built from what it reads then.
+	// Another node's chmod, say: the first raise, one of whose copies may still land, fails, and the next is built from what it reads then.
+	h.setAttr(ino, a)
 	h.held = true
 	w := h.write(ino, fh, core.ChunkSize, []byte("new"))
 	raise := func() TxnSend {
@@ -305,6 +306,7 @@ func TestAWriteWhoseRaisesAreCutBeforeTheirRecordsAnswerFailsNever(t *testing.T)
 		t.Fatal("no raise")
 		return TxnSend{}
 	}
+	h.m.TxnDone(&h.ctx, raise().Token, nil, raft.ErrProposalDropped, &h.out)
 	h.answerTxn(raise())
 	for range 3 {
 		s := raise()

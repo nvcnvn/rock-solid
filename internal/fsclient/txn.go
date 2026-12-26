@@ -113,7 +113,7 @@ func (m *Machine) TxnDone(ctx *core.Context, token uint64, r *meta.Result, err e
 			o.step = createOpen
 			m.run(o, out)
 		case !c.Final:
-			o.step, o.again, o.settled = 0, true, false
+			o.step, o.again, o.settled, o.rebuilt = 0, true, false, o.copied
 			m.run(o, out)
 		case c.Kind == meta.OpCheckEmpty:
 			m.fail(o, ENOTEMPTY, out)

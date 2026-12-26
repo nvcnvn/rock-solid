@@ -452,14 +452,15 @@ func made(o *op) bool {
 }
 
 // foreign reports whether the replay record that answered o's Txn may hold another one: one that a process before this one sent, or, of
-// a call that changes the size or commits, one o sent before it built this from later attributes, whose copy landed late.
+// a call that changes the size or commits, one o sent before it built this from later attributes, a copy of which landed late. An O_TRUNC's
+// has none: it keeps the file while it is built again, so the purge that refused the first ends after it.
 func (o *op) foreign() bool {
 	if !o.replayed || o.req.Unique&fuseproto.UniqueResend != 0 {
 		return o.replayed
 	}
 	switch o.req.Opcode {
 	case fuseproto.OpSetattr, fuseproto.OpFallocate, fuseproto.OpWrite, fuseproto.OpFlush, fuseproto.OpFsync:
-		return o.again
+		return o.rebuilt
 	}
 	return false
 }
@@ -488,9 +489,10 @@ func (m *Machine) tookLeft(o *op, out *Output) bool {
 		m.fail(o, errno, out)
 		return false
 	}
-	// A size this process set ended the claims from before it, whichever copy landed. The size a raise not built last stored covers
-	// none of the node's writes for certain. A LINK does not hold the file, so since is that of the call that does.
-	if n.busy == o && (o.req.Unique&fuseproto.UniqueResend != 0 || o.req.Setattr.Valid&fuseproto.AttrSize == 0) {
+	// The copy that landed may be from before a write the last build covers or cuts, so the node claims all it wrote past the size read. A
+	// drain ends the claim on what a truncate cut. The size a raise not built last stored covers none of the node's writes for certain. A
+	// LINK does not hold the file, so since is that of the call that does.
+	if n.busy == o {
 		n.since = n.claim
 		if o.req.Opcode != fuseproto.OpWrite {
 			n.carries(o.attr.Size)
