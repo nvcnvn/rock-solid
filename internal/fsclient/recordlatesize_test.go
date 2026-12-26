@@ -264,3 +264,49 @@ func TestAFirstCopyOfATruncateBelowAnothersLandsNever(t *testing.T) {
 		})
 	}
 }
+
+// A write into a hole raises the allocation, which stores the size of an earlier append with it. That answer is lost, so its record answers. Another
+// node then cuts the file, and a stat here shows the size it has, however often the raise was built: once, again after another node's chmod, or
+// again while a copy of the first was out, so that the record may be of either.
+func TestARaiseAnsweredByItsRecordEndsTheClaimItStored(t *testing.T) {
+	for name, tc := range map[string]struct{ refused, copied bool }{
+		"built once":                {},
+		"built again":               {refused: true},
+		"built again beside a copy": {refused: true, copied: true},
+	} {
+		t.Run(name, func(t *testing.T) {
+			h, ino, fh := lateFile(t)
+			h.ok(h.write(ino, fh, lateSize+3, []byte("old456")))
+			if tc.refused {
+				a := h.attr(ino)
+				a.Ctime++
+				h.setAttr(ino, a)
+			}
+			h.held = true
+			w := h.write(ino, fh, core.ChunkSize, []byte("far"))
+			lost := func() TxnSend {
+				t.Helper()
+				h.m.TxnDone(&h.ctx, h.nextTxn().Token, nil, raft.ErrProposalDropped, &h.out)
+				return h.nextTxn()
+			}
+			if tc.copied {
+				h.refusedAt(lost())
+			} else if tc.refused {
+				h.refusedAt(h.nextTxn())
+			}
+			s := h.nextTxn()
+			if r := h.apply(s.Txn); r.FailedCheck != -1 || h.attr(ino).Size != lateSize+9 {
+				t.Fatalf("the raise: %+v, size %d", r, h.attr(ino).Size-lateSize)
+			}
+			h.sent = append(h.sent, s)
+			h.answerTxn(lost())
+			h.moves()
+			h.held = false
+			h.ok(w)
+			h.cutElsewhere(ino, lateSize+1)
+			if size := h.getattrSize(ino); size != lateSize+1 {
+				t.Errorf("a stat shows %d bytes past the third chunk of a file with 1", size-lateSize)
+			}
+		})
+	}
+}
