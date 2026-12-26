@@ -425,6 +425,10 @@ func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
 		r.lose(g, g+1)
 		r.expected++
 	}
+	if lba, hides := r.scanHides(); hides {
+		r.fail(ctx, &UnreadError{Rule: RuleOutsideRecord, LBA: lba, Err: r.unreadErr}, out)
+		return
+	}
 	if len(r.unread) > 0 && !r.lostUnknown() {
 		r.fail(ctx, r.unreadError(), out)
 		return

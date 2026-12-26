@@ -108,7 +108,7 @@ func (r *Recovery) checkSlots(ctx *core.Context, h *heldRecord, out *Output) rea
 			return readPending
 		}
 		for b := range uint16(core.BlocksPerChunk) {
-			if core.CRC32C(img[int(b)*core.BlockSize:][:core.BlockSize]) != h.d.SlotCRC(h.checked, b) {
+			if at := pos + uint32(b); core.CRC32C(img[int(b)*core.BlockSize:][:core.BlockSize]) != h.d.SlotCRC(h.checked, b) || r.isUnread(e.Segment, at, at+1) {
 				return readBad
 			}
 		}
@@ -116,10 +116,10 @@ func (r *Recovery) checkSlots(ctx *core.Context, h *heldRecord, out *Output) rea
 	return readOK
 }
 
-// split reads a replay window whose read failed again a block at a time, so that one bad block
+// split reads a window whose read failed again a block at a time, so that one bad block
 // fails only itself. A block whose own read fails reads as zeros, which no record header
 // decodes as, and is kept in unread until replay finds it among a record's data blocks; one
-// it never finds there may hide a record, and fails recovery.
+// it never finds there may hide a record, and fails recovery. Before replay it is kept in aside, for the record the window was read for.
 func (r *Recovery) split(w int, out *Output) {
 	r.win[w].next = 0
 	r.readOne(w, out)
@@ -181,13 +181,23 @@ func (r *Recovery) readOne(w int, out *Output) {
 func (r *Recovery) onBlock(ctx *core.Context, w int, err core.DiskError, out *Output) {
 	win := &r.win[w]
 	dst := ctx.Pool.Bytes(win.buf)[win.next*core.BlockSize:][:core.BlockSize]
+	bad := &r.unread
+	if !r.scanning() {
+		bad = &r.aside
+	}
 	if err == core.DiskOK {
 		copy(dst, ctx.Pool.Bytes(r.one[w]))
-		r.unreadIn(win.seg, win.start+win.next, win.start+win.next+1)
+		if r.scanning() {
+			r.unreadIn(win.seg, win.start+win.next, win.start+win.next+1)
+		}
 	} else {
 		clear(dst)
-		if lba := r.sb.LBA(win.seg, win.start+win.next); !slices.Contains(r.unread, lba) {
-			r.unread = append(r.unread, lba)
+		lba := r.sb.LBA(win.seg, win.start+win.next)
+		if !slices.Contains(*bad, lba) {
+			*bad = append(*bad, lba)
+		}
+		if r.phase == recQuarantine {
+			r.scanBad = append(r.scanBad, lba)
 		}
 		if r.unreadErr == nil {
 			r.unreadErr = err
@@ -199,6 +209,39 @@ func (r *Recovery) onBlock(ctx *core.Context, w int, err core.DiskError, out *Ou
 	}
 	win.busy, win.valid = false, true
 	r.pump(ctx, out)
+}
+
+// asideIn is the first in aside of n blocks from pos of seg -1 for none.
+func (r *Recovery) asideIn(seg, pos, n uint32) int {
+	lo := r.sb.LBA(seg, pos)
+	return slices.IndexFunc(r.aside, func(l core.LBA) bool { return l >= lo && l < lo+core.LBA(n) })
+}
+
+// followed takes the header of more than one block, of sequence seq, at block 1 of segment s, or err where it does not decode. Where a block of
+// it failed its read, that header may be the one sign that the segment is in use (applyTable).
+func (r *Recovery) followed(s uint32, seq uint64, h RecordHeader, err error) {
+	switch {
+	case err == nil:
+		r.noteFirst(s, h)
+	case r.asideIn(s, 1, r.asked) >= 0:
+		r.segs[s].first = firstRecord{unread: true, seq: seq}
+	}
+}
+
+// scanning reports a phase that searches what it reads for records, so that a block whose read fails may hide one.
+func (r *Recovery) scanning() bool { return r.phase == recReplay || r.phase == recQuarantine }
+
+// RuleManifest is the UnreadError rule of a block of the manifest, or of a run it names, without which nothing says what the disk holds.
+const RuleManifest = "a block of the manifest or of a run it names failed its read"
+
+// badRead is the error of the manifest's or run's record at block of seg that does not check: the first block of what reading it asked for
+// that failed its read, else that lsn is corrupt.
+func (r *Recovery) badRead(seg, block uint32, lsn uint64) error {
+	k := r.asideIn(seg, block, r.asked)
+	if k < 0 {
+		return &CorruptError{LSN: lsn}
+	}
+	return &UnreadError{Rule: RuleManifest, LBA: r.aside[k], Err: r.unreadErr}
 }
 
 // unreadIn drops the blocks from first to before end of seg whose own read failed, reporting
@@ -263,20 +306,16 @@ func (e *UnreadError) Error() string { return fmt.Sprintf("%s: block %d: %v", e.
 // Unwrap is the disk error.
 func (e *UnreadError) Unwrap() error { return e.Err }
 
-// failedIO is the error an I/O recovery cannot pass fails it with: a segment read in full names
-// the window's first block, as a read error there may hide a record past the end of the log, and
-// an erasure the header it was to erase or mark, and a flush the last of those it was to make durable.
+// failedIO is the error an I/O recovery cannot pass fails it with: an erasure names the header it was to erase or mark,
+// and a flush the last of those it was to make durable.
 func (r *Recovery) failedIO(p pendingIO, err core.DiskError) error {
 	switch {
 	case p.kind == ioErase:
 		return &UnreadError{Rule: RuleErase, LBA: p.lba, Err: err}
 	case (p.kind == ioMarkSync || p.kind == ioEraseSync) && r.wrote != 0:
 		return &UnreadError{Rule: RuleErase, LBA: r.wrote, Err: err}
-	case p.kind != ioWindow || r.phase != recQuarantine:
-		return err
 	}
-	win := &r.win[p.slot]
-	return &UnreadError{Rule: "a segment read in full, damaged or holding a round in flight at block 1, failed its read", LBA: r.sb.LBA(win.seg, win.start), Err: err}
+	return err
 }
 
 // slotsValid reports whether every slot a record writes is one the geometry has, outside the
@@ -554,9 +593,12 @@ func (r *Recovery) pumpQuarantine(ctx *core.Context, out *Output) {
 	for r.qi < end {
 		s := r.scan[r.qi]
 		if r.qPos == 0 {
-			r.qPos = r.firstScanned(s)
+			r.qPos, r.scanEnd = r.firstScanned(s), 0
 		}
 		for r.qPos < r.sb.SegmentBlocks {
+			if r.qPos == r.scanEnd && !r.scanBlank(ctx, s, out) {
+				return
+			}
 			b, h, st := r.seek(ctx, 0, s, r.qPos, 0, true, r.scratch, out)
 			r.qPos = b
 			if st == seekPending {
@@ -567,6 +609,7 @@ func (r *Recovery) pumpQuarantine(ctx *core.Context, out *Output) {
 			}
 			r.noteScanned(s, b, &h)
 			r.qPos = b + uint32(h.Layout.Blocks())
+			r.passScanned(s, b, &h)
 		}
 		r.qi++
 		r.qPos = 0
@@ -577,6 +620,34 @@ func (r *Recovery) pumpQuarantine(ctx *core.Context, out *Output) {
 		return
 	}
 	r.endReplay(ctx, out)
+}
+
+// passScanned takes the blocks of record h at block b of segment s, read in full, whose data is not looked at: one that failed its read hides
+// no other record.
+func (r *Recovery) passScanned(s, b uint32, h *RecordHeader) {
+	if b == 1 {
+		r.scanSeq = h.Record.Seq
+	} else if r.scanEnd == 0 || h.Record.Seq < r.scanSeq {
+		return
+	}
+	r.scanEnd = b + uint32(h.Layout.Blocks())
+	r.unreadIn(s, b, r.scanEnd)
+	r.scanEnds = append(r.scanEnds, r.sb.LBA(s, r.scanEnd))
+}
+
+// scanBlank notes a blank (dropPastBlanks) where the last record of segment s, read in full, ends; it reports false while it reads.
+func (r *Recovery) scanBlank(ctx *core.Context, s uint32, out *Output) bool {
+	img, ok := r.need(ctx, 0, s, r.scanEnd, 1, out)
+	if !ok {
+		return false
+	}
+	place := Place{LogID: r.sb.LogID, Seq: r.scanSeq, Offset: r.scanEnd}
+	_, named := r.candidate(img, r.scanEnd, r.scanSeq, false)
+	// One whose read failed is a blank too: it comes before all it could pass, and still fails the start itself.
+	if !named && r.placeRot(img, place, r.sb.SegmentBlocks-r.scanEnd) == 0 {
+		r.blanks = append(r.blanks, r.sb.LBA(s, r.scanEnd))
+	}
+	return true
 }
 
 // SlotHeads is the slot segments whose blocks 0 and 1 both failed their reads. Recovery cannot tell
@@ -609,6 +680,16 @@ func (r *Recovery) firstScanned(s uint32) uint32 {
 		return 2
 	}
 	return 1
+}
+
+// scanHides reports the first unread block of a segment read in full that may hide a record. No hole stands for it, which PassLost would write
+// over, so a record there would come back once it reads well: it fails recovery beside a lost record too.
+func (r *Recovery) scanHides() (core.LBA, bool) {
+	i := slices.IndexFunc(r.scanBad, func(l core.LBA) bool { return slices.Contains(r.unread, l) })
+	if i < 0 {
+		return 0, false
+	}
+	return r.scanBad[i], true
 }
 
 // unreadError is the error a block left in unread fails recovery with: block 1 of a segment whose
@@ -653,7 +734,7 @@ func (r *Recovery) dropPastBlanks() {
 	})
 }
 
-// endsBetween reports whether a record the lanes' scans found ends after block lo and at or before hi.
+// endsBetween reports whether a record a scan found ends after block lo and at or before hi.
 func (r *Recovery) endsBetween(lo, hi core.LBA) bool {
 	for i := range r.lanes {
 		for _, t := range r.lanes[i].tail {
@@ -662,7 +743,7 @@ func (r *Recovery) endsBetween(lo, hi core.LBA) bool {
 			}
 		}
 	}
-	return false
+	return slices.ContainsFunc(r.scanEnds, func(e core.LBA) bool { return e > lo && e <= hi })
 }
 
 // leaveSlots takes the slots a record dropped past the end of the log writes: their blocks hold
@@ -696,7 +777,7 @@ func (r *Recovery) reopenedFirst() int {
 // opened it again.
 func (r *Recovery) reopened(s uint32) bool {
 	info := &r.segs[s]
-	return info.first.ok && info.first.seq >= r.nextSeq
+	return (info.first.ok || info.first.unread) && info.first.seq >= r.nextSeq
 }
 
 // slotSegment reports a segment the scan need not read in full, as its first block is chunk data:

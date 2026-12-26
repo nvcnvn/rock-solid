@@ -82,7 +82,9 @@ type segInfo struct {
 
 // firstRecord is the record header of this log at block 1, of whatever segment sequence.
 type firstRecord struct {
-	ok, doubt         bool
+	ok, doubt bool
+	// unread is set, and ok not, for one of sequence seq a later block of whose header failed its read.
+	unread            bool
 	seq, lsn, durable uint64
 	mark              []byte
 }
@@ -201,6 +203,9 @@ type Recovery struct {
 	maxSeq      uint64
 	found       []foundHeader
 	halves      []foundHeader
+	aside       []core.LBA // the blocks of window 0 that failed their reads before replay
+	asideOld    bool       // what window 0 was read for is read
+	asked       uint32     // how many blocks need was last asked for
 	headerless  []headerlessMark
 	baseLSN     uint64
 	replayFrom  uint64
@@ -209,6 +214,10 @@ type Recovery struct {
 	replayed    uint64
 	held        []heldRecord
 	unread      []core.LBA
+	scanBad     []core.LBA // the blocks a read of a segment in full found bad
+	scanSeq     uint64     // the sequence of the records that lie end to end from block 1 of the segment read in full
+	scanEnd     uint32     // where the last of them ends, 0 for none
+	scanEnds    []core.LBA
 	blanks      []core.LBA
 	slotHeads   []core.LBA
 	headless    []uint32
@@ -357,7 +366,7 @@ func (r *Recovery) OnEvent(ctx *core.Context, ev *core.Event, out *Output) {
 		r.headerUnread(ctx, p.slot, ev.Err, out)
 		return
 	}
-	if ev.Err != core.DiskOK && p.kind == ioWindow && r.phase == recReplay {
+	if ev.Err != core.DiskOK && p.kind == ioWindow {
 		r.split(p.slot, out)
 		return
 	}
@@ -375,7 +384,7 @@ func (r *Recovery) OnEvent(ctx *core.Context, ev *core.Event, out *Output) {
 	case ioWindow:
 		w := &r.win[p.slot]
 		w.busy, w.valid = false, true
-		if r.phase == recReplay {
+		if r.scanning() {
 			// A block that failed an earlier read, such as a segment header's, hides nothing once the scan reads it.
 			r.unreadIn(w.seg, w.start, w.start+w.n)
 		}
@@ -418,7 +427,8 @@ func (r *Recovery) need(ctx *core.Context, w int, seg, pos, n uint32, out *Outpu
 	win := &r.win[w]
 	left := r.sb.SegmentBlocks - pos
 	n = min(n, left)
-	if win.valid && win.seg == seg && win.start <= pos && pos+n <= win.start+win.n {
+	r.asked = n
+	if win.valid && win.seg == seg && win.start <= pos && pos+n <= win.start+win.n && !(r.asideOld && r.asideIn(seg, pos, n) >= 0) {
 		return ctx.Pool.Bytes(win.buf)[(pos-win.start)*core.BlockSize : win.n*core.BlockSize], true
 	}
 	if win.busy || r.phase == recFailed {
@@ -433,6 +443,9 @@ func (r *Recovery) need(ctx *core.Context, w int, seg, pos, n uint32, out *Outpu
 			return nil, false
 		}
 		win.cap = n
+	}
+	if w == 0 {
+		r.aside, r.asideOld = nil, false
 	}
 	count := max(n, min(win.cap, left))
 	*win = window{buf: win.buf, cap: win.cap, seg: seg, start: pos, n: count, busy: true, at: ctx.Now}
@@ -475,70 +488,10 @@ func (r *Recovery) pumpFollow(ctx *core.Context, out *Output) {
 			return
 		}
 		h, _, err := r.header(ctx, s, img, Place{LogID: r.sb.LogID, Seq: p.seq, Offset: 1}, r.scratch[:0], out)
-		if err == nil {
-			r.noteFirst(s, h)
-		}
+		r.followed(s, p.seq, h, err)
 		r.fi++
 	}
 	r.startQuarantine(ctx, out)
-}
-
-// applyTable judges each segment by the loaded manifest, as docs/design/disk-recovery.md says.
-// A header of this log at NextSeq or more was opened after the base and is used, its row from
-// replay; below it the table decides: listed, the row's state, left out, free under a stale
-// header. A quarantined row stays quarantined without being read again, and a listed segment
-// whose header reads as zeros or another log's is damaged, not free. A record at block 1 at
-// NextSeq or more that its header does not match opened the segment again, by a round in flight or
-// under a header damaged since, which hides every round after it too: whatever the first block or
-// the table says the segment is, it is read in full with the damaged ones, also behind one marked in
-// doubt, which is no round itself. An older record at block 1 is left from an earlier use, unless it
-// is newer than the header of a segment listed used: then the header is, and the segment is damaged.
-func (r *Recovery) applyTable(ctx *core.Context, out *Output) bool {
-	next := r.nextSeq
-	for _, u := range r.manifest.Segments {
-		if u.Segment >= r.sb.SegmentCount || u.State == SegmentSlot && (u.Live == 0 || u.Live >= 1<<r.sb.SlotsPerSegment()) {
-			r.fail(ctx, &CorruptError{LSN: r.manifestPos.LSN}, out)
-			return false
-		}
-		info := &r.segs[u.Segment]
-		if u.State == SegmentSlot && info.state == segUsed && info.seq >= next {
-			// Chunk data may read as a header of this log at NextSeq or more; markSlots decides.
-			info.marks, info.markNewest = uint16(u.Live), u.Newest
-			continue
-		}
-		if u.State != SegmentQuarantined && info.state == segUsed && info.seq >= next {
-			continue
-		}
-		info.listed, info.live, info.newest = true, u.Live, u.Newest
-		switch {
-		case u.State == SegmentQuarantined:
-			info.state = segQuarantined
-		case u.State == SegmentSlot:
-			info.state, info.live, info.slots = segSlot, 0, uint16(u.Live)
-		case info.state == segFree:
-			info.state = segSuspect
-		}
-	}
-	for s := range r.segs {
-		info := &r.segs[s]
-		f := info.first
-		stray := f.ok && f.seq >= next && f.seq != info.seq
-		switch {
-		case info.state == segQuarantined, info.state == segUsed && info.seq >= next:
-			continue
-		case info.state == segUsed && info.listed && f.ok && f.seq > info.seq && f.seq < next:
-			info.state = segSuspect
-		case stray && !f.doubt && (info.state == segSlot || info.state == segUsed):
-			r.noteFound(uint32(s), 1, f)
-		}
-		if info.state == segUsed && !info.listed {
-			*info = segInfo{state: segFree, first: f}
-		}
-		if stray || info.state == segSuspect {
-			r.scan = append(r.scan, uint32(s))
-		}
-	}
-	return true
 }
 
 func (r *Recovery) startQuarantine(ctx *core.Context, out *Output) {
@@ -573,7 +526,6 @@ func (r *Recovery) readRecord(ctx *core.Context, seg, block uint32, out *Output)
 	if info := r.segs[seg]; info.state == segUsed {
 		place.Seq = info.seq
 	}
-	left := r.sb.SegmentBlocks - block
 	if img, ok = r.need(ctx, 0, seg, block, p.headerBlocks, out); !ok {
 		return DecodedRecord{}, readPending
 	}
@@ -584,10 +536,11 @@ func (r *Recovery) readRecord(ctx *core.Context, seg, block uint32, out *Output)
 	if img, ok = r.need(ctx, 0, seg, block, uint32(h.Layout.Blocks()), out); !ok {
 		return DecodedRecord{}, readPending
 	}
-	d, err := decodeRotten(img, place, left, r.scratch[:0])
+	d, err := decodeRotten(img, place, r.sb.SegmentBlocks-block, r.scratch[:0])
 	if err != nil {
 		return DecodedRecord{}, readBad
 	}
+	r.asideOld = true
 	return d, readOK
 }
 
@@ -620,7 +573,6 @@ func (r *Recovery) pumpManifest(ctx *core.Context, out *Output) {
 		r.startFollow(ctx, out)
 		return
 	}
-	corrupt := &CorruptError{LSN: pos.LSN}
 	if !r.pieceStep {
 		d, st := r.readRecord(ctx, pos.Segment, pos.Block, out)
 		if st == readPending {
@@ -628,12 +580,12 @@ func (r *Recovery) pumpManifest(ctx *core.Context, out *Output) {
 		}
 		i := slices.IndexFunc(d.Entries, func(e Entry) bool { return e.Kind == EntryBlob && e.BlobKind == BlobManifest })
 		if st == readBad || d.Record.LSN != pos.LSN || i < 0 {
-			r.fail(ctx, corrupt, out)
+			r.fail(ctx, r.badRead(pos.Segment, pos.Block, pos.LSN), out)
 			return
 		}
 		pieces, rest, err := DecodeManifestPiece(d.Payload(i))
 		if err != nil || slices.ContainsFunc(pieces[:len(pieces)-1], func(p []BlobRef) bool { return len(p) == 0 }) {
-			r.fail(ctx, laterOr(err, corrupt), out)
+			r.fail(ctx, laterOr(err, &CorruptError{LSN: pos.LSN}), out)
 			return
 		}
 		r.chainPieces, r.rest, r.pieceStep = pieces, slices.Clone(rest), true
@@ -664,7 +616,7 @@ func (r *Recovery) pumpManifest(ctx *core.Context, out *Output) {
 				r.chain[r.mi].size += uint64(len(b))
 			}
 			if st == readBad {
-				r.fail(ctx, corrupt, out)
+				r.fail(ctx, r.badRead(list[r.pi].Segment, list[r.pi].Block, pos.LSN), out)
 				return
 			}
 			r.bodies[r.mi] = append(r.bodies[r.mi], b...)
@@ -677,7 +629,7 @@ func (r *Recovery) pumpManifest(ctx *core.Context, out *Output) {
 	r.chain[last].pieces = append(r.chain[last].pieces, r.container)
 	m, err := LoadManifest(r.bodies)
 	if err != nil {
-		r.fail(ctx, laterOr(err, corrupt), out)
+		r.fail(ctx, laterOr(err, &CorruptError{LSN: pos.LSN}), out)
 		return
 	}
 	r.manifest, r.hasManifest, r.nextSeq = m, true, m.NextSeq
@@ -715,7 +667,7 @@ func (r *Recovery) pumpBlobs(ctx *core.Context, out *Output) {
 			return
 		}
 		if st == readBad {
-			r.fail(ctx, &CorruptError{LSN: ref.LSN}, out)
+			r.fail(ctx, r.badRead(ref.Segment, ref.Block, ref.LSN), out)
 			return
 		}
 		r.bi++
@@ -732,6 +684,10 @@ func (r *Recovery) Replay(ctx *core.Context, out *Output) error {
 		return ErrBusy
 	}
 	r.phase = recReplay
+	if len(r.aside) > 0 {
+		// Replay learns itself of a block it needs.
+		r.aside, r.win[0].valid = nil, false
+	}
 	if r.mode != ModeRebuild && r.hasManifest {
 		r.minReplay = replayFloor(&r.manifest)
 	}

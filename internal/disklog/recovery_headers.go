@@ -80,6 +80,65 @@ func (r *Recovery) classify(ctx *core.Context, s uint32, img []byte, out *Output
 	}
 }
 
+// applyTable judges each segment by the loaded manifest, as docs/design/disk-recovery.md says.
+// A header of this log at NextSeq or more was opened after the base and is used, its row from
+// replay; below it the table decides: listed, the row's state, left out, free under a stale
+// header. A quarantined row stays quarantined without being read again, and a listed segment
+// whose header reads as zeros or another log's is damaged, not free. A record at block 1 at
+// NextSeq or more that its header does not match opened the segment again, by a round in flight or
+// under a header damaged since, which hides every round after it too: whatever the first block or
+// the table says the segment is, it is read in full with the damaged ones, also behind one marked in
+// doubt, which is no round itself. An older record at block 1 is left from an earlier use, unless it
+// is newer than the header of a segment listed used: then the header is, and the segment is damaged.
+func (r *Recovery) applyTable(ctx *core.Context, out *Output) bool {
+	next := r.nextSeq
+	for _, u := range r.manifest.Segments {
+		if u.Segment >= r.sb.SegmentCount || u.State == SegmentSlot && (u.Live == 0 || u.Live >= 1<<r.sb.SlotsPerSegment()) {
+			r.fail(ctx, &CorruptError{LSN: r.manifestPos.LSN}, out)
+			return false
+		}
+		info := &r.segs[u.Segment]
+		if u.State == SegmentSlot && info.state == segUsed && info.seq >= next {
+			// Chunk data may read as a header of this log at NextSeq or more; markSlots decides.
+			info.marks, info.markNewest = uint16(u.Live), u.Newest
+			continue
+		}
+		if u.State != SegmentQuarantined && info.state == segUsed && info.seq >= next {
+			continue
+		}
+		info.listed, info.live, info.newest = true, u.Live, u.Newest
+		switch {
+		case u.State == SegmentQuarantined:
+			info.state = segQuarantined
+		case u.State == SegmentSlot:
+			info.state, info.live, info.slots = segSlot, 0, uint16(u.Live)
+		case info.state == segFree:
+			info.state = segSuspect
+		}
+	}
+	for s := range r.segs {
+		info := &r.segs[s]
+		f := info.first
+		there := f.ok || f.unread
+		stray := there && f.seq >= next && f.seq != info.seq
+		switch {
+		case info.state == segQuarantined, info.state == segUsed && info.seq >= next:
+			continue
+		case info.state == segUsed && info.listed && there && f.seq > info.seq && f.seq < next:
+			info.state = segSuspect
+		case stray && f.ok && !f.doubt && (info.state == segSlot || info.state == segUsed):
+			r.noteFound(uint32(s), 1, f)
+		}
+		if info.state == segUsed && !info.listed {
+			*info = segInfo{state: segFree, first: f}
+		}
+		if stray || info.state == segSuspect {
+			r.scan = append(r.scan, uint32(s))
+		}
+	}
+	return true
+}
+
 // checkFirst leaves a record header longer than a block to the follow pass, which runs once
 // NextSeq says whether it matters. The sequence even half a header names is never given out again, as a
 // later round of that sequence could land the other half; nothing checks it, so one past any real
