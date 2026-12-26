@@ -90,15 +90,16 @@ func (r *Recovery) strayDead(h *hole) bool {
 	return h.dead > r.minReplay && (h.dead > h.hi || r.landed[h.dead] == landedWhole)
 }
 
-// gaveUp reports a dead header that shows a start took a record of LSN g or later for durable: the one it names, or,
-// where that lay elsewhere, the one the place held.
+// gaveUp reports that a header which holds no record any more shows a record of LSN g or later was durable: a dead one that a start took
+// it for that, of the LSN it names or, where that lay elsewhere, of the one the place held; and one that rotted after it landed that
+// every record its round waited for was (hole.after).
 func (r *Recovery) gaveUp(g uint64) bool {
 	for i := range r.holes {
 		h := &r.holes[i]
-		if h.used || h.dead == 0 {
+		if h.used {
 			continue
 		}
-		proves := h.dead
+		proves := max(h.dead, h.after)
 		if r.strayDead(h) {
 			proves = h.hi
 		}

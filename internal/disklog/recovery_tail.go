@@ -140,6 +140,8 @@ type hole struct {
 	// first, unless 0, is the first of the commit_depth LSNs that header may have had, when it reads one it cannot have
 	// had.
 	first uint64
+	// after is the LSN that header names durable: its round went out only then.
+	after uint64
 	// dead, unless 0, is the lost LSN the dead header here names.
 	dead uint64
 	// ents is the entries of the record here whose header checked and a blob block failed, else nil.
@@ -191,27 +193,27 @@ func (r *Recovery) rottedAt(h *hole, g uint64) bool {
 		!slices.ContainsFunc(r.found, func(f foundHeader) bool { return f.lsn == g })
 }
 
-// provenLSN is the LSN record header hdr, which failed to decode, had when it landed, 0 if that does not show: it checks
-// against the checksum it holds with that LSN, or with that LSN as it reads and another durable one, so that field
-// alone rotted, which a torn header does not. A round goes out only once the one depth before it is durable, so a header
-// naming LSN d durable has one of the depth LSNs after d.
-func provenLSN(hdr []byte, depth uint64) uint64 {
+// provenLSN is the LSN record header hdr, which failed to decode, had when it landed, and the LSN it named durable, 0 if
+// that does not show: it checks against the checksum it holds with that LSN, or with that LSN as it reads and another
+// durable one, so that field alone rotted, which a torn header does not. A round goes out only once the one depth before
+// it is durable, so a header naming LSN d durable has one of the depth LSNs after d.
+func provenLSN(hdr []byte, depth uint64) (lsn, durable uint64) {
 	c := slices.Clone(hdr)
 	checks := func(lsn, durable uint64) bool {
 		binary.LittleEndian.PutUint64(c[recLSN:], lsn)
 		binary.LittleEndian.PutUint64(c[recDurable:], durable)
 		return core.GetCRC32C(c[recCRC:]) == headerCRC(c, recCRC)
 	}
-	lsn, durable := binary.LittleEndian.Uint64(hdr[recLSN:]), binary.LittleEndian.Uint64(hdr[recDurable:])
+	lsn, durable = binary.LittleEndian.Uint64(hdr[recLSN:]), binary.LittleEndian.Uint64(hdr[recDurable:])
 	for n := uint64(1); n <= depth; n++ {
 		if checks(durable+n, durable) {
-			return durable + n
+			return durable + n, durable
 		}
 		if n <= lsn && checks(lsn, lsn-n) {
-			return lsn
+			return lsn, lsn - n
 		}
 	}
-	return 0
+	return 0, 0
 }
 
 // decodeHeader is DecodeHeader where a header that fails its checksum is judged by its first
@@ -295,14 +297,18 @@ func sectorRotted(c []byte) bool {
 // past the end of the log. img is what the lane read there.
 func (r *Recovery) badHeader(s int, seg, pos uint32, rot uint64, img []byte) {
 	h := hole{lane: s, seg: seg, block: pos, img: slices.Clone(img[:core.BlockSize]), lo: r.lanes[s].lastLSN + 1, hi: openHole, rot: rot}
+	// Two fields of a header that fails its checksum prove something where they fit each other alone.
+	if durable := binary.LittleEndian.Uint64(img[recDurable:]); rot-durable-1 < uint64(r.cfg.CommitDepth) {
+		h.after = durable
+	}
 	if _, named := r.candidate(img, pos, r.segs[seg].seq, false); named && string(img[:len(recordMagic)]) == recordMagic && !r.cfg.Plants.HeaderRotUnseen {
 		hdr, depth := img[:min(len(img), int(binary.LittleEndian.Uint16(img[recHeaderBlocks:]))*core.BlockSize)], uint64(r.cfg.CommitDepth)
 		first := binary.LittleEndian.Uint64(img[recDurable:]) + 1
 		if isDead(img, Place{LogID: r.sb.LogID, Seq: r.segs[seg].seq, Offset: pos}) {
 			h.proven, h.dead = true, binary.LittleEndian.Uint64(img[recLSN:])
 			r.gone = append(r.gone, LostAt{LSN: h.dead, LBA: r.sb.LBA(seg, pos)})
-		} else if lsn := provenLSN(hdr, depth); lsn != 0 {
-			h.rot, h.proven = lsn, true
+		} else if lsn, durable := provenLSN(hdr, depth); lsn != 0 {
+			h.rot, h.after, h.proven = lsn, durable, true
 		} else if sectorRotted(hdr) && (rot < first || rot-first >= depth) {
 			h.first = first
 		}
