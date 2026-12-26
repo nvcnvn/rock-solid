@@ -98,7 +98,8 @@ func heldRecord(st *Store) (uint64, uint32) {
 // A leaving member down when its move completes and then restarted keeps Z, a whole chunk in a slot, gated while a table
 // names it in an interval since the last activated one, which peering may still reach: Z holds the replay point short of
 // its record, so its segment from the cleaner, and pins its slot. Once the interval without the member activates and a
-// table names it in none, it drops Z, which holds neither any more.
+// table names it in none, it drops Z, which holds neither any more. A restart before the disk's next checkpoints would hold Z again, so
+// the slot waits for them, and only for them.
 func TestALeftMemberDropsItsGatedWritesOnceNoIntervalNamesIt(t *testing.T) {
 	t.Parallel()
 	for seed := uint64(1); seed <= 3; seed++ {
@@ -124,8 +125,8 @@ func TestALeftMemberDropsItsGatedWritesOnceNoIntervalNamesIt(t *testing.T) {
 		if got := st.replayPoint(); got < at || u.Newest > got {
 			t.Fatalf("seed %d: replay point %d short of dropped Z at LSN %d in segment %+v", seed, got, at, u)
 		}
-		if got := st.Log().SlotsInUse(nil); len(got) != 0 {
-			t.Fatalf("seed %d: the left member keeps chunk slots %v in use", seed, got)
+		if got := st.Log().SlotsInUse(nil); len(got) != 1 || !st.replayRemaps(uint32(uint64(got[0])/uint64(st.sb.SegmentBlocks))) {
+			t.Fatalf("seed %d: chunk slots %v in use, want Z's until the replay floor passes it", seed, got)
 		}
 	}
 }

@@ -114,24 +114,53 @@ func (s *Store) mapHeld(it *item) {
 			s.overwrote[seg] = max(s.overwrote[seg], it.lsn)
 		}
 	}
-	s.holdEmptied(n, it.lsn)
+	s.holdEmptied(n, it.lsn, true)
 }
 
-// holdEmptied notes, against its slot segment, each chunk slot the index freed past its first n
-// freed slots by a record at LSN lsn that a replay may apply before the write it emptied the slot of.
-func (s *Store) holdEmptied(n int, lsn uint64) {
-	for _, slot := range s.ix.freed[n:] {
-		seg := uint64(slot) / uint64(s.sb.SegmentBlocks)
-		s.overwrote[seg] = max(s.overwrote[seg], lsn)
+// holdEmptied notes, against its slot segment, each chunk slot the index freed past its first n freed slots by a record at
+// LSN lsn: all of them if a replay may apply that record before the write it emptied the slot of (early), else those a write replay
+// holds took blocks of first. A decision may drop that write, and a replay then leaves those blocks in the slot.
+func (s *Store) holdEmptied(n int, lsn uint64, early bool) {
+	for k, slot := range s.ix.freed[n:] {
+		if early || s.replayRemaps(uint32(uint64(s.ix.freedBy[n+k])/uint64(s.sb.SegmentBlocks))) {
+			s.holdSlot(slot, lsn)
+		}
 	}
 }
 
-// mapUngated maps an item that was not gated, as mapHeld does if replay would hold it.
+// holdSlot keeps chunk slot slot from the log until the replay floor passes LSN lsn.
+func (s *Store) holdSlot(slot core.LBA, lsn uint64) {
+	seg := uint64(slot) / uint64(s.sb.SegmentBlocks)
+	s.overwrote[seg] = max(s.overwrote[seg], lsn)
+}
+
+// dropSlot queues for freeSlots the chunk slot of a durable slot write it dropped: no map ever
+// refers to it, so the index never frees it. The slot may already wait in s.freed on this very
+// write, and TakeFreed keeps out only the duplicates it would add itself, so dropSlot checks. A write
+// no decision on the log settles is dropped in memory alone, and replay holds it again. What replay itself
+// drops needs no wait: the record that dropped it lies after the write's, so every later replay drops it too.
+func (s *Store) dropSlot(it *item) {
+	if it.entry.Kind != disklog.EntrySlot || it.state != itemDurable {
+		return
+	}
+	lba := s.ix.slotLBA(&it.entry)
+	if s.rec == nil && s.gates(&it.entry) {
+		s.holdSlot(lba, it.lsn)
+	}
+	if !slices.Contains(s.freed, lba) {
+		s.freed = append(s.freed, lba)
+	}
+}
+
+// mapUngated maps an item that was not gated, as mapHeld does if replay would hold it. A refill of a decided version, which replay
+// maps where it reads it, may end early for lack of room: a slot it emptied of what a held write had left waits as after a repair.
 func (s *Store) mapUngated(it *item) {
 	if s.gates(&it.entry) && !s.plant.memberUnnoted {
 		s.mapHeld(it)
 	} else {
+		n := len(s.ix.freed)
 		s.mapItem(it)
+		s.holdEmptied(n, it.lsn, false)
 	}
 }
 

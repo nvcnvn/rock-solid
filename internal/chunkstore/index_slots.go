@@ -12,7 +12,7 @@ import (
 func (x *Index) referSlot(e Extent, n int) {
 	if slot, ok := x.slotOf(e); ok {
 		if x.countSlot(slot, e.Header, n) == 0 {
-			x.freed = append(x.freed, slot)
+			x.freed, x.freedBy = append(x.freed, slot), append(x.freedBy, e.Header)
 		}
 		seg := uint64(e.Header) / uint64(x.segmentBlocks)
 		x.slotHeld[seg] = uint32(int(x.slotHeld[seg]) + n)
@@ -84,6 +84,6 @@ func (x *Index) TakeFreed(dst []core.LBA) []core.LBA {
 			dst = append(dst, slot)
 		}
 	}
-	x.freed = x.freed[:0]
+	x.freed, x.freedBy = x.freed[:0], x.freedBy[:0]
 	return dst
 }

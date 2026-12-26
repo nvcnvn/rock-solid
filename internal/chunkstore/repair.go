@@ -345,9 +345,8 @@ func (s *Store) repairResolved(t disklog.Ticket, ev *disklog.Event, i int) bool 
 	if err := s.ix.Apply(&s.apply); err != nil {
 		panic("chunkstore: the index refused a repair's copy: " + err.Error())
 	}
-	if w := disklog.WriteEntry(c.Pool, c.Chunk, c.Version, c.First, c.Count); s.gates(&w) {
-		s.holdEmptied(n, ev.LSN)
-	}
+	w := disklog.WriteEntry(c.Pool, c.Chunk, c.Version, c.First, c.Count)
+	s.holdEmptied(n, ev.LSN, s.gates(&w))
 	d := repaired{chunk: c.Chunk, block: c.First, version: ev.Entries[i].Version}
 	if e, _ := s.ix.Lookup(c.Pool, c.Chunk, c.First); e.BlockLBA(c.First) == ev.LBA+core.LBA(ev.HeaderBlocks)+core.LBA(ev.Payloads[i]/core.BlockSize) {
 		d.mapped = e.Version

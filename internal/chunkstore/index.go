@@ -162,8 +162,8 @@ func (ch Chunk) after(interval uint32) bool {
 type Index struct {
 	tree          *lsm.Tree
 	segmentBlocks uint32
-	// freed is the chunk slots whose count reached zero since the owner last took them.
-	freed []core.LBA
+	// freed is the chunk slots whose count reached zero since the owner last took them, freedBy each one's record header.
+	freed, freedBy []core.LBA
 	// slotHeld is, by segment, the blocks the maps refer to in chunk slots whose records' headers
 	// lie there.
 	slotHeld      []uint32

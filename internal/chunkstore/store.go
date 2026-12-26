@@ -424,8 +424,8 @@ type Store struct {
 	// decision: the slot stays in use while any does.
 	pinned map[core.LBA]int32
 	// overwrote is, for each segment, the LSN of the newest write replay holds whose mapping took
-	// blocks out of its records' counts or emptied a slot there, or a repair's copy that emptied one of
-	// such a write. Replay holds that write again until a decision settles it, so the index it rebuilds
+	// blocks out of its records' counts or emptied a slot there, or a repair's copy that emptied one, or
+	// such a write in a slot there that the store dropped in memory alone. Replay holds that write again until a decision settles it, so the index it rebuilds
 	// maps those blocks: the cleaner leaves the segment until the replay floor passes the write.
 	overwrote []uint64
 
@@ -2042,18 +2042,6 @@ func (s *Store) freeSlots(recovered bool) {
 		}
 	}
 	s.freed = waiting
-}
-
-// dropSlot queues for freeSlots the chunk slot of a durable slot write it dropped: no map ever
-// refers to it, so the index never frees it. The slot may already wait in s.freed on this very
-// write, and TakeFreed keeps out only the duplicates it would add itself, so dropSlot checks.
-func (s *Store) dropSlot(it *item) {
-	if it.entry.Kind != disklog.EntrySlot || it.state != itemDurable {
-		return
-	}
-	if lba := s.ix.slotLBA(&it.entry); !slices.Contains(s.freed, lba) {
-		s.freed = append(s.freed, lba)
-	}
 }
 
 // unpin ends one held slot write's pin on slot.

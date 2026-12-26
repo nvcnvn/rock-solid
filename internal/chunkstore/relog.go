@@ -233,8 +233,8 @@ func (s *Store) sendRelog(ctx *core.Context) {
 // relogResolved takes the relog's record once the log resolves it, reporting whether ticket t was
 // it: durable as entry i of ev, its header and blocks count in bytes, and the item, if still held,
 // is held there from now on, its blocks out of the live count as the first record's are; one no
-// longer held leaves the new record's blocks uncounted, as no map will refer to them. A record
-// shared with other entries counts its whole header, so no relog byte counts as written.
+// longer held leaves the new record's blocks uncounted, as no map will refer to them, though a
+// slot dropped in memory alone waits on this record too, as replay holds it. A record shared with other entries counts its whole header, so no relog byte counts as written.
 func (s *Store) relogResolved(t disklog.Ticket, ev *disklog.Event, i int) bool {
 	rl := &s.cl.relog
 	if !rl.sent || t != rl.ticket {
@@ -245,6 +245,8 @@ func (s *Store) relogResolved(t disklog.Ticket, ev *disklog.Event, i int) bool {
 		rl.bytes += (uint64(ev.HeaderBlocks) + loggedBlocks(&moved.entry)) * core.BlockSize
 		if it := s.heldItem(); it != nil {
 			it.lba, it.headerBlocks, it.payload, it.lsn, it.pos = ev.LBA, ev.HeaderBlocks, ev.Payloads[i], ev.LSN, s.writtenBytes()
+		} else if rl.slot != 0 {
+			s.holdSlot(rl.slot, ev.LSN)
 		}
 		s.unmappedLive(&moved, -1)
 		rl.next = 0
