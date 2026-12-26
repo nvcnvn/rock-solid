@@ -11,11 +11,11 @@ import (
 // A disk lost the record of an acknowledged write under a newer one of chunk b, and a checkpoint has passed the record since. The
 // PG's next decision lists b on it for the version it maps, and the record of that list alone is lost before the refill, the
 // decision's marker sound. The disk still names b in doubt, at each later start, and the next peering lists it, though another
-// disk answers for the PG. With markerEndsDoubt it claims b whole and serves the block as it was before the lost write.
+// disk answers for the PG. With markerEndsDoubt, and the gap in what replay still holds of b unseen (gapsUnseen), it claims b whole and serves the block as it was before the lost write.
 func TestAChunkStaysInDoubtPastADecisionWhoseListIsLost(t *testing.T) {
 	for _, ends := range []bool{false, true} {
 		h := newRecoveryHarness(t)
-		h.plant.markerEndsDoubt = ends
+		h.plant.markerEndsDoubt, h.plant.gapsUnseen = ends, ends
 		b, other, last := core.ChunkID{Volume: 1, Inode: 7, Index: 2}, core.ChunkID{Volume: 1, Inode: 7, Index: 5}, core.ChunkID{Volume: 1, Inode: 7, Index: 3}
 		v := MakeVersion(3, 3)
 		h.sync(h.persist(0, 1, 3, nil))

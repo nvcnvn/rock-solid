@@ -2,6 +2,7 @@ package chunkstore
 
 import (
 	"bytes"
+	"slices"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -44,6 +45,38 @@ func TestADiskThatLostTheFirstBlocksOfAWriteDoubtsIt(t *testing.T) {
 		if p.Chunk == b && p.Whole != 0 {
 			t.Errorf("the disk lost blocks 0 to 13 of the chunk's one write and reports it whole: %+v", p)
 		}
+	}
+}
+
+// A write from block 0 on goes out over the end of a record, its writer's entry closing one and its blocks in the next, after the
+// lost record of another chunk. No block comes before block 0, so the disk reports the chunk whole.
+func TestAWriteFromBlockZeroIsWholeThoughItsWriterLiesApart(t *testing.T) {
+	t.Parallel()
+	h := newRecoveryHarness(t)
+	a, b, c := core.ChunkID{Volume: 1, Inode: 7, Index: 1}, core.ChunkID{Volume: 1, Inode: 7, Index: 2}, core.ChunkID{Volume: 1, Inode: 7, Index: 3}
+	h.sync(h.persist(0, 1, 3, nil))
+	h.sync(h.numbered(c, 0, 1, MakeVersion(3, 1), 9))
+	x := h.numbered(a, 0, 25, MakeVersion(3, 1), 1)
+	h.sync(h.numbered(b, 0, 16, MakeVersion(3, 1), 2))
+	h.ok(x)
+	if !slices.ContainsFunc(h.records, func(r writtenRecord) bool {
+		e := r.entries[len(r.entries)-1]
+		return e.Kind == disklog.EntryWriter && e.Chunk == b
+	}) {
+		t.Fatal("the writer's entry of the write shares a record with its first blocks")
+	}
+	lost, _ := h.s.Index().Lookup(testPool, c, 0)
+	h.disk.FlipBit(lost.Header, 60, 1)
+	h.inv.Off(invReplay)
+	h.inv.Off(invReads)
+	h.inv.Off(invAcked)
+	restart(h)
+	if h.s.Err() != nil || h.s.LostLSN() == 0 {
+		t.Fatalf("the store opens with %v, lost LSN %d", h.s.Err(), h.s.LostLSN())
+	}
+	got, _ := h.peerState(0, 1)
+	if !slices.ContainsFunc(got, func(p ChunkPeer) bool { return p.Chunk == b && p.Whole == MakeVersion(3, 1) }) {
+		t.Errorf("the disk holds the write whole and reports %+v", got)
 	}
 }
 

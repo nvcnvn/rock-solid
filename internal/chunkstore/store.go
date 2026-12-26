@@ -277,8 +277,8 @@ type plants struct {
 	settleTorn, revertNonWhole bool
 	// mapOnReplay has replay map every write and punch, holding none back for a decision; replayForgetsDrops has a
 	// decision marker map the versions replay held back that its decision dropped; lostReplayClears has a decision marker
-	// replayed past a lost record end its PG's lostness (the epoch model's LostReplayClears); ignoreImageFlag has replay ignore image entries; proofIgnored has a disk past a lost record claim no chunk logged after it whole, though its versions run unbroken; markerEndsDoubt has a decision marker replayed after a lost record end the doubt of its PG's chunks, though the record may have held the list.
-	mapOnReplay, replayForgetsDrops, lostReplayClears, ignoreImageFlag, proofIgnored, markerEndsDoubt bool
+	// replayed past a lost record end its PG's lostness (the epoch model's LostReplayClears); ignoreImageFlag has replay ignore image entries; proofIgnored has a disk past a lost record claim no chunk logged after it whole, though its versions run unbroken; markerEndsDoubt has a decision marker replayed after a lost record end the doubt of its PG's chunks, though the record may have held the list; gapsUnseen has a disk doubt only the chunks named after a lost record, though entries logged again may be lost from a chunk whose others lie before it.
+	mapOnReplay, replayForgetsDrops, lostReplayClears, ignoreImageFlag, proofIgnored, markerEndsDoubt, gapsUnseen bool
 	// aheadStaysListed leaves a chunk listed for a write replay dropped.
 	aheadStaysListed bool
 	// leftDropInMemory has DropLeft drop in memory alone, as Settle does (the epoch model's LeftDropInMemory). imageOverMarker takes a copy for the image of a version below a gated one an earlier decision marker kept; leftOverMarker has DropLeft drop such a one too, and leftDropBesidePersist one whose marker is in flight.

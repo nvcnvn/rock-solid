@@ -43,6 +43,7 @@ var noCalls = map[string]string{
 	"TestCheckedTxnsDecodeToThemselves":                   "a decoder",
 	"TestADiskLostMidCopyLeavesNoChunkOfADeletedVolume":   "the mount's writes each awaited before the faults, and the run fails unless every PG recovers and the volume's record goes",
 	"TestAVersionReportedWholePastLostRecordsIsWhole":     "one store fed operations, run until none is left to finish",
+	"TestAWriteLoggedAgainAndLostInPartIsNotWhole":        "one store fed operations, run until none is left to finish",
 	"TestAbsentFreezeE3":                                  "one index fed records",
 	"TestRangeRemovalsMatchPointRemovals":                 "one index fed records",
 
