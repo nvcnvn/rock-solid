@@ -1,0 +1,65 @@
+review-disklog, round 4: 9c08864db + e9358992b on 05fb4e19f
+===========================================================
+The brief gives the tip as ...5ce327f784d3. HEAD of disklogA and of wip/disklog-a is e9358992b846879d568cca29363f5ce337f784d3 (one digit differs). I took HEAD.
+
+VERDICT: LAND. No kind of fault I found is new against 05fb4e19f, and none is more frequent, but for the false loss the commit states as its price.
+Two single disks do end worse than on 05fb4e19f, and three better, by a fault that 00558cd2a (B, on another branch) closes: F4. F1 should come next: it leaves a Raft disk refused for good after the
+SAME two bad blocks as this commit's fault, by another cause. I class it FOLLOW-UP because 05fb4e19f does the same and the commit names only its own cause; its title
+("opens again") promises more than that. If you read the title as the promise, F1 is BLOCKING, and the fix is one condition.
+Tests: review-disklog-4-tests.patch (on e9358992b; rounds 1 to 3's tools with it). "05fb" = 05fb4e19f, "main" = be0e73cf8.
+
+FINDINGS
+F1 FOLLOW-UP, old [run on tip and 05fb at log and store; main read]. recovery_held.go:425 (heldMarks), with recovery_tail.go fill/rank.
+   A halted replica pins the log before its lost record, but the cleaner may take that record's segment. Then the header is gone, and every later start says "log corrupt".
+   heldMarks holds only holes that are `used`. With a bad free block in an idle lane there are two places for the LSN, and the free block (later its dead header, rank 0) is the used one.
+   The record's own segment is not held, and usage.Newest does not count a lost record, so it looks older than the replay floor.
+   Needs: a record of a write and a round, last in its segment, its round bad; a bad free block in an idle lane; then writes and cleaning while the replica is still halted. No power cut.
+   Repro: chunkstore TestReview4AStoreThatServedOnBesideAHaltedReplicaOpensAgain: start 1 serves, 264 writes, starts 2 and 3 "log corrupt at LSN 486"; without the bad free block it
+   opens. disklog TestReview4TheSegmentOfARoundAHaltedReplicaPinsIsNotFreed. Found by one life in about 1,900 (seed 70811, RV_CLEAN=1).
+   Fix, tried: `if h.used || h.lo == h.hi && slices.ContainsFunc(r.lost, func(l LostRecord) bool { return l.LSN == h.lo })`. Both tests and 700 lives pass. Not run on it: the package.
+F2 FOLLOW-UP, old [run on tip and 05fb; main read, wider there: any lost record at all, recovery_tail.go:363]. Claim (b) is right. recovery_tail.go:418 and :458 (lostUnknown).
+   Beside a lost record of a write and a round, a store opens although the header of its newest acknowledged record fails its reads, and forgets it.
+   Store repro, three shards: TestReview4AnUnreadNewestRoundIsNotForgotten: 9 halts, 10 has 3 of its 4 blobs, is not halted and serves, at each of three starts. With 9's loss absent the
+   store refuses, rightly.
+   New: it holds for client writes too. Once a checkpoint puts the index past the lost record, that loss no longer voids the disk's word, yet it still excuses the block:
+   TestReview4AnUnreadNewestWriteBesideAPinnedLostRoundIsNotSilent: LSN 7 acknowledged, opens at 6, nothing in doubt.
+   How likely: a second bad block, over the newest record, at any start while the halted replica is not yet replaced, so the window is that long, not one start. Not likelier with this change:
+   400 lives with bad headers too: 51 on the tip, 57 on 05fb. 9c08864db refused some such disks at start 2, by accident; the tip opens them again, as 05fb does.
+   Fix (not tried): on a disk with Raft shards a lost record with a known header excuses no unread block outside it; else only one past the index's replay LSN does.
+F3 FOLLOW-UP / doc [run]. Claim (a) is narrower than the handoff and disk-recovery.md:22 say. The manifest tells a store that it hosts a replica, so a restart before any checkpoint opens, and
+   one after a due checkpoint opens. Refused for good only when a checkpoint that writes a merge step alone named the replica first. 05fb does so too after a plain loss with no header, from ONE
+   bad block and no cut; the tip adds the false loss, which needs two bad blocks and a cut start. TestReview4AFirstReplicaBesideALostRecord. Fix: have a due checkpoint as such a log opens.
+F4 FOLLOW-UP, old, closed by B (00558cd2a) [run]. A disk with no Raft shard opens after bad reads, acknowledges writes, and at the next start is refused for good.
+   A record past the end that the start could not read is dropped, its LSN is given out again, and then the old header reads well: one LSN twice.
+   10,000 lives: the tip refuses 139, 05fb 140, 137 of them the same. Only the tip: seeds 9201346 and 9211305 (RV_P=3 RV_Q=4). There 05fb refuses the start with the bad reads and opens
+   whole at the next; the tip, by 9c08864db's rules, serves at once and is refused later. Only 05fb: 9210357, 9210449, 9211728. With B and C the first two open, as do 1,000 of 1,000 lives.
+   So B should land soon after this. If one disk that ends worse is enough for BLOCKING, land the two together.
+F5 NIT [run]. Three new conditions have no test: each mutant passes the whole disklog package and 150 lives.
+   recovery_lost.go strayDead `h.dead > h.hi` (the author says so); recovery_held.go:458 `len(r.marksLeft) > 0` (without it a start with nothing to erase never writes the dead headers of the free
+   blocks, the choice the commit rejects); recovery_lost.go:295 GivenUp `l.LSN > r.minReplay` (inspect only).
+F6 NIT [read]. recovery_held.go:274: a failed flush names the first erased header, not a place it was flushing; now there are two such flushes.
+
+ANSWERS
+1 Dead headers. New generator TestReview4HostLives, a store of three shards where only rounds, merged runs and free blocks go bad, so any refusal or unknown lost LSN is a fault:
+  records of up to 3 rounds and several writes, blobs of 1 to 3 blocks, rounds alone, two merge lanes, segments that fill, are freed and used again, index and shard replay points apart,
+  depth 1 to 3, up to 6 lives a disk. About 5,000 lives and 85,000 whole starts on the tip: one refusal (F1). Two more seeds (70610, 70752) show F2: my "free" block
+  lay on a merge record. 05fb does the same on both. 9c08864db refuses 138 of 300. A true loss with no header was refused each time my tests made one.
+2 Order and cuts. About one in eight of those starts is cut at a random write or flush with random landing, several in a row; 2,000 more starts had a write or flush fail: no fault. The author's walk
+  (1,840 logs, two cuts): 0 refused.
+3 Starts in a row, 300 disks a build, three starts each: tip, 05fb and main open each other's disks, also those a cut start left. Of 600 disks of 9c08864db the tip refuses 4 that 05fb opens;
+  9c08864db never landed, and the message says so.
+4 See 1. Not drawn on a Raft disk: whole-chunk records in a mixed record, punches, long headers on a Raft disk.
+5 Three shards, two or three starts. F1, F2, F3 are run through a store. An operator sees one replica halted and the store serving; after F1 "log corrupt at LSN n" at every start; after F2 nothing at all.
+6 4,096 bad blocks in 16,000 records, three starts: tip 0.60-0.67 s, 05fb 0.56-0.71 s; in another run, on a busy machine, 0.62-0.84 against 0.58-0.68. The tip takes up to about 10% longer in the quiet run. 12,000 records and 4,096 past the end: 0.13 s both.
+Old tools: 15,000 fresh lives (seeds from 9200000, a third RV_HOSTS=1 RV_MIX=1), tip / 05fb: silent 0/7, forgotten 0/1, back 2/2, a loss of no record 2/0 (9203338, 9210344: the stated price), refused 139/140, hosts refused 1,111/1,111 (their headers
+  fail too). 12 shapes: 0 silent, refused as in rounds 2 and 3. Round 3's: its tests for 9c08864db's fault pass, layouts 0 refused of 496; the one that fails is C's. The package's own tests pass on the tip (disklog all but the review tools; chunkstore those named Halted or Lost).
+  Mutants, one condition each:
+  record found, lost or not, is whole: TestARoundLostWithItsHeaderKnownMakesNoFurtherLoss, and 75 of 150 lives refused | rounds alone count as lost:
+  TestADeadHeaderNamingALostRoundAloneStillHidesARecord | no sure places first; no flush between; sure without lo == hi: TestAStartCutPastARoundLostWithItsHeaderLeavesADiskThatOpens |
+  sure without landedLost: TestAStrayDeadHeaderHidesOnlyARecordOfItsPlace | GivenUp drops lost ones too: TestARoundLostWithItsHeaderKnownMakesNoFurtherLoss | strayDead without minReplay:
+  TestASettledDeadHeaderIsQuiet | rottedAt without landed; a torn record beside a dead header put in doubt: TestAStartCutAsItWritesOverTheLostDropsNoAcknowledgedWrite | none: see F5.
+
+NOT CHECKED
+  Real drives, -race, lint, TLC, the whole chunkstore and node suites. F1 and F2 on main were read, not run. F2's fix was not tried. The conditions round 3 lists as untested in 9c08864db were not
+  mutated again. How often drives give two bad blocks placed so is not known; my rates are per generated life, not per disk. After a cut start I did not sort the 1,111 host refusals;
+  they are the same number on both builds, and in lives whose headers stay readable there is only F1.
