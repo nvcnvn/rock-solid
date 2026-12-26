@@ -455,7 +455,7 @@ func (r *Recovery) erased(ctx *core.Context, slot int, out *Output) {
 		}
 	case len(r.markQueue) > 0:
 		r.writeMark(ctx, out)
-	case r.eraseLeft > 0:
+	case len(r.marksLeft) > 0 || r.eraseLeft > 0:
 		r.issue(ioMarkSync, 0, core.Action{Kind: core.ActDiskFsync}, out)
 	default:
 		r.issue(ioEraseSync, 0, core.Action{Kind: core.ActDiskFsync}, out)

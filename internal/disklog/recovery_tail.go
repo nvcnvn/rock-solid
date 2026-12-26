@@ -181,7 +181,7 @@ func (r *Recovery) rottedAt(h *hole, g uint64) bool {
 		return h.own && h.lost == g
 	}
 	if r.strayDead(h) {
-		return !h.used && h.lo <= g && g <= h.hi && !r.landed[g]
+		return !h.used && h.lo <= g && g <= h.hi && r.landed[g] == 0
 	}
 	return h.rot == g || h.first > r.keptDurable && h.first <= g && g-h.first < uint64(r.cfg.CommitDepth) &&
 		!slices.ContainsFunc(r.found, func(f foundHeader) bool { return f.lsn == g })
@@ -524,7 +524,7 @@ func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
 		out.Events = append(out.Events, Event{Kind: LostFound, LSN: r.lost[0].LSN})
 		return
 	}
-	r.settle(ctx, out)
+	r.settle(ctx, 0, out)
 }
 
 // unprovenLost is the newest lost LSN that only a header past the end proves durable, 0 for none: recovery

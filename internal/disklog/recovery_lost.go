@@ -54,13 +54,34 @@ func isDead(img []byte, at Place) bool {
 	return bytes.Equal(img[:core.BlockSize], deadHeader(img[:core.BlockSize], at, binary.LittleEndian.Uint64(img[recLSN:])))
 }
 
+// landing is what a lane's scan found of an LSN whose header reads, 0 for none.
+type landing uint8
+
+const (
+	landedWhole landing = iota + 1
+	// landedLost is one whose data does not check, so that its loss, which every start finds again, voids the disk's word on what it lacks.
+	landedLost
+)
+
+// badData notes a hole of the record LSN lsn itself, whose header reads and whose data does not check; ents is its entries when a
+// blob block alone is bad. No start that reads the header of one of blobs alone writes over it (PassLost), so a dead header naming
+// that one is of a start that did not.
+func (r *Recovery) badData(h hole, lsn uint64, ents []Entry) {
+	h.lo, h.hi, h.ents = lsn, lsn, ents
+	r.holes = append(r.holes, h)
+	if l := (LostRecord{LSN: lsn, Entries: ents}); !l.OnlyBlobs() {
+		r.landed[lsn] = landedLost
+	}
+}
+
 // strayDead reports a dead header at a place that did not hold the record it names, which this start found whole, or
 // which lies past the record behind the place. An earlier start wrote it over every place that may have held that record,
 // and a power cut kept the rest from landing, so what the place did hold no start has told of. One that names an LSN
 // before the place's range, not found, is none: a later record of the lane went in front of the place, so this start
-// calls that LSN lost, and the place may never have held anything.
+// calls that LSN lost, and the place may never have held anything. Nor is one whose record this start finds and loses
+// (landedLost), as each start after the one that wrote it does, cut or not.
 func (r *Recovery) strayDead(h *hole) bool {
-	return h.dead > r.minReplay && (h.dead > h.hi || r.landed[h.dead])
+	return h.dead > r.minReplay && (h.dead > h.hi || r.landed[h.dead] == landedWhole)
 }
 
 // gaveUp reports a dead header that shows a start took a record of LSN g or later for durable: the one it names, or,
@@ -174,6 +195,7 @@ func (r *Recovery) PassLost(ctx *core.Context, after uint64, out *Output) error 
 	if r.phase != recLost {
 		return r.stepErr()
 	}
+	var maybe []foundHeader
 	for i := range r.holes {
 		h := &r.holes[i]
 		k := slices.IndexFunc(r.lost, func(l LostRecord) bool {
@@ -190,16 +212,25 @@ func (r *Recovery) PassLost(ctx *core.Context, after uint64, out *Output) error 
 				continue
 			}
 		}
-		r.dead = append(r.dead, foundHeader{segment: h.seg, block: h.block, lsn: r.lost[k].LSN, mark: b})
+		f := foundHeader{segment: h.seg, block: h.block, lsn: r.lost[k].LSN, mark: b}
+		if h.lo == h.hi && r.landed[h.lo] == landedLost {
+			r.dead = append(r.dead, f)
+		} else {
+			maybe = append(maybe, f)
+		}
 	}
-	r.settle(ctx, out)
+	sure := len(r.dead)
+	r.dead = append(r.dead, maybe...)
+	r.settle(ctx, sure, out)
 	return nil
 }
 
 // settle writes what recovery changes past the end of the log and over lost records: first the marks in doubt and the dead
 // headers, and once they are flushed the erasures, then syncs it. A dropped record that failed a block puts those after
 // it in doubt at every start while its header lies there, so a power cut may not land its erasure and not their marks.
-func (r *Recovery) settle(ctx *core.Context, out *Output) {
+// The first sure of them lie where this start read the header of the lost record, and are flushed before those that lie where it only may have:
+// a power cut that landed one of these alone would leave the record to read well beside a dead header naming it (strayDead).
+func (r *Recovery) settle(ctx *core.Context, sure int, out *Output) {
 	r.phase = recErase
 	r.markQueue = append(r.markQueue[:0], r.dead...)
 	r.eraseLeft = 0
@@ -210,6 +241,19 @@ func (r *Recovery) settle(ctx *core.Context, out *Output) {
 			r.eraseLeft++
 		}
 	}
+	if sure > 0 && sure < len(r.dead) {
+		r.markQueue, r.marksLeft = r.markQueue[:sure:sure], r.markQueue[sure:]
+	}
+	r.writeMarks(ctx, out)
+}
+
+// marksSynced goes on after a flush of marks.
+func (r *Recovery) marksSynced(ctx *core.Context, out *Output) {
+	r.markQueue, r.marksLeft = r.marksLeft, nil
+	r.writeMarks(ctx, out)
+}
+
+func (r *Recovery) writeMarks(ctx *core.Context, out *Output) {
 	if len(r.markQueue) > 0 {
 		r.writeMark(ctx, out)
 		return
@@ -248,7 +292,7 @@ func (r *Recovery) Overwritten() (at []LostAt) {
 // GivenUp is Overwritten and every dead header an earlier start left that this one found, but for those of a record it
 // found whole elsewhere.
 func (r *Recovery) GivenUp() []LostAt {
-	gone := slices.DeleteFunc(slices.Clone(r.gone), func(l LostAt) bool { return l.LSN > r.minReplay && r.landed[l.LSN] })
+	gone := slices.DeleteFunc(slices.Clone(r.gone), func(l LostAt) bool { return l.LSN > r.minReplay && r.landed[l.LSN] == landedWhole })
 	return append(gone, r.Overwritten()...)
 }
 

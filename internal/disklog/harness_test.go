@@ -98,7 +98,9 @@ type harness struct {
 	timerAt core.Tick
 	// refuseLost has the next recovery's owner refuse a log past a lost record.
 	refuseLost bool
-	holdTrims  bool
+	// hostsRaft has the owner of every recovery refuse a log past a record lost with its header, as a store hosting Raft shards does.
+	hostsRaft bool
+	holdTrims bool
 }
 
 func newHarness(t testing.TB, diskBytes uint64, poolBytes int, cfg disklog.Config) *harness {
