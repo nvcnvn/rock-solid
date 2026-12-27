@@ -330,6 +330,28 @@ func decodeRef(b []byte) disklog.BlobRef {
 	}
 }
 
+// headersInUse reports a header whose record holds a block the index of res maps, or one of h.inUse.
+func (h *harness) headersInUse(res *recovered) func(core.LBA) bool {
+	of := map[core.LBA]core.LBA{}
+	for _, ev := range slices.Concat(h.eventsOf(disklog.Durable), res.replayed) {
+		for i, e := range ev.Entries {
+			if e.Kind == disklog.EntryWrite {
+				for b := range core.LBA(e.Count) {
+					of[ev.LBA+core.LBA(ev.HeaderBlocks)+core.LBA(ev.Payloads[i]/core.BlockSize)+b] = ev.LBA
+				}
+			}
+		}
+	}
+	used := map[core.LBA]bool{}
+	for _, at := range h.inUse {
+		used[at] = true
+	}
+	for _, v := range res.index {
+		used[of[v.lba]] = true
+	}
+	return func(at core.LBA) bool { return used[at] }
+}
+
 // recovered is what one recovery delivered.
 type recovered struct {
 	err       error
@@ -536,8 +558,12 @@ func (h *harness) recoverOnce(mode disklog.Mode, crash func(core.Action) bool) (
 				}
 				return
 			}
-			if err := h.rec.PassLost(&h.ctx, res.replayLSN, &h.out); err != nil {
-				h.t.Fatalf("pass lost records: %v", err)
+			if err := h.rec.PassLost(&h.ctx, res.replayLSN, h.headersInUse(res), &h.out); err != nil {
+				res.err = err
+				if err := h.rec.Close(&h.ctx); err != nil {
+					h.t.Fatalf("refuse the log: %v", err)
+				}
+				return
 			}
 			h.absorb()
 		case disklog.Recovered:
