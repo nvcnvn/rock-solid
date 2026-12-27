@@ -43,6 +43,8 @@ type stub struct {
 	early *error
 	log   *disklog.Log
 	last  uint64
+	// waits has it give no records while its pool has no room for them, as a replica does; its proposer marks it again.
+	waits bool
 	// told counts its Durable calls. hollow says it has records and gives none; keep keeps its
 	// buffers, freeing each on Durable; deaf ignores every Durable; ping, where set, arms timer 6 and
 	// sends the shard mail on the next Durable; a Mail arms timer 100 plus the mail's count.
@@ -74,6 +76,9 @@ func (s *stub) Ready(items []disklog.Item) []disklog.Item {
 		*s.order = append(*s.order, s.id)
 	}
 	buf, err := s.pool.Alloc(int(n))
+	if s.waits && errors.Is(err, core.ErrPoolExhausted) {
+		return items
+	}
 	if err != nil {
 		panic(err)
 	}
@@ -169,7 +174,8 @@ func (s *stub) queue(now core.Tick) {
 	s.at = append(s.at, now)
 }
 
-// proposer proposes to a random shard of its loop every gap until it has proposed left times.
+// proposer proposes to a random shard of its loop every gap until it has proposed left times, and marks
+// each shard that waits for room in its pool again every gap.
 type proposer struct {
 	shards []*stub
 	rand   *core.Rand
@@ -178,12 +184,23 @@ type proposer struct {
 }
 
 func (p *proposer) OnEvent(ctx *core.Context, ev *core.Event, out []core.Action) []core.Action {
-	if ev.Kind != core.EvTimer || p.left == 0 {
+	if ev.Kind != core.EvTimer {
 		return out
 	}
-	p.left--
-	p.shards[p.rand.Below(uint64(len(p.shards)))].propose(ctx.Now)
+	again := p.left > 1
 	if p.left > 0 {
+		p.left--
+		p.shards[p.rand.Below(uint64(len(p.shards)))].propose(ctx.Now)
+	}
+	for _, s := range p.shards {
+		if s.waits && s.queued > 0 {
+			again = true
+			if s.flight == 0 {
+				s.l.Mark(s.id)
+			}
+		}
+	}
+	if again {
 		out = append(out, core.Action{Kind: core.ActSetTimer, Timer: 1, At: ctx.Now + p.gap})
 	}
 	return out
@@ -651,16 +668,6 @@ func TestRoundOnOwnerSkipsTheInbox(t *testing.T) {
 	}
 }
 
-func poolWaits(r *roundRig) int {
-	n := 0
-	for _, rec := range r.records(len(r.loops) - 1) {
-		if rec.Name == trace.EvPoolWait {
-			n++
-		}
-	}
-	return n
-}
-
 // TestRoundMailAndDeadBlobsCrossLoops sends a shard on a producer loop, and one on the owner, a
 // replayed blob and a rewrite, and has each report half its durable blobs dead: the mail reaches
 // the shard with its bytes, and the owner's log drops those blobs and keeps the rest.
@@ -964,35 +971,6 @@ func TestRoundFailedDiskResolvesEveryBatch(t *testing.T) {
 				}
 			}
 		})
-	}
-}
-
-// TestRoundWaitingBatchesShareTheOwnerPool fills the owner's pool, but for 20 blocks, under 16
-// shards on the owner and 16 on a producer loop: a batch that waits for room is retried every
-// pass, and every proposal on both loops becomes durable.
-func TestRoundWaitingBatchesShareTheOwnerPool(t *testing.T) {
-	r := newRoundRig(t, 1, 1, 16, 200, 20, 0)
-	owner := r.loops[1]
-	var own []*stub
-	for range 16 {
-		st := &stub{l: owner, pool: r.pools[1], lat: &r.lat, early: &r.early, log: r.log}
-		st.id = owner.AddShard(st, r.lg)
-		own = append(own, st)
-	}
-	r.ms[1].shards, r.ms[1].left = own, 200
-	owner.Inbox().Post(&core.Event{Kind: core.EvTimer, Timer: 1})
-	pool := r.pools[1].(*sim.Pool)
-	if _, err := pool.Alloc(pool.Available() - 20*core.BlockSize); err != nil {
-		t.Fatal(err)
-	}
-	r.run(t)
-	if poolWaits(r) == 0 {
-		t.Fatal("no batch waited for room in the owner's pool")
-	}
-	for _, st := range append(own, r.shards[0]...) {
-		if st.err != nil || st.queued != 0 || st.flight != 0 {
-			t.Fatalf("shard %d: err %v, %d queued, %d in flight", st.id, st.err, st.queued, st.flight)
-		}
 	}
 }
 

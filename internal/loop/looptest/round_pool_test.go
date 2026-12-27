@@ -8,6 +8,8 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/loop"
 	"github.com/nvcnvn/rock-solid/internal/sim"
+	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
+	"github.com/nvcnvn/rock-solid/internal/trace"
 )
 
 // A shard whose records' copy needs more than its disk owner's whole pool fails them rather than
@@ -294,4 +296,45 @@ func TestAStarvedBatchLeavesNoMarkOnItsLoopsLaterBatches(t *testing.T) {
 	if big.err != nil || big.durable != 2 {
 		t.Fatalf("the batch that waited again once room freed: err %v, %d told (the starved one counts)", big.err, big.durable)
 	}
+}
+
+func poolWaits(r *roundRig) int {
+	n := 0
+	for _, rec := range r.records(len(r.loops) - 1) {
+		if rec.Name == trace.EvPoolWait {
+			n++
+		}
+	}
+	return n
+}
+
+// TestRoundWaitingBatchesShareTheOwnerPool fills the owner's pool, but for 20 blocks, under 16
+// shards on the owner and 16 on a producer loop: a batch that waits for room is retried every
+// pass, and every proposal on both loops becomes durable.
+func TestRoundWaitingBatchesShareTheOwnerPool(t *testing.T) {
+	seeds.Find(t, 1, seeds.For(100, 300), "a batch that waited for room in the owner's pool", func(seed uint64) bool { return poolShared(t, seed) > 0 })
+}
+
+func poolShared(t *testing.T, seed uint64) (waits int) {
+	r := newRoundRig(t, seed, 1, 16, 200, 20, 0)
+	owner := r.loops[1]
+	var own []*stub
+	for range 16 {
+		st := &stub{l: owner, pool: r.pools[1], lat: &r.lat, early: &r.early, log: r.log, waits: true}
+		st.id = owner.AddShard(st, r.lg)
+		own = append(own, st)
+	}
+	r.ms[1].shards, r.ms[1].left = own, 200
+	owner.Inbox().Post(&core.Event{Kind: core.EvTimer, Timer: 1})
+	pool := r.pools[1].(*sim.Pool)
+	if _, err := pool.Alloc(pool.Available() - 20*core.BlockSize); err != nil {
+		t.Fatal(err)
+	}
+	r.run(t)
+	for _, st := range append(own, r.shards[0]...) {
+		if st.err != nil || st.queued != 0 || st.flight != 0 {
+			t.Fatalf("shard %d: err %v, %d queued, %d in flight", st.id, st.err, st.queued, st.flight)
+		}
+	}
+	return poolWaits(r)
 }
