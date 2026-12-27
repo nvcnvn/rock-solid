@@ -252,6 +252,11 @@ func TestTheHolderOfARealBlockDevice(t *testing.T) {
 		return errors.Is(err, unix.EBUSY)
 	}
 	unseen := dev + ", " + heldUnseen
+	// udev opens a drive for a moment each time something wrote to it, and is then its holder in truth.
+	onceUdevIsGone := func(t *testing.T) (got string) {
+		within(10*time.Second, func() bool { got = holderOf(t, dev); return got == unseen })
+		return got
+	}
 	t.Run("process", func(t *testing.T) {
 		fd, err := unix.Open(dev, unix.O_RDWR|unix.O_EXCL, 0)
 		if err != nil {
@@ -268,7 +273,7 @@ func TestTheHolderOfARealBlockDevice(t *testing.T) {
 			t.Fatal(err)
 		}
 		defer func() { _ = f.Close() }()
-		if got := holderOf(t, dev); got != unseen {
+		if got := onceUdevIsGone(t); got != unseen {
 			t.Errorf("%q, want %q", got, unseen)
 		}
 	})
@@ -304,7 +309,7 @@ func TestTheHolderOfARealBlockDevice(t *testing.T) {
 		if !within(5*time.Second, claimed) {
 			t.Skip("the other namespace's mount never held the drive")
 		}
-		if got := holderOf(t, dev); got != unseen || !strings.Contains(got, "a mount or a process of the host") {
+		if got := onceUdevIsGone(t); got != unseen || !strings.Contains(got, "a mount or a process of the host") {
 			t.Errorf("%q, want %q", got, unseen)
 		}
 	})
@@ -314,7 +319,7 @@ func TestTheHolderOfARealBlockDevice(t *testing.T) {
 			t.Skipf("swapon: %v: %s", err, out)
 		}
 		defer sh(t, "swapoff", dev)
-		if got := holderOf(t, dev); got != unseen || !strings.Contains(got, "swap") {
+		if got := onceUdevIsGone(t); got != unseen || !strings.Contains(got, "swap") {
 			t.Errorf("%q, want %q", got, unseen)
 		}
 	})
