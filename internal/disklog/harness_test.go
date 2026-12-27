@@ -102,6 +102,8 @@ type harness struct {
 	timerAt core.Tick
 	// refuseLost has the next recovery's owner refuse a log past a lost record.
 	refuseLost bool
+	// inUse is headers the owner's index sends reads to, beside those of the blocks it maps.
+	inUse []core.LBA
 	// hostsRaft has the owner of every recovery refuse a log past a record lost with its header, as a store hosting Raft shards does.
 	hostsRaft bool
 	// shards are the Raft shards it hosts beside those a lost record names: it opens past no block that may have held a round of one none halts.

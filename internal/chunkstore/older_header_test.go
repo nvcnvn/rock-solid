@@ -58,3 +58,8 @@ func olderBesideLost(t *testing.T, lost core.ChunkID) {
 func TestAWriteBetweenTwoOthersReadsAfterAStartThatCouldNotReadItsHeader(t *testing.T) {
 	olderBesideLost(t, chunkC)
 }
+
+// Nothing on the disk tells the place of the older write from that of the write behind it, which is lost: the store's index does.
+func TestAWriteInFrontOfALostOneReadsAfterAStartThatCouldNotReadEitherHeader(t *testing.T) {
+	olderBesideLost(t, chunk(4))
+}

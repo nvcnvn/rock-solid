@@ -133,6 +133,10 @@ type hole struct {
 	unread bool
 	// read is set for a record whose header reads, LSN lo's, and whose data does not, and mark for one an earlier start marked in doubt.
 	read, mark bool
+	// failed is set for a header a block of which failed its read, so that the disk may hold it whole.
+	failed bool
+	// inUse is set for a place the owner's index or the manifest sends reads to, which recovery leaves as it is.
+	inUse bool
 	// rot is the LSN of the header that failed here when its first sector rotted after it landed, else 0: the one it
 	// had when proven, else as it reads.
 	rot    uint64
@@ -307,6 +311,9 @@ func sectorRotted(c []byte) bool {
 // past the end of the log. img is what the lane read there.
 func (r *Recovery) badHeader(s int, seg, pos uint32, rot uint64, img []byte) {
 	h := hole{lane: s, seg: seg, block: pos, img: slices.Clone(img[:core.BlockSize]), lo: r.lanes[s].lastLSN + 1, hi: r.newestAt(s, seg, pos), rot: rot}
+	if p, ok := peekRecord(img); ok {
+		h.failed = r.isUnread(seg, pos, pos+min(p.headerBlocks, r.maxHeader))
+	}
 	// Two fields of a header that fails its checksum prove something where they fit each other alone.
 	if durable := binary.LittleEndian.Uint64(img[recDurable:]); rot-durable-1 < uint64(r.cfg.CommitDepth) {
 		h.after = durable
@@ -522,18 +529,7 @@ func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
 			r.quarantined = append(r.quarantined, uint32(s))
 		}
 	}
-	r.resume = make([]cursor, len(r.lanes))
-	for s := range r.lanes {
-		st := &r.lanes[s]
-		st.segs = slices.DeleteFunc(st.segs, func(seg uint32) bool { return r.segs[seg].state != segUsed })
-		if len(st.segs) == 0 {
-			continue
-		}
-		seg := st.segs[len(st.segs)-1]
-		if next, ok := r.appendable(seg); ok {
-			r.resume[s] = cursor{segment: seg, seq: r.segs[seg].seq, next: next}
-		}
-	}
+	r.resumeLanes()
 	for _, f := range r.found {
 		if f.lsn > r.durable {
 			if r.segs[f.segment].state == segSlot {
@@ -577,12 +573,28 @@ func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
 	r.settle(ctx, 0, out)
 }
 
+// resumeLanes has each lane append on in its newest segment, where it may.
+func (r *Recovery) resumeLanes() {
+	r.resume = make([]cursor, len(r.lanes))
+	for s := range r.lanes {
+		st := &r.lanes[s]
+		st.segs = slices.DeleteFunc(st.segs, func(seg uint32) bool { return r.segs[seg].state != segUsed })
+		if len(st.segs) == 0 {
+			continue
+		}
+		seg := st.segs[len(st.segs)-1]
+		if next, ok := r.appendable(seg); ok {
+			r.resume[s] = cursor{segment: seg, seq: r.segs[seg].seq, next: next}
+		}
+	}
+}
+
 // appendable reports whether a lane may append to used segment seg past the last record the log keeps there, and
 // the block past that record, 1 for none.
 func (r *Recovery) appendable(seg uint32) (next uint32, ok bool) {
 	next, ok = r.keptEnd(seg)
 	// The lane would append over a hole hiding a lost record, which a replay before the next checkpoint must find again.
-	return next, ok && !slices.ContainsFunc(r.holes, func(h hole) bool { return h.used && h.seg == seg })
+	return next, ok && !slices.ContainsFunc(r.holes, func(h hole) bool { return (h.used || h.inUse) && h.seg == seg })
 }
 
 // keptEnds is keptEnd, worked out once a segment.
