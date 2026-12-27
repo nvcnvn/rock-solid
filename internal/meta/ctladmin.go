@@ -238,7 +238,6 @@ func (h *CtlHost) admin(ctx *core.Context, ev *core.Event, request uint64, out *
 	if !h.leased(ctx) || slices.ContainsFunc(h.admins, func(o adminWait) bool { return o.starter == w.starter }) {
 		return
 	}
-	h.forgetSilent(ctx)
 	c := h.ctl
 	var err error
 	switch w.a, err = DecodeAdmin(ctx.Pool, &ev.Msg); {
@@ -256,6 +255,7 @@ func (h *CtlHost) admin(ctx *core.Context, ev *core.Event, request uint64, out *
 			return
 		}
 	case w.a.Op == AdminPool:
+		h.forgetSilent(ctx)
 		h.hearing(ctx)
 		c.begin(ctx.Now)
 		if err = h.sized(w.a.Pool, w.a.Spec); err == nil {

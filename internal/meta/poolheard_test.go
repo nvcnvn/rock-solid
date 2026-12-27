@@ -1,6 +1,7 @@
 package meta
 
 import (
+	"slices"
 	"strings"
 	"testing"
 
@@ -238,6 +239,31 @@ func TestANewLeaderThatHeardTheNodesMakesAPoolAtOnce(t *testing.T) {
 	l = r.nextLead(l, hear)
 	if no := r.newPool(l, 1); no != "" || r.pgCount(1) != chunkstore.PGCountFor(3, 3) {
 		t.Errorf("refused %q, %d PGs", no, r.pgCount(1))
+	}
+}
+
+// A command but pool, as the first event after a standstill, is answered by what the nodes last said: none of them was silent.
+func TestAfterAStandstillOtherCommandsKnowTheNodesYet(t *testing.T) {
+	r := newHostRun(t)
+	r.lead()
+	for n := uint32(2); n <= 4; n++ {
+		r.report(drives(n, 1, 1))
+	}
+	r.report(drives(5, 0, 2))
+	r.run(StepInterval)
+	r.now += 2 * chunkstore.NodeDownAfter
+	r.answers()
+	r.admin(1, Admin{Op: AdminMembership})
+	i := slices.IndexFunc(r.sent, func(a core.Action) bool { _, k, _, _ := Peek(&a.Msg); return a.Peer == operator && k == KindDisks })
+	if i < 0 {
+		t.Fatal("no membership came back")
+	}
+	var ms Membership
+	if err := DecodeDisks(r.pool, &r.sent[i].Msg, &ms); err != nil || len(ms.Disks) != 3 {
+		t.Errorf("the membership names %d disks, %v, want 3", len(ms.Disks), err)
+	}
+	if no := r.asked(2, Admin{Op: AdminHold, Node: 5, For: AgeStep}); !strings.Contains(no, "it has 2 drives under format") {
+		t.Errorf("a hold of a node that formats: answered %q", no)
 	}
 }
 
