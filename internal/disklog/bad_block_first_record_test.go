@@ -25,7 +25,7 @@ func (h *harness) failTimes(bad core.LBA, n int) (failed *int) {
 }
 
 func silent(res *recovered, acked uint64) bool {
-	return res.err == nil && res.durable < acked && res.headerless == 0 && len(res.lostRecords) == 0 && len(res.doubted) == 0
+	return res.err == nil && res.durable < acked && res.headerless == 0 && len(res.lostRecords) == 0 && len(res.doubted) == 0 && len(res.slotHeads) == 0
 }
 
 // Rounds are acknowledged in a segment opened since the manifest, whose first record has a header of two blocks. The drive has kept an
@@ -93,33 +93,51 @@ func TestAListedSegmentBehindABadBlockIsNotForgotten(t *testing.T) {
 	}
 }
 
-// The segment is one the manifest lists as slots, freed and opened again for records since, whose header the drive dropped over chunk data.
+// The segment held slots, was freed, and opened again for a round that is acknowledged. The drive dropped its header, over chunk data or
+// over the zeros of the segment's TRIM, and a block near it fails its reads. The start may refuse, or open and name the segment, whose slots the
+// caller's index then does not find, but not open without the round and say nothing. The record's header is of two blocks, 1 and 2.
 func TestASlotSegmentOpenedAgainBehindABadBlockIsNotForgotten(t *testing.T) {
-	h := slotHarness(t, 4096, 8, testConfig(1024))
-	h.put(disklog.Hot, h.write(1, 1, 1))
-	h.put(disklog.Hot, h.whole(2, 2, chunkData(2, 2)))
-	h.checkpointRuns(nil, 0)
-	h.nameManifest()
-	if err := h.log.FreeSlot(h.geo.SlotLBA(2, 0), &h.out); err != nil {
-		t.Fatal(err)
-	}
-	h.absorb()
-	h.put(disklog.Hot, h.write(3, 1, 3))
-	var opened uint32
-	for i := uint32(0); opened != 2 && i < 40; i++ {
-		k := h.submit(disklog.Cold, h.write(10+i, 1010, uint64(100+i)))
-		h.run()
-		opened = h.durableOf(k).Segment
-	}
-	acked := h.log.DurableLSN()
-	h.crashLanding()
-	if opened != 2 {
-		t.Fatalf("the last write went to segment %d; want 2, which held the slot", opened)
-	}
-	h.disk.Put(h.geo.LBA(2, 0), chunkData(2, 2)[:core.BlockSize])
-	h.failTimes(h.geo.LBA(2, 2), -1)
-	if res := h.recover(disklog.ModeOpen); silent(res, acked) {
-		t.Errorf("opened at LSN %d of %d acknowledged and said nothing", res.durable, acked)
+	for _, listed := range []bool{true, false} {
+		for _, zeros := range []bool{false, true} {
+			h := slotHarness(t, 4096, 8, testConfig(1024))
+			h.put(disklog.Hot, h.write(1, 1, 1))
+			h.put(disklog.Hot, h.whole(2, 2, chunkData(2, 2)))
+			if listed {
+				h.checkpointRuns(nil, 0)
+				h.nameManifest()
+			}
+			if err := h.log.FreeSlot(h.geo.SlotLBA(2, 0), &h.out); err != nil {
+				t.Fatal(err)
+			}
+			h.absorb()
+			h.put(disklog.Hot, h.write(3, 1, 3))
+			var opened uint32
+			for i := uint32(0); opened != 2 && i < 40; i++ {
+				k := h.submit(disklog.Cold, h.write(10+i, 1010, uint64(100+i)))
+				h.run()
+				opened = h.durableOf(k).Segment
+			}
+			acked := h.log.DurableLSN()
+			h.crashLanding()
+			if opened != 2 {
+				t.Fatalf("the last write went to segment %d; want 2, which held the slot", opened)
+			}
+			was := chunkData(2, 2)[:core.BlockSize]
+			if zeros {
+				was = make([]byte, core.BlockSize)
+			}
+			h.disk.Put(h.geo.LBA(2, 0), was)
+			im := h.image(nil)
+			for bad := range core.LBA(5) {
+				for _, times := range []int{1, 2, 3, -1} {
+					h.load(im)
+					h.failTimes(h.geo.LBA(2, 0)+bad, times)
+					if res := h.recover(disklog.ModeOpen); silent(res, acked) {
+						t.Errorf("listed %v, zeros %v, block %d fails %d reads: opened at LSN %d of %d acknowledged and said nothing", listed, zeros, bad, times, res.durable, acked)
+					}
+				}
+			}
+		}
 	}
 }
 

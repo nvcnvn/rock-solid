@@ -284,9 +284,9 @@ func (r *Recovery) dropsUnread() int {
 // RuleOutsideRecord is the UnreadError rule of a block outside any record, which may hide one.
 const RuleOutsideRecord = "a block outside any record, which may hide one, failed its read"
 
-// RuleHeadBlocks is the UnreadError rule of block 1 of a segment whose block 0 failed its read too,
-// when nothing shows it holds no record replay needs.
-const RuleHeadBlocks = "blocks 0 and 1 of a segment failed their reads, and nothing shows it holds no record replay needs"
+// RuleHeadBlocks is the UnreadError rule of block 1 of a segment whose block 0 failed its read too, or holds no segment header,
+// when nothing shows the segment holds no record replay needs.
+const RuleHeadBlocks = "block 1 of a segment failed its read, block 0 shows no segment header, and nothing shows the segment holds no record replay needs"
 
 // RuleErase is the UnreadError rule of a block past the log's end, or of a place a lost record may lie at, that recovery writes over
 // before the log opens, as a later start may read an old record there: the disk took no write there, or no sync after.
@@ -556,14 +556,15 @@ func (r *Recovery) headerUnread(ctx *core.Context, slot int, err core.DiskError,
 	r.nextHeader(ctx, slot, out)
 }
 
-// dropSlotHeads drops from unread block 1 of each slot segment whose first block read with no
-// segment header's magic: it is a bad block of the segment's first slot, which a read of that chunk
-// finds, not of a record.
+// dropSlotHeads leaves to the caller (SlotHeads) block 1 of each slot segment whose first block read with no
+// segment header's magic: a bad block of the segment's first slot, which a read of that chunk finds, unless the
+// drive dropped the header of a segment opened again.
 func (r *Recovery) dropSlotHeads() {
-	n := core.LBA(r.sb.SegmentBlocks)
-	r.unread = slices.DeleteFunc(r.unread, func(l core.LBA) bool {
-		return slices.Contains(r.slotHeads, l) && r.segs[l/n].state == segSlot
-	})
+	for _, l := range r.slotHeads {
+		if s := uint32(l / core.LBA(r.sb.SegmentBlocks)); r.segs[s].state == segSlot && r.unreadIn(s, 1, 2) {
+			r.unproven = append(r.unproven, s)
+		}
+	}
 }
 
 // startScan reads in full, once replay has delivered every record, the rest of the segments whose
@@ -650,7 +651,7 @@ func (r *Recovery) scanBlank(ctx *core.Context, s uint32, out *Output) bool {
 	return true
 }
 
-// SlotHeads is the slot segments whose blocks 0 and 1 both failed their reads. Recovery cannot tell
+// SlotHeads is the slot segments whose block 1 failed its read and whose block 0 failed too or holds no segment header. Recovery cannot tell
 // one from a segment opened again for records once its slots were freed, whose records would be
 // lost unseen: the caller fails the open unless its index, replayed, maps a slot in each.
 func (r *Recovery) SlotHeads() []uint32 { return r.unproven }
