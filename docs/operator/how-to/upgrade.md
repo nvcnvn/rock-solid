@@ -140,6 +140,13 @@ Going back to a build from before 2026-12-28 on a node with bad blocks, after a 
 its repairs half written; the newer build finishes them, and the older one can open the disk short of writes it acknowledged without saying so,
 or refuse it.
 
+The format of a disk changed in the last days of December 2026, in both directions. A build from before the change and one with it each refuse
+the other's disks: the node's disks fail to open with `unsupported format version`, `status` adds `it held rock-solid data`, and nothing on
+them is written. So the walk stops at its first node, as does going back from a cluster made on the newer build. Put that node back on
+the build it came from, which opens its disks as they were. Don't restart the next node by hand: each one you
+restart takes its disks out of service. There is no way to convert a disk: make a new cluster on the newer build and
+copy the files over.
+
 Going back to a build from before 2026-12-20, once a newer build has made any file, or a file lock has
 changed hands after a fenced client or a restarted daemon: that build's export check reads the file's
 birth time or lock floor as `key … does not decode`, so its walk refuses (exit 4), its scheduled metadata exports are marked `.failed` and
