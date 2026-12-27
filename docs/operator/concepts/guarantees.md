@@ -75,6 +75,8 @@ line is linked; this page says what to expect.
     - **The first `fsync` of the file on that node fails,** whichever program calls it, or the first write
       through `O_SYNC` or `O_DSYNC`, whose own bytes are then stored all the same. So a database whose
       checkpoint syncs files other processes wrote, such as PostgreSQL, learns of the loss.
+      A write through `O_SYNC` or `O_DSYNC` can also return fewer bytes than it was given, with no error: the
+      next one, or the next `fsync`, then fails. Write the rest, as after any short write, and check that call too.
     - **Until then every read of the file on that node fails with `EIO`,** and so does `lseek` to its end: the
       stored bytes are older than a write the program was told had worked. Cutting the file to 0 bytes ends it too.
     - **A program that reads its file before it syncs it does not start until you run one command.** SQLite in

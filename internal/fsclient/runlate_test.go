@@ -94,14 +94,20 @@ func (r *fsRun) lossPending(k int, ino uint64, from, by core.Tick, i int) bool {
 	})
 }
 
-// toldTwice reports whether pr's last sync that failed since its open is a write whose error may not have
-// been its handle's report, so that the next fails too: one through a direct handle (lostToWrite), or one
-// that a fault failed by itself.
-func (r *fsRun) toldTwice(pr *runProc) bool {
+// toldTwice reports whether pr's last sync since its open is a write whose error may not have been its
+// handle's report, so that the next fails too: one through a direct handle (lostToWrite), or one that a fault failed
+// by itself; or one that returned the bytes before a WRITE of its that failed (dropsError), if its file lost writes
+// while it ran.
+func (r *fsRun) toldTwice(pr *runProc, errno int32) bool {
 	ops := r.hist.Ops()
 	for i := pr.op - 1; i >= 0 && ops[i].Invoke >= pr.openedAt; i-- {
-		if kind := ops[i].Input[0] & 0xff; ops[i].Client == pr.client && ops[i].Output[0] != 0 && (kind == sim.FileFsync || sim.Syncs(ops[i])) {
-			return kind != sim.FileFsync && (pr.direct || r.faulted(pr.d.k, ops[i].Invoke, ops[i].Complete))
+		op := ops[i]
+		switch fsync := op.Input[0]&0xff == sim.FileFsync; {
+		case op.Client != pr.client || !fsync && !sim.Syncs(op):
+		case op.Output[0] != 0:
+			return !fsync && (pr.direct || r.faulted(pr.d.k, op.Invoke, op.Complete))
+		default:
+			return errno == int32(EIO) && pr.dropsError(op) && within(r.adopt.lossAt[pr.d.k][pr.ino], op.Invoke, op.Complete)
 		}
 	}
 	return false

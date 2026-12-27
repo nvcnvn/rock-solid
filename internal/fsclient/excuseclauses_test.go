@@ -429,6 +429,65 @@ func TestAShortSyncedWriteBegunAfterTheLossPassedOverIt(t *testing.T) {
 	}
 }
 
+// A synced write through a direct handle that returned short dropped the error of its last WRITE. If the file lost writes
+// while it ran, that error may have told of the loss, which the handle's next sync then fails with too, no fault running
+// beside it (issue #575). Any other EIO of that sync still fails the run.
+func TestTheSyncAfterAWriteThatHidALossIsExcused(t *testing.T) {
+	const ino, other = 0x145, 0x146
+	for _, c := range []struct {
+		name          string
+		file          uint64
+		lost          core.Tick
+		wrote         uint64
+		cached, since bool
+		node          int
+		by            uint64
+		errno         int32
+		wants         bool
+	}{
+		{"lost while the write ran", ino, 25, 4096, false, false, 0, sim.FileFsync, int32(EIO), true},
+		{"lost for space", ino, 25, 4096, false, false, 0, sim.FileFsync, int32(ENOSPC), true},
+		{"a crash's loss told as one for space", ino, 25, 4096, false, false, 0, sim.FileFsync, int32(ENOSPC), false},
+		{"nothing lost", 0, 0, 4096, false, false, 0, sim.FileFsync, int32(EIO), false},
+		{"another file's loss", other, 25, 4096, false, false, 0, sim.FileFsync, int32(EIO), false},
+		{"lost before the write, whose first WRITE meets it", ino, 15, 4096, false, false, 0, sim.FileFsync, int32(EIO), false},
+		{"lost after the write", ino, 35, 4096, false, false, 0, sim.FileFsync, int32(EIO), false},
+		{"the write whole", ino, 25, 8192, false, false, 0, sim.FileFsync, int32(EIO), false},
+		{"a cached handle", ino, 25, 4096, true, false, 0, sim.FileFsync, int32(EIO), false},
+		{"a sync succeeded since", ino, 25, 4096, false, true, 0, sim.FileFsync, int32(EIO), false},
+		{"a write that syncs succeeded since", ino, 25, 4096, false, true, 0, sim.FileWrite, int32(EIO), false},
+		{"another node's loss", ino, 25, 4096, false, false, 1, sim.FileFsync, int32(EIO), false},
+	} {
+		for _, next := range []uint64{sim.FileWrite, sim.FileFsync} {
+			r := &fsRun{s: sim.New(1, sim.DefaultSettings()), clients: 1, nodeOf: []int{0}, reps: [3]*metaRep{{}, {}, {}}, writeBack: true}
+			r.hist = sim.NewHistory(r.s, 16)
+			r.ds = []*daemon{{r: r}}
+			pr := &runProc{d: r.ds[0], p: &sim.Process{}, open: true, ino: ino, openAt: 5, openedAt: 10, direct: !c.cached}
+			if c.lost != 0 {
+				r.adopt.lossAt[c.node] = map[uint64][]core.Tick{c.file: {c.lost}}
+				if c.errno == int32(ENOSPC) && c.wants {
+					r.refusedAt[0] = map[uint64][]core.Tick{c.file: {c.lost}}
+				}
+			}
+			call := func(kind, wrote uint64, errno int32) sim.Op {
+				pr.op = r.hist.Invoke(0, [sim.OpWords]uint64{kind | ino<<8, 0, 8192})
+				r.s.Advance(r.s.Time() + 10)
+				r.hist.Complete(pr.op, [sim.OpWords]uint64{uint64(errno), wrote, 0, 1})
+				return r.hist.Ops()[pr.op]
+			}
+			r.s.Advance(20)
+			call(sim.FileWrite, c.wrote, 0)
+			r.s.Advance(40)
+			if c.since {
+				call(c.by, 8192, 0)
+			}
+			if got := r.excused(pr, call(next, 0, c.errno), c.errno); got != c.wants {
+				t.Errorf("%s, then call kind %d: excused %v, want %v", c.name, next, got, c.wants)
+			}
+		}
+	}
+}
+
 // A write that syncs goes out as several WRITEs. The daemon answers the first ENOSPC, for a write before the
 // call whose flush was refused, and crashes; its successor fails the others EIO, and the call returns the
 // first error. That tells the process of its losses. ENOSPC with no refusal it has yet to hear of does not,

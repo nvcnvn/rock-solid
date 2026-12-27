@@ -262,8 +262,8 @@ func overlaps(w [2]core.Tick, from, to core.Tick) bool {
 // from the fstat sizing a mapping, which names no handle, of a file on a handle that session
 // fenced, as its owner may have freed the file; EIO from a read through a cached handle while
 // another handle of its file on the node held a loss untold; EIO or ENOSPC from an fsync, or a write that
-// syncs, through a handle opened after a loss no fsync reported (lossPending) or told by a write alone
-// (toldTwice), or from a read of such a file through any; ENODEV from a mapped read of a handle the daemon
+// syncs, through a handle opened after a loss no fsync reported (lossPending) or told by a write alone,
+// even one whose error the kernel dropped (toldTwice), or from a read of such a file through any; ENODEV from a mapped read of a handle the daemon
 // opened for direct I/O, as it does while a handle of the file holds a loss; EIO or ENOENT on a file
 // unlinked since its open while the replicas may hold a fence its daemon has not taken, as its
 // owner may free the file while the daemon still serves it; EIO while a process of its mount
@@ -307,7 +307,7 @@ func (r *fsRun) excused(pr *runProc, op sim.Op, errno int32) bool {
 	if (errno == int32(EIO) || errno == int32(ENOSPC)) && (kind == sim.FileFsync || write) && r.lossPending(k, pr.ino, pr.openAt, pr.openedAt, pr.op) {
 		return true
 	}
-	if (errno == int32(EIO) || errno == int32(ENOSPC)) && syncs && r.toldTwice(pr) {
+	if (errno == int32(EIO) || errno == int32(ENOSPC)) && syncs && r.toldTwice(pr, errno) {
 		return true
 	}
 	if errno == int32(EIO) && reads && (r.lossPending(k, pr.ino, op.Invoke, op.Complete, pr.op) || r.lossPending(k, pr.ino, pr.openAt, pr.openedAt, pr.op) && !r.told(pr)) {
