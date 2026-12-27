@@ -7,7 +7,7 @@ t=$(cd "$(mktemp -d)" && pwd -P); trap 'rm -rf "$t"' EXIT
 export GIT_CONFIG_GLOBAL=/dev/null GIT_AUTHOR_NAME=x GIT_AUTHOR_EMAIL=x@x GIT_COMMITTER_NAME=x GIT_COMMITTER_EMAIL=x@x RS_DEV_STATE=$t/state RS_DEV_HOSTS=$t/none GOWORK=off GOFLAGS=-mod=mod
 git init -q --bare -b main "$t/origin"; git init -q -b main "$t/r"; cd "$t/r" || exit
 mkdir -p scripts .github/workflows internal/a internal/b
-cp -R "$here" scripts/dev; printf 'module example.com/m\n\ngo 1.24\n' >go.mod
+cp -R "$here" scripts/dev; cp "$here/../gate-keep.sh" scripts/; printf 'module example.com/m\n\ngo 1.24\n' >go.mod
 echo 'package a' >internal/a/a.go; printf 'package b\nimport _ "example.com/m/internal/a"\n' >internal/b/b.go
 for p in a b; do printf 'package %s\nimport "testing"\nfunc TestX(t *testing.T) {}\n' $p >internal/$p/x_test.go; done
 for w in posix maelstrom getting-started; do printf 'on:\n  push:\n    paths:\n      - none\n' >.github/workflows/$w.yml; done
@@ -71,7 +71,7 @@ TESTS_PLAN=internal/a scripts/dev/pregate.sh --dry >"$t/out" 2>&1; [ "$(kernels)
 p=$(git rev-parse HEAD); passed kernel; echo new >scripts/new; git add -A; git commit -qm 'a script'; full --dry; [ "$(kernels)" = 0 ] || { echo "pregate-plan-selftest: a pass of the kernel tests does not hold" >&2; exit 1; }
 echo '// new' >>internal/a/a.go; git commit -qam 'package a'; full --dry; [ "$(kernels)" = 1 ] || { echo "pregate-plan-selftest: the kernel tests' pass holds over a change they read" >&2; exit 1; }
 # Of test files alone, only those of the packages whose tests the kernel suite builds end its pass.
-cp "$here/../gate-keep.sh" scripts/; printf '#!/bin/bash\ngo test -c -o "$work/b.test" ./internal/b\n' >scripts/fuse-review.sh; git add -A; git commit -qm suite; p=$(git rev-parse HEAD); passed kernel
+printf '#!/bin/bash\ngo test -c -o "$work/b.test" ./internal/b\n' >scripts/fuse-review.sh; git add -A; git commit -qm suite; p=$(git rev-parse HEAD); passed kernel
 sed -i.bak 's/internal\/a/internal/' .github/workflows/posix.yml; rm .github/workflows/*.bak; git commit -qam 'posix reads every package'; p=$(git rev-parse HEAD); passed kernel
 for c in "a 0" "b 1"; do
 	echo '// new' >>internal/${c% *}/x_test.go; git commit -qam 'a test file'; TESTS_PLAN=internal/${c% *} SEEDS_PLAN='[]' scripts/dev/pregate.sh --full --dry >"$t/out" 2>&1
@@ -143,6 +143,16 @@ for a in "" m m/deep.cfg m/ci-none.cfg "--full m/ci-mid.cfg"; do ! scripts/dev/p
 # A seeded test the change adds, and one it enters in seeds.sh's list, are its own as an edited one is.
 git checkout -qb adds; printf 'package b\nimport "testing"\nfunc TestReached(t *testing.T) {}\n' >internal/b/reached_test.go; git add -A; git commit -qm 'a new seeded test'
 plan; want "a seeded test it adds" "TestMine TestReached m/ci-fast.cfg m/ci-mid.cfg m/ci-new.cfg m/neg-bugs.cfg m/neg-cut.cfg m/neg-go.cfg scripted"
+# A test it adds runs on a hosted runner too, not one that only moved or was edited, and its pass holds until its package is reached.
+says "^  new-tests .* BOXRUN_RUNNER=hosted [^ ]*/boxrun[.]sh go test -count=1 -timeout 50m -run '\^[(]TestReached[)][$]' [.]/internal/b$"
+p=$(git rev-parse HEAD); printf 'new ./internal/b TestReached\t%s\t1\n' "$p" >"$t/state/runs/pregate/adds.tsv"; news() { grep -c '^  new-tests ' "$t/out"; }
+echo '// x' >>internal/a/p.go; git commit -qam 'package a'; plan; [ "$(news)" = 1 ] || { echo "pregate-plan-selftest: a hosted pass of a new test holds over a change its package reaches" >&2; exit 1; }
+git mv internal/b/reached_test.go internal/b/moved_test.go; git commit -qm 'the file moved'; p=$(git rev-parse HEAD); printf 'new ./internal/b TestReached\t%s\t1\n' "$p" >"$t/state/runs/pregate/adds.tsv"
+plan; [ "$(news)" = 0 ] || { echo "pregate-plan-selftest: a new test runs on hosted again after its pass" >&2; exit 1; }
+rm "$t/state/runs/pregate/adds.tsv"; PREGATE_BASE=$(git rev-parse HEAD^) plan; [ "$(news)" = 0 ] || { echo "pregate-plan-selftest: a test that moved to another file is taken for a new one" >&2; exit 1; }
+printf 'package b\nimport "testing"\nfunc TestMain(m *testing.M) {}\nfunc Testify(n int) {}\n' >internal/b/main_test.go; printf 'package b\nimport "testing"\nfunc TestMacOnly(t *testing.T) {}\n' >internal/b/mac_darwin_test.go
+printf '//go:build !linux\n\npackage b\nimport "testing"\nfunc TestNotLinux(t *testing.T) {}\n' >internal/b/other_test.go; git add -A; git commit -qm 'nothing Linux runs'
+PREGATE_BASE=$(git rev-parse HEAD^) plan; [ "$(news)" = 0 ] || { echo "pregate-plan-selftest: TestMain, a helper or a test that Linux does not build is run as a new test:" >&2; grep '^  new-tests' "$t/out" >&2; exit 1; }
 git checkout -q proto; git checkout -qb lists; sed -i.bak 's/: >"$1\/seeds.diff"/echo "+internal\/b TestReached 5" >"$1\/seeds.diff"/' scripts/gate-changes.sh; rm scripts/*.bak; git commit -qam 'a test entered in the list'
 plan; want "a seeded test it enters in the list" "TestMine TestReached m/ci-fast.cfg m/ci-mid.cfg m/ci-new.cfg m/neg-bugs.cfg m/neg-cut.cfg m/neg-go.cfg scripted"
 # A package that reaches the change through another (c imports b, which imports a) is named as left to the gate, and run with --full or when

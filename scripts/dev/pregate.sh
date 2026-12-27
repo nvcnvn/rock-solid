@@ -10,6 +10,8 @@
 #            package embeds or keeps in testdata does. Every package for a change of go.mod, go.sum or gate-test.sh, or of
 #            no package when gate-plan's reached() says all; none when the change is documents and specs only
 #          + the other packages reached() names
+#   new      go test of the tests the change adds, once, on one of GitHub's hosted runners, whose Ubuntu is what the gate runs them on: test may run on another system.
+#            One that a file of its package loses is moved, not added; TestMain is no test, and one that Linux does not build is left out
 #   seeds    scripts/seeds.sh over the seeded tests the change adds or edits, each at the seeds the gate runs, the range
 #            that the sweep's ledger says main passed last (scripts/gate-changes.sh --ledger, gate-plan.sh --seeds); without the
 #            ledger it says so and runs range 0. A seed that fails here fails the gate unless it fails at main's tip too. Boxruns of
@@ -221,6 +223,12 @@ if [ $code = true ]; then
 		s=$(awk -F'\t' -v p="$p" '$1 == p { print $2 * 3 }' "$t/pkg-secs")
 		printf 'test %s\ttest %s\t%s\t%s\n' "$p" "$g" "${s:-?}" "${mode#-}"
 	done >>"$t/checks"
+	# Those in a file that go list says Linux builds: another system's test runs nowhere there.
+	GOOS=linux GOARCH=amd64 go list -e -f '{{$d := .Dir}}{{range .TestGoFiles}}{{$d}}/{{.}}{{"\n"}}{{end}}{{range .XTestGoFiles}}{{$d}}/{{.}}{{"\n"}}{{end}}' ./... | sed "s|^$PWD/||" >"$t/linux"
+	"$H/../gate-keep.sh" --gone HEAD "$base" >"$t/new"
+	{ grep -E $'^(internal|cmd|tools)/[^\t]*\tTest' "$t/new" || true; } | while IFS=$'\t' read -r p n; do
+		! { grep "^$p/[^/]*$" "$t/linux" || true; } | tr '\n' '\0' | xargs -0 grep -qE "^func $n\\(" /dev/null || printf 'new ./%s %s\tnew\t?\n' "$p" "$n"
+	done >>"$t/checks"
 	# The tests of the change's own hunks: a line of one it adds, or git's note of the function a hunk stands in; and the lines of seeds.sh's list.
 	{ git diff -U0 "$base" HEAD -- '*_test.go' | sed -nE 's/^(@@ .* @@ |\+)func (Test[A-Za-z0-9_]+)\(.*/\2/p'
 		sed -n '/^+/s/[^A-Za-z0-9_]/\n/gp' "$t/all.seeds" | sed -n '/^Test/p'; } | sort -u >"$t/mine"
@@ -293,7 +301,7 @@ while IFS=$'\t' read -r id group est mode; do
 			case $id in
 			lint) ;;
 			"test ./third_party/raft") grep -qE '^(third_party/raft/|scripts/(raft|gate)-tests?\.sh$)' "$t/$k.changed" || need= ;;
-			test\ * | seed\ *)
+			test\ * | seed\ * | new\ *)
 				p=$(cut -d' ' -f2 <<<"$id")
 				r=$([ ! -s "$t/$k.changed" ] || reached "$k")
 				[ "$r" = all ] || grep -qxF "${p#./}" <<<"$r" || need= ;;
@@ -328,6 +336,7 @@ while read -r g; do
 	case $g in
 	lint) add lint "$est" "$HOME/.claude/bin/res run --cpu 4 --mem 4 --minutes 5 --name 'rock-solid pregate $branch: lint' -- scripts/lint.sh" "$ids" ;;
 	test\ *) add "${g/ /-}" "$est" "BOXRUN_RUNNER='$off_mac' $boxrun KEEP_GOING=1 scripts/gate-test.sh $(tr '|' '\n' <<<"$ids" | cut -d' ' -f2 | paste -s -d' ' -)" "$ids" ;;
+	new) add new-tests "$est" "BOXRUN_RUNNER=hosted $boxrun go test -count=1 -timeout 50m -run '^($(tr '|' '\n' <<<"$ids" | cut -d' ' -f3 | sort -u | paste -s -d'|' -))\$' $(tr '|' '\n' <<<"$ids" | cut -d' ' -f2 | sort -u | paste -s -d' ' -)" "$ids" ;;
 	seeds)
 		i=0
 		for r in $(awk -F'\t' '$2 == "seeds" { sub(/.* /, "", $1); print $1 }' "$t/run" | sort -u); do

@@ -51,7 +51,7 @@ def held(branch, lanes):
     return False
 
 
-PASSED = re.compile(r"PASS (?:(round) ([0-9a-f]{40}) (\d+) (\d+)|(full|lint|kernel|test \S+|seed \S+ \S+ \d+|conform \S+|model \S+) ([0-9a-f]{40}))")
+PASSED = re.compile(r"PASS (?:(round) ([0-9a-f]{40}) (\d+) (\d+)|(full|lint|kernel|test \S+|new \S+ Test\w*|seed \S+ \S+ \d+|conform \S+|model \S+) ([0-9a-f]{40}))")
 
 
 def passes(branch, said, text, local):

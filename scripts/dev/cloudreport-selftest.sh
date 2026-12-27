@@ -36,6 +36,7 @@ PASS full $at
 \`PASS model m/ci.cfg $at\`
 PASS seed ./internal/prove TestX 900 $at
 PASS seed ./internal/prove TestY $at
+PASS new ./internal/prove TestX $at
 PASS round $at 2147483700 2
 PASS round $at 5 2
 PASS kernel $other
@@ -45,8 +46,9 @@ touch "$T/unproved"; rm -rf "$T/state/runs/pregate"; lane fetch cloud/prove; led
 [ "$(cut -f1,2,4- "$ledger" | tr '\t' ' ')" = "full $at   cloud/prove
 model m/ci.cfg $at   cloud/prove
 seed ./internal/prove TestX 900 $at   cloud/prove
+new ./internal/prove TestX $at   cloud/prove
 round $at 2147483700 2 cloud/prove" ] || bad "the passes taken in: $(cat "$ledger")"
-lane fetch cloud/prove; [ "$(grep -c . "$ledger")" = 4 ] || bad "a second fetch wrote them again"
+lane fetch cloud/prove; [ "$(grep -c . "$ledger")" = 5 ] || bad "a second fetch wrote them again"
 # lane.py takes them for its own: the gate alone still checks what no pass is cached of.
 : >"$T/passed"; lane ready prove "$(tip prove)" && bad "a configuration nobody checked"; has "that one alone" '^lane: stopped: prove changes models/, and 1 configurations'; has "which" '^  m/neg-a.cfg$'; hasnt "the pregate and the round of the session" 'pregate.sh --full|round.sh'
 has "the gate runs the other again" '^lane: 1 configurations passed in a cloud session alone'
