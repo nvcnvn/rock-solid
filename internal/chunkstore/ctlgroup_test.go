@@ -339,17 +339,20 @@ func (g *ctlGroup) Ask(f chunkstore.PGFields) { g.ctl.Ask(f) }
 // changed members since, or a disk that is gone since, is dropped, as the operator's command would be refused.
 func (g *ctlGroup) Edit(edits []chunkstore.Edit, moves int) {
 	for _, ed := range edits {
-		if err := g.ctl.Edit(ed); err != nil && !errors.Is(err, meta.ErrPGMoving) && !errors.Is(err, meta.ErrEditMembers) && !(errors.Is(err, meta.ErrUnknownDisk) && g.recorded(ed.Disks)) {
+		if err := g.ctl.Edit(ed); err != nil && !errors.Is(err, meta.ErrPGMoving) && !errors.Is(err, meta.ErrEditMembers) && !(errors.Is(err, meta.ErrUnknownDisk) && g.goneSince(ed)) {
 			g.t.Fatalf("edit %+v: %v", ed, err)
 		}
 	}
 	g.moves = moves
 }
 
-// recorded reports whether the committed record has every disk of ds, gone or not.
-func (g *ctlGroup) recorded(ds []uint32) bool {
-	n := uint32(len(g.ctl.Disks()))
-	return !slices.ContainsFunc(ds, func(d uint32) bool { return d == 0 || d > n })
+// goneSince reports whether the committed record has had every disk of ed, and the committed table names none that is gone in ed's PG: one that did
+// would be no newer than the table the edit was made from.
+func (g *ctlGroup) goneSince(ed chunkstore.Edit) bool {
+	rec, e := g.ctl.Disks(), g.ctl.Table().Entry(ed.PG)
+	return e != nil && !slices.ContainsFunc(ed.Disks, func(d uint32) bool {
+		return d == 0 || int(d) > len(rec) || rec[d-1].Gone && slices.ContainsFunc(e.Members, func(m chunkstore.Member) bool { return m.Disk == d })
+	})
 }
 
 func (g *ctlGroup) Drain(id uint32, on bool) error { return g.ctl.Drain(id, on) }
