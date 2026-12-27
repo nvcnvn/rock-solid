@@ -278,3 +278,30 @@ func TestDataInUsePassesForNoPlaceOfALostRecord(t *testing.T) {
 		heal()
 	}
 }
+
+// Two records lie in the cold lane, and the hot lane holds LSN 3. For one start neither header of the cold lane reads, and the drive returns zeros for LSN 3's.
+// All that start can tell is that LSN 3 is lost and that one of the cold lane's places may have held it. Both read well later, and show that neither
+// did: the disk opens all the same, and LSN 3 stays lost.
+func TestARecordGivenUpAtAPlaceThatNeverHeldItStaysLost(t *testing.T) {
+	h := slotHarness(t, 1024, 12, testConfig(0))
+	h.put(disklog.Cold, h.chunkWrite(1, 0, 1, 1))
+	h.put(disklog.Cold, h.chunkWrite(2, 0, 1, 2))
+	h.put(disklog.Hot, h.chunkWrite(3, 0, 1, 3))
+	at := placesOf(h)
+	checkpointAt(t, h, 2)
+	h.crashLanding()
+	h.inUse = []core.LBA{at[1], at[1] + 1}
+	fail, wrong := h.failReads(at[1], at[2]), h.readWrong(make([]byte, core.BlockSize), at[3])
+	for start := 1; start <= 3; start++ {
+		res := h.recover(disklog.ModeOpen)
+		if res.err != nil || !slices.Equal(lostLSNs(res), []uint64{3}) {
+			t.Fatalf("start %d: %v; want LSN 3 lost", start, res)
+		}
+		if start == 1 {
+			h.put(disklog.Hot, h.chunkWrite(90, 0, 1, 90))
+		}
+		h.crashLanding()
+		fail()
+		wrong()
+	}
+}
