@@ -46,6 +46,19 @@ func (r *raftRig) logRecords(geo disklog.Geometry) (l []logRecord) {
 // restartRemote starts the store again, whose shards, owners, all run elsewhere, and runs what that sets going.
 func (r *raftRig) restartRemote(owners ...uint32) {
 	r.t.Helper()
+	r.beginRemote(owners...)
+	for n := 0; n < settleSteps && (r.step() || r.timerAt != 0); n++ {
+		if len(r.queue) == 0 && r.timerAt != 0 {
+			r.ctx.Now, r.timerAt = max(r.ctx.Now, r.timerAt), 0
+			r.s.OnEvent(&r.ctx, &core.Event{Kind: core.EvTimer, Timer: disklog.TrimTimer}, &r.out)
+			r.take()
+		}
+	}
+}
+
+// beginRemote is restartRemote up to the first event.
+func (r *raftRig) beginRemote(owners ...uint32) {
+	r.t.Helper()
 	r.s.Close()
 	r.shards = nil
 	r.queue, r.timerAt, r.out, r.held, r.mail = nil, 0, Output{}, nil, nil
@@ -59,13 +72,6 @@ func (r *raftRig) restartRemote(owners ...uint32) {
 		r.s.AddRemote(o, 2, o, disklog.Replica{Group: uint64(o) + 1, ID: 2})
 	}
 	r.take()
-	for n := 0; n < settleSteps && (r.step() || r.timerAt != 0); n++ {
-		if len(r.queue) == 0 && r.timerAt != 0 {
-			r.ctx.Now, r.timerAt = max(r.ctx.Now, r.timerAt), 0
-			r.s.OnEvent(&r.ctx, &core.Event{Kind: core.EvTimer, Timer: disklog.TrimTimer}, &r.out)
-			r.take()
-		}
-	}
 }
 
 // A store with a remote Raft shard. One record holds two client writes and a round of the shard, whose block rots, and a free block past the

@@ -109,7 +109,8 @@ func TestABadBlockUnderBothReplicasRoundsHaltsBothAtEveryRestart(t *testing.T) {
 }
 
 // A record past the replay floor holding a round of replica 0 and chunk writes, its blob block
-// bad: replica 0 halts, replica 1 serves, and the store opens with its PGs lost at the record.
+// bad: replica 0 halts, replica 1 serves, and the store opens with its PGs lost at the record. Once the index's checkpoint has
+// passed it, the PGs are whole, and a start writes over no block of it but the round's bad one.
 func TestABadBlobBlockUnderARoundAndChunkWritesHaltsTheReplicaAndLosesThePGs(t *testing.T) {
 	sh := newMetaShards(t, storetest.Config(), 0, 1)
 	sh.tick()
@@ -171,8 +172,8 @@ func TestABadBlobBlockUnderARoundAndChunkWritesHaltsTheReplicaAndLosesThePGs(t *
 	if s := sh.reps[0].a.Shard(); s == nil || s.HaltCause() != meta.HaltLostLog {
 		t.Fatalf("replica 0 no longer finds its round at LSN %d lost: %v", rec.lsn, sh.reps[0].a.Err())
 	}
-	if at := sh.r.S.Overwritten(); len(at) != 0 {
-		t.Fatalf("a start wrote over %+v, a record the index holds", at)
+	if at := sh.r.S.Overwritten(); len(at) != 1 || at[0].LBA != rec.blob {
+		t.Fatalf("a start wrote over %+v, whose record the index maps chunks to; want block %d alone, the round's", at, rec.blob)
 	}
 }
 

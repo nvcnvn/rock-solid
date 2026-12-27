@@ -1,6 +1,7 @@
 package chunkstore
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -167,6 +168,8 @@ type raftRig struct {
 	// chunkIDs numbers the chunk writes, and failed is the first one's reply that failed.
 	chunkIDs uint64
 	failed   *Reply
+	// lastRead is what the last chunk read returned.
+	lastRead []byte
 	// hold, when set, holds back each durable round from its shard for up to hold pumps, drawn
 	// from delay, as a shard on another loop learns of it late; held is those rounds, in order.
 	hold  uint64
@@ -218,6 +221,7 @@ func (r *raftRig) take() {
 	for _, rp := range r.out.Replies {
 		r.calls.Answer(rp.ID)
 		if rp.Buf != core.NoBuf {
+			r.lastRead = bytes.Clone(r.pool.Bytes(rp.Buf))
 			r.pool.Free(rp.Buf)
 		}
 		if rp.Err != nil && r.failed == nil {
