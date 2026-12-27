@@ -673,16 +673,17 @@ func (r *Recovery) deliver(d *DecodedRecord, seg, block uint32, out *Output) {
 
 // count restores what group commit counted for a record as it retired: the replay and hold
 // bytes after the manifest's replay floor, which a step checkpoint leaves behind its base, and
-// after its base, its segment's usage row and the slots it writes.
+// its segment's newest LSN; and after its base, its segment's live blocks and the slots it writes.
 func (r *Recovery) count(d *DecodedRecord, seg uint32) {
 	if d.Record.LSN > r.replayFrom {
 		r.replayBytes += d.Layout.Blocks() * core.BlockSize
 		r.heldBytes += ordinaryBytes(d.Entries, nil, d.Layout)
+		// The table lacks a record that failed its reads when its checkpoint ran.
+		r.segs[seg].newest = max(r.segs[seg].newest, d.Record.LSN)
 	}
 	if d.Record.LSN > r.baseLSN {
 		info := &r.segs[seg]
 		info.live += d.Layout.DataBlocks + d.Layout.SlotBlocks
-		info.newest = d.Record.LSN
 		for i := range d.Entries {
 			if e := &d.Entries[i]; e.Kind == EntrySlot {
 				s := &r.segs[e.Segment]
