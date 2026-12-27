@@ -203,6 +203,18 @@ func TrustTorn(r *Recovery) { r.trustTorn = true }
 // DeafToMarks plants the bug of taking no mark's word that the log's last record is lost.
 func DeafToMarks(r *Recovery) { r.deafToMarks = true }
 
+// OneWordForAll plants the bug of taking every LSN missing in a row for lost on the word that the first was durable.
+func OneWordForAll(r *Recovery) { r.oneWord = true }
+
+// ErasesAtOnce plants the bug of erasing headers past the end before the marks in doubt are flushed.
+func ErasesAtOnce(r *Recovery) { r.erasesAtOnce = true }
+
+// PassUnread plants the bug of passing an unreadable block behind any lost record, one of Raft entries alone too.
+func PassUnread(r *Recovery) { r.passUnread = true }
+
+// ForgetKept plants the bug of erasing the header that alone proves a record kept with a rotted block.
+func ForgetKept(r *Recovery) { r.forgetKept = true }
+
 // ZeroesASegment reports whether io, a write, is the write of zeros over a freed slot segment's first block.
 func ZeroesASegment(l *Log, io core.IOID) bool {
 	return slices.ContainsFunc(l.slots.trims, func(t trimIO) bool { return t.io == io })

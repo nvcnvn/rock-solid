@@ -34,7 +34,7 @@ func TestATornRoundBehindABadNewestRecordLeavesADiskThatOpens(t *testing.T) {
 						res := h.recover(disklog.ModeOpen)
 						ok := res.err == nil && res.durable == acked && slices.Equal(lostLSNs(res), []uint64{2})
 						if kept {
-							ok = res.err == nil && len(res.lostRecords) == 0 && res.accounts(1)
+							ok = res.err == nil && len(res.lostRecords) == 0 && res.says('d', 1) != ""
 						}
 						if !ok {
 							t.Errorf("LSN 2 a %s, its block %d bad, before a torn %s, serves %v: start %d: %v; want LSN 2 accounted for up to %d", two, bad, three, serves, start, res, acked)
