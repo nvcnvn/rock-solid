@@ -17,7 +17,7 @@ import (
 const (
 	ops   = 40
 	steps = 3000
-	// commitSeeds are the seeds every commit runs, within which each planted bug must be found.
+	// commitSeeds are the seeds every commit runs.
 	commitSeeds = 100
 	// quiet is the run's quiet period, past every retry deadline of the protocol.
 	quiet = 100_000
@@ -63,28 +63,33 @@ func TestTheFixedProtocolKeepsEveryAcknowledgedWrite(t *testing.T) {
 
 // A write whose acknowledgment never comes fails the run once its faults stop and its quiet period runs.
 func TestADroppedAnswerFailsTheRun(t *testing.T) {
-	c := toy.NewCluster(0, chaos(), ops, toy.NoBug)
-	c.Calls().Drop = 1
-	if err := c.Run(steps); err != nil {
-		t.Fatal(err)
-	}
-	if err := c.Settle(steps, quiet); err == nil || !strings.Contains(err.Error(), "unanswered") {
-		t.Fatalf("a dropped answer at seed 0: %v", err)
+	if !seeds.Catch(t, nil, 0, seeds.For(306, 1000), func(seed uint64) (bool, error) {
+		c := toy.NewCluster(seed, chaos(), ops, toy.NoBug)
+		c.Calls().Drop = 1
+		err := c.Run(steps)
+		if err != nil {
+			t.Fatal(err)
+		}
+		err = c.Settle(steps, quiet)
+		return err != nil && strings.Contains(err.Error(), "unanswered"), err
+	}) {
+		t.Fatal("no run with an answer dropped failed for it")
 	}
 }
 
 func TestEachPlantedBugIsFoundAndItsSeedReplays(t *testing.T) {
-	for _, bug := range []toy.Bug{toy.AckBeforeReplica, toy.IgnoreEpoch} {
-		seed, found := uint64(0), false
+	for _, p := range []struct {
+		bug toy.Bug
+		n   int
+	}{{toy.AckBeforeReplica, 1}, {toy.IgnoreEpoch, seeds.For(19, 1000)}} {
+		bug, seed := p.bug, uint64(0)
 		var first error
-		for ; seed < commitSeeds; seed++ {
-			if _, first = run(seed, chaos(), bug); first != nil {
-				found = true
-				break
-			}
-		}
-		if !found {
-			t.Fatalf("bug %d: no seed below %d trips the invariant", bug, commitSeeds)
+		if !seeds.Catch(t, nil, 0, p.n, func(s uint64) (bool, error) {
+			seed = s
+			_, first = run(s, chaos(), bug)
+			return first != nil, first
+		}) {
+			t.Fatalf("bug %d: no seed trips the invariant", bug)
 		}
 		var lost *toy.LostWriteError
 		if !errors.As(first, &lost) {

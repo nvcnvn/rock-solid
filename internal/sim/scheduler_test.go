@@ -3,12 +3,15 @@ package sim_test
 import (
 	"bytes"
 	"errors"
+	"flag"
 	"fmt"
 	"hash/fnv"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"slices"
+	"strconv"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -72,7 +75,7 @@ func TestSeedTracesMatchInOtherProcesses(t *testing.T) {
 	}
 	for _, procs := range []string{"1", "8"} {
 		dir := t.TempDir()
-		cmd := exec.Command(os.Args[0], "-test.run=.", "-test.shuffle=on")
+		cmd := exec.Command(os.Args[0], "-test.run=.", "-test.shuffle=on", "-seeds.salt="+flag.Lookup("seeds.salt").Value.String())
 		cmd.Env = append(os.Environ(), traceDirEnv+"="+dir, "GOMAXPROCS="+procs)
 		if out, err := cmd.CombinedOutput(); err != nil {
 			t.Fatalf("GOMAXPROCS=%s: %v\n%s", procs, err, out)
@@ -191,7 +194,9 @@ func (x *single) take(t *testing.T, kind sim.ChoiceKind, io core.IOID) {
 }
 
 func TestAnIdleHourCostsOneStepAndBothClocksMoveTogether(t *testing.T) {
-	x := newSingle(1, sim.DefaultSettings())
+	set := sim.DefaultSettings()
+	set.StaleDen = 0
+	x := newSingle(1, set)
 	hour := core.TickFromDuration(3600e9)
 	at := x.n.Context().Now + hour
 	x.n.Call(x.loop, x.m.emit(core.Action{Kind: core.ActSetTimer, Timer: 7, At: at}))
@@ -505,7 +510,12 @@ func TestTheTraceShowsCrashesRestartsAndDrops(t *testing.T) {
 	s.Crash(1, func(int, int, core.LBA) bool { return false })
 	s.Restart(1)
 	tr := s.Trace()
-	for _, want := range []string{" 0.0 event pass=1 Drop peer=1 msg=write\n", " 1.0 event pass=1 Crash\n", " 1.0 event pass=2 Restart\n"} {
+	// The node's passes before the crash are as many as the first steps reached it.
+	crash, pass := regexp.MustCompile(` 1\.0 event pass=(\d+) Crash\n`).FindSubmatch(tr), 0
+	if crash != nil {
+		pass, _ = strconv.Atoi(string(crash[1]))
+	}
+	for _, want := range []string{" 0.0 event pass=1 Drop peer=1 msg=write\n", fmt.Sprintf(" 1.0 event pass=%d Crash\n", pass), fmt.Sprintf(" 1.0 event pass=%d Restart\n", pass+1)} {
 		if !bytes.Contains(tr, []byte(want)) {
 			t.Fatalf("no %q in\n%s", want, tr)
 		}

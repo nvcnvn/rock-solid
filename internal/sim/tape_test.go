@@ -62,7 +62,9 @@ func TestATapeRecordsTheSchedulersFaults(t *testing.T) {
 		t.Fatalf("the tape holds %q, want %q", got, want)
 	}
 	s.Pause(b.ID(), clock.PauseFrozen, 7, false)
-	s.clockFault(s.nodes[b.ID()])
+	for i := 0; i < 40 && b.clock.Slew() == 0; i++ { // a third of the draws leave the daemon as it is
+		s.clockFault(s.nodes[b.ID()])
+	}
 	got = got[:0]
 	for _, st := range tp.Slice(Facts{Nodes: []int{int(b.ID())}, To: s.Time()}) {
 		got = append(got, st.What)
