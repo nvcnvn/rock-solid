@@ -77,11 +77,17 @@ Each node's report to the control plane therefore tells, from its first one on, 
 
 A drive that hangs, or a held one that is not the cluster's, holds the pool back until the operator gives `-pg-count` or takes it off the node. That is the price of not telling a wrong drive from a late one, so the refusal names it. The node looks for the holder once, as it starts: a mount, a RAID or device-mapper volume, or a process that has the drive open. The search goes through the host's processes once for all held drives, and beside the node's loops: with thousands of open files it takes long enough that a node silent meanwhile would have its disks marked down, so the first reports name the drive alone. From a container the node sees no process or mount of the host, unless they are shared with it, and nowhere does it see swap or a killed daemon's last I/O, so it then says that it cannot see the holder and what that may be.
 
-What it does not see: a node with no disk yet that has not started, or any that has been silent for `node_down_after`. Give `-pg-count` when more of the cluster is still to come.
+What it does not see, and sizes the pool without:
+
+- **A node with no disk yet that has not started.** Nothing names it.
+- **A node silent for `node_down_after` or longer,** once the leader has led, and been in touch, for as long.
+- **A node that died less than `node_down_after` ago.** Its last report still counts, and names no drive it will come back with. Until its next report the leader cannot tell it from a live one, whose reports are a second apart. A new leader heard the same reports while it followed, so it knows no more.
+
+Give `-pg-count` when more of the cluster is still to come, and start a node that gets new drives before the pool is made.
 
 An upgrade changes no field's meaning: a leader of an older build ignores the list at the report's end and waits for drives under format alone, or for none, as it did, and a node of an older build sends none.
 
-Rejected: counting held and unread drives among those under format, with no list, as the leader could then neither name a held drive nor leave out the disks it knows, and a disk held after its node restarted would block every new pool; counting drives yet to join as disks, since one may fail its format, and a pool's layout is checked against disks with a size; holding the command until they have joined, as the command line gives up after 30 s and the operator would see nothing; and raising `pg_count` as disks join, which splits every placement group of the pool, a decision of the operator's.
+Rejected: refusing for a node whose last report is more than a second old, as one late report would then refuse a pool on a healthy cluster, and a node that died within the second would still slip through; counting held and unread drives among those under format, with no list, as the leader could then neither name a held drive nor leave out the disks it knows, and a disk held after its node restarted would block every new pool; counting drives yet to join as disks, since one may fail its format, and a pool's layout is checked against disks with a size; holding the command until they have joined, as the command line gives up after 30 s and the operator would see nothing; and raising `pg_count` as disks join, which splits every placement group of the pool, a decision of the operator's.
 
 **Presets.** Names follow `rep<copies>` and `ec<data>-<parity>`; any combination within the rules below is allowed. A preset sets `min_live` to its default with the copies, so a pool changes from any preset to any other, and one set to a preset again loses a `min_live` set by hand.
 
