@@ -170,16 +170,13 @@ func TestTheHolderOfABlockDeviceIsItsMountOrVolume(t *testing.T) {
 	}
 }
 
-// A drive that nothing this process sees holds is still named, and no name or holder makes a node's report long.
-func TestAHeldDriveIsNamedWithNoHolderFoundAndWithinItsLength(t *testing.T) {
+// A drive that nothing this process sees holds is still named.
+func TestAHeldDriveIsNamedWithNoHolderFound(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "dev-a")
 	if err := os.WriteFile(path, nil, 0o600); err != nil {
 		t.Fatal(err)
 	}
 	if got := holderOf(t, path); got != path+", "+heldUnseen {
 		t.Errorf("%q", got)
-	}
-	if got := heldDrive(strings.Repeat("/long", 100), heldUnseen); len(got) != maxHolder {
-		t.Errorf("%d bytes for a long path, want %d", len(got), maxHolder)
 	}
 }

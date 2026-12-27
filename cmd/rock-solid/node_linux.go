@@ -283,8 +283,8 @@ func (p *storageNode) nameHolders(ctx context.Context) {
 		}
 		p.loops[0].mail.post(func(*core.Context) {
 			for i, device := range devices {
-				if held := heldDrive(paths[i], by[i]); p.nm.nl.N.HeldBy(device, held) {
-					log.Printf("device %s", held)
+				if p.nm.nl.N.HeldBy(device, heldDrive(paths[i], by[i])) {
+					log.Printf("device %s, %s", printable(paths[i]), by[i])
 				}
 			}
 		})

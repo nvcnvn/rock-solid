@@ -21,12 +21,22 @@ const (
 	// heldUnsaid is said of a held drive until its holder was looked for.
 	heldUnsaid = "which something else holds"
 	heldUnseen = heldUnsaid + " that this daemon cannot see (a mount or a process of the host, swap, another container, or a killed daemon's last I/O)"
+	// heldMounted precedes the mount point of a held drive, heldFar replaces the two where the report has no room for them.
+	heldMounted = "which is mounted at "
+	heldFar     = "which is mounted at a path too long to show here (its node's log has it)"
 )
 
-// heldDrive is the drive at path and by, what holds it, for the control-plane leader's refusal of a pool.
+// heldDrive is the drive at path and by, what holds it, for the control-plane leader's refusal of a pool. A mount point that does not fit
+// is left out, as the first part of it may be another directory, and a path of the drive that does not shows only its end, after dots.
 func heldDrive(path, by string) string {
-	s := printable(path) + ", " + by
-	return strings.ToValidUTF8(s[:min(len(s), maxHolder)], "")
+	path = printable(path)
+	if len(path)+len(", ")+len(by) > maxHolder && strings.HasPrefix(by, heldMounted) {
+		by = heldFar
+	}
+	if over := len(path) + len(", ") + len(by) - maxHolder; over > 0 {
+		path = "..." + strings.ToValidUTF8(path[min(over+len("..."), len(path)):], "")
+	}
+	return path + ", " + by
 }
 
 // wantedDrive is a drive whose holder is looked for: its name with no symbolic link, and the processes found to have it open.
@@ -87,7 +97,7 @@ func blockHolder(sys, mounts, dev string) string {
 	}
 	for l := range strings.SplitSeq(mounts, "\n") {
 		if f := strings.Split(l, " "); len(f) > 4 && slices.Contains(devs, f[2]) {
-			return "which is mounted at " + shellWord(mountPoint(f[4]))
+			return heldMounted + shellWord(mountPoint(f[4]))
 		}
 	}
 	for _, dir := range dirs {

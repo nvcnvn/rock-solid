@@ -12,6 +12,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/sys/unix"
 
@@ -76,8 +78,7 @@ func TestTheSearchForAHolderEndsWithItsNode(t *testing.T) {
 func TestAMountPointCanBePasted(t *testing.T) {
 	for name, want := range map[string]string{"/mnt/old": "/mnt/old", "/mnt/ổ-đĩa_1": "/mnt/ổ-đĩa_1", "/mnt/a b": "'/mnt/a b'", "/mnt/$(x);`y`*": "'/mnt/$(x);`y`*'",
 		"/mnt/a\u00a0b": `$'/mnt/a\xc2\xa0b'`, "/mnt/it's": `$'/mnt/it\x27s'`, "/mnt/a\tb\nc\\040\x1b\xff0": `$'/mnt/a\x09b\x0ac\x5c040\x1b\xff0'`} {
-		written := strings.NewReplacer(" ", `\040`, "\t", `\011`, "\n", `\012`, `\`, `\134`).Replace(name)
-		got := blockHolder(t.TempDir(), "36 22 8:1 / "+written+" rw - ext4 /dev/sda1 rw\n", "8:1")
+		got := blockHolder(t.TempDir(), "36 22 8:1 / "+asKernel(name)+" rw - ext4 /dev/sda1 rw\n", "8:1")
 		if got != "which is mounted at "+want {
 			t.Errorf("%q: %q, want the mount point as %s", name, got, want)
 		}
@@ -85,6 +86,79 @@ func TestAMountPointCanBePasted(t *testing.T) {
 			t.Errorf("a shell reads %s as %q, want %q", want, out, name)
 		}
 	}
+}
+
+// asKernel is name as mountinfo writes it.
+func asKernel(name string) string {
+	return strings.NewReplacer(" ", `\040`, "\t", `\011`, "\n", `\012`, `\`, `\134`, "#", `\043`).Replace(name)
+}
+
+// A long mount point is given whole or not at all: the first part of one is another directory's name, or leaves a quote open. The path of
+// a drive that does not fit shows that it was cut.
+func TestALongMountPointIsNamedWholeOrNotAtAll(t *testing.T) {
+	drive := "/dev/disk/by-id/nvme-SAMSUNG_MZQL23T8HCLS-00A07_S64HNE0T123456_1"
+	whole, left := 0, 0
+	for n := range 300 {
+		for _, dir := range []string{"/var/lib/kubelet/", "/mnt/a b/", "/mnt/it's/"} {
+			at := dir + strings.Repeat("d", n)
+			held := heldDrive(drive, blockHolder("/nonexistent", "36 22 8:1 / "+asKernel(at)+" rw - ext4 /dev/sda1 rw\n", "8:1"))
+			switch {
+			case len(held) > maxHolder:
+				t.Fatalf("%d bytes for a mount point of %d", len(held), len(at))
+			case held == drive+", "+heldFar:
+				left++
+			case held != drive+", which is mounted at "+shellWord(at):
+				t.Fatalf("a mount point of %d bytes prints as %q", len(at), held)
+			default:
+				whole++
+			}
+		}
+	}
+	if whole < 300 || left < 300 {
+		t.Errorf("%d mount points given whole and %d left out, want 300 of each", whole, left)
+	}
+	long := "/dev/" + strings.Repeat("long/", 100) + "end"
+	for _, by := range []string{heldUnseen, heldMounted + "/mnt/old"} {
+		if held := heldDrive(long, by); !strings.HasPrefix(held, "...") || !strings.Contains(held, "/end, which ") || len(held) > maxHolder {
+			t.Errorf("a drive's path of %d bytes prints as %q", len(long), held)
+		}
+	}
+}
+
+// FuzzMountPoint checks that a shell reads the printed mount point as the one the kernel has, and that it prints in printable characters.
+func FuzzMountPoint(f *testing.F) {
+	for _, s := range []string{"/a b", "/it's", "/$(x)", "/\\x41", "/\xff\xfe", "/a\\040b", "/-rf", "/~", "/!x", "/{a,b}", "/\u202ex", "/\u3164", "/é", "/a\rb", "/'\"`$"} {
+		f.Add(s)
+	}
+	f.Fuzz(func(t *testing.T, name string) {
+		name = "/" + strings.ReplaceAll(name, "\x00", "")
+		by := blockHolder("/nonexistent", "36 22 8:1 /r "+asKernel(name)+" rw - ext4 /dev/sda1 rw\n", "8:1")
+		word, ok := strings.CutPrefix(by, heldMounted)
+		if !ok {
+			t.Fatalf("%q: %q", name, by)
+		}
+		if strings.ContainsFunc(word, func(r rune) bool { return r == utf8.RuneError || !unicode.IsPrint(r) }) {
+			t.Fatalf("%q prints as %q", name, word)
+		}
+		if out, err := exec.Command("bash", "-c", "printf %s "+word).Output(); err != nil || string(out) != name {
+			t.Fatalf("a shell reads %s as %q, want %q (%v)", word, out, name, err)
+		}
+	})
+}
+
+// FuzzMountinfo checks that no mountinfo, however malformed, panics or gives a holder of more than one line.
+func FuzzMountinfo(f *testing.F) {
+	f.Add("36 22 8:1 / /mnt/a\\040b rw - ext4 /dev/sda1 rw\n", "8:1")
+	f.Add("36 22 8:1 / \\", "8:1")
+	f.Add("36 22 8:1 / \\9999\\777", "8:1")
+	f.Fuzz(func(t *testing.T, mounts, dev string) {
+		if strings.ContainsAny(dev, "/\x00") {
+			return
+		}
+		if by := blockHolder("/nonexistent", mounts, dev); strings.ContainsAny(by, "\n\r\x1b") {
+			t.Fatalf("%q", by)
+		}
+	})
 }
 
 // The holders of a block device that a Linux host commonly has are named, or, where the daemon cannot see them, are among those it says it cannot see.
