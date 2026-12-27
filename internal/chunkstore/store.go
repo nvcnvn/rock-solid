@@ -1796,6 +1796,10 @@ func (s *Store) logEvent(ctx *core.Context, ev *disklog.Event, out *Output) {
 	case disklog.LostFound:
 		s.passLost(ctx)
 	case disklog.Recovered:
+		// The recovery may hand over its end together with an event before it that failed the start.
+		if s.phase == failed {
+			return
+		}
 		s.erased, s.lost.headerless, s.doubt = s.rec.Erased(), max(s.lost.headerless, s.rec.Headerless()), s.keepDoubt(s.rec.Doubted())
 		log, err := s.recoveredLog(ctx)
 		if err == nil {
@@ -1881,13 +1885,6 @@ func (s *Store) gateHeld(now core.Tick) {
 		}
 	}
 	s.held, s.heldAt, s.indexed = s.held[:0], nil, nil
-}
-
-func (s *Store) recoveryFailed(ctx *core.Context, err error) {
-	if s.rec != nil {
-		_ = s.rec.Close(ctx)
-	}
-	s.phase, s.err = failed, err
 }
 
 // popSent finds the store's item under ticket t; the log answers a lane's items in submit order,

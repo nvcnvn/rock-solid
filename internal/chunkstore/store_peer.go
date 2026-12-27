@@ -336,6 +336,14 @@ func (s *Store) logTimer(ctx *core.Context, ev *core.Event, out *Output) {
 	s.pump(ctx, out)
 }
 
+// recoveryFailed ends the store's start with err: it serves nothing from then on.
+func (s *Store) recoveryFailed(ctx *core.Context, err error) {
+	if s.rec != nil {
+		_ = s.rec.Close(ctx)
+	}
+	s.phase, s.err = failed, err
+}
+
 // passLost decides, before recovery writes over any lost record, whether the store opens past those replay found.
 func (s *Store) passLost(ctx *core.Context) {
 	err := s.provenSlotHeads()
