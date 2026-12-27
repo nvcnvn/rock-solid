@@ -140,7 +140,7 @@ func (d *dcluster) tend() {
 			c.call(n, func(ctx *core.Context, r *Replica, out *ReplicaOutput) { r.SetTable(ctx, c.table, out) })
 		}
 	}
-	if d.det.Changes() == d.changes && len(c.asks) == d.a.seen && len(c.activations) == d.a.acts && len(d.a.edits) == 0 {
+	if d.det.Changes() == d.changes && len(c.asks) == d.a.seen && len(c.activations) == d.a.acts && len(d.a.edits)+len(d.a.giveUps) == 0 {
 		return
 	}
 	d.changes = d.det.Changes()
