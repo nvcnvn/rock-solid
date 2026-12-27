@@ -8,9 +8,9 @@ import (
 )
 
 // Disk 1's recovery copy of chunk a waits for disk 3's acknowledgment when the pool splits. a is in new PG 2, a half of old PG 1, and
-// new PG 1, a half of old PG 0, starts the interval old PG 1 was in. The acknowledgment comes between two pages of disk 1's own answer
-// for new PG 2, and the copy counts from then on: its number must say so, though the PG and interval the copy names have not ended by number.
-func TestACopyThatCountsAcrossASplitNumbersTheAnswerAnew(t *testing.T) {
+// new PG 1, a half of old PG 0, starts the interval old PG 1 was in. The copy counts in disk 1's first page for new PG 2, though the PG and
+// interval it names have not ended by number, and the acknowledgment, which comes between two pages, changes nothing in the answer.
+func TestACopyHeldBackAtASplitCountsInTheNextAnswersFirstPage(t *testing.T) {
 	t.Parallel()
 	tbl := rtable(4, 1)
 	tbl.Pools[0].PGs[1].Members = slices.Clone(tbl.Pools[0].PGs[0].Members)
@@ -70,8 +70,8 @@ func TestACopyThatCountsAcrossASplitNumbersTheAnswerAnew(t *testing.T) {
 		}
 		return false
 	})
-	if first.Chunk != a || !first.Listed {
-		t.Fatalf("the first page has %+v, want %v listed", first, a)
+	if first.Chunk != a || first.Listed || first.Whole == 0 {
+		t.Fatalf("the first page has %+v, want %v whole and not listed", first, a)
 	}
 	c.drop = nil
 	c.call(0, func(ctx *core.Context, r *Replica, out *ReplicaOutput) {
@@ -79,10 +79,8 @@ func TestACopyThatCountsAcrossASplitNumbersTheAnswerAnew(t *testing.T) {
 		for _, m := range acks {
 			arrives(t, ctx, r, c.loops[2], m, out)
 		}
-		x, _ := r.st.Index().Chunk(testPool, a)
-		t.Logf("listed in %d, answer %d then %d", x.ListedIn, before, r.answerOf(pg2))
-		if x.ListedIn == 0 && r.answerOf(pg2) == before {
-			t.Errorf("the copy of %v counts since, and disk 1's answer for new PG 2 has number %d as before", a, before)
+		if n := r.answerOf(pg2); n != before {
+			t.Errorf("the acknowledgment numbered disk 1's answer %d, after %d: it starts again for nothing", n, before)
 		}
 	})
 	c.settle()

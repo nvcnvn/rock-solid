@@ -1244,11 +1244,10 @@ func (r *Replica) ack(ctx *core.Context, peer core.NodeID, rp *Response, out *Re
 }
 
 func (r *Replica) tryCommit(ctx *core.Context, i int) {
-	v := &r.vers[i]
-	if v.done || !v.logged || v.commit || v.acked != 1<<v.n-1 && !r.plant.commitOnOwnLog {
-		return
+	if v := &r.vers[i]; !v.done && v.logged && !v.commit && (v.acked == 1<<v.n-1 || r.plant.commitOnOwnLog) {
+		v.commit = true
+		r.st.Commit(ctx, v.u.PG.PG.Pool, v.u.Chunk, v.req, &r.sout)
 	}
-	r.commit(ctx, v)
 }
 
 // fail ends a version that failed and every later one of its chunk, which may hold its bytes, so none of them commits: their clients are refused, with ref's table if it is newer, since peering decides whether they stay, and the PG's interval ends, as for a spent counter. The store keeps them pending until Settle.

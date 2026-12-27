@@ -32,7 +32,7 @@ type pager struct {
 
 // pagePlants remove one rule each of peering in pages (the peerpages model's negative configurations): mixAnswers puts pages of two
 // runs or answer numbers together, pageOfAnyPeering takes a page of an earlier peering or interval, silentAnswer leaves
-// the number as it was when a left disk dropped versions, the disk an ended punch or a primary's own copy of an earlier interval came to count, and silentList when a list was logged, halfAnswers counts a member from its first page, mixLists puts parts of two lists together,
+// the number as it was when a left disk dropped versions or the disk an ended punch, and silentList when a list was logged, halfAnswers counts a member from its first page, mixLists puts parts of two lists together,
 // firstPartLogs persists a list at its first part, and pageAnywhere takes a page whichever chunk it goes on behind.
 type pagePlants struct {
 	mixAnswers, pageOfAnyPeering, silentAnswer, silentList, halfAnswers, mixLists, firstPartLogs, pageAnywhere bool

@@ -81,6 +81,10 @@ func (c *rcluster) wholePages() error {
 					got[j].Full = false
 				}
 				got, now = slices.DeleteFunc(got, holdsNothing), slices.DeleteFunc(now, holdsNothing)
+				for j := range min(len(got), len(now)) {
+					// Punched, and mapped since its page: TestAPunchAcknowledgedBehindItsPageCostsNoWrite.
+					now[j].Empty = now[j].Empty && got[j].Empty
+				}
 				if !slices.Equal(got, now) || decided != rp.decided {
 					return factsf(sim.Facts{Nodes: []int{n, d}}, "disk %d peers PG %v in interval %d and has disk %d's answer as %+v decided %d, which its store now gives as %+v decided %d", n, l.pg, l.interval, rp.disk, got, rp.decided, now, decided)
 				}

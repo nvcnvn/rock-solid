@@ -407,77 +407,66 @@ func TestPartsOfAListAFullLogRefusesActivateNothing(t *testing.T) {
 	}
 }
 
-// A primary keeps its lead into the next interval while its own recovery copy of a chunk waits for disk 3's acknowledgment, which comes
-// between two pages of its own answer: the copy counts from then on, so the first page is of another answer than the second.
-func TestACopyThatCountsBetweenTwoPagesNumbersTheAnswerAnew(t *testing.T) {
+// A primary keeps its lead into the next interval while its own recovery copy of a chunk waits for disk 3's acknowledgment. The copy
+// counts in the first page of its own answer, and the acknowledgment, which comes between two pages, changes nothing in the answer.
+func TestACopyHeldBackAsItsIntervalEndsCountsInTheNextAnswersFirstPage(t *testing.T) {
 	t.Parallel()
 	a, b := chunkIn(pg0, 1, 0), chunkIn(pg0, 1, 1)
 	for i := uint32(2); compareKeys(a, b) > 0; i++ {
 		b = chunkIn(pg0, 1, i)
 	}
-	for _, silent := range []bool{false, true} {
-		c := newRCluster(t, rtable(1, 1))
-		plantAll(c, func(p *replicaPlants) { p.silentAnswer = silent })
-		if silent {
-			c.inv.Off(invWholePages)
-		}
-		for _, r := range c.reps {
-			r.pager.page = 1
-		}
-		reach := func(what string, f func() bool) {
-			t.Helper()
-			for i := 0; !f(); i++ {
-				if i > 1_000_000 || !c.step() {
-					t.Fatalf("never reached %s", what)
-				}
+	c := newRCluster(t, rtable(1, 1))
+	for _, r := range c.reps {
+		r.pager.page = 1
+	}
+	reach := func(what string, f func() bool) {
+		t.Helper()
+		for i := 0; !f(); i++ {
+			if i > 1_000_000 || !c.step() {
+				t.Fatalf("never reached %s", what)
 			}
-		}
-		c.publish(c.next(func(t *Table) { mark(t, pg0, 1, MarkDown); mark(t, pg0, 3, MarkDown) }), true)
-		for _, ch := range []core.ChunkID{a, b} {
-			c.until(c.write(pg0, ch, 0, []byte{1}))
-		}
-		c.settle()
-		var ack sent
-		c.drop = func(d int, act *core.Action) bool {
-			m := c.sentBy(d, act)
-			if d != 2 || m.kind() != KindAck {
-				return false
-			}
-			ack = m
-			return true
-		}
-		c.publish(c.next(func(t *Table) { mark(t, pg0, 1, MarkUp); mark(t, pg0, 3, MarkUp) }), false)
-		reach("disk 3's acknowledgment", func() bool { return ack.kind() != 0 })
-		c.runFor(20_000)
-		c.publish(c.next(func(t *Table) { _, e := t.entry(pg0); setInterval(t, pg0, e.Interval+1) }), false)
-		var first ChunkPeer
-		reach("disk 1's first page", func() bool {
-			if pr := c.reps[0].leads[0].peer; pr != nil {
-				if i := slices.IndexFunc(pr.gathers, func(g gather) bool { return g.disk == 1 && g.page == 1 }); i >= 0 {
-					first = pr.gathers[i].chunks[0]
-				}
-			}
-			return first.Listed
-		})
-		if first.Chunk != a {
-			t.Fatalf("the first page names %v, and %v waits", first.Chunk, a)
-		}
-		c.drop = nil
-		c.call(0, func(ctx *core.Context, r *Replica, out *ReplicaOutput) { arrives(t, ctx, r, c.loops[2], ack, out) })
-		if x, _ := c.reps[0].Store().Index().Chunk(testPool, a); x.ListedIn != 0 {
-			t.Fatal("the copy does not count yet")
-		}
-		var got []ChunkPeer
-		reach("disk 1's whole answer", func() bool {
-			if pr := c.reps[0].leads[0].peer; pr != nil {
-				if i := slices.IndexFunc(pr.replies, func(rp peerReply) bool { return rp.disk == 1 }); i >= 0 {
-					got = pr.replies[i].chunks
-				}
-			}
-			return got != nil
-		})
-		if got[0].Listed != silent {
-			t.Errorf("the answer's number left as it was %v: the primary's own answer is %+v", silent, got)
 		}
 	}
+	c.publish(c.next(func(t *Table) { mark(t, pg0, 1, MarkDown); mark(t, pg0, 3, MarkDown) }), true)
+	for _, ch := range []core.ChunkID{a, b} {
+		c.until(c.write(pg0, ch, 0, []byte{1}))
+	}
+	c.settle()
+	var ack sent
+	c.drop = func(d int, act *core.Action) bool {
+		m := c.sentBy(d, act)
+		if d != 2 || m.kind() != KindAck {
+			return false
+		}
+		ack = m
+		return true
+	}
+	c.publish(c.next(func(t *Table) { mark(t, pg0, 1, MarkUp); mark(t, pg0, 3, MarkUp) }), false)
+	reach("disk 3's acknowledgment", func() bool { return ack.kind() != 0 })
+	c.runFor(20_000)
+	if x, _ := c.reps[0].Store().Index().Chunk(testPool, a); x.ListedIn == 0 {
+		t.Fatal("the copy counts before disk 3's acknowledgment")
+	}
+	c.publish(c.next(func(t *Table) { _, e := t.entry(pg0); setInterval(t, pg0, e.Interval+1) }), false)
+	var first []ChunkPeer
+	reach("disk 1's first page", func() bool {
+		if pr := c.reps[0].leads[0].peer; pr != nil {
+			if i := slices.IndexFunc(pr.gathers, func(g gather) bool { return g.disk == 1 && g.page == 1 }); i >= 0 {
+				first = pr.gathers[i].chunks
+			}
+		}
+		return first != nil
+	})
+	if x := first[0]; x.Chunk != a || x.Listed || x.Whole == 0 {
+		t.Fatalf("the first page has %+v, want %v whole and not listed", x, a)
+	}
+	c.drop = nil
+	c.call(0, func(ctx *core.Context, r *Replica, out *ReplicaOutput) {
+		before := r.answerOf(pg0)
+		arrives(t, ctx, r, c.loops[2], ack, out)
+		if n := r.answerOf(pg0); n != before {
+			t.Errorf("the acknowledgment numbered disk 1's answer %d, after %d: it starts again for nothing", n, before)
+		}
+	})
+	c.settle()
 }
