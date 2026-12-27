@@ -43,7 +43,7 @@ const (
 var (
 	// ErrReservedPool reports a record entry for RecordPool or DecisionPool.
 	ErrReservedPool = errors.New("chunkstore: pool reserved for the index")
-	// ErrFrozenLive reports a freeze of version 0, the absent chunk, of a chunk that exists.
+	// ErrFrozenLive reports a store's own freeze of version 0, the absent chunk, of a chunk that exists; replay may read one from before a give-up.
 	ErrFrozenLive = errors.New("chunkstore: freeze of version 0 of an existing chunk")
 	// ErrBadKey reports a key that is not an extent's.
 	ErrBadKey = errors.New("chunkstore: not an extent key")
@@ -333,7 +333,7 @@ func (x *Index) Apply(ev *disklog.Event) error {
 		if e.Kind == disklog.EntrySlot && x.segmentBlocks < core.BlocksPerChunk {
 			return ErrNoSlots
 		}
-		if e.Kind == disklog.EntryFreeze && e.Version == 0 && !x.absent(e.Pool, e.Chunk) {
+		if e.Kind == disklog.EntryFreeze && e.Version == 0 && ev.Kind != disklog.Replayed && !x.absent(e.Pool, e.Chunk) {
 			if ch, ok := x.Chunk(e.Pool, e.Chunk); ok && ch.Version != 0 {
 				return ErrFrozenLive
 			}
@@ -589,7 +589,8 @@ func (x *Index) overlapping(dst []Extent, pool core.PoolID, c core.ChunkID, vers
 
 // freeze copies the live map under version, or records version 0 absent with an empty map. A
 // version frozen already, which a write lost after its freeze leaves the chunk at, takes the later
-// cut's epoch, since its map is the chunk at both cuts; replaying an older freeze changes nothing.
+// cut's epoch, since its map is the chunk at both cuts; replaying an older freeze changes nothing. The
+// chunk's entry takes no version from it: the write it froze may be held back, and dropped.
 func (x *Index) freeze(pool core.PoolID, c core.ChunkID, version, epoch uint64) {
 	x.key = binary.BigEndian.AppendUint64(appendChunkPrefix(x.key[:0], pool, c), version)
 	v, frozen := x.tree.Get(x.key)
@@ -606,10 +607,7 @@ func (x *Index) freeze(pool core.PoolID, c core.ChunkID, version, epoch uint64) 
 	x.key = binary.BigEndian.AppendUint64(appendChunkPrefix(x.key[:0], pool, c), version)
 	x.val = binary.LittleEndian.AppendUint64(x.val[:0], epoch)
 	x.must(x.tree.Put(x.key, x.val))
-	ch, ok := x.Chunk(pool, c)
-	if !ok {
-		ch.Version = version
-	}
+	ch, _ := x.Chunk(pool, c)
 	ch.Epoch = max(ch.Epoch, epoch)
 	x.putChunk(pool, c, ch)
 }
