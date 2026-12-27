@@ -306,7 +306,7 @@ func sectorRotted(c []byte) bool {
 // one reading LSN rot when its first sector rotted after it landed (0 if not), and a half header to erase
 // past the end of the log. img is what the lane read there.
 func (r *Recovery) badHeader(s int, seg, pos uint32, rot uint64, img []byte) {
-	h := hole{lane: s, seg: seg, block: pos, img: slices.Clone(img[:core.BlockSize]), lo: r.lanes[s].lastLSN + 1, hi: openHole, rot: rot}
+	h := hole{lane: s, seg: seg, block: pos, img: slices.Clone(img[:core.BlockSize]), lo: r.lanes[s].lastLSN + 1, hi: r.newestAt(s, seg, pos), rot: rot}
 	// Two fields of a header that fails its checksum prove something where they fit each other alone.
 	if durable := binary.LittleEndian.Uint64(img[recDurable:]); rot-durable-1 < uint64(r.cfg.CommitDepth) {
 		h.after = durable
@@ -330,11 +330,25 @@ func (r *Recovery) badHeader(s int, seg, pos uint32, rot uint64, img []byte) {
 // openHole is the hi of a hole no header after it in its lane bounds yet.
 const openHole = math.MaxUint64
 
-// placeHoles bounds the open holes of lane s by the header found after them, of LSN lsn.
+// newestAt is the hi of a hole at block pos of lane s's segment seg. The manifest's table names the newest record a segment it lists held, set as that
+// record retired. While the scan has not met that one, the place right behind the last record found is of it or of an older one, so
+// of no LSN lost elsewhere since. Nothing bounds a place found by a search: a newer record may lie there, behind one that is gone.
+func (r *Recovery) newestAt(s int, seg, pos uint32) uint64 {
+	info, st, next := &r.segs[seg], &r.lanes[s], uint32(1)
+	if n := len(st.tail); n > 0 && st.tail[n-1].seg == seg {
+		next = st.tail[n-1].end
+	}
+	if !info.listed || info.newest <= st.lastLSN || pos != next {
+		return openHole
+	}
+	return info.newest
+}
+
+// placeHoles bounds the holes of lane s whose LSN did not read by the header found after them, of LSN lsn, as LSNs rise along a lane.
 func (r *Recovery) placeHoles(s int, lsn uint64) {
 	for i := range r.holes {
-		if h := &r.holes[i]; h.lane == s && h.hi == openHole {
-			h.hi = lsn - 1
+		if h := &r.holes[i]; h.lane == s && !h.mark && !h.read {
+			h.hi = min(h.hi, lsn-1)
 		}
 	}
 }

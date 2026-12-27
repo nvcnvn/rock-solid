@@ -776,7 +776,7 @@ func (r *Recovery) noHeader(s int, seg, pos uint32, rot uint64, img []byte) {
 		return
 	}
 	if slices.Contains(r.unread, lba) {
-		r.holes = append(r.holes, hole{lane: s, seg: seg, block: pos, unread: true, lo: r.lanes[s].lastLSN + 1, hi: openHole})
+		r.holes = append(r.holes, hole{lane: s, seg: seg, block: pos, unread: true, lo: r.lanes[s].lastLSN + 1, hi: r.newestAt(s, seg, pos)})
 		return
 	}
 	r.blanks = append(r.blanks, lba)
