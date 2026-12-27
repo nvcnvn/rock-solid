@@ -422,7 +422,7 @@ configuration, campaigning, voting and even leading, and hands leadership to a n
 every voter of the plan reports it applied the leave; then its node deletes it
 ([Metastore storage and Raft](../docs/design/metastore-raft.md#metastore-storage-and-raft)). It
 needs no patch to etcd-raft, the Raft library rock-solid uses. The Go plant is
-`raftshard.appliesRemoval`, and `TestARemovedVoterThatAppliesItsRemovalLeavesNoLeader` shows that a
+`raftshard.appliesRemoval`, and `TestARemovedVoterThatHoldsTheOutgoingHalfsNewestEntryLeadsAndHandsOff` shows that a
 cut-off replica that applies its removal leaves no leader.
 
 **The lesson.** "Usual behaviour" in a library is a choice made for its common case. A model

@@ -11,9 +11,9 @@ import (
 
 // stepDownThenHang: replica 0 leads, fortified by 1 and 2; node 2 stops granting node 0 a lease,
 // so 2 stops supporting 0 and campaigns, 0 grants its pre-vote and steps down on its vote; if hang,
-// 0's disk then never lands a round again; p is 0's plants. It reports ms until 1 or 2 serves a
+// 0's disk then never lands a round again, and if halt, 0 halts then and its vote is lost; p is 0's plants. It reports ms until 1 or 2 serves a
 // lease read, or -1 within 30 s.
-func stepDownThenHang(t *testing.T, seed uint64, hang bool, p plants) int {
+func stepDownThenHang(t *testing.T, seed uint64, hang, halt bool, p plants) int {
 	n := newNet(t, 3, seed)
 	n.r[0].s.plant = p
 	n.renewAll()
@@ -34,9 +34,15 @@ func stepDownThenHang(t *testing.T, seed uint64, hang bool, p plants) int {
 			if k == 1000 {
 				t.Fatal("did not settle")
 			}
-			n.deliver(nil)
-			if hang && n.r[0].s.rn.BasicStatus().RaftState != raft.StateLeader {
-				hung = true
+			n.deliver(func(e envelope) bool {
+				typ, isRaft := n.typeOf(e)
+				return !halt || e.from != 0 || !isRaft || typ != raftpb.MsgVoteResp
+			})
+			if !n.leads(0) {
+				hung = hang
+				if halt {
+					n.r[0].s.Halt()
+				}
 			}
 			flushed := false
 			for i, r := range n.r {
@@ -65,15 +71,30 @@ func stepDownThenHang(t *testing.T, seed uint64, hang bool, p plants) int {
 // With notLeadingSilent (the voter model's neg-hung-follower-silent) none does.
 func TestAFollowerStillSupportingALeaderThatSteppedDownAndHungLetsAnotherLead(t *testing.T) {
 	for seed := range uint64(5) {
-		ok := stepDownThenHang(t, seed, false, plants{})
-		hung := stepDownThenHang(t, seed, true, plants{})
-		silent := stepDownThenHang(t, seed, true, plants{notLeadingSilent: true})
+		ok := stepDownThenHang(t, seed, false, false, plants{})
+		hung := stepDownThenHang(t, seed, true, false, plants{})
+		silent := stepDownThenHang(t, seed, true, false, plants{notLeadingSilent: true})
 		t.Logf("seed %d: disk fine %d ms, disk hangs after step-down %d ms", seed, ok, hung)
 		if hung < 0 {
 			t.Errorf("seed %d: no replica leads within 30 s once the stepped-down leader's disk hangs", seed)
 		}
 		if silent >= 0 {
 			t.Errorf("seed %d: a replica led %d ms after the hang with the stepped-down leader silent", seed, silent)
+		}
+	}
+}
+
+// A leader halts as it steps down on the vote of a follower that no longer supports it, and so never campaigns again;
+// its answer to the vote is lost.
+// Its other follower still supports it, until the ex-leader's node answers its ask as gone. With notLeadingSilent
+// (the voter model's neg-halted-silent) none leads again.
+func TestAHaltedLeaderThatStepsDownAndKeepsSilentLeavesNoLeader(t *testing.T) {
+	for seed := range uint64(5) {
+		if ms := stepDownThenHang(t, seed, false, true, plants{}); ms < 0 {
+			t.Errorf("seed %d: no replica leads within 30 s once the halted leader stepped down", seed)
+		}
+		if ms := stepDownThenHang(t, seed, false, true, plants{notLeadingSilent: true}); ms >= 0 {
+			t.Errorf("seed %d: a replica led %d ms after with the halted ex-leader silent", seed, ms)
 		}
 	}
 }
