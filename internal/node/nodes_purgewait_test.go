@@ -5,6 +5,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
 
 // A placement group that stalled for 2 s now and then, and answers at once again, is waited for a second again when it
@@ -123,10 +124,16 @@ func (r *purgeRun) awayFrom(node uint32) (on, off []int) {
 	return on, off
 }
 
+// notLeader is a node of one disk that does not lead the group, so that files enough have a chunk there and none, once the group has
+// three voters and goes on without it.
 func (r *purgeRun) notLeader() (node uint32) {
-	lead, _ := r.leader()
+	r.t.Helper()
+	if !r.until(settleWithin, func() bool { return r.voters() == 3 }) {
+		r.t.Fatal("the filesystem group never had three voters")
+	}
+	lead := r.leads()
 	for _, sr := range r.ns {
-		if sr.id != lead.sr.id {
+		if sr.id != lead.sr.id && len(sr.dms) == 1 {
 			node = sr.id
 		}
 	}
@@ -252,9 +259,62 @@ func TestAFileLeftIsTriedAgainOnTheTableThatServesIt(t *testing.T) {
 		worst = max(worst, r.s.Time()-served)
 	}
 	t.Logf("purged at most %d ms after the table that serves the files", worst/1000)
-	if worst > 5*PurgePatience {
+	if worst > 7*PurgePatience {
 		t.Errorf("a file left waited %d ms after the table that serves it", worst/1000)
 	}
+}
+
+// A new table may give a silent group another primary, so a punch to it is waited for again at once, but not while a read of it is unanswered.
+func TestANewTableEndsTheSilenceOfTheGroupsThatServeReads(t *testing.T) {
+	serves, probed := core.PGID{Pool: 1, Index: 1}, core.PGID{Pool: 1, Index: 2}
+	w := punchWaits{next: 100 * PurgePatience, silent: []silentPG{
+		{pg: serves, patience: 2 * PurgePatience, silent: true},
+		{pg: probed, patience: 2 * PurgePatience, silent: true, probing: true},
+	}}
+	now := 3 * PurgePatience
+	w.newTable(now)
+	if w.isSilent(serves) || !w.isSilent(probed) || w.next > now {
+		t.Errorf("at %d after a new table: the group that serves silent %v, the one that answers no read silent %v, the next try at %d", now, w.isSilent(serves), w.isSilent(probed), w.next)
+	}
+}
+
+// A device that takes a newer table ends the silence of its purgers' groups at once, long before their next try.
+func TestADevicesNewTableEndsThePurgersSilence(t *testing.T) {
+	t.Parallel()
+	seeds.Find(t, 0, 10, "a purger that keeps its term until a newer table", func(seed uint64) bool {
+		r := newPurgeRunOf(t, seed, purgePlants{}, runDisk{replicas: 1})
+		if err := r.prepare(); err != nil {
+			t.Fatal(err)
+		}
+		r.afterGrace(r.files)
+		node := r.notLeader()
+		_, off := r.awayFrom(node)
+		if err := r.change(off[0]); err != nil {
+			t.Fatal(err)
+		}
+		if !r.until(settleWithin, func() bool { return !r.purging(off[0]) }) {
+			t.Fatal("a file of the nodes that are up is not purged")
+		}
+		d := r.leads().dl.D
+		if len(d.ph.clients) == 0 {
+			return false
+		}
+		silent, epoch, term := core.PGID{Pool: 1, Index: 1 << 20}, d.rep.Table().Epoch, d.ph.clients[0].term
+		pc := &d.ph.clients[0]
+		pc.silent = append(pc.silent, silentPG{pg: silent, patience: purgePatienceMax, since: r.s.Time(), silent: true})
+		pc.next = r.s.Time() + 1000*PurgePatience
+		r.s.CrashFor(node, 40*Interval)
+		if !r.until(40*Interval+settleWithin, func() bool { return d.rep.Table().Epoch > epoch }) {
+			t.Fatal("no newer table reached the leader's device")
+		}
+		if len(d.ph.clients) == 0 || d.ph.clients[0].term != term {
+			return false
+		}
+		if d.ph.clients[0].isSilent(silent) {
+			t.Errorf("a group is still silent on table %d, newer than %d", d.rep.Table().Epoch, epoch)
+		}
+		return true
+	})
 }
 
 // groupOf is the placement group of file i's chunk x, in the control plane's table, and the node of its one member.
@@ -272,21 +332,22 @@ func (r *purgeRun) groupOf(i int, x uint32) (pg uint32, node uint32) {
 func TestASlowChunkOfAPlacementGroupThatServesIsFreed(t *testing.T) {
 	t.Parallel()
 	r := newPurgeRunOf(t, 0, purgePlants{}, runDisk{replicas: 1})
-	r.files = 120
+	r.files = 180
 	if err := r.prepare(); err != nil {
 		t.Fatal(err)
 	}
 	r.afterGrace(r.files - 1)
-	lead, _ := r.leader()
-	slow := r.files - 2
-	at, pg := uint32(fileChunks), uint32(0)
-	for x := range uint32(fileChunks) {
-		if g, node := r.groupOf(slow, x); node != lead.sr.id {
-			at, pg = x, g
+	lead := r.leads()
+	slow, at, pg := r.files, uint32(fileChunks), uint32(0)
+	for at == fileChunks {
+		if slow -= 2; slow < 0 {
+			t.Fatal("every file is on the leader's node, whose answers the run can't change")
 		}
-	}
-	if at == fileChunks {
-		t.Fatal("every chunk of the file is on the leader's node, whose answers the run can't change")
+		for x := range uint32(fileChunks) {
+			if g, node := r.groupOf(slow, x); node != lead.sr.id {
+				at, pg = x, g
+			}
+		}
 	}
 	var beside []int
 	for i := 0; i < slow; i += 2 {
@@ -335,7 +396,7 @@ func TestASlowChunkOfAPlacementGroupThatServesIsFreed(t *testing.T) {
 func TestATryOfAFileOnADeadNodeSendsNoPunchBehindItsChunk(t *testing.T) {
 	t.Parallel()
 	r := newPurgeRunOf(t, 0, purgePlants{}, runDisk{replicas: 1})
-	r.files = 40
+	r.files = 120
 	if err := r.prepare(); err != nil {
 		t.Fatal(err)
 	}

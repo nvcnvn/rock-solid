@@ -2,6 +2,7 @@ package node
 
 import (
 	"errors"
+	"math"
 	"slices"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
@@ -74,24 +75,35 @@ func earlyAck(r *nodesRun) error {
 		}
 		return nil
 	}
+	// evict is the time left before the eviction of node 4's session, which it asks for while none is under way: a new leader knows of none
+	// until the owner that waits asks again.
+	asked := core.Tick(0)
+	evict := func() core.Tick {
+		left, c := core.Tick(math.MaxInt64), ctl()
+		if c == nil {
+			return left
+		}
+		ctx := r.s.Node(uint32(r.leader()) + firstVoter).Context()
+		c.Evicting(lease.Now(&ctx), func(_ uint64, _ uint32, _, l core.Tick) { left = l })
+		if left == math.MaxInt64 && r.s.Time() >= asked {
+			asked = r.s.Time() + Interval
+			r.evict()
+		}
+		return left
+	}
 	n4 := r.ns[0].nl.N
 	first := n4.sess.Session()
-	r.evict()
 	if !r.until(60*Interval, func() bool {
-		return n4.sess.Session() != first && n4.sess.Session() != 0 && slices.IndexFunc(r.ns, func(sr *storeRep) bool { return sr.nl.N.table.Version == 0 }) < 0
+		if n4.sess.Session() == first {
+			evict()
+			return false
+		}
+		return n4.sess.Session() != 0 && slices.IndexFunc(r.ns, func(sr *storeRep) bool { return sr.nl.N.table.Version == 0 }) < 0
 	}) {
 		return errors.New("no node took the first fence")
 	}
 	v := ctl().SessionTable().Version
-	r.evict()
-	if !r.until(30*Interval, func() bool {
-		due := false
-		if c := ctl(); c != nil {
-			ctx := r.s.Node(uint32(r.leader()) + firstVoter).Context()
-			c.Evicting(lease.Now(&ctx), func(_ uint64, _ uint32, _, left core.Tick) { due = left < Interval })
-		}
-		return due
-	}) {
+	if !r.until(60*Interval, func() bool { return evict() < Interval }) {
 		return errors.New("the second eviction never came due")
 	}
 	old := r.leader()

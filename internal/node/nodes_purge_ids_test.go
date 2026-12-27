@@ -18,10 +18,8 @@ func lateAnswer(t *testing.T, p purgePlants) error {
 	if err := r.prepare(); err != nil {
 		return err
 	}
-	dm, a := r.leader()
-	if a == nil {
-		return errors.New("no leader")
-	}
+	dm := r.leads()
+	_, a := r.leader()
 	d, ctx := dm.dl.D, dm.l.Context()
 	slot := -1
 	for i, m := range d.metas {

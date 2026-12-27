@@ -35,11 +35,11 @@ type tapped struct {
 }
 
 func newPurgeTap(t *testing.T, p purgePlants) *purgeTap {
-	return newPurgeTapOf(t, p, runDisk{replicas: 1})
+	return newPurgeTapOf(t, 0, p, runDisk{replicas: 1})
 }
 
-func newPurgeTapOf(t *testing.T, p purgePlants, d runDisk) *purgeTap {
-	r := &purgeTap{purgeRun: newPurgeRunOf(t, 0, p, d), ids: map[core.RequestID]tapped{}}
+func newPurgeTapOf(t *testing.T, seed uint64, p purgePlants, d runDisk) *purgeTap {
+	r := &purgeTap{purgeRun: newPurgeRunOf(t, seed, p, d), ids: map[core.RequestID]tapped{}}
 	r.files = 0
 	r.begin = func(dm *devMachine) {
 		r.mark(dm)
@@ -200,7 +200,7 @@ func (r *purgeTap) holds(i int) (ok bool) {
 
 // others are the storage nodes that do not lead the filesystem group.
 func (r *purgeTap) others() (ids []uint32) {
-	lead, _ := r.leader()
+	lead := r.leads()
 	for _, sr := range r.ns {
 		if sr.id != lead.sr.id {
 			ids = append(ids, sr.id)
@@ -232,6 +232,9 @@ func (r *purgeTap) stays() bool {
 func TestConformScriptedPurgeDeadNode(t *testing.T) {
 	t.Parallel()
 	r := newPurgeTap(t, purgePlants{})
+	if !r.until(settleWithin, func() bool { return r.voters() == 3 }) {
+		t.Fatal("the filesystem group never had three voters")
+	}
 	up := r.others()
 	files := append(r.place(1, up[0]), r.place(2, up[1])...)
 	for _, i := range files {

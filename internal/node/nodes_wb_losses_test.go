@@ -130,7 +130,7 @@ func TestAReadFailingWithNoLossHeldFailsTheWriteBackRun(t *testing.T) {
 // it, or sync clean: the write-back run fails, as nothing excuses that silence.
 func TestASessionsEndThatNotesNoLossFailsTheWriteBackRun(t *testing.T) {
 	budget := seeds.Budget{Seeds: plantBudget}
-	if !seeds.Catch(t, &budget, 5, seeds.For(5, 8), func(seed uint64) (bool, error) {
+	if !seeds.Catch(t, &budget, 5, seeds.For(10, 20), func(seed uint64) (bool, error) {
 		w := newWbRun(t, seed)
 		w.endPause = 2 * meta.SessionLease
 		w.g.PlantLeftForgetsLoss()

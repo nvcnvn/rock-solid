@@ -7,6 +7,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/meta"
 	"github.com/nvcnvn/rock-solid/internal/ops"
 )
 
@@ -27,27 +28,14 @@ func twoDisksDownSweep(t *testing.T, seed uint64, p purgePlants) (left int, err 
 	}) {
 		return 0, fmt.Errorf("at %d the pool never had three copies: %s", r.s.Time(), r.unsettled())
 	}
-	down := []uint32{1, 2}
-	for i, n := range []uint32{r.ns[0].id, r.ns[1].id} {
-		if got := c.Disks()[down[i]-1].Node; got != n {
-			return 0, fmt.Errorf("disk %d is node %d's, not node %d's", down[i], got, n)
-		}
+	for epoch := uint64(0); epoch != c.Table().Epoch; { // no placement group is being moved
+		epoch = c.Table().Epoch
+		r.until(5*Interval, func() bool { return c.Table().Epoch != epoch })
 	}
-	pgs := c.Table().Pools[0].PGs
-	stops := func(id core.ChunkID) bool {
-		ms := pgs[core.PGIndexOf(id.Hash(), uint32(len(pgs)))].Members
-		return !slices.ContainsFunc(down, func(d uint32) bool {
-			return !slices.ContainsFunc(ms, func(m chunkstore.Member) bool { return m.Disk == d })
-		})
+	diskOf := func(node uint32) uint32 {
+		return uint32(slices.IndexFunc(c.Disks(), func(d meta.DiskEntry) bool { return d.Node == node })) + 1
 	}
-	var stuck, healthy []core.ChunkID
-	for _, id := range r.chunks() {
-		if stops(id) {
-			stuck = append(stuck, id)
-		} else {
-			healthy = append(healthy, id)
-		}
-	}
+	down := []uint32{diskOf(r.ns[0].id), diskOf(r.ns[1].id)}
 	held := func(ids []core.ChunkID) (n int) {
 		for _, id := range ids {
 			holds := false
@@ -66,21 +54,49 @@ func twoDisksDownSweep(t *testing.T, seed uint64, p purgePlants) (left int, err 
 	if !r.until(settleWithin, func() bool { d, _ := r.deleting(); return d.Acked }) {
 		return 0, fmt.Errorf("at %d the deletion is not acknowledged", r.s.Time())
 	}
-	const away = 60 * Interval
+	pgs := c.Table().Pools[0].PGs
+	stops := func(id core.ChunkID) bool {
+		ms := pgs[core.PGIndexOf(id.Hash(), uint32(len(pgs)))].Members
+		return !slices.ContainsFunc(down, func(d uint32) bool {
+			return !slices.ContainsFunc(ms, func(m chunkstore.Member) bool { return m.Disk == d })
+		})
+	}
+	var stuck, healthy []core.ChunkID
+	for _, id := range r.chunks() {
+		if stops(id) {
+			stuck = append(stuck, id)
+		} else {
+			healthy = append(healthy, id)
+		}
+	}
+	// Shorter than chunkstore.DegradedRefillAfter on the fastest clock, past which other disks take the stopped groups.
+	const away = 45 * Interval
 	back := r.s.Time() + away
 	r.s.CrashFor(r.ns[0].id, away)
-	// Which of its two drives is disk 2 is the order their formats ended in.
 	silent := r.ns[1].dms[slices.IndexFunc(r.ns[1].dms, func(dm *devMachine) bool { return dm.dl.D.Replica().Disk() == down[1] })]
 	r.hold = func(dm *devMachine, _ *core.Action) bool { return dm == silent }
 	r.until(away/3, func() bool { return false })
-	r.s.Reboot(r.ns[2].id)
-	named := func() (l *ops.SweepLeft, ok bool) {
-		if d := r.ns[2].dms[0].dl.D; d != nil {
-			l = d.sweepLeft(r.s.Node(r.ns[2].id).Context().Now)
-		}
-		return l, l != nil && l.ForUs >= 10*Interval && slices.Contains(stuck, core.ChunkID{Volume: 1, Inode: core.InodeID(l.Inode), Index: l.Chunk})
+	var before []*Device
+	for _, dm := range r.ns[2].dms {
+		before = append(before, dm.dl.D)
 	}
-	r.until(back-Interval-r.s.Time(), func() bool { _, ok := named(); return ok && held(healthy) == 0 })
+	r.s.Reboot(r.ns[2].id)
+	// named is a stopped group's chunk that the facts of the restarted node's disk say its sweep waits for, or what they say instead.
+	named := func() (l *ops.SweepLeft, ok bool) {
+		for _, sr := range r.ns[2:] {
+			for _, dm := range sr.dms {
+				if d := dm.dl.D; d != nil && !slices.Contains(before, d) {
+					if x := d.sweepLeft(r.s.Node(sr.id).Context().Now); x != nil {
+						if l = x; l.ForUs >= 10*Interval && slices.Contains(stuck, core.ChunkID{Volume: 1, Inode: core.InodeID(l.Inode), Index: l.Chunk}) {
+							return l, true
+						}
+					}
+				}
+			}
+		}
+		return l, false
+	}
+	r.until(back-Interval-r.s.Time(), func() bool { _, ok := named(); return ok && held(healthy) == 0 && held(stuck) == len(stuck) })
 	left = held(healthy)
 	if n := held(stuck); n != len(stuck) || r.recordGone() {
 		return left, fmt.Errorf("at %d %d of %d chunks of the stopped groups are held, the volume's record gone: %v", r.s.Time(), n, len(stuck), r.recordGone())

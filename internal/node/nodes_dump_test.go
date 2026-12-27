@@ -197,8 +197,9 @@ func (f *factsRing) write(b []byte) []byte {
 			return fmt.Appendf(b, "no facts written: %v\n", err)
 		}
 		f.dir = dir
-		f.r.t.Cleanup(func() {
-			if !f.r.t.Failed() {
+		t := f.r.t
+		t.Cleanup(func() { // holds no run, which a scan has many of
+			if !t.Failed() {
 				os.RemoveAll(dir)
 			}
 		})

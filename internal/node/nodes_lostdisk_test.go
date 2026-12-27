@@ -214,7 +214,7 @@ func (r *lostRun) run() error {
 // mid-copy, with and without another disk hanging with a copy on its way.
 func TestADiskLostMidCopyLeavesNoChunkOfADeletedVolume(t *testing.T) {
 	copied, hung := 0, 0
-	seeds.Run(t, 0, 10, func(seed uint64) {
+	run := func(seed uint64) {
 		r := newLostRun(t, seed)
 		if err := r.run(); err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
@@ -225,8 +225,9 @@ func TestADiskLostMidCopyLeavesNoChunkOfADeletedVolume(t *testing.T) {
 				hung++
 			}
 		}
-	})
-	if seeds.Default() && (hung == 0 || hung == copied) {
+	}
+	seeds.Run(t, 0, 10, run)
+	if !seeds.Meet(t, 10, seeds.For(17, 40), func() bool { return hung != 0 && hung != copied }, run) {
 		t.Fatalf("%d seeds lost the disk mid-copy, %d of them with another disk hung", copied, hung)
 	}
 	t.Logf("%d seeds lost the disk mid-copy, %d of them with another disk hung", copied, hung)
