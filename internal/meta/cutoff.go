@@ -33,17 +33,20 @@ func lately(now, heard core.Tick) bool { return now-min(heard, now) < heardWithi
 // within node_down_after, or it stood still, which may have cost it its connections; a Resumed says so where the clocks stood still with it. The one of two storage nodes that dies is
 // half of them, and a lone voter is its own majority. The step timer has it called every StepInterval.
 func (h *CtlHost) hearing(ctx *core.Context) {
-	near, all := 0, 0
+	near, all, nearAny, any := 0, 0, 0, 0
 	for _, n := range h.nodes {
-		if len(n.loops) > 0 && ctx.Now-n.heard < chunkstore.NodeDownAfter {
-			all++
-			if lately(ctx.Now, n.heard) {
-				near++
-			}
+		if ctx.Now-n.heard >= chunkstore.NodeDownAfter {
+			continue
 		}
+		in, disks := 0, min(len(n.loops), 1)
+		if lately(ctx.Now, n.heard) {
+			in = 1
+		}
+		near, all, nearAny, any = near+in*disks, all+disks, nearAny+in, any+1
 	}
 	was, now := h.judged, lease.Now(ctx)
 	h.judged = now
+	h.wait.look(was, now, nearAny, any)
 	if was.Boot != 0 && !lately(now.Boot, was.Boot) || !h.inTouch(ctx) || 2*near < all {
 		h.cutOff(ctx)
 	} else if h.ctl != nil {

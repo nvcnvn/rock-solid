@@ -81,13 +81,12 @@ func TestANewLeaderSizesNoPoolBeforeTheRecordsNodesSpeak(t *testing.T) {
 			if an, ok := r.command(l, 3, Admin{Op: AdminPool, Pool: 2}); !ok || !strings.Contains(an.Refused, "hear from node 4, which") {
 				t.Errorf("with node 4 dead: answered %v, refused %q", ok, an.Refused)
 			}
-			for range chunkstore.NodeDownAfter/StepInterval + 1 {
+			r.eachSecond(doubtFor, func() {
 				r.reportAt(l, drives(2, 1, 1))
 				r.reportAt(l, drives(3, 1, 1))
-				r.run(StepInterval)
-			}
+			})
 			if an, ok := r.command(l, 4, Admin{Op: AdminPool, Pool: 2}); !ok || an.Refused != "" {
-				t.Errorf("with node 4 dead for node_down_after: answered %v, refused %q", ok, an.Refused)
+				t.Errorf("with node 4 dead for as long as a live node may take: answered %v, refused %q", ok, an.Refused)
 			}
 			continue
 		}
@@ -97,9 +96,11 @@ func TestANewLeaderSizesNoPoolBeforeTheRecordsNodesSpeak(t *testing.T) {
 		if an, ok := r.command(l, 3, Admin{Op: AdminPool, Pool: 2}); !ok || !strings.Contains(an.Refused, ErrDrivesPending.Error()+": 3 drives of node 2 still being read") {
 			t.Errorf("once the nodes spoke: answered %v, refused %q", ok, an.Refused)
 		}
-		for n := uint32(2); n <= 4; n++ {
-			r.reportAt(l, drives(n, 4, 4))
-		}
+		r.eachSecond(doubtFor, func() {
+			for n := uint32(2); n <= 4; n++ {
+				r.reportAt(l, drives(n, 4, 4))
+			}
+		})
 		if an, ok := r.command(l, 4, Admin{Op: AdminPool, Pool: 2}); !ok || an.Refused != "" || r.pgCount(2) != chunkstore.PGCountFor(12, 3) {
 			t.Errorf("once the drives joined: answered %v, refused %q, %d PGs", ok, an.Refused, r.pgCount(2))
 		}
@@ -109,9 +110,11 @@ func TestANewLeaderSizesNoPoolBeforeTheRecordsNodesSpeak(t *testing.T) {
 // A node whose disks are all removed for good may never come back, so a new leader waits for none of its reports.
 func TestANewLeaderDoesNotWaitForANodeOfLostDisks(t *testing.T) {
 	r, l := failedOver(t, func(n uint32) *NodeReport { return drives(n, 1, 1) }, false)
-	r.reportAt(l, drives(2, 1, 1))
-	r.reportAt(l, drives(3, 1, 1))
 	r.removeDisk(4, 1)
+	r.eachSecond(doubtFor, func() {
+		r.reportAt(l, drives(2, 1, 1))
+		r.reportAt(l, drives(3, 1, 1))
+	})
 	if an, ok := r.command(l, 1, Admin{Op: AdminPool, Pool: 1, Spec: chunkstore.PoolSpec{Replicas: new(2)}}); !ok || an.Refused != "" {
 		t.Errorf("answered %v, refused %q", ok, an.Refused)
 	}

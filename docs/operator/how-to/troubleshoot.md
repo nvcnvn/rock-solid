@@ -237,11 +237,19 @@ deployed. What follows the colon says what each node waits for:
 - `the leader waits up to 5 s to hear from node 11, which may have new drives`: run the command again. With nothing else to wait for, the line
   starts `the pool may get too few placement groups for good`. The control plane has just started, changed its leader or lost touch with the
   nodes, and goes on without a node that says nothing for 5 seconds. If that node is down and is to come back with new drives, start it first.
+- `the leader started or lost touch with the nodes and waits 6 s more for each to speak, as one may have new drives`: run the command again
+  after that. The wait is as long as the leader heard nothing of most nodes, 2 to 8.5 seconds. It starts again each time their connections
+  fail or the leader stands still, but ends once the leader has heard nodes for 17 seconds in all; with
+  connections that fail over and over that took up to 75 seconds in our tests.
+  To make the pool sooner, give `-pg-count`, reckoned as below. A node that has no disk in the cluster yet and is not running then is not
+  waited for: start every node before you make the pool.
+- `the leader hears no storage node, and those that run may have new drives`: no node has reported to the leader for 2 seconds. This does not end by
+  itself. Start the nodes, or mend the network between them and the control plane, then run the command again; or give `-pg-count`.
 
 Of each kind the line names 8 nodes or drives and counts the others. A pool that needs more nodes than there are is refused with `too few
 failure domains`, whatever is still to join: waiting does not help.
 
-To go on without a drive that hangs or stays held, make the pool by hand with the count the finished cluster needs, the
+To go on without a drive that hangs or stays held, or without waiting for the nodes, make the pool by hand with the count the finished cluster needs, the
 smallest power of two that is at least 100 × drives ÷ copies: `rock-solid pool 1 -ctl $CTL -preset rep3 -pg-count 512`
 for 12 drives and three copies.
 

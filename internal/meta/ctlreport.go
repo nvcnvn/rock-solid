@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/lease"
 )
@@ -28,12 +29,16 @@ func (h *CtlHost) report(ctx *core.Context, ev *core.Event, out *CtlHostOutput) 
 		h.nodes = slices.Insert(h.nodes, i, heardNode{})
 	}
 	n := &h.nodes[i]
+	back := !ok || ctx.Now-min(n.heard, ctx.Now) >= chunkstore.NodeDownAfter
 	n.at, n.heard, n.raw, n.loops, n.formatting = ev.Peer, ctx.Now, ctx.Raw, n.loops[:0], h.nr.Formatting
 	n.pending = append(n.pending[:0], h.nr.Pending...)
 	for _, o := range h.nr.Opened {
 		n.loops = append(n.loops, diskLoop{log: o.Log, loop: o.Loop})
 	}
 	h.hearing(ctx)
+	if back {
+		h.wait.back(ctx.Now)
+	}
 	if h.ctl == nil {
 		h.redirect(ctx, ev.Peer, out)
 		return

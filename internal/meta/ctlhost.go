@@ -116,6 +116,7 @@ type CtlHost struct {
 	cut   cuts
 	// judged is when hearing last looked.
 	judged lease.Time
+	wait   nodeWait
 	// starting are the session starts handed to the Control and not yet answered, each with the
 	// loop that asked.
 	starting []starter
@@ -352,6 +353,7 @@ func (h *CtlHost) OnEvent(ctx *core.Context, ev *core.Event, out *CtlHostOutput)
 		if ev.Kind == core.EvResumed {
 			h.leasesResumed(ctx, out)
 			h.cutOff(ctx)
+			h.wait.until = ctx.Now + doubtFor
 		}
 		h.shard.OnEvent(ctx, ev, &h.sout)
 		if h.ctl != nil {

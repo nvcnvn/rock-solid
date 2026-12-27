@@ -56,8 +56,9 @@ const maxNamed = 8
 
 // sized is ErrDrivesPending, saying of each node heard from which drives have yet to join, for a pool whose pg_count the disks
 // known now would set. A drive the record holds a disk of is counted already. A node with a disk that this leader has not heard from
-// may have new drives beside it, so it is waited for too, for NodeDownAfter from the lead. What no wait can mend is refused for itself:
-// an ID no pool may take, a setting spec may not have, and too few failure domains even with all that is waited for.
+// may have new drives beside it, so it is waited for too, for NodeDownAfter from the lead, and one with no disk, which nothing names, while
+// the leader is new to the nodes. What no wait can mend is refused for itself: an ID no pool may take, a setting spec may not have, and
+// too few failure domains even with all that is waited for.
 func (h *CtlHost) sized(id core.PoolID, spec chunkstore.PoolSpec) error {
 	if _, ok := slices.BinarySearchFunc(h.ctl.pools, id, cmpPool); ok || spec.PGCount != nil {
 		return nil
@@ -112,11 +113,18 @@ func (h *CtlHost) sized(id core.PoolID, spec chunkstore.PoolSpec) error {
 		}
 		waits = append(waits, fmt.Sprintf("the leader waits up to %d s to hear from %s, which may have new drives", chunkstore.NodeDownAfter/1_000_000, nodeNames(ns)))
 	}
-	if waits == nil {
-		return nil
-	}
 	if _, err := p.CheckLayout(disks); err != nil {
+		if waits == nil {
+			return err
+		}
 		return fmt.Errorf("%w, counting the drives yet to join", err)
+	}
+	if waits == nil {
+		why, do := h.yetToSpeak()
+		if why == "" {
+			return nil
+		}
+		waits, again = append(waits, why), do+again
 	}
 	return fmt.Errorf("%w: %s; %s", refusal, strings.Join(waits, ", "), again)
 }
@@ -160,9 +168,9 @@ func (m *moreDrives) rest(waits []string) []string {
 }
 
 // unheard is the nodes with a disk in the record that this leader has not heard from within NodeDownAfter, none once it has led for as
-// long and was not cut off itself since.
+// long and was not cut off itself since, or heard its nodes for DoubtMost in all between its cuts.
 func (h *CtlHost) unheard() []uint32 {
-	if h.ctl.now-max(h.ledAt, h.cut.last.Boot) >= chunkstore.NodeDownAfter {
+	if h.ctl.now-max(h.ledAt, h.cut.last.Boot) >= chunkstore.NodeDownAfter || h.wait.touched >= chunkstore.DoubtMost {
 		return nil
 	}
 	var ns []uint32

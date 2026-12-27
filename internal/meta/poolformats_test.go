@@ -49,7 +49,7 @@ func (r *hostRun) pgCount(pool core.PoolID) uint32 {
 // disks call for, not 3's.
 func TestAPoolIsNotSizedWhileDrivesStillFormat(t *testing.T) {
 	r := newHostRun(t)
-	r.lead()
+	r.settled()
 	for n := uint32(2); n <= 4; n++ {
 		r.report(drives(n, 1, 4))
 	}
@@ -148,7 +148,7 @@ func yetToOpen(node uint32, ready int, held ...string) *NodeReport {
 // still waits for them, and gets the PGs that all 12 disks call for.
 func TestAPoolWaitsForTheDrivesANodeHasYetToRead(t *testing.T) {
 	r := newHostRun(t)
-	r.lead()
+	r.settled()
 	for n := uint32(2); n <= 4; n++ {
 		r.report(drives(n, 1, 4))
 	}
@@ -174,7 +174,7 @@ func TestAPoolWaitsForTheDrivesANodeHasYetToRead(t *testing.T) {
 // pool is made once its node no longer waits for it, or with a pg_count. Past 8 such drives it counts the others.
 func TestARefusedPoolNamesTheDriveThatIsHeld(t *testing.T) {
 	r := newHostRun(t)
-	r.lead()
+	r.settled()
 	const held = "/dev/sdb, which is mounted at /mnt/old"
 	r.report(drives(2, 1, 1))
 	r.report(drives(3, 1, 1))
@@ -203,7 +203,7 @@ func TestARefusedPoolNamesTheDriveThatIsHeld(t *testing.T) {
 // so it holds no pool back; a new drive beside it does.
 func TestADiskOfTheClusterThatItsNodeHasYetToOpenHoldsNoPoolBack(t *testing.T) {
 	r := newHostRun(t)
-	r.lead()
+	r.settled()
 	for n := uint32(2); n <= 4; n++ {
 		r.report(drives(n, 2, 2))
 	}
