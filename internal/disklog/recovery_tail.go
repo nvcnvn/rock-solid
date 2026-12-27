@@ -628,7 +628,7 @@ func (r *Recovery) resumeLanes() {
 func (r *Recovery) appendable(seg uint32) (next uint32, ok bool) {
 	next, ok = r.keptEnd(seg)
 	// The lane would append over a hole hiding a lost record, which a replay before the next checkpoint must find again.
-	return next, ok && !slices.ContainsFunc(r.holes, func(h hole) bool { return (h.used || h.inUse) && h.seg == seg })
+	return next, ok && !slices.ContainsFunc(r.holes, func(h hole) bool { return h.used && h.seg == seg })
 }
 
 // newestBefore is the newest LSN a record at a block of used segment seg may have, by those found behind it in its lane.

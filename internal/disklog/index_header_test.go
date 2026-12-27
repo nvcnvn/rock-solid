@@ -2,6 +2,7 @@ package disklog_test
 
 import (
 	"bytes"
+	"errors"
 	"reflect"
 	"slices"
 	"testing"
@@ -59,30 +60,116 @@ func TestALostRecordWhoseOnlyPlaceIsInUseRefusesTheDisk(t *testing.T) {
 	}
 }
 
-// The header of the manifest's record, always past the replay point, reads as the start loads the manifest and fails while it replays. Every start
-// needs that record, so its header stays.
-func TestTheManifestsRecordKeepsAHeaderThatFailsOnceTheLogReplays(t *testing.T) {
-	h, _ := besideLost(t)
-	pos := h.log.Manifest()
-	at := h.geo.LBA(pos.Segment, pos.Block)
-	was := bytes.Clone(h.disk.Durable(at))
-	fails := h.failReads(at)
-	down := h.failWhen
-	h.failWhen = func(a core.Action) core.DiskError {
-		if h.rec == nil || !h.rec.Replaying() {
-			return core.DiskOK
-		}
-		return down(a)
+// As above, but the header of LSN 2 reads, and is rotted. No reader of LSN 2's blocks can use it any more, so its place passes for LSN 3's: the disk opens.
+func TestARottedHeaderInUsePassesForTheOnlyPlaceOfALostRecord(t *testing.T) {
+	h, at := besideLost(t)
+	h.disk.Put(at[3], make([]byte, core.BlockSize))
+	for _, off := range []int{70, 1500, 3000} {
+		h.disk.FlipBit(at[2], off, 0x5a)
 	}
-	for start := 1; start <= 2; start++ {
-		res := h.recover(disklog.ModeOpen)
-		if res.err != nil || !slices.Contains(res.lsns(), pos.LSN+1) {
-			t.Fatalf("start %d: %v", start, res)
-		}
-		if !bytes.Equal(h.disk.Durable(at), was) {
-			t.Fatalf("start %d, %v, wrote over the header of the manifest's record", start, res)
+	for start := 1; start <= 3; start++ {
+		if res := h.recover(disklog.ModeOpen); res.err != nil || !slices.Equal(lostLSNs(res), []uint64{3}) {
+			t.Fatalf("start %d: %v; want LSN 3 alone lost", start, res)
 		}
 		h.crashLanding()
-		fails()
+	}
+}
+
+// LSN 3 holds 180 writes, so its header is two blocks long, and the index sends reads to it. For one start its second block fails its reads, so the first does not
+// decode, but the disk may hold the header whole. The header of the record behind it, which is lost, fails its reads, or reads as zeros, which leaves LSN 3's
+// as the only place that may have held it. The start leaves LSN 3's header alone and opens, or refuses the disk.
+func TestAHeaderInUseWhoseSecondBlockFailsItsReadsIsLeftAlone(t *testing.T) {
+	for _, only := range []bool{false, true} {
+		h := slotHarness(t, 1024, 12, testConfig(0))
+		h.put(disklog.Cold, h.chunkWrite(1, 0, 1, 1))
+		h.submit(disklog.Cold, h.chunkWrite(2, 0, 1, 2))
+		for i := range uint16(180) {
+			h.submit(disklog.Cold, h.chunkWrite(3, i, 1, 3)) // all wait for LSN 2, and go out in one record
+		}
+		h.run()
+		h.put(disklog.Cold, h.chunkWrite(4, 0, 1, 4))
+		at := placesOf(h)
+		if hdr, err := h.headerAt(at[3]); err != nil || hdr.Layout.HeaderBlocks != 2 || len(hdr.Entries) != 180 || h.log.DurableLSN() != 4 {
+			t.Fatalf("LSN 3's header: %d blocks, %d entries, %v; want 2 and 180", hdr.Layout.HeaderBlocks, len(hdr.Entries), err)
+		}
+		checkpointAt(t, h, 3)
+		h.put(disklog.Hot, h.chunkWrite(5, 0, 1, 5))
+		h.crashLanding()
+		h.inUse = []core.LBA{at[1], at[2], at[3], at[3] + 1}
+		was := bytes.Clone(h.disk.Durable(at[3]))
+		bad := []core.LBA{at[3] + 1, at[4]}
+		if only {
+			h.disk.Put(at[4], make([]byte, core.BlockSize))
+			bad = bad[:1]
+		}
+		h.failReads(bad...)
+		res := h.recover(disklog.ModeOpen)
+		if only != (res.err != nil) || !only && !slices.Equal(lostLSNs(res), []uint64{4}) {
+			t.Errorf("no other place %v: %v", only, res)
+		}
+		if !bytes.Equal(h.disk.Durable(at[3]), was) {
+			t.Errorf("no other place %v: %v wrote over the header of LSN 3, which the index sends reads to", only, res)
+		}
+	}
+}
+
+// The header of the manifest's record, always past the replay point, reads as the start loads the manifest and fails while it replays, or that and the first
+// block of the manifest do. Every start needs both, so they stay.
+func TestTheManifestsRecordKeepsAHeaderThatFailsOnceTheLogReplays(t *testing.T) {
+	for blocks := core.LBA(1); blocks <= 2; blocks++ {
+		h, _ := besideLost(t)
+		pos := h.log.Manifest()
+		at := h.geo.LBA(pos.Segment, pos.Block)
+		was := bytes.Clone(h.read(at, 2))
+		fails := h.failReads([]core.LBA{at, at + 1}[:blocks]...)
+		down := h.failWhen
+		h.failWhen = func(a core.Action) core.DiskError {
+			if h.rec == nil || !h.rec.Replaying() {
+				return core.DiskOK
+			}
+			return down(a)
+		}
+		for start := 1; start <= 2; start++ {
+			res := h.recover(disklog.ModeOpen)
+			if res.err != nil || !slices.Contains(res.lsns(), pos.LSN+1) {
+				t.Fatalf("%d blocks, start %d: %v", blocks, start, res)
+			}
+			if !bytes.Equal(h.read(at, 2), was) {
+				t.Fatalf("%d blocks, start %d, %v, wrote over the manifest's record", blocks, start, res)
+			}
+			h.crashLanding()
+			fails()
+		}
+	}
+}
+
+// Three manifests lie end to end, and the disk starts from the second, as no segment header names the third yet. The first is lost in turn with the third,
+// each past the replay point. No start needs a block of either, so the disk opens, and the record stays lost once its header reads well.
+func TestARecordBesideTheManifestsIsInUseByNone(t *testing.T) {
+	for _, lost := range []int{0, 2} {
+		h := slotHarness(t, 1024, 12, testConfig(0))
+		var lsns []uint64
+		for i := uint32(1); i <= 3; i++ {
+			h.put(disklog.Hot, h.chunkWrite(i, 0, 1, uint64(i)))
+			if i < 3 {
+				checkpointAt(t, h, 1)
+			} else if err := errors.Join(h.log.BeginCheckpoint([]disklog.CheckpointIndex{{Owner: indexOwner, ReplayLSN: 1}}), h.log.EndCheckpoint(&h.ctx, &h.out)); err != nil {
+				t.Fatal(err)
+			}
+			h.absorb()
+			h.run()
+			lsns = append(lsns, h.log.Manifest().LSN)
+		}
+		h.put(disklog.Hot, h.chunkWrite(4, 0, 1, 4))
+		at := placesOf(h)
+		h.crashLanding()
+		heal := h.failReads(at[lsns[lost]])
+		for start := 1; start <= 3; start++ {
+			if res := h.recover(disklog.ModeOpen); res.err != nil || res.manifest.LSN != lsns[1] || !slices.Equal(lostLSNs(res), []uint64{lsns[lost]}) {
+				t.Fatalf("manifests %v, start %d: %v; want LSN %d alone lost", lsns, start, res, lsns[lost])
+			}
+			h.crashLanding()
+			heal()
+		}
 	}
 }
