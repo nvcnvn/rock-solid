@@ -160,3 +160,15 @@ func TestEveryStepButARekeyHasAKind(t *testing.T) {
 		}
 	}
 }
+
+// A session whose opens had no answer, and that did nothing else before its fence, is no node, unless the trace holds no other.
+func TestASessionThatOnlySentOpensIsLeftOut(t *testing.T) {
+	alone := []trace.Record{rec(7, trace.FileOpening, 0, 0), rec(7, trace.FileFenced, 0, 0)}
+	m, err := module("m", append(alone[:2:2], rec(8, trace.FileOpening, 0, 0), rec(8, trace.FileOpened, 0, 0), rec(9, trace.FileOpening, 0, 0), rec(9, trace.FileWrote, 100, 1)))
+	if err != nil || !strings.Contains(m, `TNodes == {"s8", "s9"}`) || strings.Contains(m, `"s7"`) {
+		t.Errorf("%v\n%s", err, m)
+	}
+	if m, err = module("m", alone); err != nil || !strings.Contains(m, `TNodes == {"s7"}`) {
+		t.Errorf("%v\n%s", err, m)
+	}
+}

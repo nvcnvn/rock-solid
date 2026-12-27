@@ -214,6 +214,7 @@ func module(name string, recs []trace.Record) (string, error) {
 	var nodes, out []string
 	var ino uint64
 	count := map[trace.FileStep]int{}
+	acts := map[string]bool{}
 	recs = slices.Clone(recs)
 	for _, r := range recs {
 		if r.Name != trace.OutFile {
@@ -227,9 +228,18 @@ func module(name string, recs []trace.Record) (string, error) {
 		case ino != f:
 			return "", fmt.Errorf("a trace of two files, %#x and %#x", ino, f)
 		}
-		if n := node(r.Fields[1]); !slices.Contains(nodes, n) {
+		n := node(r.Fields[1])
+		if !slices.Contains(nodes, n) {
 			nodes = append(nodes, n)
 		}
+		if step := trace.FileStep(r.Fields[2]); step != trace.FileOpening && step != trace.FileFenced {
+			acts[n] = true
+		}
+	}
+	// A session that only sent opens and heard of none may have opened the file or not, at every later line: k of them are 2^k states a
+	// line. An open that never lands is a behavior of the spec too, so leaving them out can fail a good trace but pass no bad one.
+	if len(acts) > 0 {
+		nodes = slices.DeleteFunc(nodes, func(n string) bool { return !acts[n] })
 	}
 	// Who sent a Txn again is of the purge model's traces alone.
 	recs = slices.DeleteFunc(recs, func(r trace.Record) bool {
