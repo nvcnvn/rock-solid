@@ -21,9 +21,8 @@ func startsLosing(t *testing.T, h *harness, n int, durable uint64, lost ...uint6
 	}
 }
 
-// Blocks 0 and 1 of a slot segment are bad, so recovery writes nothing before the store's index says what the segment is, and it asks the
-// store only past a lost record. A free block that fails its reads then waits, as it needs no write yet, and so does a dead header there of a
-// record that a checkpoint has passed since. With a record lost the store is asked, and the block is written over at once.
+// Blocks 0 and 1 of a slot segment are bad, so recovery writes nothing before the store's index says what the segment is. It asks the store
+// also when a free block that fails its reads, or a dead header there of a record that a checkpoint has passed since, is all it writes over.
 func TestABadFreeBlockBesideABadSlotHeadOpens(t *testing.T) {
 	for _, c := range []string{"nothing lost", "a lost record", "a lost record and a torn round", "one lost before the checkpoint"} {
 		t.Run(c, func(t *testing.T) {

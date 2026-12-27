@@ -153,6 +153,50 @@ func TestADroppedRoundItsStartCouldNotReadDoesNotComeBack(t *testing.T) {
 	}
 }
 
+// commit_depth 2. LSN 2 is a whole chunk in a slot, and block 1 of its segment, chunk data, is bad or not. A power cut drops the round of
+// LSN 5 and lands the one of LSN 6 behind it, which nobody acknowledged, and whose header fails its reads at the next start. The start opens,
+// and the disk serves a write that takes LSN 5, or two in the other lane. Then the header reads well, and its write does not come back.
+func TestADroppedRoundBesideABadSlotHeadDoesNotComeBack(t *testing.T) {
+	for _, bad := range []bool{false, true} {
+		for _, lane := range []disklog.Stream{disklog.Hot, disklog.Cold} {
+			cfg := testConfig(0)
+			cfg.CommitDepth = 2
+			h := slotHarness(t, 4096, 8, cfg)
+			h.put(disklog.Hot, h.chunkWrite(0, 0, 1, 1))
+			h.put(disklog.Hot, h.whole(7, 7, chunkData(7, 7)))
+			h.put(disklog.Hot, h.chunkWrite(1, 0, 1, 2))
+			h.put(disklog.Hot, h.chunkWrite(2, 0, 1, 2))
+			slot := h.geo.SlotLBA(uint32(uint64(h.eventsOf(disklog.Durable)[1].Entries[0].Segment)), 0) + 1
+			end := placesOf(h)[4] + 2
+			h.submit(disklog.Hot, h.chunkWrite(3, 0, 1, 2))
+			h.submit(disklog.Hot, h.chunkWrite(4, 0, 1, 3))
+			h.stepWrites()
+			h.crashLanding(end+2, end+3)
+			if isZeroBlock(h.read(end+2, 1)) || !isZeroBlock(h.read(end, 1)) {
+				t.Fatal("the cut did not land LSN 6 alone")
+			}
+			fail := []core.LBA{end + 2}
+			if bad {
+				fail = append(fail, slot)
+			}
+			h.failReads(fail...)
+			if res := h.reopen(); res.durable != 4 || len(res.lostRecords) != 0 || (len(res.slotHeads) != 0) != bad {
+				t.Fatalf("bad %v start 1: %v, slot heads %v; want LSN 4 and none lost", bad, res, res.slotHeads)
+			}
+			h.put(lane, h.chunkWrite(90, 0, 1, 90))
+			if lane == disklog.Cold {
+				h.put(lane, h.chunkWrite(91, 0, 1, 91))
+			}
+			acked := h.log.DurableLSN()
+			h.crashLanding()
+			h.failReads(fail[1:]...)
+			if res := h.recover(disklog.ModeOpen); res.err != nil || res.durable != acked || res.holds(4) {
+				t.Errorf("bad %v lane %d, start 2: %v; want LSN %d and no write of the dropped round", bad, lane, res, acked)
+			}
+		}
+	}
+}
+
 // commit_depth 2. A power cut lands the round of LSN 4 whole and of the one behind it, LSN 5, the header alone, so a start keeps LSN 4 and
 // a mark that puts the write of LSN 5 in doubt. At the next start the headers of LSN 2 and LSN 4 fail their reads: LSN 2 is lost and the
 // log ends at LSN 3, in front of the mark. Then both read well: the disk opens with the write that has taken LSN 4 since.

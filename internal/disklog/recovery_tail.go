@@ -521,12 +521,10 @@ func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
 		}
 	}
 	ends, unknown, kept := r.keptEnds(), r.lostUnknown(), map[core.LBA]bool{}
-	// Whether a slot segment is one still, the caller's index says, which LostFound asks before the first write.
-	unasked := len(r.unproven) > 0 && len(r.lost) == 0
 	for i := range r.holes {
 		switch h := &r.holes[i]; {
-		case unknown || unasked && (h.unread || h.dead != 0):
-			// PassLost writes over it, or it waits for a start that may.
+		case unknown:
+			// PassLost writes over it.
 			kept[r.sb.LBA(h.seg, h.block)] = true
 		case h.unread:
 			// Behind a blank (dropPastBlanks), so no acknowledged record: one of a round in flight would read well at a later start.
@@ -541,7 +539,8 @@ func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
 			r.erase = append(r.erase, f)
 		}
 	}
-	if len(r.lost) > 0 || len(r.erase) > 0 && unasked {
+	// Whether a slot segment is one still, the caller's index says, which LostFound asks before the first write.
+	if len(r.lost) > 0 || len(r.erase) > 0 && len(r.unproven) > 0 {
 		r.phase = recLost
 		out.Events = append(out.Events, Event{Kind: LostFound, LSN: r.Lost()})
 		return
