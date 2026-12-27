@@ -520,18 +520,25 @@ func (r *Recovery) overwrite(slot int, f foundHeader, buf core.IOBuf, out *Outpu
 // acknowledged before a block of it rotted.
 func (r *Recovery) Doubted() []Entry { return append(slices.Clip(r.doubted), r.marked...) }
 
-// headerOnly takes a segment header whose read with block 1 failed and alone did not: block 1
-// reads as zeros and is kept in unread, as a replay window's block that fails alone is. A first
+// headerOnly takes a segment header whose read with block 1 failed and alone did not, with block 1 read alone too. Failing
+// again, block 1 reads as zeros and is kept in unread, as a replay window's block that fails alone is. A first
 // block with no segment header's magic may be a slot's chunk data, and its block 1 that slot's.
-func (r *Recovery) headerOnly(ctx *core.Context, slot int, out *Output) {
-	img, lba := ctx.Pool.Bytes(r.hdrBufs[slot]), r.sb.LBA(r.slotSeg[slot], 1)
-	clear(img[core.BlockSize : 2*core.BlockSize])
+func (r *Recovery) headerOnly(ctx *core.Context, slot int, err core.DiskError, out *Output) {
+	img, lba := ctx.Pool.Bytes(r.hdrBufs[slot])[:2*core.BlockSize], r.sb.LBA(r.slotSeg[slot], 1)
+	copy(img[core.BlockSize:], img[:core.BlockSize])
+	copy(img, r.headAlone[slot])
+	r.headAlone[slot] = nil
+	if err == core.DiskOK {
+		r.onHeader(ctx, slot, out)
+		return
+	}
+	clear(img[core.BlockSize:])
 	r.unread = append(r.unread, lba)
 	if string(img[:len(segmentMagic)]) != segmentMagic {
 		r.slotHeads = append(r.slotHeads, lba)
 	}
 	if r.unreadErr == nil {
-		r.unreadErr = core.DiskIO
+		r.unreadErr = err
 	}
 	r.onHeader(ctx, slot, out)
 }

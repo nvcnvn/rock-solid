@@ -154,6 +154,7 @@ type Recovery struct {
 	hdrBufs   []core.IOBuf
 	slotSeg   []uint32
 	headAgain []uint32
+	headAlone [][]byte // block 0 read alone, until block 1 is
 	nextSeg   uint32
 	hdrsDone  uint32
 	win       []window
@@ -249,7 +250,7 @@ func Recover(ctx *core.Context, cfg Config, diskBlocks uint64, mode Mode, firstI
 	}
 	r := &Recovery{cfg: cfg, mode: mode, diskBlocks: diskBlocks, nextIO: firstIO, phase: recSuperblock, nextSeq: 1}
 	r.hdrBufs = make([]core.IOBuf, cfg.ReadDepth)
-	r.slotSeg, r.headAgain = make([]uint32, cfg.ReadDepth), make([]uint32, cfg.ReadDepth)
+	r.slotSeg, r.headAgain, r.headAlone = make([]uint32, cfg.ReadDepth), make([]uint32, cfg.ReadDepth), make([][]byte, cfg.ReadDepth)
 	r.maxHeader = uint32(min(maxRec, MaxSegmentBytes/core.BlockSize))
 	err := poolFits(ctx.Pool, RecoveryBytes(cfg))
 	for i := 0; err == nil && i < len(r.hdrBufs); i++ {
@@ -357,12 +358,15 @@ func (r *Recovery) OnEvent(ctx *core.Context, ev *core.Event, out *Output) {
 		}
 	case ioHeaderOnly:
 		if ev.Err == core.DiskOK {
-			r.headerOnly(ctx, p.slot, out)
-			return
+			r.headAlone[p.slot] = slices.Clone(ctx.Pool.Bytes(r.hdrBufs[p.slot])[:core.BlockSize])
 		}
 		r.issue(ioSecond, p.slot, core.Action{Kind: core.ActDiskRead, LBA: r.sb.LBA(r.slotSeg[p.slot], 1), Buf: r.hdrBufs[p.slot], Len: core.BlockSize}, out)
 		return
 	case ioSecond:
+		if r.headAlone[p.slot] != nil {
+			r.headerOnly(ctx, p.slot, ev.Err, out)
+			return
+		}
 		r.headerUnread(ctx, p.slot, ev.Err, out)
 		return
 	}
