@@ -87,8 +87,8 @@ func (r *Recovery) hold(x *laneScan, merge bool) {
 	x.hasHead = false
 }
 
-// checkSlots reads each slot a held record writes and checks every block against its checksum;
-// a record with a bad chunk block, which no header named durable, is torn.
+// checkSlots reads each slot a held record writes and checks every block against its checksum, up to the first
+// that fails its read; a record with a bad chunk block, which no header named durable, is torn.
 func (r *Recovery) checkSlots(ctx *core.Context, h *heldRecord, out *Output) readState {
 	if h.d.rot || h.d.rebuilt {
 		return readBad
@@ -103,12 +103,15 @@ func (r *Recovery) checkSlots(ctx *core.Context, h *heldRecord, out *Output) rea
 			continue
 		}
 		pos := uint32(e.Slot) * core.BlocksPerChunk
+		if r.isUnread(e.Segment, pos, pos+core.BlocksPerChunk) {
+			return readBad
+		}
 		img, ok := r.need(ctx, w, e.Segment, pos, core.BlocksPerChunk, out)
 		if !ok {
 			return readPending
 		}
 		for b := range uint16(core.BlocksPerChunk) {
-			if at := pos + uint32(b); core.CRC32C(img[int(b)*core.BlockSize:][:core.BlockSize]) != h.d.SlotCRC(h.checked, b) || r.isUnread(e.Segment, at, at+1) {
+			if core.CRC32C(img[int(b)*core.BlockSize:][:core.BlockSize]) != h.d.SlotCRC(h.checked, b) {
 				return readBad
 			}
 		}
@@ -203,11 +206,13 @@ func (r *Recovery) onBlock(ctx *core.Context, w int, err core.DiskError, out *Ou
 			r.unreadErr = err
 		}
 	}
-	if win.next++; win.next < win.n {
+	// One bad block settles a slot (checkSlots), and each more may take a drive seconds to fail.
+	settled := err != core.DiskOK && r.phase == recReplay && w == len(r.lanes)
+	if win.next++; win.next < win.n && !settled {
 		r.readOne(w, out)
 		return
 	}
-	win.busy, win.valid = false, true
+	win.busy, win.valid = false, !settled
 	r.pump(ctx, out)
 }
 
