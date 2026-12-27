@@ -17,6 +17,10 @@ type foundHeader struct {
 	repeat  bool
 	// headerless is set for a record under no segment header of its own.
 	headerless, unread bool
+	// blank is set for a place that read as no header, as the end of a lane does.
+	blank bool
+	// hi is the newest LSN a record at a place recovery may erase may have, 0 where nothing bounds it yet.
+	hi uint64
 	// mark is the record's header marked, which recovery writes in place of erasing it.
 	mark []byte
 	// proof is the header marked in doubt: endReplay writes it when the header names an LSN durable, of a lost record or of
@@ -334,7 +338,7 @@ func (r *Recovery) badHeader(s int, seg, pos uint32, rot uint64, img []byte) {
 		}
 	}
 	r.holes = append(r.holes, h)
-	r.halves = append(r.halves, foundHeader{segment: seg, block: pos})
+	r.halves = append(r.halves, foundHeader{segment: seg, block: pos, hi: h.hi})
 }
 
 // openHole is the hi of a hole no header after it in its lane bounds yet.
@@ -423,7 +427,14 @@ func wasHeader(b []byte, logID uint64, index uint32) bool {
 func (r *Recovery) Quarantined() []uint32 { return r.quarantined }
 
 // Erased is the number of record headers past the durable end that recovery erased.
-func (r *Recovery) Erased() int { return len(r.erase) }
+func (r *Recovery) Erased() (n int) {
+	for _, f := range r.erase {
+		if !f.blank {
+			n++
+		}
+	}
+	return n
+}
 
 // Headerless is the LSN of the first record recovery dropped as a round in flight with no header of
 // its segment before it, 0 for none: a power cut leaves that, and so does damage to a header that
@@ -560,15 +571,32 @@ func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
 		}
 	}
 	for _, f := range r.halves {
-		if next, ok := ends(f.segment); ok && f.block >= next && !kept[r.sb.LBA(f.segment, f.block)] {
-			// A header past the log's end that did not decode, as a power cut landing part of it or a
-			// misread leaves, would read whole again at a later start, as a dropped round's LSN given
-			// out again, or completed by a round writing the same bytes over the part that is missing.
+		if r.segs[f.segment].state != segUsed || kept[r.sb.LBA(f.segment, f.block)] {
+			continue
+		}
+		hi := r.newestBefore(f.segment, f.block)
+		if f.hi != 0 {
+			hi = min(hi, f.hi)
+		}
+		if f.hi = hi; hi <= r.durable {
+			if f.blank && r.lostIn(f, 0) {
+				r.asks = append(r.asks, f)
+			}
+			continue
+		}
+		// A header past the log's end that did not decode, as a power cut landing part of it or a
+		// misread leaves, would read whole again at a later start, as a dropped round's LSN given
+		// out again, or completed by a round writing the same bytes over the part that is missing.
+		// So would one the drive returned other bytes for and no error, and nothing tells that from the end of a lane.
+		if _, ok := ends(f.segment); ok {
 			r.erase = append(r.erase, f)
+		} else {
+			r.asks = append(r.asks, f)
 		}
 	}
-	// Whether a slot segment is one still, the caller's index says, which LostFound asks before the first write.
-	if len(r.lost) > 0 || len(r.erase) > 0 && len(r.unproven) > 0 {
+	// What a slot segment is, or a place in a segment whose newest record was not found, the caller's index says, which LostFound asks before the
+	// first write.
+	if len(r.lost) > 0 || len(r.asks) > 0 || len(r.unproven) > 0 && (len(r.erase) > 0 || len(r.healing) > 0) {
 		r.phase = recLost
 		out.Events = append(out.Events, Event{Kind: LostFound, LSN: r.Lost()})
 		return
@@ -598,6 +626,21 @@ func (r *Recovery) appendable(seg uint32) (next uint32, ok bool) {
 	next, ok = r.keptEnd(seg)
 	// The lane would append over a hole hiding a lost record, which a replay before the next checkpoint must find again.
 	return next, ok && !slices.ContainsFunc(r.holes, func(h hole) bool { return (h.used || h.inUse) && h.seg == seg })
+}
+
+// newestBefore is the newest LSN a record at a block of used segment seg may have, by those found behind it in its lane.
+func (r *Recovery) newestBefore(seg, block uint32) uint64 {
+	lane := r.scanLane(int(seg))
+	if lane < 0 {
+		return 0
+	}
+	hi := uint64(openHole)
+	for _, t := range r.lanes[lane].tail {
+		if t.lsn != 0 && (t.seg == seg && t.end > block || r.segs[t.seg].seq > r.segs[seg].seq) {
+			hi = min(hi, t.lsn-1)
+		}
+	}
+	return hi
 }
 
 // keptEnds is keptEnd, worked out once a segment.

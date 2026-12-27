@@ -32,6 +32,7 @@ The files in reading order, each with its sections:
 - [Wire messages](wire-messages.md)
 - [On-disk format](on-disk-format.md)
   - [Disk recovery](disk-recovery.md)
+  - [Lost records stay lost](lost-records.md): What a start writes before the log opens
 - [The LSM tree](lsm-tree.md)
 - [Log space and cleaning](log-cleaning.md)
   - Why one log

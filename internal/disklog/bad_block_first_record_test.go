@@ -266,8 +266,7 @@ func TestABadBlockOfAZeroChunkInASlotPutsItInDoubt(t *testing.T) {
 
 // A flush that fails with nothing written before it names no block.
 func TestAFailedLastFlushThatWroteNothingNamesNoBlock(t *testing.T) {
-	h := slotHarness(t, 64, 12, testConfig(8))
-	h.put(disklog.Hot, h.write(1, 1, 1))
+	h := slotHarness(t, 64, 12, testConfig(8)) // no segment is open, so no lane has an end to write over
 	h.crashLanding()
 	flushes := 0
 	h.failWhen = func(a core.Action) core.DiskError {

@@ -48,6 +48,8 @@ type harness struct {
 	onWrite func(core.Action)
 	// failWhen, when set, chooses the result of each action instead of executing it.
 	failWhen func(core.Action) core.DiskError
+	// wrong is blocks the drive reads as other bytes, with no error, until it writes them.
+	wrong map[core.LBA][]byte
 	// ioRand, when set, makes recovery complete its actions in random order.
 	ioRand     *core.Rand
 	readBytes  uint64
@@ -432,8 +434,21 @@ func (h *harness) step(i int) {
 	}
 	if ev.Err == core.DiskOK {
 		ev = h.disk.Execute(h.pool, &p.act)
+		h.misread(&p.act)
 	}
 	h.finish(i, ev)
+}
+
+func (h *harness) misread(a *core.Action) {
+	for at, b := range h.wrong {
+		switch {
+		case at < a.LBA || at >= a.LBA+core.LBA(a.Len/core.BlockSize):
+		case a.Kind == core.ActDiskWrite:
+			delete(h.wrong, at)
+		case a.Kind == core.ActDiskRead:
+			copy(h.pool.Bytes(a.Buf)[(at-a.LBA)*core.BlockSize:], b)
+		}
+	}
 }
 
 func (h *harness) take(io core.IOID) {
