@@ -239,6 +239,9 @@ func (r *Recovery) strayFirst(img []byte) bool {
 // healed reads the longest header block pos of seg can begin into window w and reports whether it set the one there right (heal), one
 // that names the place, of any sequence with anySeq; ok is false while the read is on its way.
 func (r *Recovery) healed(ctx *core.Context, w int, seg, pos uint32, seq uint64, anySeq bool, out *Output) (healed, ok bool) {
+	if img, ok := r.need(ctx, w, seg, pos, 1, out); !ok || isDead(img, placeOf(img)) {
+		return false, ok // A dead header takes no read of the blocks behind it, as a start may meet thousands.
+	}
 	img, ok := r.need(ctx, w, seg, pos, r.maxHeader, out)
 	if !ok {
 		return false, false
