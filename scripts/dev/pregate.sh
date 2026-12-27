@@ -2,7 +2,7 @@
 # pregate.sh [--full] [--dry | --left] | --models MODEL/CONFIG... [--dry] | --passes: run once from your worktree before review, and again after each fix round. At the committed HEAD it
 # runs the part of the gate's checks that the change itself is most likely to fail, for the change since origin/main
 # (PREGATE_BASE=<rev> sets another base), and ends with what it left to the gate. --full adds the lines marked +, and then
-# only these are left to the gate, which runs no random seeds (round.sh does, before it): the conformance plants, the models past MODELS_CAP, the workflows named below, a
+# only these are left to the gate, which runs no random seeds (round.sh does, before it): the models past MODELS_CAP, the workflows named below, a
 # regression range main passed since, and what the change meets when it is rebased:
 #   lint     scripts/lint.sh on this machine through res; it runs each --full test whose inputs the change touches
 #   test     scripts/gate-test.sh, the gate's own, over the changed packages and their direct importers, past a failure, one
@@ -18,8 +18,8 @@
 #            at most 2,400 s of scripts/seed-times.tsv, on the package tests' runners, hosted last
 #          + the others gate-plan.sh --seeds plans for the change
 #   conform  scripts/conform-part.sh, the gate's own, for the scripted traces, when the change touches a path in
-#            scripts/conform-paths; its plants only the gate runs
-#          + for seeds 0 to 39
+#            scripts/conform-paths
+#          + for seeds 0 to 39, and its four parts of the plants
 #   models   scripts/models.sh ci, even boxruns of about 600 s of scripts/model-times.tsv, the Mac's seconds, as a hosted runner takes
 #            twice that (gate-plan.sh's speed), at most 4 of them until they pass 900 s each (its job ends at 60 minutes), for uncached configurations: those
 #            the change adds or edits; for a model whose .tla it changes also the two quickest ci ones, and the negative ones of
@@ -244,11 +244,10 @@ if [ $code = true ]; then
 fi
 gate_only=
 if grep -qx conform=true "$t/all.kind"; then
-	for g in scripted 0-39; do # its newest pass, at the 3 cpu a conform run books
-		s=$(awk -F'\t' -v g="$g" '$6 == "pass" && $5 ~ ("conform-part[.]sh gate sweep " g "$") { s = $7 * 3 } END { print s }' "$dev_state/runs/boxrun-results.tsv")
+	for g in scripted 0-39 slow rest1 rest2 resend; do # its newest pass, at the 3 cpu a conform run books
+		s=$(awk -F'\t' -v g="$g" '$6 == "pass" && $5 ~ ("conform-part[.]sh gate (sweep|plants) " g "$") { s = $7 * 3 } END { print s }' "$dev_state/runs/boxrun-results.tsv")
 		printf 'conform %s\tconform %s\t%s\t%s\n' "$g" "$g" "${s:-?}" "$([ $g = scripted ] || echo full)"
 	done >>"$t/checks"
-	gate_only=" the conformance plants;"
 fi
 modelglobs() { # modelglobs CFG: the files of CFG's key in gate-plan.sh's keys()
 	echo "models/${1%%/*}/*.tla" "models/$1" scripts/models.sh
@@ -345,7 +344,7 @@ while read -r g; do
 			i=$((i + 1))
 			add "seeds-$i" "$s" "BOXRUN_RUNNER='$off_mac' $boxrun KEEP_GOING=1 SEEDS_RANGE=$r scripts/seeds.sh $(tr '|' '\n' <<<"$b" | cut -d' ' -f3 | sort -u | paste -s -d' ' -)" "$b"
 		done ;;
-	conform\ *) add "${g/ /-}" "$est" "$boxrun TLC_SECONDS=1200 scripts/conform-part.sh gate sweep ${g#* }" "$ids" ;;
+	conform\ *) add "${g/ /-}" "$est" "$boxrun TLC_SECONDS=1200 scripts/conform-part.sh gate $(case $g in (*[0-9]-* | *scripted) echo sweep ;; (*) echo plants ;; esac) ${g#* }" "$ids" ;;
 	kernel)
 		cmd="BOXRUN_CPU=4 BOXRUN_MEM=8 BOXRUN_WAIT=${KERNEL_WAIT:-1800} $boxrun CI=true scripts/fuse-review.sh kernel"
 		if [ -n "$dev_cloud" ]; then cmd="BOXRUN_RUNNER=local $cmd"
@@ -359,6 +358,7 @@ gate_only+=$(awk -F'\t' '{ n[$1]++; s[$1] += $2 } sub(/^test /, "", $3) { p = p 
 	if (k) printf " the go tests of %d packages it reaches through others:%s;", k, p
 	if ("seeds" in n) printf " %d seeded tests it neither adds nor edits (%d cpu-min);", n["seeds"], s["seeds"] / 60
 	if ("conform 0-39" in n) printf " conform seeds 0 to 39%s;", (s["conform 0-39"] ? sprintf(" (%d cpu-min)", s["conform 0-39"] / 60) : "")
+	if (n["conform slow"] + n["conform rest1"] + n["conform rest2"] + n["conform resend"]) printf " the conformance plants;"
 	if ("models" in n) printf " %d model configurations (%d cpu-min);", n["models"], s["models"] / 60 }' "$t/left")
 past=$(awk -F'\t' 'NR == FNR { p[$1]; next } $3 in p { sub(/^model /, "", $3); print $3 }' "$t/past" "$t/left" | paste -s -d' ' -)
 [ -z "$past" ] || gate_only+=" among them rules the change touches, past TOUCHED_CAP ${TOUCHED_CAP:-60}: $past;"

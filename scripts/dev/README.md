@@ -37,7 +37,6 @@ a link to `cloud-res.py`.
 `pregate.sh --full` plans its seeds with the gate's own script and the same regression ranges from the sweep's ledger, and runs past a failure, so
 one run shows them all. After it passed, a gate can still fail on:
 
-- the conformance plants;
 - the `posix` workflow's suites and kills, `maelstrom`, `getting-started`, and a change of a workflow;
 - the model configurations past `MODELS_CAP`, when a changed model has more than 240 cpu-minutes of them;
 - a regression range main passed after the run, and what the change meets when it is rebased.

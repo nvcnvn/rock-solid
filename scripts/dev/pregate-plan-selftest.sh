@@ -125,17 +125,17 @@ sed -i.bak 's/x = 1/x = 2/; s/NamedInAComment/NamedInAComment too/; s/Never$/Nev
 echo '\* new' >>models/m/ci-new.cfg; rm models/m/*.bak internal/a/*.bak; git commit -qam 'the change'
 export PREGATE_BASE=$from
 plan() { scripts/dev/pregate.sh --dry "$@" >"$t/out" 2>&1 || { echo "pregate-plan-selftest: --dry $*:" >&2; cat "$t/out" >&2; exit 1; }; }
-ran() { grep -E '^  (seeds|conform|models)-' "$t/out" | grep -oE 'Test[A-Z][a-z]+|sweep [a-z0-9-]+|m/[a-z-]+[.]cfg' | sed 's/^sweep //' | LC_ALL=C sort | paste -s -d' ' -; }
+ran() { grep -E '^  (seeds|conform|models)-' "$t/out" | grep -oE 'Test[A-Z][a-z]+|(sweep|plants) [a-z0-9-]+|m/[a-z-]+[.]cfg' | sed -E 's/^(sweep|plants) //' | LC_ALL=C sort | paste -s -d' ' -; }
 want() { [ "$(ran)" = "$2" ] || { echo "pregate-plan-selftest: $1 runs: $(ran); want: $2" >&2; cat "$t/out" >&2; exit 1; }; }
 says() { grep -qE -- "$1" "$t/out" || { echo "pregate-plan-selftest: nothing says $1:" >&2; cat "$t/out" >&2; exit 1; }; }
 plan; want "the default" "TestMine m/ci-fast.cfg m/ci-mid.cfg m/ci-new.cfg m/neg-bugs.cfg m/neg-cut.cfg m/neg-go.cfg scripted"
-says 'NOT checked here, left to the gate: .* 1 seeded tests it neither adds nor edits .* conform seeds 0 to 39; 4 model configurations'
+says 'NOT checked here, left to the gate:.* 1 seeded tests it neither adds nor edits .* conform seeds 0 to 39; the conformance plants; 4 model configurations'
 says 'by default [0-9]+ cpu-min [(]1 of 6 model configurations guessed at 600 s[)], with --full [0-9]+ [(]1 of 10 '
 TOUCHED_CAP=7 plan; want "a cap of 7 minutes" "TestMine m/ci-fast.cfg m/ci-mid.cfg m/ci-new.cfg m/neg-bugs.cfg m/neg-go.cfg scripted"
 says 'past TOUCHED_CAP 7: m/neg-cut.cfg;?'
-all="0-39 TestMine TestReached m/ci-fast.cfg m/ci-mid.cfg m/ci-new.cfg m/ci-slow.cfg m/neg-bugs.cfg m/neg-comment.cfg m/neg-cut.cfg m/neg-elsewhere.cfg m/neg-go-elsewhere.cfg m/neg-go.cfg scripted"
+all="0-39 TestMine TestReached m/ci-fast.cfg m/ci-mid.cfg m/ci-new.cfg m/ci-slow.cfg m/neg-bugs.cfg m/neg-comment.cfg m/neg-cut.cfg m/neg-elsewhere.cfg m/neg-go-elsewhere.cfg m/neg-go.cfg resend rest1 rest2 scripted slow"
 plan --full; want "--full" "$all"
-MODELS_CAP=1 plan --full; want "--full past its cap" "0-39 TestMine TestReached m/ci-fast.cfg m/ci-mid.cfg m/ci-new.cfg m/neg-bugs.cfg m/neg-cut.cfg m/neg-go.cfg scripted"
+MODELS_CAP=1 plan --full; want "--full past its cap" "0-39 TestMine TestReached m/ci-fast.cfg m/ci-mid.cfg m/ci-new.cfg m/neg-bugs.cfg m/neg-cut.cfg m/neg-go.cfg resend rest1 rest2 scripted slow"
 # --models runs those named and nothing else, on hosted alone, though the ledger has their pass; a wrong name, or none, runs nothing.
 printf 'model m/ci-mid.cfg\t%s\t1\n' "$(git rev-parse HEAD)" >"$t/state/runs/pregate/proto.tsv"
 plan --models m/ci-mid.cfg models/m/neg-elsewhere.cfg; want "--models" "m/ci-mid.cfg m/neg-elsewhere.cfg"; says '^  models-1 .* BOXRUN_RUNNER=hosted .*/boxrun[.]sh scripts/models[.]sh ci m/'; rm "$t/state/runs/pregate/proto.tsv"
