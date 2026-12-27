@@ -231,6 +231,8 @@ deployed. What follows the colon says what each node waits for:
 - `node 11 waits for /dev/sdb, which something else holds`, with no more after it: the node still looks for the holder, a few seconds after its
   start. Run the command again to read what it found. If the line stays so for a minute, the search is stuck on
   a mount that does not answer, so look [on the host itself](#a-drive-that-something-else-holds).
+  A node you stop then may not exit, even after `kill -9`, until that mount answers or you force it off with `umount -f`.
+  Stop what uses the mount before you do: `umount -f` can break it for them even where it says `target is busy`, and writes not synced yet can be lost.
 - `node 11 waits for /dev/sdb, which something else holds that this daemon cannot see (a mount or a process of the host, swap, another
   container, or a killed daemon's last I/O)`: a storage pod sees neither its host's mounts nor its processes. Look
   [on the host itself](#a-drive-that-something-else-holds), then do as above.
