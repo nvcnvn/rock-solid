@@ -11,6 +11,8 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
 	"github.com/nvcnvn/rock-solid/internal/meta"
+	"github.com/nvcnvn/rock-solid/internal/sim"
+	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
 
 // Every two states a file had, in the order the store had them, compare that way, whatever the clocks of
@@ -20,7 +22,7 @@ func TestStatesOfAFileCompareInTheirOrder(t *testing.T) {
 		h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: s}))
 	}
 	for seed := range uint64(50) {
-		r := rand.New(rand.NewPCG(seed, 910000))
+		r := rand.New(rand.NewPCG(sim.Salted(seed), 910000))
 		h := newMount(t, Config{})
 		ino, fh := h.create(meta.RootInode, "f")
 		b := otherNode(h)
@@ -115,7 +117,7 @@ func TestStatesOfAFileCompareInTheirOrder(t *testing.T) {
 // nodes also close the file with no FLUSH and open it again, half the time once the close's commit ended.
 func cutRun(t *testing.T, seed uint64, closes bool, p plants) string {
 	const cutSize, unknown = 64, -1
-	r := rand.New(rand.NewPCG(seed, 422))
+	r := rand.New(rand.NewPCG(sim.Salted(seed), 422))
 	h := newMount(t, Config{})
 	h.m.plant = p
 	ino, fh := h.create(meta.RootInode, "f")
@@ -270,23 +272,12 @@ func TestAWriteByANodeThatTookACutIsKept(t *testing.T) {
 	}
 }
 
+// The other bug of a cut, one that the node's own call brings unmarked, is TestACutBroughtUnmarkedLosesTheNextWriteToThePurge's: in this run it
+// can have a settle's Txn refused and sent again for ever.
 func TestAReleaseDroppingItsWritesLosesOneInTheCutRun(t *testing.T) {
-	for seed := range uint64(1000) {
-		if s := cutRun(t, seed, true, plants{releaseDropsWrites: true}); s != "" {
-			t.Logf("seed %d: %s", seed, s)
-			return
-		}
+	if !seeds.Catch(t, nil, 0, seeds.For(277, 1000), func(seed uint64) (bool, error) {
+		return cutRun(t, seed, true, plants{releaseDropsWrites: true}) != "", nil
+	}) {
+		t.Error("the planted bug went unseen")
 	}
-	t.Error("the planted bug went unseen")
-}
-
-// It closes no file: unmarked, a settle's Txn is refused and sent again for ever behind a close.
-func TestACutBroughtUnmarkedLosesAWriteInTheCutRun(t *testing.T) {
-	for seed := range uint64(1000) {
-		if s := cutRun(t, seed, false, plants{cutUnmarked: true}); s != "" {
-			t.Logf("seed %d: %s", seed, s)
-			return
-		}
-	}
-	t.Error("the planted bug went unseen")
 }

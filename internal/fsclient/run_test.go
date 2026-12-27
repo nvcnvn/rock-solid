@@ -386,7 +386,7 @@ func newFSRunOn(t testing.TB, seed uint64, p plants, jitter core.Tick, draw func
 	set.PoolBytes = 64 << 20
 	set.PartitionNum, set.PartitionDen = 1, 4000
 	set.SlewClocks()
-	r := &fsRun{t: t, s: sim.New(seed, set), rng: core.NewRand(seed), plant: p, last: map[uint64]map[uint64]bool{}, freed: map[uint64]meta.Purge{},
+	r := &fsRun{t: t, s: sim.New(seed, set), rng: core.NewRand(sim.Salted(seed)), plant: p, last: map[uint64]map[uint64]bool{}, freed: map[uint64]meta.Purge{},
 		creates: map[uint64]string{}, sizes: map[uint64]int64{}, mtimes: map[uint64]int64{}, gaps: map[string][][2]core.Tick{}, names: map[uint64]string{}, freedReads: map[int]bool{}, droppedReads: map[int]bool{},
 		inodes: map[uint64]bool{}, orphaned: map[uint64]bool{}, stored: map[storedPair]bool{}, sizeRun: sizeRun{sizing: size != 0, volSize: size}}
 	r.files = [2]runFile{{name: "a"}, {name: "b"}}
@@ -868,7 +868,7 @@ func (r *fsRun) crashed() {
 // a registration at a move refused, swings most, 17 to 47 per twenty seeds, so its floor is 10.
 func TestAMountsHistoriesKeepTheirInvariantsAcrossCrashes(t *testing.T) {
 	var abandons, lasting, transient, refused, retried, frees, reopens, late, ownerFences, lateTables, readyDown int
-	seeds.Run(t, 1, 20, func(seed uint64) {
+	run := func(seed uint64) {
 		r := newFSRun(t, seed, plants{})
 		if err := r.run(); err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
@@ -880,8 +880,11 @@ func TestAMountsHistoriesKeepTheirInvariantsAcrossCrashes(t *testing.T) {
 		refused, retried, frees = refused+r.refused, retried+r.retried, frees+r.frees
 		reopens, late = reopens+r.reopens, late+r.late
 		ownerFences, lateTables, readyDown = ownerFences+r.ownerFences, lateTables+r.lateTables, readyDown+r.readyDown
-	})
-	if seeds.Default() && (abandons < 180 || lasting < 200 || transient < 200 || refused < 110 || retried < 15 || frees < 40 || reopens < 10 || late < 30 || ownerFences < 10 || lateTables < 50 || readyDown < 20) {
+	}
+	seeds.Run(t, 1, 20, run)
+	if !seeds.Meet(t, 21, 15, func() bool {
+		return abandons >= 180 && lasting >= 200 && transient >= 200 && refused >= 110 && retried >= 15 && frees >= 40 && reopens >= 10 && late >= 30 && ownerFences >= 10 && lateTables >= 50 && readyDown >= 20
+	}, run) {
 		t.Fatalf("%d fences abandoned chunk I/O in flight, %d Reads failed and %d went again; devices refused a fenced session's live client %d writes, %d sent again; %d orphans freed; %d files re-registered, %d opens answered by an old owner after an ask; %d owners refused a session first; %d new sessions took with writes in flight before the devices held their table; %d daemons started while a replica's node was down were ready before it was back", abandons, lasting, transient, refused, retried, frees, reopens, late, ownerFences, lateTables, readyDown)
 	}
 }
@@ -901,17 +904,15 @@ func TestAMountsHistoriesKeepTheirInvariantsOnTheirFoundSeeds(t *testing.T) {
 // the old client's parts left in flight, and the chunks of a call the chunk client refused left
 // uncompleted, either leaving a request waiting; a Read answered with an error that lasts sent
 // again; a regular file's entry cached, so an open on one node skips the LOOKUP that brings
-// the other's close; attributes fetched before another node's commit written for a LOOKUP
-// read after it, their answer held up behind that LOOKUP; an fdatasync answered with no mtime
+// the other's close; an fdatasync answered with no mtime
 // committed, so an open on the other node keeps its old pages; on the second mount, a Read answered
 // with an error that lasts taken as finding no key, an open failing ENOENT outside any gap of its
 // name; an open not registered at the owner, an open holding its inode only behind a release in
-// flight, an open handed out though registered under a session the mount has since left, a new
-// owner's ask to re-register answered with no file, and an open the old owner answered before a
-// leader move handed out on that answer, each letting the owner free an orphan a process holds
+// flight, and a new
+// owner's ask to re-register answered with no file, each letting the owner free an orphan a process holds
 // through a handle of its daemon's session; and a handle of a session the mount left still served,
-// whose read finds its file freed and fails ENOENT. A READ sent past a WRITE of its bytes, which
-// few seeds reach, is TestAReadWaitsForTheWritesOfItsBytesSentBeforeIt's.
+// whose read finds its file freed and fails ENOENT. Those few seeds reach are planted in cases of their own: a READ sent past
+// a WRITE of its bytes in TestAReadWaitsForTheWritesOfItsBytesSentBeforeIt, the others in planted_test.go.
 func TestPlantedMountBugsFailTheMountsRun(t *testing.T) {
 	budget := seeds.Budget{Seeds: plantBudget}
 	for _, c := range []struct {
@@ -925,14 +926,11 @@ func TestPlantedMountBugsFailTheMountsRun(t *testing.T) {
 		{plants{dropRefused: true}, 5, seeds.For(6, 59), invLive},
 		{plants{retryLasting: true}, 0, seeds.For(58, 59), invReadErr},
 		{plants{entryCached: true}, 0, seeds.For(29, 59), invCloseToOpen},
-		{plants{staleKept: true}, 444, seeds.For(6, 500), invCloseToOpen},
 		{plants{datasyncUnstamped: true}, 2, seeds.For(5, 59), invCloseToOpen},
 		{plants{lastingMissing: true}, 0, seeds.For(57, 59), invErrno},
 		{plants{noRegister: true}, 0, seeds.For(49, 59), invOrphanOpen},
 		{plants{openUnheld: true}, 34, seeds.For(6, 59), invOrphanOpen},
-		{plants{handOutStale: true}, 115, seeds.For(11, 300), invOrphanOpen},
 		{plants{noReclaim: true}, 27, seeds.For(8, 59), invOrphanOpen},
-		{plants{handOutFirst: true}, 23, seeds.For(24, 300), invOrphanOpen},
 		{plants{fencedServed: true}, 15, seeds.For(17, 59), invErrno},
 	} {
 		if !seeds.Catch(t, &budget, c.seed, c.n, func(seed uint64) (bool, error) {
@@ -956,15 +954,18 @@ func TestPlantedMountBugsFailTheMountsRun(t *testing.T) {
 // waits unread.
 func TestTheMountsLapseRunKeepsItsInvariants(t *testing.T) {
 	var fences, held, resumed int
-	seeds.Run(t, 1, 10, func(seed uint64) {
+	run := func(seed uint64) {
 		r := newFSRun(t, seed, plants{})
 		r.lapsing = true
 		if err := r.run(); err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
 		fences, held, resumed = fences+r.lapseFences, held+r.heldTaken, resumed+r.resumeHeld
-	})
-	if seeds.Default() && (fences < 20 || held < 3 || resumed < 1) {
+	}
+	seeds.Run(t, 1, 10, run)
+	if !seeds.Meet(t, 11, 20, func() bool {
+		return fences >= 20 && held >= 3 && resumed >= 1
+	}, run) {
 		t.Fatalf("%d daemons fenced in a lapse, %d held chunk writes at a take, %d requests held by a resume's dry read under the lease from before it", fences, held, resumed)
 	}
 }

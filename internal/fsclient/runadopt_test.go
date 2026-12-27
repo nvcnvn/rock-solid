@@ -427,15 +427,18 @@ func TestTheMountsAdoptionRunKeepsItsInvariantsOnTheirFoundSeeds(t *testing.T) {
 // crashes cut a state's flush and 20 calls fail as lost.
 func TestTheMountsAdoptionRunKeepsItsInvariants(t *testing.T) {
 	var adoptions, cuts, failed int
-	seeds.Run(t, 1, 10, func(seed uint64) {
+	run := func(seed uint64) {
 		r := newFSRun(t, seed, plants{})
 		r.adopting = true
 		if err := r.run(); err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
 		adoptions, cuts, failed = adoptions+r.adopt.adoptions, cuts+r.adopt.cuts, failed+r.adopt.failed
-	})
-	if seeds.Default() && (adoptions < 200 || cuts < 20 || failed < 20) {
+	}
+	seeds.Run(t, 1, 10, run)
+	if !seeds.Meet(t, 11, 40, func() bool {
+		return adoptions >= 200 && cuts >= 20 && failed >= 20
+	}, run) {
 		t.Fatalf("%d adoptions, %d crashes cut a state's flush, %d calls failed as lost", adoptions, cuts, failed)
 	}
 	t.Logf("%d adoptions, %d crashes cut a state's flush, %d calls failed as lost", adoptions, cuts, failed)
@@ -443,21 +446,16 @@ func TestTheMountsAdoptionRunKeepsItsInvariants(t *testing.T) {
 
 // Planted, a state written after the replies it guards leaves, at a crash between them, a handle
 // the kernel holds that its successor does not know: it would never re-register the file, so its
-// owner could free it under the handle. Some seed of the first ten catches it.
+// owner could free it under the handle.
 func TestPlantedStateAfterRepliesFailsTheAdoptionRun(t *testing.T) {
-	for seed := uint64(1); seed <= 10; seed++ {
+	if n := seeds.For(47, 150); !seeds.Catch(t, nil, 1, n, func(seed uint64) (bool, error) {
 		r := newFSRun(t, seed, plants{stateAfterReplies: true})
 		r.adopting = true
 		r.inv.Only(invAdopted)
-		if err := r.run(); err != nil {
-			if !strings.Contains(err.Error(), invAdopted) {
-				t.Fatalf("seed %d: %v", seed, err)
-			}
-			t.Logf("seed %d: %v", seed, err)
-			return
-		}
+		return breaks(r.run(), invAdopted)
+	}) {
+		t.Fatalf("none of %d seeds from 1 broke %q", n, invAdopted)
 	}
-	t.Fatal("no seed of the first ten caught the planted run")
 }
 
 // A writer whose close is in flight when its daemon dies, with writes past the committed size, takes

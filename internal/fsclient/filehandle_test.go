@@ -8,6 +8,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
 	"github.com/nvcnvn/rock-solid/internal/meta"
+	"github.com/nvcnvn/rock-solid/internal/sim"
 )
 
 // Forged IDs: never a panic, a Read no router takes, or a Read outside the volume.
@@ -73,7 +74,7 @@ func TestFileHandleRaces(t *testing.T) {
 func handleRaces(t *testing.T, dots, names bool) {
 	var lost, opened, stale int
 	for seed := uint64(432000); seed < 432000+500; seed++ {
-		r := rand.New(rand.NewPCG(seed, 210))
+		r := rand.New(rand.NewPCG(sim.Salted(seed), 210))
 		h := newMount(t, Config{})
 		o := h.beside(1)
 		const files = 3

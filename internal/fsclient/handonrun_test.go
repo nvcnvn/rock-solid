@@ -77,7 +77,7 @@ type handOnProc struct {
 var errHandOnStopped = errors.New("stopped")
 
 func newHandOnRun(t *testing.T, seed uint64, p plants) *handOnRun {
-	r := &handOnRun{t: t, rng: rand.New(rand.NewPCG(seed, 0x4a0d)), flock: seed%2 == 0, ids: 100}
+	r := &handOnRun{t: t, rng: rand.New(rand.NewPCG(sim.Salted(seed), 0x4a0d)), flock: seed%2 == 0, ids: 100}
 	a := newMount(t, Config{})
 	ino, fh := a.create(meta.RootInode, "f")
 	a.ok(a.write(ino, fh, 0, make([]byte, handOnRec)))
@@ -385,17 +385,13 @@ func TestTheHandOnRunLosesNoWriteUnderTheLock(t *testing.T) {
 
 // Planted, a release that commits once, however long that takes, frees the key without the
 // writes another process of its node let go of meanwhile: about one odd seed in ten finds it, by
-// fcntl, and one even seed in eighty, by flock, whose close commits before it lets go.
+// fcntl. Few even ones do, by flock, whose close commits before it lets go: that is
+// TestAReleaseCarriesTheWritesUnlockedWhileItCommitted's.
 func TestAReleaseCommittingOnceFailsTheHandOnRun(t *testing.T) {
-	budget := seeds.Budget{Seeds: plantBudget}
-	for _, c := range []struct {
-		odd, first uint64
-		n          int
-	}{{1, 10, seeds.For(100, 1000)}, {0, 84, seeds.For(13, 1000)}} {
-		if !seeds.Catch(t, &budget, c.first, c.n, func(half uint64) (bool, error) {
-			return breaks(newHandOnRun(t, 2*half+c.odd, plants{carriesOnce: true}).run(), invHandOn)
-		}) {
-			t.Errorf("seeds of parity %d: none lost a write", c.odd)
-		}
+	n := seeds.For(100, 1000)
+	if !seeds.Catch(t, nil, 10, n, func(half uint64) (bool, error) {
+		return breaks(newHandOnRun(t, 2*half+1, plants{carriesOnce: true}).run(), invHandOn)
+	}) {
+		t.Error("no odd seed lost a write")
 	}
 }

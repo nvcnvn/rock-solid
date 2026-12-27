@@ -585,7 +585,7 @@ func newTruncRun(t testing.TB, seed uint64, p plants) *fsRun {
 // buffered flushes for space.
 func TestTheTruncateRunKeepsItsInvariants(t *testing.T) {
 	var truncates, words, refused, settles, clears int
-	seeds.Run(t, 1, 10, func(seed uint64) {
+	run := func(seed uint64) {
 		r := newTruncRun(t, seed, plants{})
 		r.writeBack, r.restored = seed%2 == 1, seed%4 >= 2
 		if err := r.run(); err != nil {
@@ -597,8 +597,11 @@ func TestTheTruncateRunKeepsItsInvariants(t *testing.T) {
 				refused += len(ts)
 			}
 		}
-	})
-	if seeds.Default() && (truncates < 1200 || words < 1900000 || refused < 10 || settles < 1 || clears < 200) {
+	}
+	seeds.Run(t, 1, 10, run)
+	if !seeds.Meet(t, 11, 25, func() bool {
+		return truncates >= 1200 && words >= 1900000 && refused >= 10 && settles >= 1 && clears >= 200
+	}, run) {
 		t.Fatalf("%d truncates seen, %d words read, %d buffered flushes refused, %d settles, %d clears", truncates, words, refused, settles, clears)
 	}
 }
@@ -617,8 +620,10 @@ func TestTheTruncateRunKeepsItsInvariantsRecreatingFiles(t *testing.T) {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
 	})
-	if ok, err := breaks(run(1, plants{flushesDir: true}), invPurgeMisses); seeds.Default() && !ok {
-		t.Errorf("planted, seed 1 broke no %q: %v", invPurgeMisses, err)
+	if !seeds.Catch(t, nil, 1, seeds.For(37, 40), func(seed uint64) (bool, error) {
+		return breaks(run(seed, plants{flushesDir: true}), invPurgeMisses)
+	}) {
+		t.Errorf("planted, no seed broke %q", invPurgeMisses)
 	}
 }
 

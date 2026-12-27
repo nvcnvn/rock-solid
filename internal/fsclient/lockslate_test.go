@@ -12,7 +12,25 @@ import (
 // the incarnation fence, but a lock Txn carries neither an incarnation nor a replay key, so the
 // stale delete frees the key the new holder relies on and another node takes the file too.
 func TestAPredecessorsLateUnlockLeavesTheSuccessorsKey(t *testing.T) {
+	h, ino := lateUnlock(t, plants{})
+	if ks := lockKeys(h, ino); len(ks) != 1 {
+		t.Errorf("owner 2 holds the file exclusive over keys %+v", ks)
+	}
+	b := otherNode(h)
+	b.errno(b.send(lk(fuseproto.OpSetlk, ino, b.open(ino).Fh, 3, 0, wholeFile, fuseproto.LockWrite, false)), EAGAIN)
+}
+
+// Keys that name no daemon let the late unlock free the key owner 2 holds.
+func TestAKeyNamingNoDaemonIsFreedByALateUnlock(t *testing.T) {
+	if h, ino := lateUnlock(t, plants{lockNoWriter: true}); len(lockKeys(h, ino)) != 0 {
+		t.Error("the late unlock left the key, though it names no daemon")
+	}
+}
+
+// lateUnlock has the unlock of a dead daemon, planted p as its successor is, apply once the successor gave owner 2 the lock.
+func lateUnlock(t *testing.T, p plants) (*mount, uint64) {
 	h := newMount(t, Config{})
+	h.m.plant = p
 	ino, fh := h.create(meta.RootInode, "f")
 	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockWrite, false)))
 	hs, ls := h.m.Handles(nil), h.m.Locks(nil)
@@ -29,11 +47,7 @@ func TestAPredecessorsLateUnlockLeavesTheSuccessorsKey(t *testing.T) {
 	h.ok(h.resend(unlock))
 	h.ok(h.send(lk(fuseproto.OpSetlk, ino, fh, 2, 0, wholeFile, fuseproto.LockWrite, false)))
 	h.apply(late)
-	if ks := lockKeys(h, ino); len(ks) != 1 {
-		t.Errorf("owner 2 holds the file exclusive over keys %+v", ks)
-	}
-	b := otherNode(h)
-	b.errno(b.send(lk(fuseproto.OpSetlk, ino, b.open(ino).Fh, 3, 0, wholeFile, fuseproto.LockWrite, false)), EAGAIN)
+	return h, ino
 }
 
 // A lock whose key Txn applied while its daemon died, unanswered, leaves no key once its owner
