@@ -14,6 +14,7 @@ import (
 // roundLog is a log of acknowledged writes of one block, LSN i+1 in lane lanes[i], where LSN mixed holds a Raft round too, whose
 // block is bad: rotted, or failing its reads for a while. So is, for a while, the block free past the newest record of each lane of idle.
 type roundLog struct {
+	healed uint64 // the LSN of a record whose header's parity rotted, which a start sets right
 	depth  int
 	lanes  string
 	mixed  uint64
@@ -66,6 +67,9 @@ func (p *roundLog) build(t *testing.T) (*harness, diskImage) {
 		}
 	}
 	h.crashLanding()
+	if p.healed != 0 {
+		h.disk.FlipBit(placesOf(h)[p.healed], core.BlockSize-100, 1)
+	}
 	p.bad, p.was = nil, map[core.LBA][]byte{}
 	if p.rotted {
 		h.disk.FlipBit(p.blob, 7, 1)
@@ -243,6 +247,16 @@ func TestAStartCutPastARoundLostWithItsHeaderLeavesADiskThatOpens(t *testing.T) 
 					t.Error("no start of these logs lost the round")
 				}
 			})
+		}
+	}
+}
+
+// The walk with one more header, which each start sets right: its write goes out in front of the others and leaves their order as it is.
+func TestAHeaderSetRightKeepsTheOrderOfTheWritesOverALostRound(t *testing.T) {
+	for _, healed := range []uint64{1, 5} {
+		p := roundLog{depth: 1, lanes: "hhhhh", mixed: 3, idle: "h", healed: healed}
+		if n, errs := p.walk(t); len(errs) > 0 || n == 0 {
+			t.Errorf("LSN %d's header set right, %d of %d disks: %v", healed, len(errs), n, errs)
 		}
 	}
 }
