@@ -535,7 +535,7 @@ def no_merge(name, tip, base):
 
 def passes(what):
     """passes returns the commits at which a pregate.sh --full ("full") or a round.sh ("round") passed, {commit: the files, one a branch, that say so}. A
-    round that found failures of the change's own ("round-owes") takes back the rounds before it on that branch."""
+    round that found failures of the change's own ("round-owes") takes back the rounds before it on that branch, a "round-part" too."""
     out = {}
     for p in glob.glob(f"{STATE}/runs/pregate/*.tsv"):
         mine = set()
@@ -543,7 +543,7 @@ def passes(what):
             for l in f:
                 if l.startswith(f"{what}\t"):
                     mine.add(l.split("\t")[1].strip())
-                elif l.startswith(f"{what}-owes\t"):
+                elif l.startswith(f"{what.split('-')[0]}-owes\t"):
                     mine.clear()
         for c in mine:
             out.setdefault(c, set()).add(os.path.basename(p))
@@ -593,12 +593,24 @@ def needs_round(tip, files, base, path):
     return rc != 0 or '"units"' in out
 
 
-def no_round(name, branch, tip, files, was, base):
+def reseeds(differs, path):
+    """reseeds returns the packages whose seeded tests a fix of test files alone reaches, "" for none, or "all" when differs holds anything else or it can't tell."""
+    with tempfile.NamedTemporaryFile("w") as f:
+        f.write("".join(f"{x}\n" for x in sorted(differs)))
+        f.flush()
+        rc, out = run(f"{DEV}/../gate-keep.sh", "--seeded", f.name, cwd=path, timeout=300)
+    return "all" if rc else " ".join(out.split())
+
+
+def no_round(name, branch, tip, files, was, base, path=MAIN):
     """no_round says why no recorded round counts for the lane at tip, whose commits change files, or nothing when one does. It counts at tip, at
     one of was, which a rebase alone sets apart, or at a commit of the branch where the lane differs from tip in no path a seeded test may read. A
+    whole one counts too where only test files differ that reach no seeded test (gate-keep.sh), and round.sh's part of one, "round-part", for its commit. A
     rebase brings main's commits, up to base's: with Go code of a package the lane touches among them, no round ran the two together."""
     mine, why = seeded(files), ""
-    rounds = passes("round")
+    rounds, whole = passes("round"), passes("round")
+    for at, says in passes("round-part").items():
+        rounds.setdefault(at, set()).update(says)
     onmain = git("merge-base", "origin/main", base or tip)
     for at in sorted(rounds, key=lambda c: c not in (tip, *was)):
         if at not in (tip, *was) and branch.replace("/", "-") + ".tsv" not in rounds[at] or run("git", "cat-file", "-e", f"{at}^{{commit}}")[0]:
@@ -608,8 +620,12 @@ def no_round(name, branch, tip, files, was, base):
         if at not in (tip, *was):
             # What differs, less what a rebase brought from under the lane.
             differs = seeded(must("diff", "--name-only", "--no-renames", at, tip).splitlines())
-            if differs - (came(git("merge-base", base or "origin/main", tip)) - mine):
-                continue
+            if differs := differs - (came(git("merge-base", base or "origin/main", tip)) - mine):
+                if at not in whole or (reach := reseeds(differs, path)) == "all":
+                    continue
+                if reach:
+                    why = f"only test files differ from {at[:9]}, whose round holds but for the seeded tests of {reach}, which alone round.sh runs"
+                    continue
         if both := sorted({os.path.dirname(f) or f for f in came(onmain) if is_go(f)} & {os.path.dirname(f) or f for f in mine}):
             why = f"main has new Go code in {' '.join(both)} since the round at {at[:9]}, which needs another on top of it"
             continue
@@ -654,7 +670,7 @@ def checked(name, tip, commits, unchecked, was=(), base=None):
         if open_ is None or open_:
             missing = [("pregate.sh --full", "no pregate.sh --full passed" + (f", {len(open_)} of its checks are open, which alone it runs: {', '.join(open_[:4])}"
                                                                              + ", ..." * (len(open_) > 4) if open_ else ""))]
-    if go and (none := no_round(name, lane["branch"], tip, files, was, base)):
+    if go and (none := no_round(name, lane["branch"], tip, files, was, base, path if os.path.isdir(path) else MAIN)):
         missing.append(("round.sh", none))
     if missing:
         stop(f"{name} {why or 'changes what seeded tests read'}, and " + " and ".join(what for _, what in missing) + f" (at {tip[:9]})\nRun first:\n  "

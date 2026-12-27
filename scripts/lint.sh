@@ -1,8 +1,8 @@
 #!/bin/bash
-# Runs the model gate, the check that a commit making a fault or a path cost more states its trade-off (fault-cost.sh), the file size limits, a check that every seeded test has a seed-times.tsv row, the path-triggered checks' paths, a check that each workflow step calls a script (workflow-steps.sh), one that the tests that read the docs are known to what lands without a gate (tidy.sh), a refusal of private values in what the branch adds (private-check.sh), a refusal of TLA+ lists out of line (tla-lists.py), a refusal of committed binaries, a parse of every script, a refusal of jq's internal builtins and every Go check: formatting, vet, the sans-IO
+# Runs the model gate, the check that a commit making a fault or a path cost more states its trade-off (fault-cost.sh), the file size limits, a check that every seeded test has a seed-times.tsv row, the path-triggered checks' paths, a check that each workflow step calls a script (workflow-steps.sh), one that the tests that read the docs are known to what lands without a gate (tidy.sh), one that the gate's plan can follow what each package reads outside itself (gate-plan.sh --unseen), a refusal of private values in what the branch adds (private-check.sh), a refusal of TLA+ lists out of line (tla-lists.py), a refusal of committed binaries, a parse of every script, a refusal of jq's internal builtins and every Go check: formatting, vet, the sans-IO
 # analyzer (which also refuses a plant set outside a test), staticcheck, actionlint, known vulnerabilities and dependency licenses,
 # the check that every action of a traced model's Next is one a trace line names or has a reason (conform.sh actions), with the pinned tools built once per version and Go installation under the user's cache. The tests of model-gate, sizes, dep-paths, land, the workflows' scripts, the
-# plants analyzer, gate-branch's plan, conform.sh's lease plant verdicts, the sweep's scripts, the daily tools (scripts/dev) and the SQLite helper, the ops test that reads the design, the operator pages' tests,
+# plants analyzer, gate-branch's plan, what a gate leaves out after a fix of test files alone, conform.sh's lease plant verdicts, the sweep's scripts, the daily tools (scripts/dev) and the SQLite helper, the ops test that reads the design, the operator pages' tests,
 # internal/ops's golden tests, the path costs of the models it touches (pathcost.sh), the schedules' floors (scripts/test-health.tsv) and the fixture the pages read (internal/node's TestOperatorFixture) run when the change
 # since MODEL_GATE_BASE (the merge base with origin/main by default) touches what they read, the script tests three at a time
 # (LINT_JOBS); --full, which lint-full.yml runs on main nightly, runs them all. --tools only builds the pinned tools, for a new machine.
@@ -58,6 +58,7 @@ scripts/sizes.sh
 scripts/dep-paths.sh --check
 scripts/workflow-steps.sh
 scripts/tidy.sh --check
+scripts/gate-plan.sh --unseen
 scripts/conform.sh actions
 scripts/private-check.sh
 binaries=$(git diff --cached --numstat "$(git hash-object -t tree /dev/null)" -- ':!:third_party/**' ':!:spikes/**' ':!:studies/**' | awk -F'\t' '$1 == "-" {print $3}')
@@ -113,13 +114,14 @@ script_test fault-cost-test.sh 'scripts/fault-cost*' docs/operator/reference/con
 script_test sizes-test.sh 'scripts/sizes*'
 script_test dep-paths-test.sh 'scripts/dep-paths*'
 script_test private-check-test.sh 'scripts/private-check*' scripts/pre-push.sh
-script_test dev/selftest.sh 'scripts/dev/*' scripts/mac-runners.sh
+script_test dev/selftest.sh 'scripts/dev/*' scripts/mac-runners.sh scripts/gate-keep.sh
 script_test sqlite-test.sh 'scripts/sqlite*'
 script_test home-cluster-test.sh 'scripts/home-cluster*'
 script_test land-test.sh 'scripts/land*' scripts/tidy.sh scripts/rerun.sh '.github/workflows/*'
 script_test plants-test.sh scripts/plants-test.sh 'tools/sansio/*' '*.go'
 script_test gate-branch-test.sh scripts/dev/hosted-jobs 'scripts/gate-branch*' 'scripts/gate-plan*' scripts/seeds.sh scripts/seed-times.tsv scripts/mac-runners.sh scripts/models.sh scripts/gate-changes.sh .github/workflows/gate.yml .github/workflows/try.yml '.github/workflows/conform*.yml'
 script_test gate-stages-test.sh 'scripts/gate-stages*' 'scripts/gate-plan*' scripts/gate-changes.sh scripts/seeds.sh scripts/seed-times.tsv scripts/model-times.tsv scripts/models.sh .github/workflows/gate.yml
+script_test gate-keep-test.sh 'scripts/gate-keep*' 'scripts/gate-plan*' scripts/gate-changes.sh scripts/tidy.sh .github/workflows/gate.yml
 script_test workflow-scripts-test.sh 'scripts/workflow-s*' scripts/rerun.sh scripts/release.sh scripts/gate-changes.sh scripts/gate-verdict.sh scripts/model-passes.sh scripts/try-part.sh scripts/models-nightly.sh scripts/models-fetch.sh scripts/gate-test.sh scripts/raft-tests.sh scripts/conform-part.sh scripts/conform-paths
 script_test conform-test.sh 'scripts/conform*' scripts/next-actions.py
 script_test sweep-test.sh 'scripts/sweep-*' scripts/retriage.sh scripts/test-health.sh 'tools/sweep/*'

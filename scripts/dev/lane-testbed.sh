@@ -34,6 +34,7 @@ export PATH=$T/bin:$PATH
 
 git init -q -b main "$T/repo"
 cp -R "$here" "$T/repo/scripts/dev"
+cp "$here/../gate-keep.sh" "$T/repo/scripts/"
 # opscheck-selftest.sh has the cases of opscheck.py; here they find nothing.
 printf '#!/bin/bash\n' >"$T/repo/scripts/dev/ci-supply.py"
 printf 'time\tsetup\n%s\t\n' "$(date +%Y-%m-%dT%H:%M)" >"$T/state/workflow-check.tsv"
@@ -42,6 +43,7 @@ cp "$here/../private-check.sh" "$here/../model-gate.sh" "$here/../models.sh" "$h
 cat >"$T/repo/scripts/gate-plan.sh" <<'S'
 #!/bin/bash
 cd "$(dirname "$0")/.."
+[ "$1" != --tests ] || { echo "packages with tests the change reaches: $(sed 's|/[^/]*$||' "$CHANGED_FILE" | sort -u | paste -s -d' ' -)" >>"$GITHUB_STEP_SUMMARY"; echo '[]'; exit; }
 [ "$1" != --seeds ] || { grep -qE 'read|seeds[.]sh' "$CHANGED_FILE" && echo '[{"units": "internal TestX 0/1"}]' || echo '[]'; exit; }
 [ ! -e "$T/passed" ] || for c in $(cd models && ls */ci*.cfg */neg-*.cfg); do grep -qxF "$(key "$c")" "$T/passed" || echo "$c"; done | jq -Rnc '[inputs | {configs: .}]'
 [ -e "$T/passed" ] || echo '[]'

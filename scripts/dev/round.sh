@@ -21,6 +21,9 @@
 # lane.py ready, ship and batch ask for it. Any other is a line "round-failed", with a line "round-owes" (commit, time, range, scale, package:test, seeds,
 # seed or -, replay) for each failure of the change's own. The branch's later rounds, and one of the same commit on any branch, run those first, by
 # themselves, and end there if one still fails, until a round is recorded; one that named no seed runs its test again over its range.
+# After a round of the whole change, a fix of test files alone asks only for the seeded tests of the packages those files reach (gate-keep.sh --seeded): with a
+# "round" line of this branch at a commit from which HEAD differs in nothing else, only those run, and a pass is the line "round-part" (commit, time, range, scale, the commit of
+# that whole round), which lane.py takes for a round of HEAD. The newest such round is taken, never a part, and none from before a "round-owes".
 # Stopped early (TERM, INT, HUP), it cancels the runs it started, which would hold the hosted slots the next round waits for.
 # Exit 0 only for a round that passed, or when the TESTs named have no such failure. Logs: runs/round/<branch>/<time>/, kept a week. Test: round-selftest.sh.
 {
@@ -98,12 +101,12 @@ line() { mkdir -p "$passes"; { printf '%s\t%s\t%s\t%s\t%s' "$1" "$head" "$(date 
 # Only a whole round, printed with what it ran, counts.
 record() {
 	[ -z "$small" ] || { echo "round: not recorded: $small"; return; }
-	line round
+	if [ -n "$holds" ]; then line round-part "$holds"; else line round; fi
 	echo "round: recorded for ${head:0:9} in $ledger"
 }
 
 sed -n '/^tests="$/,/^"$/p' scripts/seeds.sh | awk 'NF == 3' >"$t/list"
-logs=''
+logs='' holds='' # holds: the commit whose whole round this one adds to
 makelogs() {
 	[ -z "$logs" ] || return 0
 	mkdir -p "$dev_state/runs/round/$branch"
@@ -243,6 +246,17 @@ else
 			{ echo "round: scripts/gate-plan.sh --seeds failed: no plan, nothing run" >&2; exit 1; }
 		jq -rs 'to_entries[] | (.key + 1) as $stage | .value[].units | split("\n")[] | "\($stage) \(.)"' "$t/plan" | awk 'NF > 2 { print $1, $2, $3 }' | sort | awk '!had[$2, $3]++' >"$t/tests"
 	fi
+	for c in $(awk -F'\t' '$1 == "round" { l[++n] = $2 } $1 == "round-owes" { n = 0 } END { for (i = n; i > 0; i--) if (!had[l[i]]++) print l[i] }' "$ledger" 2>/dev/null); do
+		git cat-file -e "$c^{commit}" 2>/dev/null && [ "$c" != "$head" ] || continue
+		git -c core.quotepath=off diff --no-renames --name-only "$c" "$head" >"$t/since"
+		"$H/../gate-keep.sh" --seeded "$t/since" >"$t/reach" || echo all >"$t/reach"
+		! grep -qx all "$t/reach" || continue
+		holds=$c
+		awk 'FILENAME == ARGV[1] { r[$0]; next } $2 in r' "$t/reach" "$t/tests" >"$t/part"
+		mv "$t/part" "$t/tests"
+		echo "round: only test files differ from ${c:0:9}, whose round holds for all but the seeded tests of: $(paste -s -d' ' - <"$t/reach" | grep . || echo none)"
+		break
+	done
 	# A failure that named no seed is run again over its range, whether the change still reaches its test or not.
 	awk -F'\t' '$3 == "-" { print $4, $1, $2 }' "$t/owed" | sort -u >"$t/again"
 	if [ ! -s "$t/tests" ] && [ ! -s "$t/again" ]; then

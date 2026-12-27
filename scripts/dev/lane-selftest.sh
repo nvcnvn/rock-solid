@@ -325,6 +325,19 @@ branch keep2 keep; full keep2; lane set keep2 stage=review; lane set keep stage=
 lane set keep stage=review; change keep internal/k/k.go two; full keep; lane ready keep "$(tip keep)" && bad "Go code after the round goes with it"; has "why" 'no round.sh is recorded'
 w keep reset -q --hard HEAD^; printf 'round-failed\t%s\t1\t9\t2\t1\t0\nround-owes\t%s\t1\t9\t2\tinternal:TestX\t9\t5\tgo test\n' "$(tip keep)" "$(tip keep)" >>"$own"
 lane ready keep "$(tip keep)" && bad "a round counts after a later one failed"; printf 'round\t%s\t1\t2147483700\t2\n' "$(tip keep)" >>"$own"
+# After a whole round, a fix of test files alone needs none where they reach no seeded test, else round.sh's part of one.
+branch fixt; change fixt internal/k/f.go one; change fixt scripts/seeds.sh $'tests="\ninternal/a TestX 1\n"'; lane set fixt stage=review; fown=$T/state/runs/pregate/fixt.tsv
+whole=$(tip fixt); printf 'round\t%s\t1\t2147483700\t2\n' "$whole" >"$fown"
+change fixt internal/none/x_test.go one; full fixt; lane ready fixt "$(tip fixt)" || bad "a test file that no seeded test reads asks for a round"
+mv "$T/repo/scripts/gate-keep.sh" "$T/gate-keep.sh"; printf '#!/bin/bash\nexit 1\n' >"$T/repo/scripts/gate-keep.sh"; chmod +x "$T/repo/scripts/gate-keep.sh"
+lane ready fixt "$(tip fixt)" && bad "an old round counts where gate-keep.sh fails"; mv "$T/gate-keep.sh" "$T/repo/scripts/"
+change fixt internal/a/x_test.go one; full fixt; lane ready fixt "$(tip fixt)" && bad "a test file of a seeded package goes with the old round"
+has "what it runs" "only test files differ from ${whole:0:9}, whose round holds but for the seeded tests of internal/a, which alone round.sh runs"
+printf 'round-part\t%s\t1\t2147483700\t2\t%s\n' "$(tip fixt)" "$whole" >>"$fown"; lane ready fixt "$(tip fixt)" || bad "the part of a round does not count for its commit"
+change fixt internal/none/x_test.go two; full fixt; lane ready fixt "$(tip fixt)" && bad "a pass is kept through the part of a round"
+printf 'round-owes\t%s\t1\t9\t2\tinternal:TestX\t9\t5\tgo test\n' "$whole" >>"$fown"; w fixt reset -q --hard HEAD^; lane ready fixt "$(tip fixt)" && bad "the part of a round counts after a failed one"
+printf 'round\t%s\t1\t2147483700\t2\n' "$whole" >"$fown"; w fixt reset -q --hard "$whole"; change fixt internal/none/x_test.go one; change fixt internal/none/n.go one; full fixt
+lane ready fixt "$(tip fixt)" && bad "product code beside a test file goes with the old round"; has "why" 'no round.sh is recorded'; lane set fixt stage=stopped
 # Main's new Go code of another package leaves the round; of a package the lane touches, it asks for a new one: by ship's rebase, a batch or by hand.
 onmain() { mkdir -p "$(dirname "$T/repo/$1")"; echo "$2" >"$T/repo/$1"; r add -A; r commit -qm "$1: $2"; r push -q origin main; }
 onmain internal/other/o.go one; onmain internal/k/notes.md one; lane batch gk "keep:$(tip keep)" --dry || bad "new Go code of another package asks for a round"

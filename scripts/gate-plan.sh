@@ -39,6 +39,11 @@
 # gate-plan.sh --tests prints the JSON matrix of gate.yml's test jobs: those of testjobs's list holding a package
 # reached() keeps for the change in CHANGED_FILE (all of them with none given), and rest when scripts/raft-tests.sh,
 # which rest's job runs, changes. gate-plan.sh --rest prints rest's packages, go list's but the named jobs'.
+# gate-plan.sh --unseen fails when a Go file or a script reads outside its package in a way reached() can't follow (reads), and names it.
+# KEPT, a file of scripts/gate-keep.sh --find, has units that passed at a commit from which only test files differ: --tests, --seeds and --conform
+# leave those out and write the lines of what they left out to KEPT.out.
+# gate-plan.sh --seeds-passed ID prints the seeded tests of which gate run ID's passed seeds jobs ran every seed of their own count,
+# "package<TAB>test<TAB>job|job...".
 # gate-plan.sh --passes LOG COMMAND... prints the JSON matrix of try.yml's passes job: the configurations LOG, the
 # output of COMMAND, says passed ("ok   model/cfg: "), in jobs of at most 16, each with its key as the gate's plan
 # computes it on this tree; [] unless COMMAND, after env and its VAR=VALUE words, is scripts/models.sh in ci mode
@@ -126,15 +131,82 @@ keys() {
 		(my $n = $c) =~ s{/}{-}; print "$c\tmodels-ci-$n-", $d->hexdigest, "\n"')
 }
 
+# The scripts that name source files or walk the tree. Lint alone runs model-gate, private-check, sizes and tidy, and is never left out; release and rwx-bench
+# run in no gate; seeds.sh looks for a test only to name it in an error; this script reads them for the plan; the others name such files and open none.
+readers='scripts/fault-cost.sh
+scripts/gate-keep.sh
+scripts/gate-plan.sh
+scripts/gate-test.sh
+scripts/lint.sh
+scripts/mac-runners.sh
+scripts/model-gate.sh
+scripts/private-check.sh
+scripts/release.sh
+scripts/rwx-bench.sh
+scripts/seeds.sh
+scripts/sizes.sh
+scripts/tidy.sh'
+# reads DIRS: what each package of DIRS reads outside itself, "dir<TAB>path from the root": a path its files name by a "../" literal or a filepath.Join
+# of ".." elements. "dir<TAB>*<TAB>file:line: form<TAB>line" is a read this can't follow, so the package counts as reading everything, and so does each that
+# imports it, unless @excused has the line; --unseen, which lint runs, prints those.
+reads() {
+	# shellcheck disable=SC2086
+	perl - $1 <<'P'
+# A file, a line in it, and what that reads.
+my @excused = (
+	[qr{^internal/ops/audit_test\.go$}, qr{WalkDir\("\.\./\.\."|path != "\.\./\.\."}, "every _test.go file, which reached() knows of the root"],
+	[qr{^internal/sim/seeds/liveness_test\.go$}, qr{parsePkg\(t, "\.\./\.\./\.\./"\+dir\)|packages\.Load\(.*, dir\)$}, "the seeded packages, which reached() knows of the root"],
+	[qr{^cmd/rock-solid/bundle\.go$}, qr{os\.Getwd\(\)|exec\.Command\("go", "test", .*TestReplayBuildsScenario}, "debug replay's go test of internal/chunkstore, which no test runs"],
+	[qr{^cmd/rock-solid/\w+_test\.go$}, qr{"/mnt/x/\.\./v1"|"/recorder/\.\./facts"|\\?"\.\./x/\\?"}, "nothing: a path of a mount, a URL or a bundle"],
+	[qr{^internal/fsclient/}, qr{^(?!.*\b(?:filepath|path|os|fs)\.).*"\.\."}, "nothing: the parent's name, listed or looked up"],
+	[qr{^tools/docsplit/}, qr{\]\((?:\.\./)+docs/|"git", "ls-files"}, "the tree, when run by hand; its tests read links in pages of their own"],
+	[qr{^tools/(?:fleet|gomut)/main\.go$}, qr{exec\.Command(?:Context)?\((?:\w+(?:\.\w+)?, )?"(?:go|git)"|_test\\?\.go}, "the tree, when run by hand; its tests, a tree of their own"],
+	[qr{^tools/sansio/}, qr{_test\.go|"(?:internal|cmd)/}, "the files go vet names, in lint"],
+	[qr{^tools/sweep/}, qr{"\.\."|\.\./replay-}, "nothing: a range of times, and a command in an issue"],
+);
+for my $d (@ARGV) {
+	for my $f (glob "$d/*.go") {
+		open my $h, "<", $f or die "$f: $!"; my $s = do { local $/; <$h> };
+		my @lines = split /\n/, $s;
+		my $test = $f =~ /_test\.go$/; my $own = $test || $s =~ /^package main\b/m;
+		while ($s =~ m{//[^\n]*|/\*.*?\*/|'(?:\\.|[^'\\\n])+'|filepath\.Join\(("\.\."(?:, "\.\.")*, "[^"]+")|("(?:\\.|[^"\\\n])*"|`[^`]*`)|\b(Getwd|runtime\.Caller|filepath\.Abs(?=\("\.?"\))|packages\.Load|build\.Import|WalkDir|filepath\.Walk|DirFS)\b}gs) {
+			my ($join, $str, $call, $end) = ($1, $2, $3, $+[0]);
+			my $before = substr $s, 0, $-[0]; my $n = $before =~ tr/\n//;
+			my ($form, $p);
+			if ($call) { $form = $call if $call !~ /Walk|DirFS/ || $d =~ m{^tools/} && !$test }
+			elsif ($join) { ($p = $join) =~ s{", "}{/}g; $p =~ tr/"//d }
+			elsif ($str) {
+				my $v = substr $str, 1, -1;
+				if ($str =~ m{^"\.\./}) { $p = $v }
+				elsif ($v =~ m{(?:^|[^\w.])\.\./|/\.\.(?:[^\w.]|$)|^\.\.$|\bcd \.\.} || $v eq "PWD" || !$test && $v =~ m{_test\\?\.go} || !$test && $d =~ m{^tools/} && $v =~ m{^(?:internal|cmd)/}
+					|| $v =~ /^(?:go|git)$|\b(?:go|git) [a-z]/ && $before =~ /exec\.Command(?:[^\n]|[,(]\n)*$/) { $form = $str }
+			}
+			if (defined $p) {
+				my @o = split m{/}, $d;
+				for (split m{/}, $p) { if ($_ eq "..") { pop @o } elsif ($_ ne "." && $_ ne "") { push @o, $_ } }
+				print "$d\t", join("/", @o), "\n";
+				# The root is more than reached() makes of it, a helper's path starts at the test that calls it, and a name cut short is another's.
+				$form = $p if !@o || !$own || $p !~ m{/$} && substr($s, $end) =~ /^\s*\+/;
+			}
+			next if !defined $form || grep { $f =~ $_->[0] && $lines[$n] =~ $_->[1] } @excused;
+			$form =~ s/\s+/ /g; (my $l = $lines[$n]) =~ s/\s+/ /g;
+			print "$d\t*\t$f:", $n + 1, ": $form\t$l\n";
+		}
+	}
+}
+P
+}
+
 # reached: the packages with tests (their directories) that the change in CHANGED_FILE (one path a line) can reach,
 # or "all". A package is reached when its test binary, built for Linux (go list -test -deps), holds a package whose
 # files changed: a .go file in its directory, a file under its testdata, or one it embeds; when its own _test.go
 # file or a file its tests embed changed, which no other test binary holds; or when a
-# changed path is under one its own files name by a "../" literal or a filepath.Join of ".." elements, a glob by its
+# changed path is under one its own files name (reads), a glob by its
 # directory (cmd/rock-solid's tests read docs/operator and blogs, internal/ops's docs/design); one naming the
-# repository's root reads the seeded packages' .go files, as internal/sim/seeds's tests parse them. A line of
+# repository's root reads the seeded packages' .go files, as internal/sim/seeds's tests parse them, and every _test.go
+# file, as internal/ops's do; and when it holds a package with a read that can't be followed. A line of
 # scripts/seeds.sh's list that the change adds or removes, in SEEDS_DIFF (git diff -U0 of scripts/seeds.sh), reaches
-# its own package. Every package is reached when the change touches go.mod or go.sum, gate.yml, gate-changes.sh, gate-test.sh or this script, a line
+# its own package. Every package is reached when the change touches go.mod or go.sum, gate.yml, gate-changes.sh, gate-test.sh, gate-keep.sh or this script, a line
 # of seeds.sh off its list or seeds.sh with no SEEDS_DIFF, a .go file outside every package, a file under internal/,
 # cmd/, tools/ or third_party/ that no package embeds or keeps in its testdata, or any other path not under docs/,
 # blogs/, models/, scripts/, charts/ or .github/ and not a root .md file (go.work, a name git quotes); when a seeded
@@ -142,7 +214,7 @@ keys() {
 reached() {
 	local changed list reads lists seeded own=
 	changed=$(cat "${CHANGED_FILE:-/dev/null}" 2>/dev/null) || true
-	if [ -z "$changed" ] || grep -qxE 'go\.(mod|sum)|scripts/gate-(plan|changes|test)\.sh|\.github/workflows/gate\.yml' <<<"$changed"; then
+	if [ -z "$changed" ] || grep -qxE 'go\.(mod|sum)|scripts/gate-(plan|changes|test|keep)\.sh|\.github/workflows/gate\.yml' <<<"$changed"; then
 		echo all
 		return
 	fi
@@ -158,13 +230,9 @@ reached() {
 		fi
 	fi
 	lists=$(GOOS=linux go list -json -deps -test ./...) || { echo all; return; }
-	reads=$(jq -r --arg root "$PWD/" 'select((.Dir // "" | startswith($root)) and (.ImportPath | test(" |\\.test$") | not)) | .Dir | ltrimstr($root)' <<<"$lists" |
-		sort -u | while read -r p; do
-			cat "$p"/*.go 2>/dev/null | grep -oE '"\.\./[^"]*"|filepath\.Join\("\.\."(, "\.\.")*, "[^"]+"' |
-				sed -E 's/^filepath\.Join\(//; s/", "/\//g; s/"//g' | sed "s|^|$p\t$p/|" || true
-		done | jq -Rn '[inputs | select(. != "") | split("\t") | {dir: .[0], path: .[1]}]')
+	reads=$(jq -r --arg root "$PWD/" 'select((.Dir // "" | startswith($root)) and (.ImportPath | test(" |\\.test$") | not)) | .Dir | ltrimstr($root)' <<<"$lists" | sort -u) &&
+		reads=$(reads "$reads" | jq -Rn '[inputs | split("\t") | {dir: .[0], path: .[1]}]') || { echo all; return; }
 	jq -rn --arg mod "$(go list -m)/" --arg root "$PWD/" --arg changed "$changed" --arg seeded "$seeded" --arg own "$own" --argjson reads "$reads" '
-		def norm: reduce (split("/")[]) as $s ([]; if $s == ".." then .[:-1] elif $s == "." or $s == "" then . else . + [$s] end) | join("/");
 		[inputs] as $all
 		| [$all[] | select((.Dir // "" | startswith($root)) and (.ImportPath | test(" |\\.test$") | not))
 			| {dir: (.Dir | ltrimstr($root)), ip: .ImportPath, emb: (.EmbedFiles // []), temb: ((.TestEmbedFiles // []) + (.XTestEmbedFiles // []))}] as $pkgs
@@ -182,14 +250,16 @@ reached() {
 		| [$all[] | select(.ImportPath | endswith(".test")) | {key: (.ImportPath | rtrimstr(".test")), value: [.Deps[] | sub(" .*"; "")]}]
 		| group_by(.key) | map({key: .[0].key, value: (map(.value[]) + [.[0].key])}) | from_entries as $deps
 		| ($own | split("\n") | map(select(. != ""))) as $owns
+		| [$reads[] | select(.path == "*") | $mod + .dir] as $blind
 		| if any($direct[]; . == "ALL") or any($seeded | split("\n")[] | select(. != ""); $deps[$mod + .] == null) then "all"
 		  else ($changed | split("\n") | map(select(. != ""))) as $files
 			| $deps | keys[] | select(startswith($mod)) | ltrimstr($mod) | . as $s
 			| select(any($deps[$mod + $s][]; . as $d | any($direct[]; . == $d))
 				or any($direct[]; . == $mod + $s + " [test]")
 				or any($owns[]; . == $s)
-				or any($reads[] | select(.dir == $s) | .path | norm | sub("/[^/]*[*?\\[].*$"; ""); . as $r
-					| if $r == "" then any($files[]; endswith(".go") and ((split("/") | .[:-1] | join("/")) as $d | $seeded | split("\n") | any(. == $d)))
+				or any($deps[$mod + $s][]; . as $d | any($blind[]; . == $d))
+				or any($reads[] | select(.dir == $s) | .path | sub("/[^/]*[*?%\\[].*$"; ""); . as $r
+					| if $r == "" then any($files[]; endswith("_test.go") or endswith(".go") and ((split("/") | .[:-1] | join("/")) as $d | $seeded | split("\n") | any(. == $d)))
 					  else any($files[]; . == $r or startswith($r + "/")) end))
 		  end' <<<"$lists"
 }
@@ -215,16 +285,23 @@ conformjobs='1 sweep scripted
 # A configuration of at most this many seconds in scripts/model-times.tsv is checked in stage 1.
 quick=120
 
+# drop KIND: its input, a unit of that kind a line, less those KEPT has, whose lines go to KEPT.out.
+drop() {
+	if [ -z "${KEPT:-}" ]; then cat; return; fi
+	awk -F'\t' -v kind="$1" -v out="$KEPT.out" 'FILENAME == ARGV[1] { if ($1 == kind) kept[$2] = $0; next } $0 in kept { print kept[$0] >>out; next } { print }' "$KEPT" -
+}
+conformlist() { grep "^${STAGE:-}" <<<"$conformjobs" | cut -d' ' -f2- | drop conform; }
+
 # gatejobs: how many hosted jobs the gate, or its stage STAGE, runs beside its model and seeds jobs: its test jobs, all in
 # stage 2 (TESTS, the --tests plan, else all of them) unless CODE=false, and with CONFORM=true its conform jobs.
 gatejobs() {
 	local n=0
 	[ "${CODE:-}" = false ] || [ "${STAGE:-}" = 1 ] || n=$(if [ -n "${TESTS:-}" ]; then jq length <<<"$TESTS"; else grep -c . <<<"$testjobs"; fi)
-	[ "${CONFORM:-}" != true ] || n=$((n + $(grep -c "^${STAGE:-}" <<<"$conformjobs")))
+	[ "${CONFORM:-}" != true ] || n=$((n + $(conformlist | grep -c . || true)))
 	echo "$n"
 }
 
-# seedlog ID: the log lines of run ID's seeds jobs that have ended, "job<TAB>-<TAB>line" as gh run view --log prints
+# seedlog ID [CONCLUSION]: the log lines of run ID's seeds jobs that have ended, or ended so, "job<TAB>-<TAB>line" as gh run view --log prints
 # them, read job by job through the jobs API, 8 at a time: gh run view refuses a run in progress. A job whose log
 # can't be read is left out. A newer gh refuses a log's escape sequences without --allow-escape-sequences, an older
 # one has no such flag.
@@ -233,7 +310,7 @@ seedlog() {
 	d=$(mktemp -d "$trees/log.XXXXXX")
 	case $(gh api --help 2>&1) in *--allow-escape-sequences*) esc=--allow-escape-sequences ;; esac
 	gh api --paginate "repos/$GH_REPO/actions/runs/$1/jobs?per_page=100" \
-		-q '.jobs[] | select(.status == "completed" and (.name | startswith("seeds ("))) | "\(.id) \(.name)"' |
+		-q '.jobs[] | select(.status == "completed" and (.name | startswith("seeds ("))'"${2:+ and .conclusion == \"$2\"}"') | "\(.id) \(.name)"' |
 		xargs -P 8 -I{} sh -c 'id=${1%% *}; gh api $2 "repos/$GH_REPO/actions/jobs/$id/logs" | awk -v n="${1#* }" "{ print n \"\t-\t\" \$0 }" >"$0/$id" || rm -f "$0/$id"' \
 			"$d" {} "$esc" || true
 	cat "$d"/* 2>/dev/null || true
@@ -276,12 +353,21 @@ case ${1:-} in
 				if grep -qx "${p#./}" <<<"$keep"; then echo "$job"; break; fi
 			done
 		fi
-	done <<<"$testjobs" | jq -Rnc '[inputs]'
+	done <<<"$testjobs" | drop test | jq -Rnc '[inputs]'
 	exit 0
 	;;
 --conform)
 	[ "${CONFORM:-}" = true ] || { echo '[]'; exit 0; }
-	grep "^${STAGE:-}" <<<"$conformjobs" | jq -Rnc '[inputs | split(" ") | {mode: .[1], part: .[2]}]'
+	conformlist | jq -Rnc '[inputs | split(" ") | {mode: .[0], part: .[1]}]'
+	exit 0
+	;;
+--unseen)
+	bad=$(reads "$(GOOS=linux go list -f '{{.Dir}}' ./... | sed "s|^$PWD/||")" | awk -F'\t' '$2 == "*" { print "  " $3 "\n      " $4 }')
+	[ -z "$bad" ] || printf 'a read outside its package that the gate'"'"'s plan cannot follow, so that a change of what it reads could leave its job out:\n%s\nname the path by one "../" literal in a file of the package that reads it; else say in @excused of scripts/gate-plan.sh what the line reads\n' "$bad" >&2
+	# A script is run from the root, where nothing tells its reads from its other words. Those of scripts/dev and the tests of scripts run on an agent's machine and in lint.
+	got=$(git grep --untracked -lE '_test\\?\[?\.\]?go|[*]\.go|git grep|git ls-files|grep -[a-zA-Z]*r' -- 'scripts/*.sh' 'scripts/*.py' ':!scripts/dev' ':!scripts/*-test.sh' | grep -vxF "$readers" || true)
+	[ -z "$got" ] || printf 'a script that reads or names the source files: no job that the gate may leave out runs it over another package'"'"'s; say so in $readers of scripts/gate-plan.sh:\n%s\n' "$got" >&2
+	[ -z "$bad$got" ] || exit 1
 	exit 0
 	;;
 --rest)
@@ -294,6 +380,16 @@ case ${1:-} in
 	[ -n "$id" ] || exit 0
 	gh run download "$id" -n seed-times -D "$trees/measured"
 	cat "$trees/measured/seed-times.tsv"
+	exit 0
+	;;
+--seeds-passed)
+	seedlog "$2" success | awk -F'\t' -v OFS='\t' 'FILENAME == ARGV[1] { if (split($0, l, " ") == 3) own[l[1] OFS l[2]] = l[3]; next }
+		(m = split($3, w, " ")) >= 12 && w[2] == "ok" && w[5] == "part" && w[7] == "of" && w[9] == "seeds" && w[m] == "s" {
+			t = w[3] OFS substr(w[4], 1, length(w[4]) - 1); if (!(t in own) || w[8] != own[t]) next
+			split(w[6], k, "/"); if (k[1] !~ /^[0-9]+$/ || k[1] + 0 >= k[2] + 0 || (t, k[1], k[2]) in had) next
+			had[t, k[1], k[2]]; n[t OFS k[2]]++; of[t OFS k[2]] = k[2]; if (index("|" jobs[t OFS k[2]] "|", "|" $1 "|") == 0) jobs[t OFS k[2]] = jobs[t OFS k[2]] (n[t OFS k[2]] > 1 ? "|" : "") $1 }
+		END { for (i in n) if (n[i] == of[i]) { split(i, w, OFS); if (!(w[1] OFS w[2] in out)) print w[1], w[2], jobs[i]; out[w[1] OFS w[2]] } }' \
+		<(sed -n '/^tests="$/,/^"$/p' scripts/seeds.sh) - | LC_ALL=C sort
 	exit 0
 	;;
 --seed-times)
@@ -482,7 +578,9 @@ if [ "${1:-}" = --seeds ]; then
 	unitsjq='[inputs | split(" ") | {pkg: .[0], test: .[1], n: (.[2] | tonumber), secs: (.[3] | tonumber), tail: (.[4:] | map(" " + .) | add // "")}
 			| ([.n, ([1, (.secs / 120 | ceil)] | max)] | min) as $k | . as $t | range($k)
 			| "\(if $touched | contains(" \($t.pkg) ") then 1 else 2 end) \($t.secs / $k) \(if $near | contains(" \($t.pkg) ") then 1 else 0 end) \($t.pkg) \($t.test) \(.)/\($k)\($t.tail)"]'
-	tests=$(sed -n '/^tests="$/,/^"$/p' scripts/seeds.sh | awk -v keep=" $keep " 'NF == 3 && (keep == " all " || index(keep, " " $1 " "))' | while read -r pkg test n; do
+	# A test KEPT has leaves the list, whose count comes from seeds.sh again.
+	tests=$(sed -n '/^tests="$/,/^"$/p' scripts/seeds.sh | awk -v keep=" $keep " 'NF == 3 && (keep == " all " || index(keep, " " $1 " ")) { print $1, $2 }' | drop seeds |
+		awk 'FILENAME == ARGV[1] { on[$0]; next } NF == 3 && ($1 " " $2) in on' - <(sed -n '/^tests="$/,/^"$/p' scripts/seeds.sh) | while read -r pkg test n; do
 		secs=$(awk -v p="$pkg" -v t="$test" '$1 == p && $2 == t { print $3 }' "$times")
 		secs=${secs:-600}
 		r=$(awk -v t="$test" -v r="${cur:-0}" 'NR > 1 && $1 == t { r = $2 } END { print r }' <<<"$regress")

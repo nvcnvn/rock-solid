@@ -200,6 +200,7 @@ jobs:
       conform: ${{ steps.conform.outputs.conform }}
       code: ${{ steps.conform.outputs.code }}
       earlier: ${{ steps.earlier.outputs.runs }}
+      kept: ${{ steps.jobs.outputs.kept }}
       tests: ${{ steps.jobs.outputs.tests }}
       seeds: ${{ steps.jobs.outputs.seeds }}
       moreseeds: ${{ steps.jobs.outputs.moreseeds }}
@@ -457,6 +458,12 @@ jobs:
           name: seed-times
           path: ${{ runner.temp }}/seed-times/seed-times.tsv
           if-no-files-found: error
+      # What the plan left out after a fix of test files alone passed in the run it names.
+      - run: scripts/gate-keep.sh --check
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          KEPT: ${{ needs.changes.outputs.kept }}
       - run: scripts/gate-verdict.sh
         env:
           JOBS: |

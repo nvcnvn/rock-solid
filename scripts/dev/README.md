@@ -41,6 +41,8 @@ one run shows them all. After it passed, a gate can still fail on:
 - the model configurations past `MODELS_CAP`, when a changed model has more than 240 cpu-minutes of them;
 - a regression range main passed after the run, and what the change meets when it is rebased.
 
+A pass of the kernel tests holds over a change of test files alone, unless they are of a package whose tests that suite builds.
+
 The run names those of its change, except the last item. The gate runs no random seeds: those are `round.sh`'s, before it. A seed that fails here and at main's tip too does not fail the gate. When the sweep's ledger can't be fetched, the run
 says so, takes range 0, and is no full pass.
 
@@ -154,6 +156,11 @@ when the gate's plan has a seeded test for it. It counts at those commits, and a
 read differs, but no longer once main's new Go code touches a package the lane touches
 ([why](../../docs/design/automation.md#random-seeds-before-the-gate)). After `ship` stopped for that, the branch is rebased already: run the round there and ship again.
 The round of a stack's top does not count for a lane under it, which gates as a commit of its own.
+
+After a red gate, a fix that changes `_test.go` files alone keeps what those files cannot reach: jobs of that gate, checks of `pregate.sh`, and the round. `../gate-keep.sh` says what they reach
+([the rule](../../docs/design/automation.md#after-a-fix-of-test-files-alone)). Run `pregate.sh --full` and `round.sh` as ever: the first runs the checks still open, the second only the seeded
+tests of the changed files' packages, and writes a `round-part` line that names the whole round it adds to; `lane.py` says when it wants one. A failure of the change's own in such a part
+asks for a whole round again, and a cloud session's report cannot carry a part. Any other changed file, testdata too, takes everything.
 
 No lane goes with a merge in it, `--unchecked` or not: what was edited in the merge itself is in no commit's files, so nothing would ask for its checks.
 

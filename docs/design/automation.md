@@ -82,6 +82,35 @@ The split follows 19 gates that failed on their own in 36 hours to 2026-12-24, a
 
 **Not built: stage 1 alone for a branch in review**, whose pass the gate of the same commit would then not repeat. It needs a pass of stage 1 saved under a hash of the commit and stage 1's lists, which `changes` looks up and `first` takes for the jobs' results.
 
+## After a fix of test files alone
+
+A gate that failed on one wrong test has shown much about the product, and a fix that changes only `_test.go` files leaves most of that true. So the next gate leaves out each job that passed in an earlier gate run at a commit P, when P to HEAD changes only test files and the job reads none of them. The gate still runs, and passes, on the exact commit that lands, so what `land.sh` asks for is unchanged.
+
+| What | Runs again when |
+| --- | --- |
+| A Go test job | a test file it reads changed, or it did not pass at P. The job `rest` always runs: a test in it reads every test file of the repository |
+| A seeded test | its package's test files changed, or not all of its parts passed at P |
+| A conformance or plants job | a test file under `scripts/conform-paths` changed, or it did not pass at P |
+| A model configuration | it has no cached pass, as in any gate |
+| Lint | always: it reads the test files as text |
+| `posix`, `maelstrom`, `getting-started` | always, whole, when their paths changed: they are workflows of their own with no plan to leave a job out of |
+
+`scripts/gate-keep.sh` finds the passes, `gate-plan.sh` drops them from its lists and the plan's summary names each with P and its run. It names as well, as `TEST GONE`, each test that P or main has and HEAD has not: a fix can turn a gate green by dropping or renaming the test that failed, and whoever lands it must see that. The gate's last job then asks GitHub again whether each one passed there, neither skipped nor cancelled.
+
+- **Everything else takes the whole gate:** product code, `testdata`, models, `go.mod`, scripts and workflows, also beside a test file. So does a doubt: GitHub or `go list` failing, a seeded package that lost its last test file. A gate started by hand (`workflow_dispatch`) runs whole too.
+- **A pass comes from its own run, never through another.** After two fixes in a row, each job is held against the run in which it ran itself, and that run's commit against HEAD.
+- **Only GitHub's word counts:** runs of `gate.yml` by a push to a `gate/` branch of this repository, never a file that a branch brings.
+- **Main may have moved by pages of text alone** since P, as `land.sh` allows. A page the branch itself changes takes the whole gate.
+- **A seeded test keeps the range it ran at P,** though the sweep's ledger may name a newer one since: the gate at P would have landed on that range.
+
+Before the gate, `pregate.sh` holds its passes by the same reach, and a [random round](#random-seeds-before-the-gate) stands for all but the seeded tests of the packages whose test files changed: `round.sh` runs those alone, and records them as part of the whole round, never of another part.
+
+**What a job reads** is what the build says, plus each path outside its package that its files name by a `"../"` literal, product files included. A read in another form (`filepath.Join("..", dir)`, a walk of the folders above, `Getwd`, `go test` run elsewhere) can't be followed, so that package, and each that imports it, runs after every change of Go code, and `gate-plan.sh --unseen` fails lint until the path is a literal or the script's list says what the line reads. Lint also fails for a new script that reads source files and is not in the list.
+
+**What it can miss.** A path put together from pieces none of which looks like one, and a script that reads source files without naming them. The nightly runs on main and the sweep run everything.
+
+**Rejected.** Letting `land.sh` take a pass at P for the commit that lands: two commits would then share one verdict, and each reader of a gate's run would need the rule.
+
 ## Random seeds before the gate
 
 A gate runs no random seeds, only the ranges that the sweep's ledger says main last passed, so one commit against one main and one ledger has one answer. The ledger is part of it: `seeds-main` can move a range while main stands still, and a gate that can't fetch the ledger runs each test's own first seeds (range 0), which its summary says.
@@ -93,7 +122,7 @@ A change that seeded tests can meet runs random seeds first, more of them than a
 3. A round with none of the change's own is recorded at its commit. One that found some is written down too, and the next round of that branch runs those seeds first: another draw of seeds can't hide them.
 4. `lane.py` sends the change to its gate only with a recorded round, or with a reason to go without. It asks for one for Go code, and for testdata, embedded files and the list in `scripts/seeds.sh` when the gate's plan has a seeded test for them.
 
-**How long a round counts.** For a later commit too, while nothing a seeded test may read differs: a document or a commit message asks for no new round. A rebase onto a main whose new Go code touches the same packages asks for a new round; any other rebase does not, since most rebases bring in other packages and a round takes 45 minutes.
+**How long a round counts.** For a later commit too, while nothing a seeded test may read differs: a document or a commit message asks for no new round. A rebase onto a main whose new Go code touches the same packages asks for a new round; any other rebase does not, since most rebases bring in other packages and a round takes 45 minutes. After [a fix of test files alone](#after-a-fix-of-test-files-alone) only the seeded tests of their packages run again.
 
 **Why.** Of 34 gates that failed or were cancelled in a day, 11 were stopped by a fresh random seed, and 9 of those showed a wrong test and no product bug. Each cost a whole gate and showed one failure. One stack failed eight times, then passed at once after a whole round run by hand.
 

@@ -29,6 +29,7 @@ S
 cat >scripts/gate-plan.sh <<'S'
 #!/bin/bash
 [ ! -e "$T/noplan" ] || exit 1
+[ "$1" != --tests ] || { echo "packages with tests the change reaches: $(sed 's|/[^/]*$||' "$CHANGED_FILE" | sort -u | paste -s -d' ' -)" >>"$GITHUB_STEP_SUMMARY"; echo '[]'; exit; }
 [ "$*" = "--seeds 1 2" ] && grep -q . "$CHANGED_FILE" && cat "$T/plan"
 S
 # tryrun.sh: a line of $T/tried a call, then the next answer: $T/answer.N of the N-th call, else a pass; the log is $T/log.
@@ -186,6 +187,26 @@ git reset -q --hard "$head"
 printf 'round-owes\t%s\t1\t%s\t2\tinternal/a:TestOne\t600\t501\t%s\n' "$head" "$R" "$(replay a TestOne 501 | sed 's/.*replay: //')" >"$T/state/runs/pregate/else.tsv"
 printf 'cat <<"E"\n%s\nE\nexit 1\n' "$one" >"$T/head.501"; round; [ $rc = 0 ] && [ "$(cat "$T/heads")" = 501 ] || bad "another branch's failure at this commit: exit $rc"; says "main's by now" "seed 501: main's tip fails it too"
 rm "$T/state/runs/pregate/else.tsv"; recorded >/dev/null
+
+# After a recorded round, a fix of test files alone runs the seeded tests of their packages, by the whole round alone, which a "round-part" names.
+cp "$here/../gate-keep.sh" scripts/
+part() { awk '$1 == "round" || $1 == "round-part" { print $1, $2, $6 }' "$passes" 2>/dev/null | tail -1; }
+tested() { [ ! -e "$T/tried" ] || grep -o 'internal/[a-z]:Test[A-Za-z]*' "$T/tried" | sort | paste -s -d, -; }
+git add -A; git commit -qm keep; from=$(git rev-parse HEAD); mkdir -p internal/c; printf 'round\t%s\t1\t%s\t2\n' "$from" $R >"$passes"
+echo 'package b' >internal/b/x_test.go; git add -A; git commit -qm 'fix a test'; one_=$(git rev-parse HEAD); round
+[ $rc = 0 ] && [ "$(tested)" = internal/b:TestLast,internal/b:TestTwin ] && [ "$(part)" = "round-part $one_ $from" ] || bad "a fix of a test file: exit $rc, ran $(tested), recorded $(part)"
+says "what holds" "^round: only test files differ from ${from:0:9}, whose round holds for all but the seeded tests of: internal/b$"
+echo 'package c' >internal/c/x_test.go; git add -A; git commit -qm 'fix another'; round
+[ "$(tested)" = internal/b:TestLast,internal/b:TestTwin ] && [ "$(part)" = "round-part $(git rev-parse HEAD) $from" ] || bad "a second fix: ran $(tested), recorded $(part)"
+git reset -q --hard "$from"; mkdir -p internal/c; echo 'package c' >internal/c/x_test.go; git add -A; git commit -qm 'no seeded test'; round
+[ $rc = 0 ] && [ -z "$(tested)" ] && [ "$(part)" = "round-part $(git rev-parse HEAD) $from" ] || bad "a fix that no seeded test reads: exit $rc, ran $(tested), recorded $(part)"
+all=internal/a:TestOne,internal/a:TestTwin,internal/b:TestLast,internal/b:TestTwin
+echo '// more' >>internal/a/base.go; git commit -qam 'product too'; round; [ "$(tested)" = $all ] && [ "$(part)" = "round $(git rev-parse HEAD) " ] || bad "product code beside it: ran $(tested), recorded $(part)"
+git reset -q --hard "$one_"; printf 'round-part\t%s\t1\t%s\t2\t%s\n' "$from" $R "$main" >"$passes"; round; [ "$(tested)" = $all ] || bad "a part of a round is taken for a whole one: ran $(tested)"
+printf 'round\t%s\t1\t%s\t2\nround-owes\t%s\t1\t%s\t2\tinternal/b:TestGone\t9\t5\tgo test\n' "$from" $R "$from" $R >"$passes"; round; [ "$(tested)" = $all ] || bad "a round from before a failed one is taken: ran $(tested)"
+git reset -q --hard "$from"; printf '#!/bin/bash\nexit 1\n' >scripts/gate-keep.sh; git commit -qam 'no answer'; printf 'round\t%s\t1\t%s\t2\n' "$(git rev-parse HEAD)" $R >"$passes"
+echo 'package b' >internal/b/x_test.go; git add -A; git commit -qm 'fix a test'; round; [ "$(tested)" = $all ] || bad "gate-keep.sh failing leaves seeds out: ran $(tested)"
+rm -f "$passes"; git reset -q --hard "$head"
 
 # On this machine: seeds.sh itself at the commit, in its ledger, past a failing seed and on, whatever the caller's environment holds; a process
 # that dies names its test. A test named with its package is that package's alone.

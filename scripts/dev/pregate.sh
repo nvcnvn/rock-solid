@@ -300,7 +300,9 @@ while IFS=$'\t' read -r id group est mode; do
 			conform\ *) # shellcheck disable=SC2046
 				(set -f; matches "$k" $(cat scripts/conform-paths)) || need= ;;
 			kernel) # shellcheck disable=SC2046
-				(set -f; matches "$k" $(triggers posix)) || need= ;;
+				(set -f; matches "$k" $(triggers posix)) || need=
+				# Of test files alone, those of the packages whose tests it builds.
+				[ -z "$need" ] || r=$("$H/../gate-keep.sh" --reached "$t/$k.changed") && ! grep -qxF -e all -e "$(sed -n 's|^go test -c .* \./||p' scripts/fuse-review.sh)" <<<"${r:-all}" && need= ;;
 			model\ *)
 				cp "$t/$k.whole" "$t/whole.changed"
 				# shellcheck disable=SC2046

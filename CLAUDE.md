@@ -1,6 +1,6 @@
 ## Go
 - Run `scripts/lint.sh` before every commit: gofmt, go vet, the sans-IO analyzer, staticcheck,
-  govulncheck, the dependency license check, the model gate, private values (`scripts/private-check.sh`), TLA+ lists out of line (`scripts/tla-lists.py`), file sizes, the path-triggered checks' paths (`scripts/dep-paths.sh`), the workflows' steps (`scripts/workflow-steps.sh`), what lands without a gate (`scripts/tidy.sh`), and the tests of
+  govulncheck, the dependency license check, the model gate, private values (`scripts/private-check.sh`), TLA+ lists out of line (`scripts/tla-lists.py`), file sizes, the path-triggered checks' paths (`scripts/dep-paths.sh`), the workflows' steps (`scripts/workflow-steps.sh`), what lands without a gate (`scripts/tidy.sh`), reads the gate's plan can't follow (`scripts/gate-plan.sh --unseen`), and the tests of
   model-gate, sizes, dep-paths, the workflows' scripts, land, private-check, the daily tools, the plants analyzer, gate-branch's plan, conform's plant verdicts, the SQLite helper, the seeded runs' liveness registry and the operator
   pages (`cmd/rock-solid`'s docs tests) when the change touches what they read, in the gate too; `scripts/lint.sh --full` runs them all, nightly on main (`lint-full.yml`). Fix the code rather than
   suppressing a finding; when a `//lint:ignore` is right, give its reason.
@@ -61,6 +61,9 @@
   together are the whole plan.
   A commit of tidy files alone (pages of text: `scripts/tidy.sh`) needs no gate: `scripts/land.sh --tidy <branch>` lands it once
   `scripts/lint.sh --full` passed on it. A gated change lands rebased over such commits after the same lint, its patches unchanged or already whole on main; else it is refused.
+  After a red gate, a fix that changes `_test.go` files alone keeps the gate jobs, pregate checks and random-round seeds those files cannot reach
+  (`scripts/gate-keep.sh`, [the rule](docs/design/automation.md#after-a-fix-of-test-files-alone)); not lint, nor `posix`, `maelstrom` and `getting-started`,
+  and any other changed file, testdata too, takes the full gate.
   `scripts/gate-branch.sh` is the offline fallback when GitHub Actions is unavailable.
 - What GitHub Actions runs, we run: a workflow holds its trigger, runner, permissions, tool setup, caches and artifacts, and each
   step calls one script of `scripts/` that runs the same on any machine, whose size is an environment variable (lint checks it).

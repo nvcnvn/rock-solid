@@ -70,6 +70,14 @@ full --dry; [ "$(kernels)" = 1 ] || { echo "pregate-plan-selftest: no kernel tes
 TESTS_PLAN=internal/a scripts/dev/pregate.sh --dry >"$t/out" 2>&1; [ "$(kernels)" = 0 ] || { echo "pregate-plan-selftest: kernel tests without --full" >&2; exit 1; }; line 'left to the gate:.* posix workflow;'
 p=$(git rev-parse HEAD); passed kernel; echo new >scripts/new; git add -A; git commit -qm 'a script'; full --dry; [ "$(kernels)" = 0 ] || { echo "pregate-plan-selftest: a pass of the kernel tests does not hold" >&2; exit 1; }
 echo '// new' >>internal/a/a.go; git commit -qam 'package a'; full --dry; [ "$(kernels)" = 1 ] || { echo "pregate-plan-selftest: the kernel tests' pass holds over a change they read" >&2; exit 1; }
+# Of test files alone, only those of the packages whose tests the kernel suite builds end its pass.
+cp "$here/../gate-keep.sh" scripts/; printf '#!/bin/bash\ngo test -c -o "$work/b.test" ./internal/b\n' >scripts/fuse-review.sh; git add -A; git commit -qm suite; p=$(git rev-parse HEAD); passed kernel
+sed -i.bak 's/internal\/a/internal/' .github/workflows/posix.yml; rm .github/workflows/*.bak; git commit -qam 'posix reads every package'; p=$(git rev-parse HEAD); passed kernel
+for c in "a 0" "b 1"; do
+	echo '// new' >>internal/${c% *}/x_test.go; git commit -qam 'a test file'; TESTS_PLAN=internal/${c% *} SEEDS_PLAN='[]' scripts/dev/pregate.sh --full --dry >"$t/out" 2>&1
+	[ "$(kernels)" = "${c#* }" ] || { echo "pregate-plan-selftest: a test file of internal/${c% *}: $(kernels) runs of the kernel tests, want ${c#* }" >&2; cat "$t/out" >&2; exit 1; }
+	p=$(git rev-parse HEAD); passed kernel
+done
 # --left names what a run would not skip, lint apart; none is left over a rebase that brought other packages, but with main's new code in the change's own all is.
 rm "$t/state/runs/pregate/lane.tsv"; SEEDS_PLAN='[]'; export SEEDS_PLAN
 left() { TESTS_PLAN=${REACH:-internal/a internal/b} scripts/dev/pregate.sh --left >"$t/out" 2>"$t/err" || { cat "$t/err" >&2; exit 1; }; paste -s -d, "$t/out"; }
