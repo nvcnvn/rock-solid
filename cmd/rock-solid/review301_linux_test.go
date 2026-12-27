@@ -43,7 +43,7 @@ func TestReview301TheFlagStillRefusesWhenBothCopiesAreLater(t *testing.T) {
 		}
 	}
 	var newer *fuse.NewerError
-	if _, err := (&mount{path: "/mnt/v1", adoptOlder: true}).readState(fd); !errors.As(err, &newer) {
+	if _, err := (&mount{path: "/mnt/v1", adoptOlder: true}).readState(fd); !errors.As(err, &newer) || !strings.Contains(err.Error(), "no copy before it") || !strings.Contains(err.Error(), "run a release that reads version 99") {
 		t.Fatalf("both copies later, told to adopt: %v", err)
 	}
 }

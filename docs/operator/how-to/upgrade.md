@@ -107,15 +107,19 @@ and the mount's calls wait. Either:
   Kubernetes, to the `rs-mounter` DaemonSet's args, then delete that node's `rs-mounter` pod), and
   remove it once the log reads `adopted under -adopt-older-state`. That copy may lack what the newer
   daemon recorded last: files opened just before the restart, which the older daemon doesn't know are
-  open; locks taken just before it, so two programs, on this node or another, may then hold the same
-  lock and overwrite each other's data, while other nodes may wait for such a lock until the mount
-  ends; attributes the kernel was to read again; and that a waiting call was first sent under a lost
+  open; attributes the kernel was to read again; and that a waiting call was first sent under a lost
   session, so the older daemon may do that call a second time: a create answers `File exists`, and a
-  remove or rename can take away a file another node has since put under the name. Stop the programs that
-  lock files on that node first, or take the first way ([why](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/file-frontend-ops.md#the-holder)).
+  remove or rename can take away a file another node has since put under the name. Take the first
+  way where you can ([why](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/file-frontend-ops.md#the-holder)).
   The older daemon's first write replaces the newer copy, so going back to the newer build afterwards
-  doesn't bring it back. Once the newer daemon has recorded such a state twice, there is no older copy
-  and the flag changes nothing: use the first way out.
+  doesn't bring it back. Once the newer daemon has recorded such a state twice, or once if a lock was
+  taken or let go of in it, no older copy is left, and the flag changes nothing: the daemon
+  refuses the mount again. An older build from 2026-12-28 on then adds `with no copy before it that this release may adopt`
+  to its log line; one from before ends the line at `cut short by a crash`. Use the first way out.
+
+A newer build from before 2026-12-28 can leave an older copy that lacks a lock taken just before the
+restart. The program that holds it then goes on writing, and may overwrite what the lock's next
+holder wrote: stop the programs that lock files on that node before you adopt such a copy.
 
 A build from before 2026-12-21 doesn't refuse: it adopts the older copy without saying so.
 

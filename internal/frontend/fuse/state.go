@@ -1,6 +1,7 @@
 package fuse
 
 import (
+	"bytes"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -317,7 +318,7 @@ type NewerError struct {
 func (e *NewerError) Error() string {
 	s := fmt.Sprintf("fuse: the mount's state of write %d is of version %d, newer than this release reads (%d), whole or cut short by a crash", e.Seq, e.Version, stateVersion)
 	if e.HasOlder {
-		s += fmt.Sprintf(", and the copy of write %d before it may lack what that write changed: the revalidations a resume dropped (AttrLost), and the files opened and locks taken in its pass", e.Older)
+		s += fmt.Sprintf(", and the copy of write %d before it may lack what that write changed: the revalidations a resume dropped (AttrLost), and the files opened in its pass", e.Older)
 	}
 	return s
 }
@@ -376,18 +377,19 @@ func decodeSlot(fd int, off int64, head []byte) (State, error) {
 // pass that changed it, so a successor adopting the mount after any reply knows every handle the
 // kernel holds. A failed or short write goes to Config.StateFailed before any of those replies;
 // its Seq is spent all the same, as the mount is held no longer.
+//
+// A state that raises the version and changes the locks goes into both slots: an older release told
+// to adopt the copy before it (ReadState) would let a process write under a lock it does not know
+// (the sessions model's LockInEveryCopy), and finds no such copy instead.
 func (d *Daemon) writeState() {
 	if d.state < 0 {
 		return
 	}
 	st := d.current()
-	st.Seq++
-	d.sbuf = AppendState(d.sbuf[:0], st)
-	var err error
-	if len(d.sbuf) > stateSlot {
-		err = fmt.Errorf("fuse: the mount's state of %d handles and %d locks outgrows its slot", len(st.Handles), len(st.Locks))
-	} else {
-		err = pwriteState(d.state, d.sbuf, int64(st.Seq%2)*stateSlot, len(st.Unreported) > 0)
+	d.sbuf, d.last = d.last, d.sbuf
+	err := d.writeSlot(st)
+	if err == nil && hidesLocks(d.last, d.sbuf) && !d.plant.lockInOneCopy {
+		err = d.writeSlot(st)
 	}
 	if err != nil && d.cfg.StateFailed != nil {
 		err = d.cfg.StateFailed(err)
@@ -395,6 +397,36 @@ func (d *Daemon) writeState() {
 	if err != nil && d.broken == nil {
 		d.broken = err
 	}
+}
+
+// writeSlot writes st as the memfd's next Seq.
+func (d *Daemon) writeSlot(st *State) error {
+	st.Seq++
+	d.sbuf = AppendState(d.sbuf[:0], st)
+	if len(d.sbuf) > stateSlot {
+		return fmt.Errorf("fuse: the mount's state of %d handles and %d locks outgrows its slot", len(st.Handles), len(st.Locks))
+	}
+	return pwriteState(d.state, d.sbuf, int64(st.Seq%2)*stateSlot, len(st.Unreported) > 0)
+}
+
+// hidesLocks reports whether a release that reads the state last, empty for none, and not the later
+// version of b would miss a change of the locks or their floor.
+func hidesLocks(last, b []byte) bool {
+	if len(last) == 0 || binary.LittleEndian.Uint32(b) <= binary.LittleEndian.Uint32(last) {
+		return false
+	}
+	was, wasFloor := lockPart(last)
+	is, floor := lockPart(b)
+	return floor != wasFloor || !bytes.Equal(was, is)
+}
+
+// lockPart is the locks of the whole state b, encoded, and their floor.
+func lockPart(b []byte) (locks []byte, floor uint64) {
+	end := lockEnd(b)
+	if binary.LittleEndian.Uint32(b) >= stateFloor {
+		floor = binary.LittleEndian.Uint64(b[end:])
+	}
+	return b[stateHead+uint64(binary.LittleEndian.Uint32(b[stateHead-4:]))*stateHandle : end], floor
 }
 
 // current is the mount's state now.

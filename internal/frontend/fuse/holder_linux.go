@@ -301,7 +301,7 @@ func (d *Daemon) State() (int, error) {
 		if err != nil {
 			return -1, err
 		}
-		d.state = fd
+		d.state, d.sbuf = fd, AppendState(d.sbuf[:0], &d.st)
 	}
 	return d.state, nil
 }

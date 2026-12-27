@@ -96,7 +96,9 @@ func (m *mount) readState(fd int) (fuse.State, error) {
 	st, err := fuse.ReadState(fd)
 	var newer *fuse.NewerError
 	switch {
-	case !errors.As(err, &newer) || !newer.HasOlder:
+	case !errors.As(err, &newer):
+	case !newer.HasOlder:
+		err = fmt.Errorf("%w, with no copy before it that this release may adopt; run a release that reads version %d", err, newer.Version)
 	case m.adoptOlder:
 		log.Printf("mount %s: adopted under -adopt-older-state: %v", m.path, err)
 		err = nil

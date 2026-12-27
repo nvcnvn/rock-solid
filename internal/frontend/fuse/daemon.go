@@ -94,10 +94,13 @@ type Daemon struct {
 	creds   fsclient.Creds
 	callers string
 	// state is the mount's state memfd, -1 until State makes it or Adopt keeps its predecessor's;
-	// st and sbuf are its contents.
+	// st and sbuf are its contents, last those of its other slot.
 	state int
 	st    State
 	sbuf  []byte
+	last  []byte
+	// plant.lockInOneCopy writes a changed lock into one slot whatever the version of the other's.
+	plant struct{ lockInOneCopy bool }
 }
 
 // New is a daemon of cfg's mount, with no session, shard map or device yet. The volume's one data
@@ -206,7 +209,7 @@ func (d *Daemon) Adopt(ctx *core.Context, dev Device, st *State, state int, inc 
 	d.g.ResumeFirstSent(st.FirstSent)
 	d.g.ResumeAppends(st.Appends)
 	d.g.ResumeUnreported(st.Unreported)
-	d.state, d.st.Seq = state, st.Seq
+	d.state, d.st.Seq, d.sbuf = state, st.Seq, AppendState(nil, st)
 	if err := dev.Write(fuseproto.AppendResend(nil)); err != nil {
 		return err
 	}

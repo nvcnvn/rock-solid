@@ -100,8 +100,11 @@ CONSTANTS
     FoundKeyInherited,      \* a successor that finds its predecessor's lock key, one the state it
                             \* adopted did not list, gives it back as it does a listed one (FALSE:
                             \* by a plain unlock, which raises no floor)
-    DowngradeKeepsFloor     \* a successor that lowers its predecessor's lock to shared raises
+    DowngradeKeepsFloor,    \* a successor that lowers its predecessor's lock to shared raises
                             \* the lock's floor as a release does
+    LockInEveryCopy         \* every state a successor may adopt lists each lock an application was
+                            \* told it holds, so one that lacks the lock has no application writing
+                            \* under it (FALSE: it writes on, under no lock the successor knows)
 
 Max(a, b) == IF a >= b THEN a ELSE b
 Min(a, b) == IF a <= b THEN a ELSE b
@@ -187,7 +190,7 @@ Init ==
                 wkey |-> None, wn |-> 0, B |-> None, hs |-> 0, ra |-> 0, gt |-> 0,
                 stopped |-> FALSE, crashed |-> FALSE, told |-> FALSE,
                 holds |-> IF WithLock /\ c = FirstClient THEN 1 ELSE 0, inflight |-> 0,
-                inc |-> 1, settled |-> TRUE, kinc |-> 1, late |-> 0, stale |-> 0, rd |-> 0, floor |-> 0, nv |-> 0, heir |-> 0]]
+                inc |-> 1, settled |-> TRUE, kinc |-> 1, late |-> 0, stale |-> 0, lost |-> 0, rd |-> 0, floor |-> 0, nv |-> 0, heir |-> 0]]
     /\ rate \in [Leaders -> Rates]
     /\ run = [n \in Leaders |-> 1]
     /\ rose = [n \in Leaders |-> FALSE]
@@ -379,8 +382,11 @@ CrashClient(c) ==
 \* leaves its unlock in flight, to land at any later step; the successor holds the lock no more
 \* and serves the unlock again (Release).
 \* heir is 1 while the successor knows the lock's key for its predecessor's, 2 while the state it
-\* adopted lists no such lock (StateLags), as an operator who has it adopt an older copy allows: it
-\* names no floor then, and leaves the key alone until a process asks for the lock (Find).
+\* adopted lists no such lock (StateLags), as a crash between the grant and its state's write leaves:
+\* it names no floor then, and leaves the key alone until a process asks for the lock (Find). No
+\* application was told of that lock (LockInEveryCopy), so none writes on under it: a mount whose
+\* new state an older release can't read writes a changed lock into both of the state's copies before
+\* it answers, so the older copy, which an operator may have that release adopt, lists it or is gone.
 RestartClient(c) ==
     /\ Acting(c) /\ Live(c) /\ budget.restart > 0
     /\ \E releasing \in IF lockHolder = c /\ ~\E w \in writes : w.c = c THEN BOOLEAN ELSE {FALSE},
@@ -391,7 +397,8 @@ RestartClient(c) ==
                          ![c].floor = IF missed THEN 0 ELSE IF HandoffKeepsFloor THEN @ ELSE cl[c].nv,
                          ![c].late = IF releasing THEN cl[c].inc ELSE 0,
                          ![c].heir = IF lockHolder # c THEN 0 ELSE IF missed THEN 2 ELSE 1,
-                         ![c].holds = IF releasing \/ missed THEN 0 ELSE @]
+                         ![c].holds = IF releasing \/ missed THEN 0 ELSE @,
+                         ![c].lost = IF missed /\ ~LockInEveryCopy THEN Max(@, cl[c].holds) ELSE @]
     /\ budget' = [budget EXCEPT !.restart = @ - 1]
     /\ UNCHANGED <<leaderVars, req, rep, tableVars, storageVars, writes, lockHolder, lockGen, lockFloor,
                    hist>>
@@ -687,7 +694,7 @@ Write(c) ==
     /\ Acting(c) /\ Leased(c) /\ cl[c].inflight < MaxInFlight
     /\ budget.w > 0
     /\ ~(RefuseWhileStale /\ Stale(c) # {})
-    /\ \E g \in ({cl[c].holds} \cup Stale(c)) \ {0}, j \in activated .. intv :
+    /\ \E g \in ({cl[c].holds, cl[c].lost} \cup Stale(c)) \ {0}, j \in activated .. intv :
        /\ Primary(j) # 0
        /\ budget' = [budget EXCEPT !.w = @ - 1]
        /\ writes' = writes \cup {[id |-> budget.w, c |-> c, gen |-> g, tag |-> j,
