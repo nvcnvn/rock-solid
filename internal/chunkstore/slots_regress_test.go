@@ -106,6 +106,44 @@ func TestBothHeadBlocksOfASlotSegmentFailing(t *testing.T) {
 	}
 }
 
+// Block 1 alone of a slot segment fails its reads, and a power cut tears the log's last record. Block 0 is a chunk's data, or a TRIM's zeros, so nothing
+// on the disk tells whether the segment was opened again for records and lost its header. The store opens while its index maps a slot there. With none mapped
+// it fails to open naming block 1, and leaves the torn record as it was.
+func TestOneBadHeadBlockOfASlotSegmentBesideATornRecord(t *testing.T) {
+	t.Parallel()
+	for _, mapped := range []bool{true, false} {
+		h := newHarnessOn(t, testConfig(), slotGeometry)
+		h.inv.Off(invReplay) // the start doubts the torn record's chunk, as rot leaves the same bytes
+		h.sync(h.write(chunkC, 0, pattern(1, core.ChunkSize), 0))
+		h.wantSlots(slotGeometry.SlotLBA(1, 0))
+		if !mapped {
+			h.sync(h.punch(chunkC, 0, core.ChunkSize, 0))
+		}
+		h.sync(h.write(crashChunks[1], 0, fill(core.BlockSize, 0xa0), 0))
+		e, _ := h.s.Index().Lookup(testPool, crashChunks[1], 0)
+		torn, bad := e.LBA+1, slotGeometry.LBA(1, 1)
+		h.write(crashChunks[1], 0, fill(8*core.BlockSize, 0xa1), 0)
+		for h.disk.Read(torn+8, 1)[0] != 0xa1 {
+			if !h.step() {
+				t.Fatal("the last write does not follow the one before it")
+			}
+		}
+		h.queue = nil
+		h.disk.Crash(func(_ int, lba core.LBA) bool { return lba <= torn || lba > torn+4 })
+		was := bytes.Clone(h.disk.Read(torn, 9))
+		h.disk.FailReads(bad)
+		serving := h.reopen(disklog.ModeOpen)
+		kept := bytes.Equal(h.disk.Read(torn, 9), was)
+		var ue *disklog.UnreadError
+		switch {
+		case mapped && (!serving || kept):
+			t.Fatalf("a slot mapped: serving %v, torn record left %v, %v", serving, kept, h.s.Err())
+		case !mapped && (serving || !kept || !errors.As(h.s.Err(), &ue) || ue.Rule != disklog.RuleHeadBlocks || ue.LBA != bad):
+			t.Fatalf("no slot mapped: serving %v, torn record left %v, %v", serving, kept, h.s.Err())
+		}
+	}
+}
+
 // A member's whole-chunk write that replay holds for its PG's decision maps no slot yet, but names
 // one: a segment opened again for records has none named, so the store opens with blocks 0 and 1
 // of the slot's segment unreadable, still holding the write.

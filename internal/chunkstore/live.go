@@ -414,10 +414,10 @@ func (s *Store) freeUnmapped() {
 	s.freeSlots(true)
 }
 
-// provenSlotHeads fails the open on a slot segment whose blocks 0 and 1 both failed their reads
-// (disklog's SlotHeads) unless a slot of it the replayed index maps, or a held slot write names,
+// provenSlotHeads fails the open on a slot segment whose block 1 failed its read, and whose block 0 failed too or shows no
+// segment header (disklog's SlotHeads), unless a slot of it the replayed index maps, or a held slot write names,
 // proves it still a slot segment where the log ends: one opened again for records once every slot
-// was freed may hold acknowledged records under the bad blocks.
+// was freed may hold acknowledged records under the bad block.
 func (s *Store) provenSlotHeads() error {
 	geo := s.rec.Superblock().Geometry
 	for _, seg := range s.rec.SlotHeads() {
