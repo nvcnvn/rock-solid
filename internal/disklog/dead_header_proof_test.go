@@ -72,6 +72,37 @@ func TestARoundBehindLostOnesIsReplayedOnlyIfItsDataLanded(t *testing.T) {
 	}
 }
 
+// Three acknowledged records and four rounds in flight as the power went, in two lanes by turns; of the first in flight the data did not land. The first start
+// reads no header of the newest acknowledged record nor of the rounds in flight but the second, and the next none of the first and third. The power goes in both, at any
+// write or flush, any one of the blocks not yet flushed landing. A header they wrote over the last round's place may name the third lost, which the start after
+// them finds whole. That proves nothing of the first: it is not replayed.
+func TestAStrayDeadHeaderProvesNoRoundBeforeItsLSN(t *testing.T) {
+	d := &tornDisk{depth: 4, acked: "ddd", together: true, flight: "dddd", lanes: "x", land: []int{6, 7, 7, 7}}
+	h, im, ok := d.build(t)
+	if !ok {
+		t.Fatal("the rounds did not go in flight together")
+	}
+	h.poolMem = make([]byte, 12<<20)
+	at := headersByLSN(im)
+	if len(at) != 7 {
+		t.Fatalf("record headers at %v, want 7", at)
+	}
+	cuts := 0
+	for _, one := range h.cutOnce(im, func() { h.failReads(at[3], at[4], at[6], at[7]) }) {
+		for _, two := range h.cutOnce(one.im, func() { h.failReads(at[4], at[6]) }) {
+			cuts++
+			h.load(two.im)
+			h.failWhen = nil
+			if res := h.recover(disklog.ModeOpen); res.holds(uint32(len(d.acked))) {
+				t.Fatalf("start 1 cut at %s, start 2 at %s: %v; the first round in flight is replayed, whose data never landed", one.how, two.how, res)
+			}
+		}
+	}
+	if cuts < 10 {
+		t.Fatalf("%d ways to cut two starts, want more", cuts)
+	}
+}
+
 // headersByLSN is the block of each record header of im, by the LSN its first sector holds.
 func headersByLSN(im diskImage) map[uint64]core.LBA {
 	at := map[uint64]core.LBA{}

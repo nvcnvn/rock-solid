@@ -305,3 +305,151 @@ func TestARecordGivenUpAtAPlaceThatNeverHeldItStaysLost(t *testing.T) {
 		wrong()
 	}
 }
+
+// The index was written at LSN 1 and sends reads to a block of a segment the cleaner freed since, which the cold lane then opened again. The header of the first record
+// there, which lies at that very block, reads as the start looks at the segment and fails its reads while it replays, so that LSN 2 is lost. What the index
+// says is of the segment's earlier use: the disk opens, and LSN 2 does not come back.
+func TestAnIndexOlderThanASegmentsUseKeepsNoRecordInIt(t *testing.T) {
+	h := slotHarness(t, 1024, 12, testConfig(0))
+	h.put(disklog.Hot, h.chunkWrite(1, 0, 1, 1))
+	h.put(disklog.Cold, h.chunkWrite(2, 0, 1, 2))
+	h.put(disklog.Cold, h.chunkWrite(3, 0, 1, 3))
+	at := placesOf(h)
+	checkpointAt(t, h, 1)
+	h.crashLanding()
+	h.inUse = []core.LBA{at[2]}
+	heal := h.failReads(at[2])
+	down := h.failWhen
+	h.failWhen = func(a core.Action) core.DiskError {
+		if h.rec == nil || !h.rec.Replaying() {
+			return core.DiskOK
+		}
+		return down(a)
+	}
+	for start := 1; start <= 3; start++ {
+		if res := h.recover(disklog.ModeOpen); res.err != nil || !slices.Equal(lostLSNs(res), []uint64{2}) {
+			t.Fatalf("start %d: %v; want LSN 2 alone lost", start, res)
+		}
+		h.crashLanding()
+		heal()
+	}
+}
+
+// As above, but the header of the first record of the segment fails its reads all through the start, so nothing in the segment says that its use is
+// newer than the index. The records in front of it in the lane do: they are newer than all the index holds.
+func TestAnIndexOlderThanTheLaneInFrontKeepsNoRecordInIt(t *testing.T) {
+	h := slotHarness(t, 256, 12, testConfig(0))
+	h.put(disklog.Hot, h.chunkWrite(1, 0, 1, 1))
+	checkpointAt(t, h, 1)
+	h.put(disklog.Cold, h.chunkWrite(2, 0, 120, 2))
+	h.put(disklog.Cold, h.chunkWrite(3, 0, 120, 3))
+	h.put(disklog.Cold, h.chunkWrite(4, 0, 120, 4))
+	lost := h.log.DurableLSN()
+	at := placesOf(h)[lost]
+	if at%core.LBA(h.geo.SegmentBlocks) != 1 {
+		t.Fatalf("LSN %d lies at block %d; want the first record of a segment", lost, at)
+	}
+	h.put(disklog.Hot, h.chunkWrite(5, 0, 1, 5))
+	h.crashLanding()
+	h.inUse = []core.LBA{at}
+	heal := h.failReads(at)
+	for start := 1; start <= 3; start++ {
+		if res := h.recover(disklog.ModeOpen); res.err != nil || !slices.Equal(lostLSNs(res), []uint64{lost}) {
+			t.Fatalf("start %d: %v; want LSN %d alone lost", start, res, lost)
+		}
+		h.crashLanding()
+		heal()
+	}
+}
+
+// The two newest records of a segment, whose blocks the index sends reads to, each have a header that reads as damaged for one start. Nothing is lost. By the log
+// alone the second place could hold a record past its end: the start asks the index, and writes over neither.
+func TestTwoHeadersInUseThatReadDamagedAreLeftAlone(t *testing.T) {
+	h := slotHarness(t, 1024, 12, testConfig(0))
+	for i := uint32(1); i <= 3; i++ {
+		h.put(disklog.Cold, h.chunkWrite(i, 0, 120, uint64(i)))
+	}
+	at := placesOf(h)
+	checkpointAt(t, h, 3)
+	h.crashLanding()
+	h.inUse = []core.LBA{at[2], at[3]}
+	was := h.image(nil)
+	h.wrong = map[core.LBA][]byte{at[2]: h.damaged(at[2]), at[3]: h.damaged(at[3])}
+	if res := h.recover(disklog.ModeOpen); res.err != nil || len(lostLSNs(res)) > 0 {
+		t.Fatalf("%v; want the disk open and nothing lost", res)
+	}
+	for i, l := range was.at {
+		if (l == at[2] || l == at[3]) && !bytes.Equal(h.disk.Durable(l), was.blocks[i]) {
+			t.Errorf("the start wrote over the header at %d, which the index sends reads to", l)
+		}
+	}
+}
+
+// The manifest holds two indexes: the store's, of LSN 4, and a replica's, which needs LSNs 2 to 4 again. For one start the header of LSN 1 fails its reads,
+// which no index needs, and that of LSN 2 reads as zeros. LSN 2 is lost, to LSN 1's place for all the start can tell, and the store's index covers it, so
+// the start writes over no place it may have had, the blank one neither: with it gone, the next start would find no place for LSN 2 and refuse the disk.
+// A second record lost at that start, one past the index, changes nothing where it cannot have lain in the blank: it is newer than the record behind that
+// one, or its header reads, and only the blob it holds is bad.
+func TestALostRecordTheIndexCoversKeepsItsPlace(t *testing.T) {
+	const none, newer, blob = "none", "a newer record", "a blob"
+	for _, second := range []string{none, newer, blob} {
+		t.Run(second, func(t *testing.T) {
+			h := slotHarness(t, 1024, 12, testConfig(0))
+			index := uint64(4)
+			h.put(disklog.Hot, h.chunkWrite(1, 0, 1, 1))
+			h.put(disklog.Cold, h.chunkWrite(2, 0, 1, 2))
+			if second == blob {
+				index = 2
+				h.put(disklog.Hot, h.blob(disklog.BlobRaftEntries, runOwner, core.BlockSize, 3))
+			}
+			h.put(disklog.Cold, h.chunkWrite(3, 0, 1, 3))
+			h.put(disklog.Hot, h.chunkWrite(4, 0, 1, 4))
+			checkpointAt(t, h, index, disklog.CheckpointIndex{Owner: runOwner, ReplayLSN: 1})
+			h.put(disklog.Hot, h.chunkWrite(80, 0, 1, 80))
+			last := h.log.DurableLSN()
+			h.put(disklog.Hot, h.chunkWrite(81, 0, 1, 81))
+			at := placesOf(h)
+			h.crashLanding()
+			lost, unread := []uint64{2}, []core.LBA{at[1]}
+			switch second {
+			case newer:
+				lost, unread = append(lost, last), append(unread, at[last])
+			case blob:
+				lost, unread = append(lost, 3), append(unread, at[3]+1)
+			}
+			fail, wrong := h.failReads(unread...), h.readWrong(make([]byte, core.BlockSize), at[2])
+			if res := h.recover(disklog.ModeOpen); res.err != nil || !slices.Equal(lostLSNs(res), lost) {
+				t.Fatalf("start 1: %v; want LSNs %d alone lost", res, lost)
+			}
+			fail()
+			wrong()
+			h.crashLanding()
+			if res := h.recover(disklog.ModeOpen); res.err != nil {
+				t.Fatalf("start 2: the disk that served is refused: %v", res.err)
+			}
+		})
+	}
+}
+
+// As above, but the header of LSN 2 is zeros for good, and for one start the header of LSN 1, of 120 blocks the store's index sends reads to, and one of those
+// blocks fail their reads. That block holds data, so it is no place LSN 2 may have had, and no other is left: the start refuses the disk. Opened, the
+// disk would be refused once the block reads well.
+func TestDataInUseIsNoPlaceOfARecordTheIndexCovers(t *testing.T) {
+	h := slotHarness(t, 1024, 12, testConfig(0))
+	h.put(disklog.Cold, h.chunkWrite(1, 0, 120, 1))
+	for i := uint32(2); i <= 4; i++ {
+		h.put(disklog.Hot, h.chunkWrite(i, 0, 1, uint64(i)))
+	}
+	at := placesOf(h)
+	checkpointAt(t, h, 4, disklog.CheckpointIndex{Owner: runOwner, ReplayLSN: 1})
+	h.put(disklog.Hot, h.chunkWrite(5, 0, 1, 5))
+	h.crashLanding()
+	for l := at[1]; l <= at[1]+120; l++ {
+		h.inUse = append(h.inUse, l)
+	}
+	h.disk.Put(at[2], make([]byte, core.BlockSize))
+	h.failReads(at[1], at[1]+60)
+	if res := h.recover(disklog.ModeOpen); res.err == nil {
+		t.Fatalf("%v; want the disk refused", res)
+	}
+}
