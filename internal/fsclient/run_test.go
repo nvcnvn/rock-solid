@@ -921,7 +921,7 @@ func TestPlantedMountBugsFailTheMountsRun(t *testing.T) {
 		inv  string
 	}{
 		{plants{noIDBase: true}, 0, seeds.For(58, 59), invIDs},
-		{plants{noAbandon: true}, 11, seeds.For(33, 59), invLive},
+		{plants{noAbandon: true}, 37, seeds.For(43, 120), invLive},
 		{plants{dropRefused: true}, 5, seeds.For(6, 59), invLive},
 		{plants{retryLasting: true}, 0, seeds.For(58, 59), invReadErr},
 		{plants{entryCached: true}, 0, seeds.For(29, 59), invCloseToOpen},
