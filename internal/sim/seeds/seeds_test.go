@@ -58,6 +58,16 @@ func TestAPanickingSeedLogsItsReplay(t *testing.T) {
 	}
 }
 
+// Replay names the salt, without which the seed is another run.
+func TestReplayNamesTheSalt(t *testing.T) {
+	cmd := exec.Command(os.Args[0], "-test.run", "^TestAPanickingSeedLogsItsReplay$", "-seeds.salt", "9")
+	cmd.Env = append(os.Environ(), "SEEDS_TEST_PANIC=1")
+	out, err := cmd.CombinedOutput()
+	if err == nil || !strings.Contains(string(out), "-seed 3 -seeds.salt=9") {
+		t.Fatalf("exit %v, output:\n%s", err, out)
+	}
+}
+
 func TestReplayNamesThePackageTestAndSeed(t *testing.T) {
 	t.Run("a sub test", func(t *testing.T) {
 		const want = "go test ./internal/sim/seeds -run '^TestReplayNamesThePackageTestAndSeed$/^a_sub_test$' -seed 42"
@@ -86,6 +96,31 @@ func TestAShardWithNoSeedSkipsTheTest(t *testing.T) {
 	}
 }
 
+func TestFindStopsAtTheFirstSeedThatStartsTheCase(t *testing.T) {
+	var ran []uint64
+	Find(t, 4, 9, "a 6", func(seed uint64) bool { ran = append(ran, seed); return seed == 6 })
+	if !slices.Equal(ran, []uint64{4, 5, 6}) {
+		t.Fatalf("ran %v, want 4 to 6", ran)
+	}
+}
+
+func TestMeetRunsSeedsUntilTheyMetWhatIsNeeded(t *testing.T) {
+	if !Default() {
+		t.Skip("a seed flag is set")
+	}
+	var ran []uint64
+	f := func(seed uint64) { ran = append(ran, seed) }
+	if !Meet(t, 10, 5, func() bool { return len(ran) == 3 }, f) || !slices.Equal(ran, []uint64{10, 11, 12}) {
+		t.Fatalf("ran %v, want 10 to 12", ran)
+	}
+	if !Meet(t, 10, 5, func() bool { return true }, f) || len(ran) != 3 {
+		t.Fatalf("ran %v though nothing was missing", ran)
+	}
+	if Meet(t, 10, 2, func() bool { return false }, f) || len(ran) != 5 {
+		t.Fatalf("ran %v, want 2 seeds more and a miss", ran)
+	}
+}
+
 func TestCatchStopsAtTheFirstSeedThatCatches(t *testing.T) {
 	var ran []uint64
 	at := func(want uint64) func(uint64) (bool, error) {
@@ -94,6 +129,10 @@ func TestCatchStopsAtTheFirstSeedThatCatches(t *testing.T) {
 	b := Budget{Seeds: 100}
 	if !Catch(t, &b, 3, 10, at(5)) || !slices.Equal(ran, []uint64{3, 4, 5}) || b.Seeds != 98 {
 		t.Fatalf("ran %v, budget left %d", ran, b.Seeds)
+	}
+	ran = nil
+	if !Catch(t, nil, 3, 10, at(5)) || !slices.Equal(ran, []uint64{3, 4, 5}) {
+		t.Fatalf("ran %v with no budget", ran)
 	}
 	ran = nil
 	if Catch(t, &b, 3, 4, at(7)) || !slices.Equal(ran, []uint64{3, 4, 5, 6}) {
@@ -118,8 +157,8 @@ func TestASpentBudgetLeavesEachScanItsFirstSeed(t *testing.T) {
 	}
 }
 
-func TestForCatchesNineHundredNinetyNineTimesInAThousand(t *testing.T) {
-	for _, c := range []struct{ caught, seeds, want int }{{60, 60, 2}, {1, 2, 18}, {1, 100, 695}, {3, 5000, 11512}} {
+func TestForMissesOnceInAHundredThousand(t *testing.T) {
+	for _, c := range []struct{ caught, seeds, want int }{{60, 60, 3}, {1, 2, 29}, {1, 100, 1158}, {3, 5000, 19187}} {
 		if got := For(c.caught, c.seeds); got != c.want {
 			t.Errorf("For(%d, %d) = %d, want %d", c.caught, c.seeds, got, c.want)
 		}

@@ -382,7 +382,7 @@ func (c *wbCounts) short() []string {
 func TestMountsWriteBackUnderTheLeadersGrants(t *testing.T) {
 	var all wbCounts
 	wiped, behinds := 0, 0
-	seeds.RunOn(t, wbFirstSeed, wbSeeds, wbMoreSeeds, func(seed uint64) {
+	run := func(seed uint64) {
 		w := newWbRun(t, seed)
 		w.drawStoreWipes(seed)
 		w.drawBehind(seed)
@@ -396,10 +396,12 @@ func TestMountsWriteBackUnderTheLeadersGrants(t *testing.T) {
 		}
 		all.add(c)
 		wiped, behinds = wiped+len(w.wiped), behinds+w.behinds
-	}, func() bool { return len(all.short()) == 0 })
+	}
+	seeds.Run(t, wbFirstSeed, wbSeeds, run)
+	met := seeds.Meet(t, wbFirstSeed+wbSeeds, wbMoreSeeds, func() bool { return len(all.short()) == 0 }, run)
 	t.Logf("%+v, %d disks wiped, %d nodes restarted beside a leader left behind", all, wiped, behinds)
-	if s := all.short(); seeds.Default() && len(s) != 0 {
-		t.Errorf("over the seeds no run showed %v", s)
+	if !met {
+		t.Errorf("over the seeds no run showed %v", all.short())
 	}
 }
 

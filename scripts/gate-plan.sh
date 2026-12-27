@@ -161,6 +161,7 @@ my @excused = (
 	[qr{^internal/fsclient/}, qr{^(?!.*\b(?:filepath|path|os|fs)\.).*"\.\."}, "nothing: the parent's name, listed or looked up"],
 	[qr{^tools/docsplit/}, qr{\]\((?:\.\./)+docs/|"git", "ls-files"}, "the tree, when run by hand; its tests read links in pages of their own"],
 	[qr{^tools/(?:fleet|gomut)/main\.go$}, qr{exec\.Command(?:Context)?\((?:\w+(?:\.\w+)?, )?"(?:go|git)"|_test\\?\.go}, "the tree, when run by hand; its tests, a tree of their own"],
+	[qr{^tools/salts/}, qr{Chdir\("\.\./\.\."\)|"internal/sim\.|packages\.Load\(|exec\.Command\("go", "test"}, "the tree, when run by hand; its test, that one named test of internal/loop/nettest is found"],
 	[qr{^tools/sansio/}, qr{_test\.go|"(?:internal|cmd)/}, "the files go vet names, in lint"],
 	[qr{^tools/sweep/}, qr{"\.\."|\.\./replay-}, "nothing: a range of times, and a command in an issue"],
 );

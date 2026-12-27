@@ -55,6 +55,9 @@ func (c *Calls) Answer(id uint64) {
 	c.open = append(c.open[:i], c.open[i+1:]...)
 }
 
+// Answers is how many answers closed a call, so that a run made again can drop its last.
+func (c *Calls) Answers() int { return c.answers }
+
 // Forget closes call id unanswered, for a client that crashed or gave up on it.
 func (c *Calls) Forget(id uint64) {
 	if i := c.index(id); i >= 0 {
