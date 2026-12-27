@@ -676,7 +676,7 @@ func (r *primaryRun) settled() {
 		if c.active() && c.quiet() && !c.askOpen() && r.a.heardAt == 0 {
 			return
 		}
-		if !c.step() {
+		if r.endless() || !c.step() {
 			break
 		}
 	}
@@ -708,6 +708,9 @@ func (r *primaryRun) readEach(x *chunkHist) {
 		}
 	}
 }
+
+// endless reports a planted run whose peering starts over for good, as when members refuse each interval's copies: a run that ends has some 100 activations.
+func (r *primaryRun) endless() bool { return r.c.planted && len(r.c.activations) > 1000 }
 
 // tend replaces a disk the rot run failed, and publishes a table for the asks and activations replicas reported, and for a disk formatted again.
 func (r *primaryRun) tend() {
@@ -880,7 +883,7 @@ func runPrimaryRunIn(t *testing.T, seed uint64, plant *peerPlant, crashLeaving b
 	r.fill = primaryFiller(c, geos, r.clients)
 	for range 3_000_000 {
 		r.tend()
-		if !r.busy() && c.quiet() || !c.step() {
+		if !r.busy() && c.quiet() || r.endless() || !c.step() {
 			break
 		}
 		if c.found != nil && !r.runOn {
