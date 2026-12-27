@@ -786,6 +786,9 @@ func (r *Recovery) noHeader(s int, seg, pos uint32, rot uint64, img []byte) {
 		return
 	}
 	r.blanks = append(r.blanks, lba)
+	if img != nil {
+		r.halves = append(r.halves, foundHeader{segment: seg, block: pos, blank: true, hi: r.newestAt(s, seg, pos)})
+	}
 }
 
 // dropPastBlanks drops from unread each block that lies past a blank of its segment with no record

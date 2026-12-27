@@ -258,9 +258,10 @@ func (r *Recovery) badBlob(h *RecordHeader, img []byte, seg, pos uint32) (block 
 // each place that may have hidden a lost record past LSN after gets bytes that every start reads as that record lost: a
 // dead header, or, where the header is sound and a blob block is not, that block as it was read. A record at or before
 // after, the replay LSN of the owner's index, keeps its header, which reads of its blocks still check against, and so does
-// one of blobs alone, whose owner halts for as long as it is lost. inUse reports that the index sends reads to the header at a
-// block, so that no place of one passes for a lost record's: without another place for that one, PassLost writes nothing and fails.
-func (r *Recovery) PassLost(ctx *core.Context, after uint64, inUse func(header core.LBA) bool, out *Output) error {
+// one of blobs alone, whose owner halts for as long as it is lost. inUse reports that block at is of a record
+// the index sends reads to whose header lies at from or later, any block of its header among them. No such place passes for a lost record's: without another for that one,
+// PassLost writes nothing and fails. Nor does it write over one past the end of the log, which holds no record the log dropped.
+func (r *Recovery) PassLost(ctx *core.Context, after uint64, inUse func(from, at core.LBA) bool, out *Output) error {
 	if r.phase != recLost {
 		return r.stepErr()
 	}
@@ -280,7 +281,7 @@ func (r *Recovery) PassLost(ctx *core.Context, after uint64, inUse func(header c
 		})
 		if k < 0 && !h.read && h.hi > r.durable {
 			// It may hold a record of an LSN the log gives out again, also in front of a mark, and reads well at a later start.
-			if _, ok := ends(h.seg); ok {
+			if _, ok := ends(h.seg); ok || r.segs[h.seg].state == segUsed && !r.readsTo(h.seg, h.block, after, inUse) {
 				k = slices.IndexFunc(r.lost, func(l LostRecord) bool { return !l.OnlyBlobs() })
 			}
 		}
@@ -307,17 +308,28 @@ func (r *Recovery) PassLost(ctx *core.Context, after uint64, inUse func(header c
 			maybe = append(maybe, f)
 		}
 	}
+	for _, f := range r.asks {
+		if (f.hi > r.durable || r.lostIn(f, after)) && !r.readsTo(f.segment, f.block, after, inUse) {
+			r.erase = append(r.erase, f)
+		}
+	}
 	sure := len(r.dead)
 	r.dead = append(r.dead, maybe...)
 	r.settle(ctx, sure, out)
 	return nil
 }
 
+// lostIn reports a lost record past LSN after that place f may have held, which a dead header at another place now stands for.
+func (r *Recovery) lostIn(f foundHeader, after uint64) bool {
+	return slices.ContainsFunc(r.lost, func(l LostRecord) bool { return l.LSN > after && !l.OnlyBlobs() && l.LSN <= f.hi })
+}
+
 // keepInUse has each hole whose place the owner's index, which holds what the log wrote up to LSN after, or the loaded manifest still sends reads
 // to hide no newer record, and finds the lost record it was used for another place. It is the first LSN left with none, 0 for none. A header that
-// read and rotted is of no use to a reader any more, so its place may pass.
-func (r *Recovery) keepInUse(after uint64, inUse func(header core.LBA) bool) uint64 {
+// read and rotted is of no use to a reader any more, so its place may pass where there is no other.
+func (r *Recovery) keepInUse(after uint64, inUse func(from, at core.LBA) bool) uint64 {
 	var moved []uint64
+	var rotted []int
 	for i := range r.holes {
 		h := &r.holes[i]
 		if h.read || h.mark {
@@ -326,8 +338,13 @@ func (r *Recovery) keepInUse(after uint64, inUse func(header core.LBA) bool) uin
 		lo, hi := h.lo, min(h.hi, after)
 		if lsn := r.pieceAt(h.seg, h.block); lsn != 0 {
 			lo, hi = lsn, lsn
-		} else if !h.failed || lo > after || r.openedPast(h.seg, after) || !inUse(r.sb.LBA(h.seg, h.block)) {
+		} else if lo > after || !r.readsTo(h.seg, h.block, after, inUse) {
 			continue
+		} else if !h.failed {
+			rotted = append(rotted, i)
+			continue
+		} else if at := r.sb.LBA(h.seg, h.block); !inUse(at, at) {
+			hi = 0 // Data of a record whose header was not found, so no header.
 		}
 		h.inUse, h.lo, h.hi = true, lo, hi
 		if h.used && (h.lost < lo || h.lost > hi) {
@@ -340,8 +357,23 @@ func (r *Recovery) keepInUse(after uint64, inUse func(header core.LBA) bool) uin
 			return l
 		}
 	}
+	for _, i := range rotted {
+		h, was := &r.holes[i], r.holes[i]
+		h.inUse, h.hi = true, min(h.hi, after)
+		if h.used && h.lost > h.hi {
+			h.used, h.own, h.lost = false, false, 0
+			if !r.fillHole(was.lost) {
+				*h = was
+			}
+		}
+	}
 	r.resumeLanes()
 	return 0
+}
+
+// readsTo reports that the owner's index, of LSN after, the manifest or a run it names sends reads to a block of seg.
+func (r *Recovery) readsTo(seg, block uint32, after uint64, inUse func(from, at core.LBA) bool) bool {
+	return r.pieces.touches(seg, block) || !r.openedPast(seg, after) && inUse(r.sb.LBA(seg, 1), r.sb.LBA(seg, block))
 }
 
 // openedPast reports a segment whose first record is newer than LSN after, so that what an index of that LSN says of it is of an earlier use.
@@ -373,7 +405,7 @@ func (r *Recovery) pieceAt(seg, block uint32) uint64 {
 // The headers set right go first of all: a mark changes the first sector and the parity of a header, and landing in part over one with another
 // sector damaged it would leave a header no start can read, and its writes neither replayed nor in doubt.
 func (r *Recovery) settle(ctx *core.Context, sure int, out *Output) {
-	r.healing = r.healHeaders(r.phase == recLost)
+	r.healing = r.healHeaders()
 	r.phase = recErase
 	r.markQueue = append(r.markQueue[:0], r.dead...)
 	r.eraseLeft = 0

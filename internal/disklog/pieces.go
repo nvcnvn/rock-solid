@@ -17,6 +17,7 @@ type pieceSpan struct {
 type pieceRecord struct {
 	lsn     uint64
 	segment uint32
+	block   uint32
 	spans   []pieceSpan
 }
 
@@ -51,7 +52,7 @@ func (p *pieceSet) add(ref BlobRef, lo, hi uint32) {
 		if i < cap(p.recs) {
 			spans = p.recs[:i+1][i].spans[:0]
 		}
-		p.recs = append(p.recs, pieceRecord{lsn: ref.LSN, segment: ref.Segment, spans: spans})
+		p.recs = append(p.recs, pieceRecord{lsn: ref.LSN, segment: ref.Segment, block: ref.Block, spans: spans})
 	}
 	p.recs[i].spans = append(p.recs[i].spans, pieceSpan{entry: ref.Entry, lo: lo, hi: hi})
 	p.in[ref.Segment]++
@@ -60,6 +61,13 @@ func (p *pieceSet) add(ref BlobRef, lo, hi uint32) {
 func (p *pieceSet) holds(ref BlobRef) bool {
 	i, ok := p.at[ref.LSN]
 	return ok && p.recs[i].segment == ref.Segment && slices.ContainsFunc(p.recs[i].spans, func(s pieceSpan) bool { return s.entry == ref.Entry })
+}
+
+// touches reports whether a block of segment lies in a record from its header to the end of a live piece.
+func (p *pieceSet) touches(segment, block uint32) bool {
+	return slices.ContainsFunc(p.recs, func(r pieceRecord) bool {
+		return r.segment == segment && r.block <= block && slices.ContainsFunc(r.spans, func(s pieceSpan) bool { return block < s.hi })
+	})
 }
 
 // drop removes the piece and returns how many of its blocks no other live piece of its record touches.

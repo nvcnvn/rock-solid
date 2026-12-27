@@ -208,9 +208,10 @@ type Recovery struct {
 	maxSeq      uint64
 	found       []foundHeader
 	halves      []foundHeader
-	aside       []core.LBA // the blocks of window 0 that failed their reads before replay
-	asideOld    bool       // what window 0 was read for is read
-	asked       uint32     // how many blocks need was last asked for
+	asks        []foundHeader // past the log's end where only the owner's index says whether a live record lies
+	aside       []core.LBA    // the blocks of window 0 that failed their reads before replay
+	asideOld    bool          // what window 0 was read for is read
+	asked       uint32        // how many blocks need was last asked for
 	headerless  []headerlessMark
 	baseLSN     uint64
 	replayFrom  uint64
