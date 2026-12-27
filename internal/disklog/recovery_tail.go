@@ -521,7 +521,7 @@ func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
 		}
 	}
 	ends, unknown, kept := r.keptEnds(), r.lostUnknown(), map[core.LBA]bool{}
-	// Whether a slot segment is one still, the caller's index says, and a caller is asked before the first write only past a lost record.
+	// Whether a slot segment is one still, the caller's index says, which LostFound asks before the first write.
 	unasked := len(r.unproven) > 0 && len(r.lost) == 0
 	for i := range r.holes {
 		switch h := &r.holes[i]; {
@@ -541,13 +541,9 @@ func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
 			r.erase = append(r.erase, f)
 		}
 	}
-	if len(r.erase) > 0 && unasked {
-		r.fail(ctx, &UnreadError{Rule: RuleHeadBlocks, LBA: r.sb.LBA(r.unproven[0], 1), Err: r.unreadErr}, out)
-		return
-	}
-	if len(r.lost) > 0 {
+	if len(r.lost) > 0 || len(r.erase) > 0 && unasked {
 		r.phase = recLost
-		out.Events = append(out.Events, Event{Kind: LostFound, LSN: r.lost[0].LSN})
+		out.Events = append(out.Events, Event{Kind: LostFound, LSN: r.Lost()})
 		return
 	}
 	r.settle(ctx, 0, out)

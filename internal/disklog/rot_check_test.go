@@ -1,6 +1,7 @@
 package disklog_test
 
 import (
+	"bytes"
 	"errors"
 	"fmt"
 	"slices"
@@ -106,16 +107,16 @@ func TestAnUnreadableChunkBlockAtCommitDepth2(t *testing.T) {
 // Regression (seeds 14 and 1181 of TestRotAmongFaultsOnSlotDisksIsRepairedOrTrulyLost, crashes
 // with bad blocks allowed): a slot segment's first two blocks are chunk data, read with the segment
 // headers. One failing its read is a bad block of the slot, which a read of the chunk finds and
-// repair rewrites, not a failed open; LSN 3 names the slot's record durable. Both failing opens
-// too, the segment named for the caller's index to prove a slot segment (SlotHeads), as recovery
-// alone cannot tell it from one opened again for records
-// (TestAReopenedSlotSegmentWithBothHeadBlocksUnreadableIsLeftToTheIndex); with a torn record to
-// erase as well, recovery fails rather than write before the index decides.
+// repair rewrites, not a failed open; LSN 3 names the slot's record durable. Where the second fails the
+// segment is named for the caller's index to prove a slot segment (SlotHeads), as recovery alone cannot tell it from one
+// opened again for records (TestAReopenedSlotSegmentWithBothHeadBlocksUnreadableIsLeftToTheIndex,
+// TestASlotSegmentOpenedAgainBehindABadBlockIsNotForgotten); with a torn record to erase as well, the caller is asked first:
+// one that refuses leaves every byte, and past one that goes on the header is written over.
 func TestAnUnreadableHeadBlockOfASlotSegmentOpens(t *testing.T) {
 	for _, c := range []struct {
 		first, last uint32
 		torn        bool
-	}{{0, 0, false}, {1, 1, false}, {0, 1, false}, {0, 1, true}} {
+	}{{0, 0, false}, {1, 1, false}, {0, 1, false}, {0, 1, true}, {1, 1, true}} {
 		t.Run(fmt.Sprintf("blocks %d to %d, torn %v", c.first, c.last, c.torn), func(t *testing.T) {
 			h := slotHarness(t, 4096, 8, testConfig(0))
 			h.put(disklog.Hot, h.write(1, 1, 1))
@@ -131,19 +132,24 @@ func TestAnUnreadableHeadBlockOfASlotSegmentOpens(t *testing.T) {
 			}
 			h.disk.StickyBad(h.geo.LBA(2, c.first), h.geo.LBA(2, c.last), sim.FailIO)
 			h.crashLanding(land...)
-			res := h.recover(disklog.ModeOpen)
-			var ue *disklog.UnreadError
+			var torn []byte
 			if c.torn {
-				if !errors.As(res.err, &ue) || ue.Rule != disklog.RuleHeadBlocks || ue.LBA != h.geo.LBA(2, 1) || isZeroBlock(h.read(land[0], 1)) {
-					t.Fatalf("recovery: %v, torn header erased %v; want the head blocks' rule naming block %d, nothing written", res.err, isZeroBlock(h.read(land[0], 1)), h.geo.LBA(2, 1))
+				torn = bytes.Clone(h.read(land[0], 1))
+				h.refuseLost = true
+				if res := h.recover(disklog.ModeOpen); res.err == nil || !bytes.Equal(torn, h.read(land[0], 1)) {
+					t.Fatalf("recovery: %v; want the caller asked, and nothing written once it refuses", res.err)
 				}
-				return
+				h.crashLanding()
 			}
+			res := h.recover(disklog.ModeOpen)
 			if res.err != nil {
 				t.Fatal(res.err)
 			}
 			h.wantLSNs(res, lsnRange(1, 4))
-			if want := c.first == 0 && c.last == 1; want != slices.Equal(res.slotHeads, []uint32{2}) {
+			if c.torn && bytes.Equal(torn, h.read(land[0], 1)) {
+				t.Fatal("the torn header is as it was: a later start may replay it")
+			}
+			if want := c.last == 1; want != slices.Equal(res.slotHeads, []uint32{2}) {
 				t.Fatalf("slot heads %v", res.slotHeads)
 			}
 		})
