@@ -41,22 +41,24 @@ func TestTheScrubRepairsRotNobodyReads(t *testing.T) {
 func TestTheScrubKeepsItsRate(t *testing.T) {
 	t.Parallel()
 	const period = core.Tick(400_000_000)
-	c := newRClusterWith(t, rtable(4, 2), sim.New(1, sim.DefaultSettings()), scrubbing(period))
+	set := sim.DefaultSettings()
+	set.StaleDen = 0 // a stale ScrubTimer earns the scrub one tick more
+	c := newRClusterWith(t, rtable(4, 2), sim.New(1, set), scrubbing(period))
 	for n := range uint32(40) {
 		c.writeWhole(pg0, chunkIn(pg0, 4, n), 0, 64, byte(n+1))
 	}
 	st := c.reps[0].Store()
 	start := st.ScrubStats()
-	const ran = core.Tick(100_000_000)
+	const ran = core.Tick(280_000_000) // long enough for a tenth of its reads to be more than the chunk it may be ahead
 	c.runFor(ran)
 	end := st.ScrubStats()
 	read := end.Blocks - start.Blocks
 	if end.Passes != start.Passes {
-		t.Fatalf("a pass ended within a quarter period: %+v to %+v", start, end)
+		t.Fatalf("a pass ended within seven tenths of the period: %+v to %+v", start, end)
 	}
 	want := st.Log().LiveBlocks() * uint64(ran) / uint64(period)
-	if read+64 < want || read > want+2*64 {
-		t.Fatalf("read %d blocks in a quarter period, want about %d", read, want)
+	if read+64 < want || read > want+64 {
+		t.Fatalf("read %d blocks in seven tenths of the period, want about %d", read, want)
 	}
 }
 

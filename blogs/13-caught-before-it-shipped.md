@@ -159,15 +159,17 @@ that found nothing proves the disk is clean.
 **In the code.** The sweeper, `internal/chunkstore/sweep.go`, carries a `sweepPlants` struct whose
 fields are always false in production. One of them, `sweptOnSend`, makes `Next` report the disk
 swept at the end of a pass that sent its punches, exactly the rule the negative configuration
-removes. `TestPlantedSweepBugLeavesAChunk` runs the simulated cluster with the plant on and
-requires the run to fail with the invariant `once every disk swept a deleted volume, none of its
-chunks holds data in its newest version`, the Go twin of `NoChunkOfDeletedVolume`.
+removes. `TestADiskIsNotSweptWhileAPunchIsUnanswered` leaves a punch unanswered: with the plant on
+the disk reports itself swept while it still holds the volume's chunk, and with it off it does not.
+The simulated cluster checks the same after every run by the invariant `once every disk swept a
+deleted volume, none of its chunks holds data in its newest version`, the Go twin of
+`NoChunkOfDeletedVolume`.
 
 **The link between them.** [`scripts/model-rules.tsv`](../scripts/model-rules.tsv) has one row per
 negative configuration:
 
 ```text
-voldel/neg-done-on-send	chunkstore.sweptOnSend	TestPlantedSweepBugLeavesAChunk
+voldel/neg-done-on-send	chunkstore.sweptOnSend	TestADiskIsNotSweptWhileAPunchIsUnanswered
 ```
 
 `scripts/model-gate.sh`, run by lint on every commit, checks that every negative configuration has

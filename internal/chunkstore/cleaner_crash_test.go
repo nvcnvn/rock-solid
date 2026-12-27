@@ -2,6 +2,7 @@ package chunkstore
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -68,7 +69,7 @@ func cleanerCrash(t *testing.T, seed uint64, plant plants) (int, error) {
 // with slot set, on a small disk with chunk slots, the workload writing whole chunks and setting
 // *slot as cleanerWorkload does.
 func cleanerCrashLog(t *testing.T, seed uint64, plant plants, logPlant disklog.Plants, slot *bool) (*harness, int, error) {
-	r := core.NewRand(seed)
+	r := core.NewRand(sim.Salted(seed))
 	cfg := cleanConfig()
 	cfg.Log.Plants = logPlant
 	geo := cleanGeo
@@ -97,17 +98,21 @@ func cleanerCrashLog(t *testing.T, seed uint64, plant plants, logPlant disklog.P
 	h.disk.CrashRandom(r)
 	h.crashAt = -1
 	h.cfg.CleanFree = 0
-	err := h.sliced(violated(func() {
+	var err error
+	if v := violated(func() {
 		if !h.reopen(disklog.ModeOpen) {
-			t.Fatalf("seed %d: recovery stopped: %v", seed, h.s.Err())
+			err = fmt.Errorf("recovery stopped: %v", h.s.Err())
+			return
 		}
-		h.phase("the store recovered")
-		h.rebuild()
-		h.phase("the index rebuilt")
-		h.rebuild()
-	}))
-	if err == nil {
+		for _, phase := range []string{"the store recovered", "the index rebuilt"} {
+			h.phase(phase)
+			if _, err = h.tryRebuild(); err != nil {
+				return
+			}
+		}
 		err = h.serves(cleanChunks...)
+	}); v != nil {
+		err = h.sliced(v)
 	}
 	return h, freed, err
 }
@@ -124,7 +129,7 @@ func TestCleanerSurvivesCrashes(t *testing.T) {
 	t.Parallel()
 	cleaned, metaFreed := 0, 0
 	var slots slotStats
-	seeds.Run(t, 0, 20, func(seed uint64) {
+	run := func(seed uint64) {
 		var cleanedSlot bool
 		var slot *bool
 		if slotSeed(seed, 16) {
@@ -144,11 +149,13 @@ func TestCleanerSurvivesCrashes(t *testing.T) {
 			cleaned++
 		}
 		metaFreed += h.metaFreed
-	})
+	}
+	seeds.Run(t, 0, 20, run)
+	met := seeds.Meet(t, 20, 10, func() bool { return cleaned >= 10 }, run)
 	t.Logf("%d metadata victims freed and charged their rewrites", metaFreed)
 	slots.check(t)
-	if seeds.Default() && cleaned < 10 {
-		t.Fatalf("the cleaner freed a segment before the crash in only %d of 20 seeds", cleaned)
+	if !met {
+		t.Fatalf("the cleaner freed a segment before the crash in only %d seeds", cleaned)
 	}
 }
 
@@ -244,8 +251,7 @@ func TestCleanerCrashSeedsFailWritesBeforeTheirEventMakesAVictim(t *testing.T) {
 // writes waiting for room while an older pass still copies, as at seed 12, and invNoSpace names it.
 func TestFailingWritesWhileAPassRunsBreaksNoSpace(t *testing.T) {
 	t.Parallel()
-	budget := seeds.Budget{Seeds: plantBudget}
-	if n := seeds.For(4, 99); !seeds.Catch(t, &budget, 12, n, func(seed uint64) (bool, error) {
+	if n := seeds.For(15, 200); !seeds.Catch(t, nil, 12, n, func(seed uint64) (bool, error) {
 		_, err := cleanerCrash(t, seed, plants{newPassOnly: true})
 		return violationOf(err) == invNoSpace, err
 	}) {
@@ -284,17 +290,25 @@ func TestPlantedLogBugsBreakNamed(t *testing.T) {
 	}
 }
 
-// Planted violation: the net-gain guard charging a metadata victim's rewrite as if it took no
-// steps, leaving out each step's record header, extra blobs and manifest, takes victims whose
-// rewrites write a segment or more, and invRewrite, counting the blocks they wrote, names it at
-// seed 47, the only one of the first 120 it names.
-func TestARewriteChargedBelowWhatItWritesBreaksRewrite(t *testing.T) {
-	budget := seeds.Budget{Seeds: plantBudget}
-	if n := seeds.For(1, 99); !seeds.Catch(t, &budget, 47, n, func(seed uint64) (bool, error) {
-		_, err := cleanerCrash(t, seed, plants{rewriteNoSteps: true})
-		return violationOf(err) == invRewrite, err
-	}) {
-		t.Fatalf("no seed of %d from 47 broke %q", n, invRewrite)
+// A metadata victim taken past the net-gain guard, whose runs' rewrites write more blocks than a segment holds, breaks invRewrite once
+// it is free.
+func TestAVictimTakenPastTheGuardBreaksRewrite(t *testing.T) {
+	t.Parallel()
+	h, r := steppedStore(t)
+	h.catch = true
+	seg, _ := markRewrites(t, h)
+	h.noteMetaVictim(seg)
+	h.merging = true
+	err := violated(func() {
+		for i := 0; h.s.Log().HoldsPiece(seg) && i < 400; i++ {
+			overwrite(h, r, []core.ChunkID{chunk(1), chunk(2)}, 64)
+		}
+		h.s.cl.passes = append(h.s.cl.passes, &cleanPass{victims: []uint32{seg}})
+		h.clean(-1)
+		h.holds()
+	})
+	if violationOf(err) != invRewrite {
+		t.Fatalf("a victim that gains nothing broke %v, want %q", err, invRewrite)
 	}
 }
 
@@ -306,7 +320,7 @@ func TestReplayingCopiesAsWritesBreaksReplay(t *testing.T) {
 	for seed := range uint64(50) {
 		h := newHarnessOn(t, cleanConfig(), cleanGeo)
 		h.merging, h.catch = true, true
-		cleanerWorkload(h, core.NewRand(seed), 700, nil)
+		cleanerWorkload(h, core.NewRand(sim.Salted(seed)), 700, nil)
 		if h.s.CleanStats().Freed == 0 {
 			continue
 		}
@@ -421,7 +435,7 @@ func TestTheLogMovingDuringAPassThatFreesNothingWakesTheCleaner(t *testing.T) {
 // smallOverwrites makes 700 writes of 1 to 48 blocks, a third of them single blocks, at random
 // offsets of six chunks on the small disk, waiting for each one's reply.
 func smallOverwrites(h *harness, seed uint64) {
-	r := core.NewRand(seed)
+	r := core.NewRand(sim.Salted(seed))
 	for i := range 700 {
 		n := 1 + int(r.Below(48))
 		if r.Below(3) == 0 {

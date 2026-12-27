@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/sim"
 	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
 
@@ -42,7 +43,7 @@ const (
 func newGatedRun(t *testing.T, seed uint64) *gatedRun {
 	cfg := relogConfig(2)
 	cfg.Log.MaxRecordBytes = 8 * core.BlockSize
-	r := &gatedRun{harness: newHarnessOn(t, cfg, relogGeometry), rng: core.NewRand(seed)}
+	r := &gatedRun{harness: newHarnessOn(t, cfg, relogGeometry), rng: core.NewRand(sim.Salted(seed))}
 	for _, inv := range []string{invReads, invReplay, invMove} {
 		r.inv.Off(inv)
 	}

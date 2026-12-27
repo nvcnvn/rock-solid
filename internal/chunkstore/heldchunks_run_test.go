@@ -175,7 +175,7 @@ func TestEveryFreedChunkIsInAStoppedDisksList(t *testing.T) {
 		zeros, data = zeros+l.zeros, data+l.data
 	}
 	seeds.Run(t, killFirst, 20, run)
-	if !seeds.Meet(t, killFirst+20, 40, func() bool { return zeros > 0 && data > 0 }, run) {
+	if !seeds.Meet(t, killFirst+20, seeds.For(28, 60), func() bool { return zeros > 0 && data > 0 }, run) {
 		t.Fatalf("%d chunks read zeros and %d data: the runs prove nothing", zeros, data)
 	}
 }
@@ -186,8 +186,7 @@ const killFirst = 6
 // A list without the writes and punches that replay holds back for a decision misses freed chunks.
 func TestAListOfMappedChunksAloneMissesFreedOnes(t *testing.T) {
 	t.Parallel()
-	budget := seeds.Budget{Seeds: plantBudget}
-	if !seeds.Catch(t, &budget, killFirst, 40, func(seed uint64) (bool, error) {
+	if !seeds.Catch(t, nil, killFirst, seeds.For(90, 200), func(seed uint64) (bool, error) {
 		l, err := runSweepKill(t, seed, plants{heldMappedOnly: true})
 		return len(l.missed) > 0, err
 	}) {

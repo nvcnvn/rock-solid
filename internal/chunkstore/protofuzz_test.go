@@ -532,23 +532,32 @@ func TestTheProtocolFuzzerKeepsTheChunkServersInvariants(t *testing.T) {
 	})
 }
 
-// trustPG is a bug no other seeded run reaches, as every other client names a chunk's PG by its
-// hash; noResendTable reaches the fuzzer's write resent with other bytes after its OK.
-func TestPlantedServerBugsFailTheProtocolFuzzer(t *testing.T) {
+// A server without its resend table orders the fuzzer's write that is sent again with other bytes after its OK.
+func TestAServerWithNoResendTableFailsTheProtocolFuzzer(t *testing.T) {
 	t.Parallel()
-	budget := seeds.Budget{Seeds: plantBudget}
-	for _, p := range []struct {
-		name string
-		n    int
-		readPlant
-	}{
-		{"trustPG", seeds.For(1, 20), readPlant{inv: invIllegal, set: func(r *readRun) { r.d.replicaPlants.trustPG = true }}},
-		{"noResendTable", seeds.For(1, 20), readPlant{inv: invIllegal, set: func(r *readRun) { r.d.replicaPlants.noResendTable = true }}},
-	} {
-		if !seeds.Catch(t, &budget, 0, p.n, func(seed uint64) (bool, error) {
-			return breaks(runFuzzedReadRun(t, seed, true, false, newFuzzer, &p.readPlant), p.inv)
-		}) {
-			t.Errorf("%s: no seed of %d broke %q", p.name, p.n, p.inv)
+	if !seeds.Catch(t, nil, 0, seeds.For(100, 100), func(seed uint64) (bool, error) {
+		return breaks(runFuzzedReadRun(t, seed, true, false, newFuzzer, &readPlant{inv: invIllegal, set: func(r *readRun) { r.d.replicaPlants.noResendTable = true }}), invIllegal)
+	}) {
+		t.Errorf("no seed broke %q", invIllegal)
+	}
+}
+
+// A write that names a chunk under a PG its hash does not map to is ordered by none. No client but the fuzzer sends one, and in its run a
+// server that trusts the name (the trustPG plant) orders one chunk in two PGs, which now and then panics its store before the
+// run's check sees it.
+func TestAChunkUnderAPGItsHashDoesNotMapToIsRefused(t *testing.T) {
+	t.Parallel()
+	for _, plant := range []bool{false, true} {
+		c := newRCluster(t, rtable(4, 2))
+		for _, r := range c.reps {
+			r.plant.trustPG = plant
+		}
+		other := core.PGID{Pool: testPool, Index: 1}
+		id := c.write(pg0, chunkIn(other, 4, 0), 0, []byte{1})
+		c.settle()
+		rp, answered := c.cl.replies[id]
+		if ordered := answered && rp.Status == StatusOK; ordered != plant {
+			t.Errorf("planted %v: a write of a chunk of PG 1 under PG 0 is ordered: %v, %+v", plant, ordered, rp)
 		}
 	}
 }

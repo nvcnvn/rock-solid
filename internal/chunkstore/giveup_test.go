@@ -233,16 +233,18 @@ func TestAGiveUpWithAnEditKeepsTheChunksItDoesNotRecord(t *testing.T) {
 func TestGiveUpsUnderFaultsLoseOnlyWhatIsLost(t *testing.T) {
 	t.Parallel()
 	var runs, gave int
-	seeds.Run(t, 0, 20, func(seed uint64) {
+	run := func(seed uint64) {
 		runs++
 		n, err := giveUpRun(t, seed)
 		if err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
 		gave += n
-	})
+	}
+	seeds.Run(t, 0, 20, run)
+	met := seeds.Meet(t, 20, seeds.For(18, 200), func() bool { return gave != 0 }, run)
 	t.Logf("%d seeds, %d give-ups committed", runs, gave)
-	if seeds.Default() && gave == 0 {
+	if !met {
 		t.Fatalf("none of %d seeds gave up", runs)
 	}
 }
@@ -322,29 +324,16 @@ func TestACopyBelowAKeptVersionIsNotStranded(t *testing.T) {
 	}
 }
 
-// Each give-up bug planted in the control plane's check breaks invOnlyLost in the seeded give-up run, at the first of
-// seeds 0-39 to break it: giveUpFound at seed 0 (all 40), giveUpWithCandidate at 10 (1 of 40), giveUpNotStopped at 13
-// (1 of 40).
-func TestPlantedGiveUpBugsBreakTheGiveUpRun(t *testing.T) {
-	budget := seeds.Budget{Seeds: plantBudget}
+// A give-up of writes a disk still holds, planted in the control plane's check, breaks invOnlyLost in the seeded give-up run.
+// The check's other bugs, which 1 seed in 40 shows, are TestPlantedGiveUpBugsLoseWrites's.
+func TestAPlantedGiveUpOfFoundWritesBreaksTheGiveUpRun(t *testing.T) {
 	defer func() { plantGiveUp = placementPlants{} }()
-	for _, tc := range []struct {
-		name string
-		seed uint64
-		n    int
-		bug  placementPlants
-	}{
-		{"found", 0, seeds.For(99, 99), placementPlants{giveUpFound: true}},
-		{"candidate", 10, seeds.For(1, 100), placementPlants{giveUpWithCandidate: true}},
-		{"not stopped", 13, seeds.For(1, 99), placementPlants{giveUpNotStopped: true}},
-	} {
-		plantGiveUp = tc.bug
-		if !seeds.Catch(t, &budget, tc.seed, tc.n, func(seed uint64) (bool, error) {
-			_, err := giveUpRun(t, seed)
-			return breaks(err, invOnlyLost)
-		}) {
-			t.Errorf("%s: no seed of %d from %d broke %q", tc.name, tc.n, tc.seed, invOnlyLost)
-		}
+	plantGiveUp = placementPlants{giveUpFound: true}
+	if !seeds.Catch(t, nil, 0, seeds.For(99, 99), func(seed uint64) (bool, error) {
+		_, err := giveUpRun(t, seed)
+		return breaks(err, invOnlyLost)
+	}) {
+		t.Errorf("no seed broke %q", invOnlyLost)
 	}
 }
 
@@ -504,40 +493,32 @@ func giveUpRun(t *testing.T, seed uint64) (int, error) {
 // before recovery, so the refilled interval leaves Y unfound. The give-up keeps X, which a holds whole, on every block.
 func TestAGiveUpRevertsToTheNewestWholeCopy(t *testing.T) {
 	t.Parallel()
-	shaped := 0
-	for seed := uint64(1); seed <= revertSeeds; seed++ {
+	runTornListers(t, func(seed uint64) bool {
 		r, ch := tornListerGivenUp(t, seed, func(*rcluster) {}, 0)
 		if r == nil {
-			continue
+			return false
 		}
-		shaped++
 		rp, got := r.readLen(ch, 128*core.BlockSize)
 		if rp.Status != StatusOK || !bytes.Equal(got, bytes.Repeat([]byte{0x11}, 128*core.BlockSize)) {
 			t.Fatalf("seed %d: after the give-up the chunk reads %+v, not X", seed, rp)
 		}
-	}
-	if shaped == 0 {
-		t.Fatal("no seed tore Y on the primary alone")
-	}
+		return true
+	})
 }
 
 // With revertNonWhole the lister maps the part of Y it holds, which the give-up keeps, and on every seed the chunk reads no X.
 func TestRevertNonWholeKeepsATornVersion(t *testing.T) {
 	t.Parallel()
-	shaped := 0
-	for seed := uint64(1); seed <= revertSeeds; seed++ {
+	runTornListers(t, func(seed uint64) bool {
 		r, ch := tornListerGivenUp(t, seed, func(c *rcluster) { c.storePlants.revertNonWhole = true }, 0)
 		if r == nil {
-			continue
+			return false
 		}
-		shaped++
 		if rp, got := r.readLen(ch, 128*core.BlockSize); rp.Status == StatusOK && bytes.Equal(got, bytes.Repeat([]byte{0x11}, 128*core.BlockSize)) {
 			t.Fatalf("seed %d: the chunk reads X whole", seed)
 		}
-	}
-	if shaped == 0 {
-		t.Fatal("no seed tore Y on the primary alone")
-	}
+		return true
+	})
 }
 
 // loggedWhole reports whether s logged a version of ch above v whole: its last record is durable.
@@ -551,6 +532,20 @@ func loggedWhole(s *Store, ch core.ChunkID, v uint64) bool {
 
 // revertSeeds is the seeds the give-up revert tests run, each a minute of simulated time to refill a lost disk.
 const revertSeeds = 8
+
+// runTornListers has a give-up revert test's run take revertSeeds seeds, and more until one tore Y on the primary alone, as the run reports: 17 of
+// 60 do.
+func runTornListers(t *testing.T, run func(seed uint64) bool) {
+	t.Helper()
+	shaped := false
+	one := func(seed uint64) { shaped = run(seed) || shaped }
+	for seed := range uint64(revertSeeds) {
+		one(seed + 1)
+	}
+	if !seeds.Meet(t, revertSeeds+1, seeds.For(17, 60), func() bool { return shaped }, one) {
+		t.Fatal("no seed tore Y on the primary alone")
+	}
+}
 
 // tornListerGivenUp builds #187's shape on a rep2 PG of 3 disks and gives the PG up: see
 // TestAGiveUpRevertsToTheNewestWholeCopy. The primary's disk runs slow so that the member logs Y whole first; a seed on
@@ -614,19 +609,15 @@ func tornListerGivenUp(t *testing.T, seed uint64, plant func(*rcluster), restart
 // maps: the give-up keeps X.
 func TestAListerRestartedPastItsDecisionRevertsToTheNewestWholeCopy(t *testing.T) {
 	t.Parallel()
-	shaped := 0
-	for seed := uint64(1); seed <= revertSeeds; seed++ {
+	runTornListers(t, func(seed uint64) bool {
 		r, ch := tornListerGivenUp(t, seed, func(*rcluster) {}, 1)
 		if r == nil {
-			continue
+			return false
 		}
-		shaped++
 		rp, got := r.readLen(ch, 128*core.BlockSize)
 		if rp.Status != StatusOK || !bytes.Equal(got, bytes.Repeat([]byte{0x11}, 128*core.BlockSize)) {
 			t.Fatalf("seed %d: after the give-up the chunk reads %+v, not X", seed, rp)
 		}
-	}
-	if shaped == 0 {
-		t.Fatal("no seed tore Y on the primary alone")
-	}
+		return true
+	})
 }

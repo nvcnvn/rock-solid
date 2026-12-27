@@ -17,7 +17,6 @@ func TestPinnedSeedsDrawNoDuplicates(t *testing.T) {
 		test      string
 		seed, key uint64
 	}{
-		{"TestALeftPGNeverSettledBreaksItsInvariant", 4, primariesDups},
 		{"TestPeeringNeverMarksUpADiskNoNodeServes", 67, primariesDups},
 		{"TestAnOKAnsweredWhileThePrimaryPeersCountsItsOwnLoggedCopy", 194, primariesDups},
 		{"TestConformSweepSeeds", 1, primariesDups},
@@ -63,13 +62,7 @@ func TestPinnedSeedsDrawNoDuplicates(t *testing.T) {
 		{"TestPlantedReadBugsBreakTheReadRun", 184, readsDups},
 		{"TestPlantedReadBugsBreakTheReadRun", 27, readsDups},
 		{"TestPlantedReadBugsBreakTheReadRun", 65, readsDups},
-		{"TestPlantedClientBugsBreakTheClientRun", 52, readsDups},
-		{"TestPlantedBelowFloorBreaksTheLockOrder", 59, readsDups},
-		{"TestPlantedReadUnsettledBreaksTheLockRead", 18, readsDups},
 		{"TestPlantedReadAfterFailBreaksTheLockRead", 11, readsDups},
-		{"TestPlantedReadBelowFloorBreaksTheLockRead", 88, readsDups},
-		{"TestPlantedListingBugsLeaveAChunk", 37, readsDups},
-		{"TestPlantedSweepBugLeavesAChunk", 16, readsDups},
 	} {
 		var set sim.Settings
 		if set.DrawDups(p.seed ^ p.key) {

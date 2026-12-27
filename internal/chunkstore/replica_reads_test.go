@@ -82,6 +82,8 @@ type readRun struct {
 	// every running disk node for 6 to 9 s, as of a rack that still reaches the clients; fz is the protocol fuzzer, when set.
 	oldTable bool
 	fz       *fuzzer
+	// noFence starts the second writer of a fence run 2 s before the first is fenced, as a lock granted with no fence would.
+	noFence bool
 	// last is the placement table the first writer holds from its fence on.
 	last *Table
 	// failRng, in a fence run whose writers are clients, draws holdAt, when the other disk nodes'
@@ -527,6 +529,9 @@ func (r *readRun) tendSessions(die core.Tick, second *core.Tick) {
 			r.holdPrimary()
 		}
 	}
+	if r.noFence && *second == math.MaxInt64 && now >= die-2_000_000 {
+		*second = now
+	}
 	if now < die {
 		return
 	}
@@ -954,14 +959,13 @@ func TestFencedReadRunSeed419OrdersNothingPastItsOwnFailure(t *testing.T) {
 	}
 }
 
-// Each planted bug breaks its invariant, checked alone, at a seed of the first 200 on the real control plane: a primary that commits a version once its own log holds it (134 of 200), so that a read returns a version the next interval drops; the epoch change model's neg-serve-refused (103 of 200), a primary that maps the versions it refuses, so that a read returns one neither acknowledged nor kept; and a member above the kept version left off the missing list (20 of 200).
-// With the writers as two sessions, on the stand-in, the sessions model's neg-check-on-arrival (2 of 500), the same
-// primary, orders a fenced session's write that waited in its store as the fence came; and its
-// neg-replica-no-check (124 of 500), a member that takes a replicated write without checking its
-// session, logs one its primary ordered before the fence reached it.
+// Each planted bug breaks its invariant, checked alone, at a seed on the real control plane: a primary that commits a version once its own log holds it, so that a read returns a version the next interval drops; the epoch change model's neg-serve-refused, a primary that maps the versions it refuses, so that a read returns one neither acknowledged nor kept; and a member above the kept version left off the missing list.
+// With the writers as two sessions, on the stand-in, the sessions model's neg-replica-no-check, a member that takes a
+// replicated write without checking its session, logs one its primary ordered before the fence reached it. Its
+// neg-check-on-arrival breaks this run at 2 of 500 seeds and is scripted in
+// TestAWriteItsStoreHoldsAsItsSessionIsFencedIsRefused.
 func TestPlantedReadBugsBreakTheReadRun(t *testing.T) {
 	t.Parallel()
-	budget := seeds.Budget{Seeds: plantBudget}
 	for _, p := range []struct {
 		name  string
 		seed  uint64
@@ -971,11 +975,10 @@ func TestPlantedReadBugsBreakTheReadRun(t *testing.T) {
 	}{
 		{"commit on the primary's own log", 0, seeds.For(61, 99), false, readPlant{inv: invReadVersion, set: func(r *readRun) { r.d.replicaPlants.commitOnOwnLog = true }}},
 		{"a refused version served", 0, seeds.For(54, 99), false, readPlant{inv: invReadVersion, set: func(r *readRun) { r.d.replicaPlants.serveRefused = true }}},
-		{"a member above the kept version left off the list", 77, seeds.For(11, 99), false, readPlant{inv: invLinearizable, set: func(r *readRun) { r.d.replicaPlants.noListAbove = true }}},
-		{"session checked on arrival", 67, seeds.For(2, 500), true, readPlant{inv: invFencedWrite, set: func(r *readRun) { r.d.replicaPlants.fenceOnArrival = true }}},
+		{"a member above the kept version left off the list", 77, seeds.For(27, 300), false, readPlant{inv: invLinearizable, set: func(r *readRun) { r.d.replicaPlants.noListAbove = true }}},
 		{"member takes a fenced session's write", 5, seeds.For(37, 99), true, readPlant{inv: invFencedWrite, set: func(r *readRun) { r.d.replicaPlants.memberNoFence = true }}},
 	} {
-		if !seeds.Catch(t, &budget, p.seed, p.n, func(seed uint64) (bool, error) { return breaks(runReadsWith(t, seed, p.fence, &p.readPlant), p.inv) }) {
+		if !seeds.Catch(t, nil, p.seed, p.n, func(seed uint64) (bool, error) { return breaks(runReadsWith(t, seed, p.fence, &p.readPlant), p.inv) }) {
 			t.Errorf("%s: no seed of %d from %d broke %q", p.name, p.n, p.seed, p.inv)
 		}
 	}

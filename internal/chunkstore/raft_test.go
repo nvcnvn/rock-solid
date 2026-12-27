@@ -411,7 +411,7 @@ var raftGeometry = disklog.Geometry{SegmentBlocks: 128, SegmentCount: 32}
 // each window of the store's checkpoint.
 func raftCrashRun(t *testing.T, seed uint64, rounds int) (restored, compacted int, windows storeCrashWindows, wrote uint64) {
 	r := newRaftRig(t, raftConfig(), raftGeometry, 7, 9)
-	rnd := core.NewRand(seed)
+	rnd := core.NewRand(sim.Salted(seed))
 	for round := range rounds {
 		k := r.shards[rnd.Below(2)]
 		r.write(k, 1+int(rnd.Below(8)), 1000+int(rnd.Below(7000)))
@@ -468,7 +468,7 @@ func TestRaftShardsOnTheStoreCheckpointCompactAndRecover(t *testing.T) {
 	size := raftGeometry.DiskBlocks() * core.BlockSize
 	var windows storeCrashWindows
 	restored, compacted := 0, 0
-	seeds.Run(t, 0, 4, func(seed uint64) {
+	run := func(seed uint64) {
 		res, comp, w, wrote := raftCrashRun(t, seed, 2000)
 		if wrote < 2*size {
 			t.Fatalf("the run wrote %d bytes, not twice the disk's %d", wrote, size)
@@ -477,12 +477,14 @@ func TestRaftShardsOnTheStoreCheckpointCompactAndRecover(t *testing.T) {
 		for i := range w {
 			windows[i] += w[i]
 		}
-	})
+	}
+	seeds.Run(t, 0, 4, run)
+	crashed := seeds.Meet(t, 4, seeds.For(41, 60), func() bool { return !slices.Contains(windows[:], 0) }, run)
 	t.Logf("crashes with no checkpoint running %d, with a piece in flight %d, with the manifest in flight %d", windows[0], windows[1], windows[2])
 	if restored == 0 || compacted == 0 {
 		t.Fatalf("no restart restored a compacted base (%d), or no shard compacted (%d)", restored, compacted)
 	}
-	if seeds.Default() && slices.Contains(windows[:], 0) {
+	if !crashed {
 		t.Fatal("a window of the checkpoint had no crash")
 	}
 }
@@ -691,7 +693,7 @@ func (k *kvShard) held() uint64 {
 // may hold what it held at that checkpoint and what it took after, each within the bound.
 func raftBoundRun(t *testing.T, seed uint64) {
 	r := newRaftRig(t, raftConfig(), raftGeometry, 7, 9, 11)
-	rnd := core.NewRand(seed)
+	rnd := core.NewRand(sim.Salted(seed))
 	r.hold, r.delay = 12, rnd
 	for range 20 {
 		r.write(r.shards[2], 4, 4000)

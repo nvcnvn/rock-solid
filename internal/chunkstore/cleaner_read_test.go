@@ -6,6 +6,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/sim"
 	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
 
@@ -108,7 +109,7 @@ func readsOutOfOrder(t *testing.T, seed uint64) {
 	cfg.HeaderCache = 32
 	h := newHarnessOn(t, cfg, cleanGeo)
 	h.merging = true
-	r := core.NewRand(seed)
+	r := core.NewRand(sim.Salted(seed))
 	chunks := []core.ChunkID{chunk(1), chunk(2), chunk(3), chunk(4), chunk(5), chunk(6)}
 	const per = 40
 	const blocks = 6 * per

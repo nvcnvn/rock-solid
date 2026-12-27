@@ -45,10 +45,10 @@ epoch/neg-activate-without-full	chunkstore.activateWithoutFull	TestPlantedFullDi
 epoch/neg-check-before-bound	lease.checkBeforeBound	TestPlantedLeaseBugsBreakThePair
 epoch/neg-compare-member-lists	chunkstore.sameMembers	TestPlantedPeeringBugsBreakTheOracle
 epoch/neg-compare-table-epochs	chunkstore.sendEpoch	TestPlantedPeeringBugsBreakTheOracle
-epoch/neg-decide-by-own-interval	chunkstore.ownInterval	TestPlantedPeeringBugsBreakTheFaultRun
+epoch/neg-decide-by-own-interval	chunkstore.ownInterval	TestPlantedPeeringBugsBreakTheirTraces
 epoch/neg-doubt-reached-only	chunkstore.doubtReachedOnly	TestDoubtReachedOnlyDropsAVersionItsDownHolderHolds
 epoch/neg-drop-all-leaving	chunkstore.dropAllLeaving	TestDropAllLeavingStrandsAWrite
-epoch/neg-edit-keeps-interval	chunkstore.editKeepsInterval	TestPlantedPeeringBugsBreakTheOracle
+epoch/neg-edit-keeps-interval	chunkstore.editKeepsInterval	TestIntervalsRaisedByTableChanges
 # neg-expiry-keeps-interval trips because the expiry rewrites the marks its interval's acknowledgments were counted
 # against; the plant breaks the code's rule that the expiry starts a new interval, so a node on the old table refuses
 # or re-reads it (TestMaintenanceExpiryStartsInterval).
@@ -92,7 +92,7 @@ epoch/neg-lost-counts	chunkstore.lostCounts	TestLostCountsDropsAWriteItsDownHold
 epoch/neg-lost-replay-clears	chunkstore.lostReplayClears	TestLostReplayClearsEndsLostnessOnReplay
 epoch/neg-log-out-of-order	chunkstore.resendNewestFirst	TestPlantedPeeringBugsBreakTheFaultRun
 epoch/neg-margin-exact	lease.marginExact	TestPlantedLeaseBugsBreakThePair
-epoch/neg-merge-before-kept	chunkstore.mergeWhileLacking,listerOrders	TestPlantedPeeringBugsBreakTheOracle
+epoch/neg-merge-before-kept	chunkstore.mergeWhileLacking,listerOrders	TestPlantedPeeringBugsBreakTheirTraces
 epoch/neg-merge-on-dropped	chunkstore.mergeOnDropped,listerOrders	TestPlantedPeeringBugsBreakTheOracle
 epoch/neg-no-degraded-hold	chunkstore.noDegradedHold	TestPlantedPeeringBugsBreakTheOracle
 epoch/neg-no-end-on-resume	lease.noResumedEnd	TestPlantedLeaseBugsBreakThePair
@@ -119,9 +119,9 @@ epoch/neg-no-step-check	lease.noStepCheck	TestPlantedLeaseBugsBreakThePair
 epoch/neg-reach-last-activated-only	chunkstore.lastActivatedOnly	TestPlantedBugsBreakTheirTraces
 epoch/neg-read-below-min-live	chunkstore.readBelowMinLive	TestPlantedBugsBreakTheirTraces
 epoch/neg-reads-before-peer-messages	sim.ReadsFirst	TestPlantedBugsBreakTheirTraces
-epoch/neg-recovery-covers-at-read	chunkstore.coverAtRead,writeOnLister	TestPlantedRecoveryBugBreaksTheFaultRun
+epoch/neg-recovery-covers-at-read	chunkstore.coverAtRead,writeOnLister	TestRecoveryLeavesOutTheBlocksTheIntervalsWritesCover
 epoch/neg-recover-from-listed	chunkstore.recoverFromListed,sourceUnproven	TestPlantedPeeringBugsBreakTheOracle
-epoch/neg-recover-no-source	chunkstore.clearNoSource	TestPlantedPeeringBugsBreakTheOracle
+epoch/neg-recover-no-source	chunkstore.clearNoSource	TestPlantedPeeringBugsBreakTheirTraces
 epoch/neg-refill-sole-holder	chunkstore.refillSoleHolder	TestPlantedPeeringBugsBreakTheOracle
 epoch/neg-remove-before-ask-heard	none	It removes no rule: it shows that ci-rot-moves-heard reaches a removal committed between a restart and the leader hearing its ask, which no rule of the leader prevents
 epoch/neg-remove-before-recovered	chunkstore.removeOnActivation	TestPlantedPeeringBugsBreakTheOracle
@@ -136,12 +136,12 @@ epoch/neg-replace-up	meta.replaceUp	TestPlantedReplaceUpDeletesAnUpMember
 epoch/neg-report-before-activate	chunkstore.reportDecided	TestPlantedPeeringBugsBreakTheOracle
 epoch/neg-restart-no-ask	chunkstore.neverAsk	TestPlantedPeeringBugsBreakTheFaultRun
 epoch/neg-member-no-ask	chunkstore.memberNoAsk	TestAMemberThatNeverAsksKeepsItsReplayedWritesGated
-epoch/neg-left-never-settles	chunkstore.leftNeverSettles	TestALeftPGNeverSettledBreaksItsInvariant
+epoch/neg-left-never-settles	chunkstore.leftNeverSettles	TestALeftMemberThatNeverSettlesKeepsItsGatedWrites
 epoch/neg-settle-left-early	chunkstore.settleLeftEarly	TestALeftMemberSettledEarlyLosesAnAcknowledgedWrite
 epoch/neg-left-drop-in-memory	chunkstore.leftDropInMemory	TestALeftDropInMemoryRevivesTheDroppedWrite
 epoch/neg-left-over-marker	chunkstore.leftOverMarker	TestLeftOverMarkerRevivesTheDroppedWrite
 epoch/neg-left-drop-beside-persist	chunkstore.leftDropBesidePersist	TestLeftDropBesidePersistRevivesTheDroppedWrite
-epoch/neg-restart-same-interval	chunkstore.peerInOldInterval	TestPlantedPeeringBugsBreakTheOracle
+epoch/neg-restart-same-interval	chunkstore.peerInOldInterval	TestPlantedPeeringBugsBreakTheirTraces
 epoch/neg-step-half-drift	lease.halfStep	TestPlantedLeaseBugsBreakThePair
 epoch/neg-step-on-grants-only	lease.stepOnGrantsOnly	TestPlantedLeaseBugsBreakThePair
 epoch/neg-stay-keeps-interval	open	Spec conformance of the untraced protocols
@@ -173,7 +173,7 @@ sessions/neg-release-on-commit	meta.releaseOnCommit	TestPlantedLockBugsBreakTheL
 sessions/neg-answer-on-commit	meta.answerOnCommit	TestPlantedAnswerOnCommitNamesAnUnacknowledgedIncarnation
 sessions/neg-late-unlock	fsclient.lockNoWriter	TestPlantedLockBugsFailTheLockRun
 sessions/neg-stale-lock-write	fsclient.leftForgotten	TestPlantedLockBugsFailTheLockRun
-sessions/neg-check-on-arrival	chunkstore.fenceOnArrival	TestPlantedReadBugsBreakTheReadRun
+sessions/neg-check-on-arrival	chunkstore.fenceOnArrival	TestAWriteItsStoreHoldsAsItsSessionIsFencedIsRefused
 sessions/neg-replica-no-check	chunkstore.memberNoFence	TestPlantedReadBugsBreakTheReadRun
 sessions/neg-peering-skipped	chunkstore.stopPreviousOnly,lastActivatedOnly	TestPlantedBugsBreakTheirTraces
 sessions/neg-ack-reachable-only	meta.ackReachableOnly	TestPlantedLockBugsBreakTheLockInvariants
@@ -186,8 +186,8 @@ sessions/neg-window-per-run	meta.windowPerNode	TestPlantedClientSessionBugs
 sessions/neg-start-out-of-service	meta.acceptOutStart	TestOutOfServiceRefusesStarts
 sessions/neg-start-no-fact-check	meta.startNoFactCheck	TestOutOfServiceRefusesStarts
 sessions/neg-fact-no-head-check	meta.factNoHeadCheck	TestOutOfServiceFailsOnRacingStart
-sessions/neg-floor-skipped	chunkstore.belowFloor	TestPlantedBelowFloorBreaksTheLockOrder
-sessions/neg-read-floor-skipped	chunkstore.readBelowFloor	TestPlantedReadBelowFloorBreaksTheLockRead
+sessions/neg-floor-skipped	chunkstore.belowFloor	TestPlantedBelowFloorOrdersAWriteAndServesARead
+sessions/neg-read-floor-skipped	chunkstore.readBelowFloor	TestPlantedBelowFloorOrdersAWriteAndServesARead
 sessions/neg-read-settle-skipped	chunkstore.readUnsettled	TestPlantedReadUnsettledBreaksTheLockRead
 sessions/neg-read-after-fail	chunkstore.readAfterFail	TestPlantedReadAfterFailBreaksTheLockRead
 sessions/neg-unlock-floor-lost	fsclient.lockFloorLost	TestPlantedLockFloorLostNamesTooOldAFloor
@@ -403,9 +403,9 @@ epoch/neg-renew-resent	chunkstore.renewResent	TestARefusedWriteThatWasTakenNever
 epoch/neg-renew-taken	chunkstore.renewRefused	TestARefusedWriteThatWasTakenNeverLandsOverANewerOne
 epoch/neg-trim-counts-half	chunkstore.oldestInHalf	TestAWriteWaitingAcrossASplitLandsThoughTheOtherHalfWentOn
 epoch/neg-trim-counts-first	chunkstore.madeAsFound	TestAMountStartedAfterASplitLosesNoWriteThatWaits
-voldel/neg-ack-before-answered	chunkstore.ackBeforeAnswered	TestPlantedListingBugsLeaveAChunk
+voldel/neg-ack-before-answered	chunkstore.ackBeforeAnswered	TestAListingIsAcknowledgedOnceTheWritesAndCopiesBeforeItAreAnswered
 voldel/neg-copy-landed	chunkstore.copyLanded	TestAListingIsAcknowledgedOnceTheWritesAndCopiesBeforeItAreAnswered
-voldel/neg-done-on-send	chunkstore.sweptOnSend	TestPlantedSweepBugLeavesAChunk
+voldel/neg-done-on-send	chunkstore.sweptOnSend	TestADiskIsNotSweptWhileAPunchIsUnanswered
 voldel/neg-lost-no-reset	meta.lostNoReset	TestALostDiskStartsANewRound
 voldel/neg-local-delete	none	A Sweeper has no path that deletes a disk's own copy: every chunk it finds goes to Client.Punch, which the PG's primary orders as a version above the chunk's
 voldel/neg-pass-before-own-ack	chunkstore.passBeforeOwnAck	TestASweepStartsOnceTheTableAndTheDisksOwnStoreAcknowledgeTheRound
@@ -421,7 +421,7 @@ voldel/neg-restore-open-restart	open	A purge ordered before a restore frees noth
 voldel/neg-restore-table-first	meta.tableFirst	TestANodeIsSentNoPlacementTableAheadOfTheSessionTable
 voldel/neg-stray-landed	chunkstore.strayLanded	TestAListedVolumesWriteIsRefusedAndItsPunchOrdered
 voldel/neg-up-disks-only	chunkstore.upMembersOnly	TestADiskMarkedDownIsNotSweptPastItsChunks
-voldel/neg-write-after-deleting	chunkstore.writeAfterDeleting	TestPlantedListingBugsLeaveAChunk
+voldel/neg-write-after-deleting	chunkstore.writeAfterDeleting	TestPlantedListingBugLeavesAChunk
 epoch/neg-revert-non-whole	chunkstore.revertNonWhole	TestRevertNonWholeKeepsATornVersion
 epoch/neg-unfound-ahead	chunkstore.aheadStaysListed	TestAMemberListedForAWriteItDroppedServesTheKeptVersion
 epoch/neg-unfound-disproved	chunkstore.keepDoubted	TestAVersionInDoubtAFormerDiskProvesUnacknowledgedIsDropped

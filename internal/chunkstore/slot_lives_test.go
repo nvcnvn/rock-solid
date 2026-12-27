@@ -19,7 +19,7 @@ import (
 // each restart every block a map or a held write names must hold what its version wrote there: a slot given away too early shows as another
 // chunk's bytes. A life ends when the disk has no room for a write. It returns how many times a slot went to another chunk.
 func slotLife(t *testing.T, seed uint64) (reused int) {
-	r := rand.New(rand.NewPCG(seed, 77))
+	r := rand.New(rand.NewPCG(sim.Salted(seed), 77))
 	geo := disklog.Geometry{SegmentBlocks: core.BlocksPerChunk, SegmentCount: 64}
 	if r.IntN(3) == 0 {
 		geo = disklog.Geometry{SegmentBlocks: 4096, SegmentCount: 24}

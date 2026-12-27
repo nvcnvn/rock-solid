@@ -141,15 +141,10 @@ func TestRotOffTheLostRecordDoesNotExcuseIt(t *testing.T) {
 // Y of ch (1.2) in flight together, all acknowledged on both members. The run rots O's record on both, and both
 // restart; replay drops O and Y behind it. Y is lost on every copy by the run's own rot, and is excused.
 func TestRotOnAnotherChunksEarlierRecordExcusesTheVersionDroppedBehindIt(t *testing.T) {
-	first, n := uint64(1), seeds.For(6, 16)
-	for seed := first; !rotOnTheRecordBefore(t, seed); seed++ {
-		if seed == first+uint64(n)-1 {
-			t.Fatalf("none of %d seeds has O and Y in flight together on both members", n)
-		}
-	}
+	seeds.Find(t, 1, 40, "O and Y in flight together on both members, O's record before Y's", func(seed uint64) bool { return rotOnTheRecordBefore(t, seed) })
 }
 
-// rotOnTheRecordBefore is the run at seed, or false if O and Y were not in flight together on both members.
+// rotOnTheRecordBefore is the run at seed, or false if O and Y were not in flight together on both members, or Y's record was written before O's on one.
 func rotOnTheRecordBefore(t *testing.T, seed uint64) bool {
 	geo, err := disklog.GeometryFor(diskBytes)
 	if err != nil {
@@ -205,6 +200,12 @@ func rotOnTheRecordBefore(t *testing.T, seed uint64) bool {
 	o, y := c.newest(p, other), c.newest(p, ch)
 	if o <= y {
 		t.Fatalf("O %#x not above Y %#x", o, y)
+	}
+	for _, n := range []int{p, q} {
+		eo, _ := c.reps[n].Store().Index().Lookup(testPool, other, 0)
+		if ey, _ := c.reps[n].Store().Index().Lookup(testPool, ch, 0); eo.Header >= ey.Header {
+			return false
+		}
 	}
 	for _, n := range []int{p, q} {
 		r.rot.rotAt(n, other, 0, sim.DamageRead)

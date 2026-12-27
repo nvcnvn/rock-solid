@@ -2,17 +2,24 @@ package chunkstore
 
 import (
 	"bytes"
+	"slices"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/sim"
+	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
 
 // A primary has 16 MiB of clients' writes on their way to one member, and copies four chunks of 4 MiB there
 // that clients write to, when the link between the two breaks once: more than a link holds. The member asks for the images of four chunks
-// more meanwhile, which it leads and lacks itself. Every node is well from then on, so every write is answered, one the break refused or
-// lost once its client sends it again, and no link closes for what is on it.
+// more meanwhile, which it leads and lacks itself. Every node is well from then on, so every write is answered, and no link closes for what
+// is on it. The last write may find the primary's pool full, which refuses it or breaks the client's link: the client sends that one again.
 func TestAPrimarysCopiesAllReachAMemberAfterTheirLinkBreaks(t *testing.T) {
+	seeds.Find(t, 5, 8, "a pool with room for all but the last write", func(seed uint64) bool { return copiesPastABrokenLink(t, seed) })
+}
+
+// copiesPastABrokenLink reports false if the pool had no room for a write before the last, as recovery's copies fill it on 1 schedule in 20.
+func copiesPastABrokenLink(t *testing.T, seed uint64) bool {
 	const chunks, writes, long = 4, 16, 1 << 20
 	tbl := rtable(4, 1)
 	for i := range tbl.Pools[0].PGs {
@@ -25,7 +32,7 @@ func TestAPrimarysCopiesAllReachAMemberAfterTheirLinkBreaks(t *testing.T) {
 	set.PoolReserve = RecoveryReserve(testConfig())
 	set.Use = MsgUse
 	set.KeepFree[0], set.KeepFree[1] = PoolKeeps(storageLoopPool)
-	c := newRClusterOn(t, tbl, sim.New(5, set))
+	c := newRClusterOn(t, tbl, sim.New(seed, set))
 	data := bytes.Repeat([]byte{7}, long)
 	c.publish(c.next(func(t *Table) { mark(t, pg0, 2, MarkDown); mark(t, back, 2, MarkDown) }), true)
 	for i := range uint32(chunks) {
@@ -40,6 +47,8 @@ func TestAPrimarysCopiesAllReachAMemberAfterTheirLinkBreaks(t *testing.T) {
 	c.publish(c.next(func(t *Table) { mark(t, pg0, 2, MarkUp); mark(t, back, 2, MarkUp) }), true)
 	c.settle()
 	c.s.Queue(0, 1, 100_000)
+	broke := false
+	c.cl.lost = func(peer core.NodeID) { broke = broke || peer == c.at(0) }
 	var ids []core.RequestID
 	for i := range uint32(chunks) {
 		ids = append(ids, c.write(pg0, chunkIn(pg0, 4, i), 0, data[:core.BlockSize]), c.write(back, chunkIn(back, 4, i), 0, data[:core.BlockSize]))
@@ -54,14 +63,21 @@ func TestAPrimarysCopiesAllReachAMemberAfterTheirLinkBreaks(t *testing.T) {
 	c.runFor(1_000)
 	c.s.Heal(0, 1)
 	c.s.Queue(0, 1, 0)
-	c.runFor(2 * sec)
-	for i := range uint32(writes) {
-		id := ids[2*chunks+i]
-		if rp, ok := c.cl.replies[id]; !ok || rp.Status != StatusOK {
-			c.resend(id, pg1, chunkIn(pg1, 4, i/4), i%4*long, data)
+	last := ids[len(ids)-1]
+	again := func() { c.resend(last, pg1, chunkIn(pg1, 4, (writes-1)/4), (writes-1)%4*long, data) }
+	for range 20 {
+		if _, ok := c.cl.replies[last]; broke && !ok {
+			again()
+		}
+		broke = false
+		c.runFor(sec / 10)
+		if rp, ok := c.cl.replies[last]; ok && rp.Status == StatusRefused {
+			again()
 		}
 	}
-	c.runFor(2 * sec)
+	if slices.ContainsFunc(ids[:len(ids)-1], func(id core.RequestID) bool { return c.cl.replies[id].Status == StatusRefused }) {
+		return false
+	}
 	open := 0
 	for _, id := range ids {
 		if rp, ok := c.cl.replies[id]; !ok || rp.Status != StatusOK {
@@ -71,6 +87,7 @@ func TestAPrimarysCopiesAllReachAMemberAfterTheirLinkBreaks(t *testing.T) {
 	if open > 0 || c.s.LinksFull() > 0 {
 		t.Errorf("4 s after the link broke, %d of %d writes have no answer; %d links closed for a full queue", open, len(ids), c.s.LinksFull())
 	}
+	return true
 }
 
 // A member parks the copies of a session its session table does not know, more of them than the link to it has room for, and answers

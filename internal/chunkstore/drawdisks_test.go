@@ -258,18 +258,7 @@ func TestTheRunsDrawFullDisks(t *testing.T) {
 	t.Parallel()
 	const runs = 30
 	var reads, peers []uint64
-	for seed := range uint64(runs) {
-		var rr *readRun
-		if err := runFuzzedReadRun(t, seed, true, false, func(_ *testing.T, r *readRun) *fuzzer { rr = r; return nil }, nil); err != nil {
-			t.Fatalf("read run, seed %d: %v", seed, err)
-		}
-		if rr.fill != nil && filled(rr.d.rcluster) {
-			reads = append(reads, seed)
-		}
-	}
-	peerSeeds := uint64(runs)
-	for seed := uint64(0); seed < runs || len(peers) == 0 && seed < runs+uint64(seeds.For(8, 160)); seed++ {
-		peerSeeds = seed + 1
+	peering := func(seed uint64) {
 		pr, err := runPrimaryRun(t, seed, nil, false)
 		if err != nil {
 			t.Fatalf("peering run, seed %d: %v", seed, err)
@@ -278,9 +267,20 @@ func TestTheRunsDrawFullDisks(t *testing.T) {
 			peers = append(peers, seed)
 		}
 	}
-	t.Logf("the read run fills a disk in %v of %d seeds, the peering run in %v of %d", reads, runs, peers, peerSeeds)
-	if len(reads) == 0 || len(peers) == 0 {
-		t.Fatal("a run fills no disk in any of its seeds")
+	for seed := range uint64(runs) {
+		var rr *readRun
+		if err := runFuzzedReadRun(t, seed, true, false, func(_ *testing.T, r *readRun) *fuzzer { rr = r; return nil }, nil); err != nil {
+			t.Fatalf("read run, seed %d: %v", seed, err)
+		}
+		if rr.fill != nil && filled(rr.d.rcluster) {
+			reads = append(reads, seed)
+		}
+		peering(seed)
+	}
+	met := seeds.Meet(t, runs, seeds.For(8, 160), func() bool { return len(peers) != 0 }, peering)
+	t.Logf("of %d seeds, the read run fills a disk in %v, the peering run in %v", runs, reads, peers)
+	if len(reads) == 0 || !met {
+		t.Fatalf("of %d seeds, the read run fills a disk in %v, the peering run in %v", runs, reads, peers)
 	}
 }
 

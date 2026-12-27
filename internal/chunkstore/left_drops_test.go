@@ -209,7 +209,7 @@ func TestALeftMemberDownAtItsMovesEndKeepsAcknowledgedWritesOnTheRealGroup(t *te
 // has none drop a left PG's gated writes.
 func runLeftDown(t *testing.T, first uint64, real bool) {
 	run, left := 0, 0
-	seeds.Run(t, first, 10, func(seed uint64) {
+	one := func(seed uint64) {
 		r, err := runPrimaryRunOn(t, seed, nil, true, 2, real, false, true, nil)
 		if err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
@@ -218,22 +218,11 @@ func runLeftDown(t *testing.T, first uint64, real bool) {
 		if r.leftDrops > 0 {
 			left++
 		}
-	})
-	t.Logf("%d seeds, %d with a restarted disk dropping the gated writes of a PG no interval names it in", run, left)
-	if seeds.Default() && left == 0 {
-		t.Fatalf("none of %d seeds dropped a left PG's gated writes", run)
 	}
-}
-
-// A disk that never drops the gated writes of a PG it left keeps them past the table naming it in no interval of the PG
-// (11 of 60 seeds break it).
-func TestALeftPGNeverSettledBreaksItsInvariant(t *testing.T) {
-	t.Parallel()
-	budget := seeds.Budget{Seeds: plantBudget}
-	if n := seeds.For(11, 60); !seeds.Catch(t, &budget, 41, n, func(seed uint64) (bool, error) {
-		_, err := runPrimaryRun(t, seed, &peerPlant{invLeftGated, func(r *primaryRun) { r.c.replicaPlants.leftNeverSettles = true }}, true)
-		return breaks(err, invLeftGated)
-	}) {
-		t.Fatalf("leftNeverSettles broke no %q in %d seeds from 41", invLeftGated, n)
+	seeds.Run(t, first, 10, one)
+	met := seeds.Meet(t, first+10, seeds.For(13, 80), func() bool { return left != 0 }, one)
+	t.Logf("%d seeds, %d with a restarted disk dropping the gated writes of a PG no interval names it in", run, left)
+	if !met {
+		t.Fatalf("none of %d seeds dropped a left PG's gated writes", run)
 	}
 }

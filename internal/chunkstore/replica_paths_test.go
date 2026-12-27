@@ -378,6 +378,31 @@ func TestAFencedSessionsWriteIsRefusedBeforeItsStoreReadsABase(t *testing.T) {
 	}
 }
 
+// A write waiting in the primary's store for its base as its session is fenced is judged again when the store orders it; the
+// sessions model's neg-check-on-arrival, the fenceOnArrival plant, orders it.
+func TestAWriteItsStoreHoldsAsItsSessionIsFencedIsRefused(t *testing.T) {
+	t.Parallel()
+	for _, planted := range []bool{false, true} {
+		c := newRCluster(t, rtable(4, 2))
+		c.reps[0].plant.fenceOnArrival = planted
+		ch := chunkIn(pg0, 4, 0)
+		c.okWrite(ch, 0, block(0))
+		c.s.Node(0).Disk(0).Hang(true)
+		w := c.write(pg0, ch, 6, []byte{1})
+		c.runFor(ResendAfter)
+		c.setSessions(SessionTable{Version: 1, Next: 3, Live: []uint64{2}}, 0)
+		c.s.Node(0).Disk(0).Hang(false)
+		c.settle()
+		want := StatusRefused
+		if planted {
+			want = StatusOK
+		}
+		if rp := c.reply(w); rp.Status != want {
+			t.Errorf("fenceOnArrival %v: the write answered %+v, not status %v", planted, rp, want)
+		}
+	}
+}
+
 // The member's own check on arrival is not observable here: a replicated write carries whole
 // blocks, so its store reads no base and judges the session before any disk I/O. Only a store whose
 // admission holds the write, with its log nearly full and the cleaner running, judges it later.

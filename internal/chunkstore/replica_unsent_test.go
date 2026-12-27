@@ -7,11 +7,12 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/sim"
+	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
 
 // refusedForRoom sends a write of a block to chunk ch of pg, led by disk 1, whose pool has one block left when it comes: it is taken in, and there
-// is no buffer to send its members.
-func (c *rcluster) refusedForRoom(pg core.PGID, ch core.ChunkID, data []byte) core.RequestID {
+// is no buffer to send its members. It reports false if the write is not refused so, as when the interval ended before it came.
+func (c *rcluster) refusedForRoom(pg core.PGID, ch core.ChunkID, data []byte) (core.RequestID, bool) {
 	c.t.Helper()
 	pool := c.s.Node(0).Pool()
 	var full []core.IOBuf
@@ -26,13 +27,13 @@ func (c *rcluster) refusedForRoom(pg core.PGID, ch core.ChunkID, data []byte) co
 	w := c.write(pg, ch, 0, data)
 	for n := 0; pool.Use().Refused == refused; n++ {
 		if n == 300 || !c.step() {
-			c.t.Fatal("the write does not come to the primary")
+			return w, false
 		}
 	}
 	for _, b := range full {
 		pool.Free(b)
 	}
-	return w
+	return w, true
 }
 
 // A write W1 waits for disk 3, a slow member. The primary's pool has no buffer to send W2, to the same chunk, to its
@@ -40,7 +41,11 @@ func (c *rcluster) refusedForRoom(pg core.PGID, ch core.ChunkID, data []byte) co
 // chunk takes writes again: W2, which no member was sent, must not be waited for.
 func TestAWriteWithNoBufferForItsMembersDoesNotHoldUpTheNextInterval(t *testing.T) {
 	t.Parallel()
-	c := newRClusterOn(t, rtable(1, 2), sim.New(1, sim.DefaultSettings()))
+	seeds.Find(t, 1, 40, "W2 at the primary while W1 waits for disk 3", func(seed uint64) bool { return writeWithNoBuffer(t, seed) })
+}
+
+func writeWithNoBuffer(t *testing.T, seed uint64) bool {
+	c := newRClusterOn(t, rtable(1, 2), sim.New(seed, sim.DefaultSettings()))
 	c.settle()
 	ch, block := chunkIn(pg0, 1, 0), func(b byte) []byte { return bytes.Repeat([]byte{b}, core.BlockSize) }
 	bad := c.s.Node(2).Disk(0)
@@ -51,7 +56,10 @@ func TestAWriteWithNoBufferForItsMembersDoesNotHoldUpTheNextInterval(t *testing.
 	if _, ok := c.cl.replies[w1]; ok {
 		t.Fatal("W1 does not wait for disk 3")
 	}
-	w2 := c.refusedForRoom(pg0, ch, block(2))
+	w2, ok := c.refusedForRoom(pg0, ch, block(2))
+	if !ok {
+		return false
+	}
 	c.runFor(5 * sec)
 	if rp := c.cl.replies[w2]; rp.Status != StatusRefused {
 		t.Errorf("W2 is answered %+v, not told to come again", rp)
@@ -65,6 +73,7 @@ func TestAWriteWithNoBufferForItsMembersDoesNotHoldUpTheNextInterval(t *testing.
 	if rp, ok := c.cl.replies[w3]; !ok || rp.Status != StatusOK {
 		t.Errorf("a write in the next interval is answered %v %+v", ok, rp)
 	}
+	return true
 }
 
 // W1 waits for disk 3, whose acknowledgments do not come. W2 finds no buffer for its members and is refused. W3 takes W2's number, and disks 1 and 2
@@ -83,7 +92,10 @@ func TestAWriteThatTakesARefusedOnesNumberIsWholeAtItsPrimary(t *testing.T) {
 	}
 	w1 := c.write(pg0, ch, 0, block(1))
 	c.runFor(2_000)
-	w2 := c.refusedForRoom(pg0, ch, block(2))
+	w2, ok := c.refusedForRoom(pg0, ch, block(2))
+	if !ok {
+		t.Fatal("W2 is not refused for room")
+	}
 	c.write(pg0, ch, 0, block(3))
 	c.runFor(5_000)
 	if _, ok := c.cl.replies[w1]; ok || c.cl.replies[w2].Status != StatusRefused {

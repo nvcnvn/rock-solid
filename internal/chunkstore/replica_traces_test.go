@@ -128,9 +128,14 @@ func (c *rcluster) keepsAcked(ch core.ChunkID, ids ...core.RequestID) func() err
 	}
 }
 
-// planted starts a cluster on pg2Table with set planted in its replicas, noting the first broken invariant.
+// plantedPG2 starts a cluster on pg2Table with set planted in its replicas, noting the first broken invariant.
 func plantedPG2(t *testing.T, set func(p *replicaPlants)) *rcluster {
-	c := newRCluster(t, pg2Table())
+	return plantedOn(t, pg2Table(), set)
+}
+
+// plantedOn is plantedPG2 on table tbl.
+func plantedOn(t *testing.T, tbl Table, set func(p *replicaPlants)) *rcluster {
+	c := newRCluster(t, tbl)
 	set(&c.replicaPlants)
 	for _, r := range c.reps {
 		r.plant = c.replicaPlants
@@ -193,6 +198,9 @@ func settleChainTrace(t *testing.T, plant bool) error {
 	c.s.Heal(1, 2)
 	c.hand(c.next(members(Member{Disk: 2}, Member{Disk: 3}, Member{Disk: 1})), 0, 1, 2)
 	c.settle()
+	if _, ok := c.cl.replies[w]; !ok { // the peering may wait for the primary's next retry, which settle does not count
+		c.runFor(2 * RetryAfter)
+	}
 	if rp, ok := c.cl.replies[w]; !ok || rp.Status == StatusOK && c.found == nil {
 		t.Fatalf("W answered %+v, %v", rp, ok)
 	}
@@ -234,10 +242,18 @@ func instantTrace(t *testing.T, plant bool) error {
 	}
 	c.hand(c.next(members(Member{Disk: 3}, Member{Disk: 2, Mark: MarkMaint})), 0, 2)
 	c.runFor(2 * lease.DefaultConfig.Lease)
-	if c.serving(pg0, -1) != 2 {
-		t.Fatal("disk 3 never serves reads")
-	}
+	c.disk3Serves(-1)
 	return c.found
+}
+
+// disk3Serves runs the cluster on, for up to four leases, until disk 3 serves PG 0's reads, as serving's except says.
+func (c *rcluster) disk3Serves(except int) {
+	c.t.Helper()
+	for end := c.s.Time() + 4*lease.DefaultConfig.Lease; c.serving(pg0, except) != 2; c.runFor(lease.DefaultConfig.Lease / 4) {
+		if c.s.Time() > end {
+			c.t.Fatal("disk 3 never serves reads")
+		}
+	}
 }
 
 // minLiveTrace is neg-read-below-min-live's trace: interval 2 marks disk 3 down, so primary 2 reads needing no lease; disk 3 restarts, and interval 3 makes it primary with disk 2 in maintenance, handed to disks 1 and 3 alone, so disk 2 reads on in interval 2 while peering of 3 skips that interval, which had fewer than min_live live members.
@@ -251,9 +267,7 @@ func minLiveTrace(t *testing.T, plant bool) error {
 	}
 	c.hand(c.next(members(Member{Disk: 3}, Member{Disk: 2, Mark: MarkMaint})), 0, 2)
 	c.runFor(2 * lease.DefaultConfig.Lease)
-	if c.serving(pg0, 1) != 2 {
-		t.Fatal("disk 3 never serves reads")
-	}
+	c.disk3Serves(1)
 	return c.found
 }
 
@@ -263,9 +277,7 @@ func freshGrantTrace(t *testing.T, plant bool) error {
 	c.inv.Register(invOneReader, func() error { return c.oneReader(1) })
 	c.hand(c.next(members(Member{Disk: 3}, Member{Disk: 2, Mark: MarkMaint})), 0, 2)
 	c.runFor(3 * lease.DefaultConfig.Lease)
-	if c.serving(pg0, 1) != 2 {
-		t.Fatal("disk 3 never serves reads")
-	}
+	c.disk3Serves(1)
 	return c.found
 }
 
@@ -288,9 +300,7 @@ func lastActivatedTrace(t *testing.T, plant bool) error {
 	c.s.Heal(1, 2)
 	c.hand(c.table, 1)
 	c.runFor(2 * lease.DefaultConfig.Lease)
-	if c.serving(pg0, 1) != 2 {
-		t.Fatal("disk 3 never serves reads")
-	}
+	c.disk3Serves(1)
 	return c.found
 }
 
@@ -317,9 +327,7 @@ func readsFirstTrace(t *testing.T, plant bool) error {
 	c.s.Pause(1, clock.PauseFrozen, 8_000_000, false)
 	c.hand(c.next(members(Member{Disk: 3}, Member{Disk: 2, Mark: MarkMaint})), 0, 2)
 	c.runFor(7_000_000)
-	if c.serving(pg0, 1) != 2 {
-		t.Fatal("disk 3 never serves reads")
-	}
+	c.disk3Serves(1)
 	cur := c.table
 	c.table = old
 	id := c.read(pg0, chunkIn(pg0, 1, 0), 0, 1, 1)
@@ -558,11 +566,7 @@ func loneCopyTrace(t *testing.T, plant bool) (*rcluster, Response) {
 // Each planted bug whose counterexample needs a trace no seeded run reaches, or few do, breaks its invariant on that trace, which the correct code passes.
 func TestPlantedBugsBreakTheirTraces(t *testing.T) {
 	t.Parallel()
-	for _, tc := range []struct {
-		name  string
-		inv   string
-		trace func(t *testing.T, plant bool) error
-	}{
+	breakTraces(t, []plantedTrace{
 		{"held write reordered after another primary led", invIncarnation, reorderTrace},
 		{"peering stops only the previous interval", invAckedKept, stopPreviousTrace},
 		{"activation reported once decided", invAckedKept, reportDecidedTrace},
@@ -582,7 +586,17 @@ func TestPlantedBugsBreakTheirTraces(t *testing.T) {
 			c, _ := loneCopyTrace(t, plant)
 			return c.found
 		}},
-	} {
+	})
+}
+
+type plantedTrace struct {
+	name, inv string
+	trace     func(t *testing.T, plant bool) error
+}
+
+// breakTraces checks that each trace passes without its planted bug and breaks its invariant with it.
+func breakTraces(t *testing.T, traces []plantedTrace) {
+	for _, tc := range traces {
 		t.Run(tc.name, func(t *testing.T) {
 			if err := tc.trace(t, false); err != nil {
 				t.Fatalf("unplanted: %v", err)

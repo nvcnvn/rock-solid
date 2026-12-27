@@ -485,6 +485,13 @@ func tornMemberMoved(t *testing.T, seed uint64, plant func(*replicaPlants)) (*so
 	}
 	c.s.Crash(uint32(m), func(int, int, core.LBA) bool { return false })
 	r.isolated[b] = true
+	for _, o := range []uint32{a, d} {
+		for end := c.s.Time() + 1_000_000; max(c.listed(c.node(o), ch).Whole, gatedWhole(c.reps[c.node(o)].Store(), PoolChunk{testPool, ch})) <= x; {
+			if c.s.Time() > end || !c.step() {
+				t.Fatalf("disk %d never held Y whole", o)
+			}
+		}
+	}
 	r.a.edits = append(r.a.edits, Edit{PG: pg0, Disks: []uint32{d, a, b}})
 	r.publish()
 	for !c.s.Node(uint32(m)).Up() && c.step() {
@@ -561,8 +568,12 @@ func tornPastTheMove(t *testing.T, r *soleRun, plant func(*replicaPlants)) (core
 		t.Fatalf("no removal: members %v", now)
 	}
 	for _, m := range ms[1:] {
-		until("the crashed member is up", c.s.Node(uint32(c.node(m.Disk))).Up)
+		n := c.node(m.Disk)
+		until("the crashed member is up", c.s.Node(uint32(n)).Up)
 		delete(r.isolated, m.Disk)
+		// A node back from a cut fetches the table it missed.
+		tbl := c.table
+		c.call(n, func(ctx *core.Context, rep *Replica, out *ReplicaOutput) { rep.SetTable(ctx, tbl, out) })
 	}
 	r.tick(20_000_000)
 	if rp, ok := r.answered(y, 1); ok && rp.Status == StatusOK {

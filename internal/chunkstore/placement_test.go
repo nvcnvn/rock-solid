@@ -394,6 +394,8 @@ func TestIntervalsRaisedByTableChanges(t *testing.T) {
 		in := l.inputs(0)
 		in.Edits = []Edit{{PG: pg(7), Disks: disks}}
 		samePGs(t, "PG 7 reordered", l.raised(t, in), []int{7})
+		l, in.plant.editKeepsInterval = fresh(), true
+		samePGs(t, "PG 7 reordered with editKeepsInterval", l.raised(t, in), nil)
 	})
 	t.Run("pool settings", func(t *testing.T) {
 		l := placed(t, nodesOf(rep(2, 256), 4, 1, 2))

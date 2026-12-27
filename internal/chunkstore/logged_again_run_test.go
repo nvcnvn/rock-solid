@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/sim"
 	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
 
@@ -20,7 +21,7 @@ const relogLossBlocks = 200
 // the disk lacks the chunk and a refill comes before the writes, some of these are punches, and some are committed, so that a
 // checkpoint holds them mapped.
 func loggedAgainLoss(t *testing.T, seed uint64, refilled bool) (proven, needless bool, bad string) {
-	r := rand.New(rand.NewPCG(seed, 551))
+	r := rand.New(rand.NewPCG(sim.Salted(seed), 551))
 	var missing []ChunkVersion
 	if refilled {
 		missing = []ChunkVersion{{Chunk: chunk(3), Version: MakeVersion(1, 9)}}
