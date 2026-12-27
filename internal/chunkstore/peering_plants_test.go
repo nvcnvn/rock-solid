@@ -76,7 +76,7 @@ func TestPlantedPeeringBugsBreakTheOracle(t *testing.T) {
 	}{
 		{"ordered while a member lists the chunk", 9, seeds.For(51, 150), peerPlant{invAckCopies, func(r *primaryRun) { r.c.replicaPlants.noDegradedHold = true }}},
 		{"M7", 79, seeds.For(15, 150), peerPlant{invKeptWritten, func(r *primaryRun) { r.c.storePlants.settleSubset = true }}},
-		{"recovered from a primary that lacks the chunk", 58, seeds.For(10, 150), peerPlant{invOneVersion, func(r *primaryRun) {
+		{"recovered from a primary that lacks the chunk", 58, seeds.For(32, 1000), peerPlant{invOneVersion, func(r *primaryRun) {
 			r.c.replicaPlants.recoverFromListed, r.c.replicaPlants.sourceUnproven = true, true
 		}}},
 		{"refused as gone while up", 0, seeds.For(150, 150), peerPlant{invSameInterval, func(r *primaryRun) { r.c.replicaPlants.goneWhileUp = true }}},
