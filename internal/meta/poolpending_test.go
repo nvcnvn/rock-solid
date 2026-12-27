@@ -23,8 +23,7 @@ func (r *hostRun) reportAt(i int, nr *NodeReport) {
 // what says says of each, and the other voters too, until one led, if all.
 func failedOver(t *testing.T, says func(node uint32) *NodeReport, all bool) (*hostRun, int) {
 	t.Helper()
-	r := newHostGroup(t, 3)
-	r.leasing = true
+	r := newVoters(t)
 	l := r.leading()
 	report := func() {
 		for n := uint32(2); n <= 4; n++ {

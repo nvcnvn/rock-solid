@@ -579,7 +579,7 @@ func (h *CtlHost) handOut(ctx *core.Context, out *CtlHostOutput) {
 		}
 		h.starting = slices.Delete(h.starting, i, i+1)
 	}
-	h.nodes = slices.DeleteFunc(h.nodes, func(n heardNode) bool { return ctx.Now-min(n.heard, ctx.Now) >= chunkstore.NodeDownAfter })
+	h.forgetSilent(ctx)
 	if !h.cout.Push && !h.cout.SessionPush && len(h.cout.Tables)+len(h.cout.SessionTables) == 0 {
 		return
 	}
@@ -596,6 +596,11 @@ func (h *CtlHost) handOut(ctx *core.Context, out *CtlHostOutput) {
 			h.send(ctx, n.at, KindTable, out)
 		}
 	}
+}
+
+// forgetSilent drops the nodes silent for NodeDownAfter, which a voter that follows keeps.
+func (h *CtlHost) forgetSilent(ctx *core.Context) {
+	h.nodes = slices.DeleteFunc(h.nodes, func(n heardNode) bool { return ctx.Now-min(n.heard, ctx.Now) >= chunkstore.NodeDownAfter })
 }
 
 // send sends a node the committed placement table whole, or the delta just committed, only under the

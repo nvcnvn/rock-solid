@@ -98,9 +98,10 @@ func (h *CtlHost) sized(id core.PoolID, spec chunkstore.PoolSpec) error {
 	return fmt.Errorf("%w: %s; %s", ErrDrivesPending, strings.Join(waits, ", "), again)
 }
 
-// unheard is the nodes with a disk in the record that this leader has not heard from, none once it has led for NodeDownAfter.
+// unheard is the nodes with a disk in the record that this leader has not heard from within NodeDownAfter, none once it has led for as
+// long and was not cut off itself since.
 func (h *CtlHost) unheard() []string {
-	if h.ctl.now-h.ledAt >= chunkstore.NodeDownAfter {
+	if h.ctl.now-max(h.ledAt, h.cut.last.Boot) >= chunkstore.NodeDownAfter {
 		return nil
 	}
 	var ns []string
@@ -142,6 +143,7 @@ func (h *CtlHost) admin(ctx *core.Context, ev *core.Event, request uint64, out *
 	if !h.leased(ctx) || slices.ContainsFunc(h.admins, func(o adminWait) bool { return o.starter == w.starter }) {
 		return
 	}
+	h.forgetSilent(ctx)
 	c := h.ctl
 	var err error
 	switch w.a, err = DecodeAdmin(ctx.Pool, &ev.Msg); {
@@ -159,6 +161,7 @@ func (h *CtlHost) admin(ctx *core.Context, ev *core.Event, request uint64, out *
 			return
 		}
 	case w.a.Op == AdminPool:
+		h.hearing(ctx)
 		c.begin(ctx.Now)
 		if err = h.sized(w.a.Pool, w.a.Spec); err == nil {
 			err = c.SetPool(w.a.Pool, w.a.Spec, c.poolDisks(c.AppendDisks(h.disks[:0])))
