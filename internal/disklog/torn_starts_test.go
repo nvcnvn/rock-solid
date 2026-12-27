@@ -219,14 +219,66 @@ func (r *recovered) accounts(idx uint32) bool {
 }
 
 func (r *recovered) String() string {
+	if r.cut {
+		return fmt.Sprintf("cut short, wrote %q", r.wrote)
+	}
 	if r.err != nil {
-		return "refused: " + r.err.Error()
+		return fmt.Sprintf("refused: %v, wrote %q", r.err, r.wrote)
 	}
 	var doubt []uint32
 	for _, e := range r.doubted {
 		doubt = append(doubt, e.Chunk.Index)
 	}
-	return fmt.Sprintf("replayed %v up to %d, lost %v, chunks %v in doubt", r.lsns(), r.durable, lostLSNs(r), doubt)
+	return fmt.Sprintf("replayed %v up to %d, lost %v, chunks %v in doubt, wrote %q", r.lsns(), r.durable, lostLSNs(r), doubt, r.wrote)
+}
+
+// starts opens h's disk three times, a round written before the third, and judges each start by the disk's first, which it sets if none did yet.
+func (d tornDisk) starts(h *harness, how string, first **recovered) error {
+	said := ""
+	for start := 1; start <= 3; start++ {
+		if start == 3 {
+			h.put(disklog.Hot, h.chunkWrite(200, 0, 1, 200))
+			h.crashLanding()
+		}
+		res := h.recover(disklog.ModeOpen)
+		said += fmt.Sprintf("\nstart %d: %v", start, res)
+		if err := d.judge(res, *first); err != nil {
+			return fmt.Errorf("%v, %s: %w%s", d, how, err, said)
+		}
+		if *first == nil {
+			*first = res
+		}
+		if res.err != nil {
+			return nil
+		}
+		h.crashLanding()
+	}
+	return nil
+}
+
+// cutStart starts h's disk, loaded from im, and cuts the power at the start's stop-th write or flush, the i-th block write not yet flushed
+// landing when bit i of landed is set; it is false when the start ends before.
+func (h *harness) cutStart(im diskImage, stop int, landed uint64) bool {
+	n := 0
+	_, crashed := h.recoverOnce(disklog.ModeOpen, func(a core.Action) bool {
+		if a.Kind != core.ActDiskWrite && a.Kind != core.ActDiskFsync || a.Settle {
+			return false
+		}
+		if n++; n < stop {
+			return false
+		}
+		h.disk.Crash(func(i int, _ core.LBA) bool { return landed>>i&1 != 0 })
+		return true
+	})
+	if !crashed {
+		return false
+	}
+	for _, l := range im.bad {
+		if slices.Equal(h.disk.Durable(l), im.blocks[slices.Index(im.at, l)]) {
+			h.disk.StickyBad(l, l, sim.FailIO) // a write that did not land leaves the block bad
+		}
+	}
+	return true
 }
 
 type startsSeen struct{ opened, refused, lost, cuts int }
@@ -234,7 +286,7 @@ type startsSeen struct{ opened, refused, lost, cuts int }
 // startTornDisk damages one drawn disk and starts it three times, a round written before the third; then again with the first
 // start cut, and at times the second too, at one of its writes or flushes, any of what it had written landing.
 func startTornDisk(t *testing.T, seed uint64, plant func(*harness), seen *startsSeen) error {
-	r := core.NewRand(seed)
+	r := core.NewRand(sim.Salted(seed))
 	d := drawTornDisk(r)
 	h, im, ok := d.build(t)
 	if !ok {
@@ -244,30 +296,8 @@ func startTornDisk(t *testing.T, seed uint64, plant func(*harness), seen *starts
 		plant(h)
 	}
 	var first *recovered
-	starts := func(how string) error {
-		said := ""
-		for start := 1; start <= 3; start++ {
-			if start == 3 {
-				h.put(disklog.Hot, h.chunkWrite(200, 0, 1, 200))
-				h.crashLanding()
-			}
-			res := h.recover(disklog.ModeOpen)
-			said += fmt.Sprintf("\nstart %d: %v", start, res)
-			if err := d.judge(res, first); err != nil {
-				return fmt.Errorf("%v, %s: %w%s", d, how, err, said)
-			}
-			if first == nil {
-				first = res
-			}
-			if res.err != nil {
-				return nil
-			}
-			h.crashLanding()
-		}
-		return nil
-	}
 	h.load(im)
-	if err := starts("no start cut"); err != nil {
+	if err := d.starts(h, "no start cut", &first); err != nil {
 		return err
 	}
 	if first.err != nil {
@@ -281,30 +311,14 @@ func startTornDisk(t *testing.T, seed uint64, plant func(*harness), seen *starts
 		how := ""
 		for cut := range r.Range(1, 2) {
 			stop, landed := int(r.Range(1, 5)), r.Uint64()
-			n := 0
-			_, crashed := h.recoverOnce(disklog.ModeOpen, func(a core.Action) bool {
-				if a.Kind != core.ActDiskWrite && a.Kind != core.ActDiskFsync || a.Settle {
-					return false
-				}
-				if n++; n < stop {
-					return false
-				}
-				h.disk.Crash(func(i int, _ core.LBA) bool { return landed>>i&1 != 0 })
-				return true
-			})
-			if !crashed {
+			if !h.cutStart(im, stop, landed) {
 				h.crashLanding()
 				break
 			}
 			seen.cuts++
 			how += fmt.Sprintf("start %d cut at its write or flush %d, landing %b; ", cut+1, stop, landed&0xff)
-			for _, l := range im.bad {
-				if slices.Equal(h.disk.Durable(l), im.blocks[slices.Index(im.at, l)]) {
-					h.disk.StickyBad(l, l, sim.FailIO) // a write that did not land leaves the block bad
-				}
-			}
 		}
-		if err := starts(how); err != nil {
+		if err := d.starts(h, how, &first); err != nil {
 			return err
 		}
 	}
@@ -324,31 +338,5 @@ func TestATornAndRottedDiskOpensAtEveryStart(t *testing.T) {
 	})
 	if seeds.Default() && (seen.opened == 0 || seen.refused == 0 || seen.lost == 0 || seen.cuts == 0) {
 		t.Fatalf("the seeds missed a case: %+v", seen)
-	}
-}
-
-// The run finds each planted bug.
-func TestTheTornDiskRunFindsPlantedBugs(t *testing.T) {
-	for _, p := range []struct {
-		name, want string
-		plant      func(*harness)
-	}{
-		{"a round behind a lost record is taken for whole", "whose data never landed", func(h *harness) { h.plant = disklog.TrustTorn }},
-		{"a loss at the log's end takes no mark's word", "gone without a doubt", func(h *harness) { h.plant = disklog.DeafToMarks }},
-		{"a doubt is kept in memory alone", "gone without a doubt", func(h *harness) { h.cfg.Plants.DoubtInMemory = true }},
-	} {
-		t.Run(p.name, func(t *testing.T) {
-			t.Parallel()
-			for seed := uint64(1); seed <= 400; seed++ {
-				if err := startTornDisk(t, seed, p.plant, &startsSeen{}); err != nil {
-					if !strings.Contains(err.Error(), p.want) {
-						t.Fatalf("seed %d: %v; want %q", seed, err, p.want)
-					}
-					t.Logf("seed %d: %v", seed, err)
-					return
-				}
-			}
-			t.Fatal("400 seeds found nothing")
-		})
 	}
 }

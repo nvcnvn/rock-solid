@@ -9,6 +9,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/sim"
 	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
 
@@ -58,14 +59,15 @@ func TestDamagedSegmentHeadersNeverLoseARoundUnseen(t *testing.T) {
 	t.Parallel()
 	data := [4][]byte{chunkData(0, 1), chunkData(1, 1), chunkData(2, 1), chunkData(3, 1)}
 	var opened, refused, reported, cut int
-	seeds.Run(t, 1, 200, func(seed uint64) {
-		r := core.NewRand(seed)
+	run := func(seed uint64) {
+		r := core.NewRand(sim.Salted(seed))
 		cfg := testConfig(128)
 		cfg.CommitDepth = int(r.Range(1, 4))
 		cfg.NoTrim, cfg.NoSlots = r.Chance(1, 2), r.Chance(1, 4)
 		d := &damageRun{harness: slotHarness(t, core.BlocksPerChunk, 24, cfg), seed: seed, r: r, data: data, issued: map[uint64]bool{},
 			acked: map[uint64]uint64{}, dropped: map[uint64]bool{}, freed: map[uint64]bool{}, slots: map[core.LBA]uint64{}, before: map[uint32][]byte{}, recs: map[core.LBA]placed{}}
 		d.onEvent, d.onWrite = d.durable, d.noteHeader
+		defer d.sayStarts()
 		for range 6 {
 			d.rounds()
 			acked := d.log.DurableLSN()
@@ -97,8 +99,9 @@ func TestDamagedSegmentHeadersNeverLoseARoundUnseen(t *testing.T) {
 			}
 			d.check(res)
 		}
-	})
-	if seeds.Default() && (opened == 0 || refused == 0 || reported == 0 || cut == 0) {
+	}
+	seeds.Run(t, 1, 200, run)
+	if !seeds.Meet(t, 201, seeds.For(51, 1500), func() bool { return opened != 0 && refused != 0 && reported != 0 && cut != 0 }, run) {
 		t.Fatalf("seeds missed a case: %d opens, %d refused, %d reporting a dropped round, %d recoveries cut short", opened, refused, reported, cut)
 	}
 	t.Logf("%d opens, %d refused, %d reporting a dropped round, %d recoveries cut short", opened, refused, reported, cut)

@@ -31,7 +31,7 @@ type seedStats struct {
 // after a disk error; that durability is a prefix of the log; that every finished
 // checkpoint's manifest reads back; and that every buffer comes back.
 func runSeed(t testing.TB, seed uint64, setup func(*harness), stats *seedStats) *harness {
-	r := core.NewRand(seed)
+	r := core.NewRand(sim.Salted(seed))
 	maxRec := r.Range(3, 64)
 	disk := uint64(gib)
 	if r.Chance(1, 4) {
@@ -50,7 +50,7 @@ func runSeed(t testing.TB, seed uint64, setup func(*harness), stats *seedStats) 
 		setup(h)
 	}
 	h.run()
-	if r.Chance(1, 8) {
+	if r.Chance(2, 8) {
 		h.failIO[core.IOID(firstIO+4+r.Below(400))] = core.DiskIO
 		stats.errorRuns++
 	}
@@ -284,7 +284,7 @@ func TestACheckpointFailedForWantOfSpaceWaitsForADurableRecord(t *testing.T) {
 func TestEveryAcceptedItemDecodes(t *testing.T) {
 	t.Parallel()
 	var stats seedStats
-	seeds.Run(t, 1, 100, func(seed uint64) {
+	run := func(seed uint64) {
 		h := runSeed(t, seed, nil, &stats)
 		if err := trace.Check(h.sched.Trace(), diskLogRules(h.cfg.CommitDepth)...); err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
@@ -292,12 +292,13 @@ func TestEveryAcceptedItemDecodes(t *testing.T) {
 		if err := sim.CompareTraces(h.sched.Trace(), runSeed(t, seed, nil, &seedStats{}).sched.Trace()); err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
-	})
-	if !seeds.Default() {
-		return
 	}
-	if stats.noSpace == 0 || stats.tooLarge == 0 || stats.deferredFlushes == 0 || stats.deepRuns == 0 ||
-		stats.poolFull == 0 || stats.inDoubt == 0 || stats.checkpoints == 0 || stats.checkpointsFailed == 0 || stats.manifestPieces == 0 || stats.mergePieces == 0 {
+	seeds.Run(t, 1, 100, run)
+	// The rarest is a checkpoint that fails, at 16 of 400 seeds.
+	if !seeds.Meet(t, 101, seeds.For(16, 400), func() bool {
+		return stats.noSpace > 0 && stats.tooLarge > 0 && stats.deferredFlushes > 0 && stats.deepRuns > 0 &&
+			stats.poolFull > 0 && stats.inDoubt > 0 && stats.checkpoints > 0 && stats.checkpointsFailed > 0 && stats.manifestPieces > 0 && stats.mergePieces > 0
+	}, run) {
 		t.Fatalf("seeds missed a case: %+v", stats)
 	}
 	t.Logf("%+v", stats)
@@ -358,7 +359,7 @@ func TestAnythingSubmitAcceptsDecodes(t *testing.T) {
 	refused := map[error]int{}
 	known := []error{disklog.ErrMalformed, disklog.ErrBadExtent, disklog.ErrTooLarge, disklog.ErrBadBuffer, disklog.ErrReservedKind}
 	seeds.Run(t, 1, 20, func(seed uint64) {
-		r := core.NewRand(seed)
+		r := core.NewRand(sim.Salted(seed))
 		cfg := testConfig(r.Range(3, 64))
 		cfg.CommitDepth = int(r.Range(1, 3))
 		h := formatted(t, gib, cfg)

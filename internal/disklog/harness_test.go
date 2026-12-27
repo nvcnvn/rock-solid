@@ -39,6 +39,8 @@ type harness struct {
 	disk    *sim.Disk
 	pending []pendingIO
 	trace   []string
+	// last holds what the last few recoveries did, for a run that fails.
+	last    []*recovered
 	events  []disklog.Event
 	failIO  map[core.IOID]core.DiskError
 	own     int

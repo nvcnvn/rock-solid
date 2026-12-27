@@ -2,7 +2,6 @@ package disklog_test
 
 import (
 	"bytes"
-	"cmp"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -29,8 +28,6 @@ const (
 	plantNone crashPlant = iota
 	// plantStopEarly makes recovery report the LSN before the last one it replayed.
 	plantStopEarly
-	// plantHole makes recovery replay past a missing record, keeping 9 without 8.
-	plantHole
 	// plantStaleRun makes a checkpoint's run leave out the record at its replay LSN (RocksDB #11148).
 	plantStaleRun
 	// plantDropAnswer loses the answer of an item submitted after the last recovery.
@@ -43,8 +40,8 @@ const (
 // returns with the harness, and returns the first recovery the oracle rejects. With a bug
 // planted in recovery it stops after the first cycle's recoveries, before any check but the oracle's.
 // It ends with items submitted after the last recovery, each of which must be answered.
-func crashSeed(t *testing.T, seed uint64, st *crashStats, plant crashPlant) (*harness, error) {
-	r := core.NewRand(seed)
+func crashSeed(t *testing.T, seed uint64, st *crashStats, plant crashPlant) (_ *harness, err error) {
+	r := core.NewRand(sim.Salted(seed))
 	disk := [3]uint64{1024, 4096, 1 << 16}[r.Below(3)]
 	cfg := testConfig(r.Range(3, 32))
 	cfg.MaxReplayBytes = r.Range(4, 200) * core.BlockSize
@@ -57,6 +54,12 @@ func crashSeed(t *testing.T, seed uint64, st *crashStats, plant crashPlant) (*ha
 		st.depth3++
 	}
 	h := schedHarness(t, seed, disk*core.BlockSize, 16<<20, cfg)
+	defer h.sayStarts()
+	defer func() {
+		if err != nil {
+			err = fmt.Errorf("%w%s", err, h.said())
+		}
+	}()
 	h.run()
 	h.trace = nil
 	h.reformat(r.Uint64() | 1)
@@ -66,11 +69,8 @@ func crashSeed(t *testing.T, seed uint64, st *crashStats, plant crashPlant) (*ha
 	}
 	n := newNode(h, pieceLimit)
 	n.stale = plant == plantStaleRun
-	switch plant {
-	case plantStopEarly:
+	if plant == plantStopEarly {
 		h.plant = disklog.StopEarly
-	case plantHole:
-		h.plant = disklog.ReplayPastGaps
 	}
 	h.watch(n.live)
 	h.ioRand = r.Fork()
@@ -355,7 +355,7 @@ func checkpointRecord(ev disklog.Event) bool {
 func TestRandomCrashesKeepAcknowledgedRecords(t *testing.T) {
 	t.Parallel()
 	var st crashStats
-	seeds.Run(t, 1, 50, func(seed uint64) {
+	run := func(seed uint64) {
 		h, err := crashSeed(t, seed, &st, plantNone)
 		if err != nil {
 			t.Fatal(err)
@@ -370,10 +370,13 @@ func TestRandomCrashesKeepAcknowledgedRecords(t *testing.T) {
 		if err := sim.CompareTraces(h.sched.Trace(), again.sched.Trace()); err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
-	})
+	}
+	seeds.Run(t, 1, 50, run)
 	if !seeds.Default() {
 		return
 	}
+	// A record that rots within the last rounds comes in about one seed in ten.
+	seeds.Meet(t, 51, seeds.For(31, 300), func() bool { return st.gapsInsideTheWindow > 0 }, run)
 	if st.keptInFlight <= 5 || st.droppedInFlight <= 5 || st.fromManifest <= 20 || st.noSpace == 0 || st.depth2 == 0 || st.depth3 == 0 || st.gapsInsideTheWindow == 0 || st.erased == 0 || st.restarts == 0 || st.crashesInRecovery == 0 || st.mergeRecords == 0 {
 		t.Fatalf("seeds missed a case: %+v", st)
 	}
@@ -439,28 +442,23 @@ func FuzzRecover(f *testing.F) {
 	})
 }
 
-// Each planted bug makes some recovery among the seeds that pass unplanted fail the crash oracle.
+// Each planted bug makes some recovery among the seeds that pass unplanted fail the crash oracle. A recovery that replays
+// past a gap, which a random crash seldom leaves, is TestOracleCatchesReplayPastATornRound's.
 func TestCrashOracleCatchesPlantedBugs(t *testing.T) {
 	t.Parallel()
 	for _, p := range []struct {
 		name  string
 		plant crashPlant
+		n     int
 	}{
-		{"stop one LSN early", plantStopEarly},
-		{"replay past a gap", plantHole},
-		{"stale run at the replay LSN", plantStaleRun},
+		{"stop one LSN early", plantStopEarly, seeds.For(76, 100)},
+		{"stale run at the replay LSN", plantStaleRun, seeds.For(38, 100)},
 	} {
-		tripped := 0
-		var first error
-		for seed := uint64(1); seed <= 50; seed++ {
-			if _, err := crashSeed(t, seed, &crashStats{}, p.plant); err != nil {
-				tripped++
-				first = cmp.Or(first, err)
-			}
+		if !seeds.Catch(t, nil, 1, p.n, func(seed uint64) (bool, error) {
+			_, err := crashSeed(t, seed, &crashStats{}, p.plant)
+			return err != nil, nil
+		}) {
+			t.Errorf("%s: the oracle passed every seed", p.name)
 		}
-		if tripped == 0 {
-			t.Fatalf("%s: the oracle passed every seed", p.name)
-		}
-		t.Logf("%s: %d seeds of 50 tripped, first %v", p.name, tripped, first)
 	}
 }

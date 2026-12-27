@@ -311,10 +311,11 @@ func TestABadFreeBlockIsNotGivenTheLSNOfARoundLostBeforeTheWrite(t *testing.T) {
 func TestSegmentsWithoutTheirHeaderBesideABadBlockForgetNothing(t *testing.T) {
 	var opened, refused, reported int
 	seeds.Run(t, 1, 60, func(seed uint64) {
-		r := core.NewRand(seed)
+		r := core.NewRand(sim.Salted(seed))
 		cfg := testConfig(1024)
 		cfg.CommitDepth = int(r.Range(1, 4))
 		h := slotHarness(t, 1024<<r.Below(2), 16, cfg)
+		defer h.sayStarts()
 		h.put(disklog.Hot, h.write(1, 1, 1))
 		used := func() map[uint32]bool {
 			in := map[uint32]bool{}

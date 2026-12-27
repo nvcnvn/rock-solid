@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"cmp"
 	"encoding/binary"
+	"fmt"
 	"maps"
 	"slices"
 	"strings"
@@ -353,6 +354,37 @@ type recovered struct {
 	// expect is what the harness's crash oracle holds at the recovered LSN, or why it holds nothing.
 	expect    model
 	oracleErr error
+	// wrote is each block write the recovery issued, and cut that a crash ended it.
+	wrote []string
+	cut   bool
+}
+
+// noteLast keeps res, whose actions h traced, among the last recoveries.
+func (h *harness) noteLast(res *recovered) {
+	for _, l := range h.trace {
+		if strings.HasPrefix(l, "write ") {
+			res.wrote = append(res.wrote, l)
+		}
+	}
+	if h.last = append(h.last, res); len(h.last) > 6 {
+		h.last = h.last[1:]
+	}
+}
+
+// said is what each of the last recoveries wrote, replayed and called lost, a line each.
+func (h *harness) said() string {
+	var b strings.Builder
+	for i, res := range h.last {
+		fmt.Fprintf(&b, "\nrecovery %d of the last %d: %v", i+1, len(h.last), res)
+	}
+	return b.String()
+}
+
+// sayStarts, deferred by a random run, logs what its last recoveries did if it failed.
+func (h *harness) sayStarts() {
+	if h.t.Failed() {
+		h.t.Log("the run's last recoveries:" + h.said())
+	}
 }
 
 func (r *recovered) lsns() []uint64 {
@@ -534,6 +566,8 @@ func (h *harness) recoverOnce(mode disklog.Mode, crash func(core.Action) bool) (
 		}
 		if crash != nil && crash(h.pending[i].act) {
 			h.onEvent = saved
+			res.cut = true
+			h.noteLast(res)
 			return nil, true
 		}
 		h.step(i)
@@ -544,6 +578,7 @@ func (h *harness) recoverOnce(mode disklog.Mode, crash func(core.Action) bool) (
 		h.t.Fatalf("recovery began with %q, want a settling flush", h.trace)
 	}
 	res.trace = h.trace[1:]
+	h.noteLast(res)
 	if res.err != nil {
 		if h.pool.Live() != 0 {
 			h.t.Fatalf("%d buffers live after a failed recovery", h.pool.Live())

@@ -8,6 +8,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/sim"
 	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
 
@@ -31,7 +32,7 @@ func (h *harness) usedSegments() ([]uint32, disklog.ManifestPos) {
 func TestQuarantinedSegmentsAreNeverReused(t *testing.T) {
 	t.Parallel()
 	seeds.Run(t, 1, 10, func(seed uint64) {
-		r := core.NewRand(seed)
+		r := core.NewRand(sim.Salted(seed))
 		cfg := testConfig(4)
 		cfg.MaxReplayBytes = 40 * core.BlockSize
 		h := formatted(t, 4096*core.BlockSize, cfg)
