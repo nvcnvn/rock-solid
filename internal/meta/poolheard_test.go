@@ -125,3 +125,34 @@ func TestALeaderThatStoodStillWaitsForItsNodesToSpeakAgain(t *testing.T) {
 		}
 	}
 }
+
+// Drives whose format ended while no voter led are in no record yet: the nodes told the voters that they opened, which only a leader
+// records. A new leader waits for the nodes to tell it, up to a second, and then sizes the pool by all 12 drives, but for one that it refuses.
+func TestANewLeaderWaitsForTheDrivesThatOpenedWhileNoneLed(t *testing.T) {
+	r := newVoters(t)
+	l := r.leading()
+	hear := func(says func(n uint32) *NodeReport) {
+		for n := uint32(2); n <= 4; n++ {
+			for i := range r.hs {
+				if !r.down[i] {
+					r.reportAt(i, says(n))
+				}
+			}
+		}
+	}
+	for range 4 {
+		hear(func(n uint32) *NodeReport { return drives(n, 1, 4) })
+		r.run(StepInterval)
+	}
+	r.down[l] = true
+	joined := func(n uint32) *NodeReport { return drives(n, 4, 4) }
+	hear(joined)
+	l = r.nextLead(l)
+	if no := r.newPool(l, 1); !strings.Contains(no, ErrDrivesPending.Error()+": 3 drives of node 2 just opened, 3 drives of node 3 just opened, 3 drives of node 4 just opened; run") {
+		t.Errorf("refused %q, %d PGs, where the nodes' 12 drives call for %d", no, r.pgCount(1), chunkstore.PGCountFor(12, 3))
+	}
+	hear(joined)
+	if no := r.newPool(l, 2); no != "" || r.pgCount(2) != chunkstore.PGCountFor(12, 3) {
+		t.Errorf("once the nodes told it: refused %q, %d PGs", no, r.pgCount(2))
+	}
+}

@@ -76,10 +76,11 @@ func (h *CtlHost) sized(id core.PoolID, spec chunkstore.PoolSpec) error {
 		}
 	}
 	var waits []string
-	formatting, reading, held := moreDrives{}, moreDrives{}, 0
+	opened, formatting, reading, held := moreDrives{what: "just opened"}, moreDrives{what: "under format"}, moreDrives{what: "still being read"}, 0
 	for _, n := range h.nodes {
-		joins(n.at.Node, int(n.formatting))
-		waits = formatting.add(waits, n.formatting, n.at.Node, "under format")
+		open := h.unrecorded(&n)
+		joins(n.at.Node, int(open+n.formatting))
+		waits = formatting.add(opened.add(waits, open, n.at.Node), n.formatting, n.at.Node)
 		read := uint32(0)
 		for _, d := range n.pending {
 			if h.ctl.records(n.at.Node, d.Device) {
@@ -92,9 +93,9 @@ func (h *CtlHost) sized(id core.PoolID, spec chunkstore.PoolSpec) error {
 				waits = append(waits, fmt.Sprintf("node %d waits for %s", n.at.Node, d.Held))
 			}
 		}
-		waits = reading.add(waits, read, n.at.Node, "still being read")
+		waits = reading.add(waits, read, n.at.Node)
 	}
-	waits = reading.rest(formatting.rest(waits, "under format"), "still being read")
+	waits = reading.rest(formatting.rest(opened.rest(waits)))
 	if held > maxNamed {
 		waits = append(waits, fmt.Sprintf("%s more held by something else", driveCount(uint32(held-maxNamed))))
 	}
@@ -120,14 +121,27 @@ func (h *CtlHost) sized(id core.PoolID, spec chunkstore.PoolSpec) error {
 	return fmt.Errorf("%w: %s; %s", refusal, strings.Join(waits, ", "), again)
 }
 
-// moreDrives counts the nodes with drives that wait for one thing, and the drives of those past maxNamed.
+// unrecorded counts the drives that n, heard from only before the lead, had opened by then and the record has no disk of: a format that
+// ends while no voter leads is recorded once the node reports it to a leader, which may refuse the log.
+func (h *CtlHost) unrecorded(n *heardNode) uint32 {
+	drives := uint32(0)
+	for _, l := range n.loops {
+		if n.heard <= h.ledAt && !slices.ContainsFunc(h.ctl.rec.Disks(), func(d chunkstore.RecordedDisk) bool { return d.Log == l.log }) {
+			drives++
+		}
+	}
+	return drives
+}
+
+// moreDrives counts the nodes with drives of which what holds, and the drives of those past maxNamed.
 type moreDrives struct {
+	what   string
 	nodes  int
 	drives uint32
 }
 
 // add names node's drives in waits, or counts them once maxNamed nodes are named.
-func (m *moreDrives) add(waits []string, drives, node uint32, what string) []string {
+func (m *moreDrives) add(waits []string, drives, node uint32) []string {
 	if drives == 0 {
 		return waits
 	}
@@ -135,14 +149,14 @@ func (m *moreDrives) add(waits []string, drives, node uint32, what string) []str
 		m.drives += drives
 		return waits
 	}
-	return append(waits, fmt.Sprintf("%s of node %d %s", driveCount(drives), node, what))
+	return append(waits, fmt.Sprintf("%s of node %d %s", driveCount(drives), node, m.what))
 }
 
-func (m *moreDrives) rest(waits []string, what string) []string {
+func (m *moreDrives) rest(waits []string) []string {
 	if m.nodes <= maxNamed {
 		return waits
 	}
-	return append(waits, fmt.Sprintf("%s of %s %s", driveCount(m.drives), moreNodes(m.nodes-maxNamed), what))
+	return append(waits, fmt.Sprintf("%s of %s %s", driveCount(m.drives), moreNodes(m.nodes-maxNamed), m.what))
 }
 
 // unheard is the nodes with a disk in the record that this leader has not heard from within NodeDownAfter, none once it has led for as

@@ -222,7 +222,7 @@ after Helm gave up with `timed out waiting for the condition`; once `rock-solid 
 formats or is held and the pool is there, run `helm upgrade` with the same file, so that Helm records the release as
 deployed. What follows the colon says what each node waits for:
 
-- `3 drives of node 11 under format`, or `still being read` for the moments before: wait. See
+- `3 drives of node 11 under format`, or `still being read` for the moments before and `just opened` for those after: wait. See
   [A new drive that is still formatting](#a-new-drive-that-is-still-formatting).
 - `node 11 waits for /dev/sdb, which is mounted at /mnt/old`: something else holds the drive, and the pool waits until it lets go. If the
   drive belongs to the node, stop the holder. If it is the wrong drive, take it off the node's devices and restart the
