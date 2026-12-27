@@ -180,3 +180,45 @@ func TestAHeldDriveIsNamedWithNoHolderFound(t *testing.T) {
 		t.Errorf("%q", got)
 	}
 }
+
+// The search for the holders runs beside the loops of a node whose held drives are let go of or removed, or that stops, at any moment
+// of it: a drive let go of no longer counts as held, and the node stops. The race detector checks the rest.
+func TestADriveLetGoOfDuringTheSearchIsNoLongerHeld(t *testing.T) {
+	null, err := os.Open("/dev/null")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = null.Close() }()
+	for range 50 {
+		openIn(t, "/bin/sleep", slices.Repeat([]*os.File{null}, 200)...)
+	}
+	dir := testDir(t)
+	c := runCtl(t, dir)
+	for i, wait := range []time.Duration{0, 7 * time.Millisecond, 20 * time.Millisecond, 60 * time.Millisecond} {
+		a, b := filepath.Join(dir, fmt.Sprintf("a%d", i)), filepath.Join(dir, fmt.Sprintf("b%d", i))
+		device(t, a, false)
+		device(t, b, false)
+		letGoA, letGoB := holdDrive(t, a), holdDrive(t, b)
+		p, stop := runNodeStop(t, nodeConfig{Node: uint32(i + 2), Ctls: []voter{{1, local(c.Port)}}, Group: ctlGroup, Listen: local(freeBase(t, 3)), Devices: []string{a, b}, Class: "ssd"})
+		time.Sleep(wait)
+		letGoA()
+		if i%2 == 0 {
+			_ = os.Remove(b)
+			letGoB()
+		}
+		if i != 1 && !within(20*time.Second, func() bool {
+			held := make(chan bool, 1)
+			p.loops[0].mail.post(func(*core.Context) { held <- p.nm.nl.N.HeldBy(deviceID(a), "x") })
+			return !<-held
+		}) {
+			t.Errorf("let go of %v after the start, the drive still counts as held", wait)
+		}
+		at := time.Now()
+		stop()
+		if d := time.Since(at); d > 10*time.Second {
+			t.Errorf("the node took %v to stop", d)
+		}
+		_ = os.Remove(a)
+		_ = os.Remove(b)
+	}
+}

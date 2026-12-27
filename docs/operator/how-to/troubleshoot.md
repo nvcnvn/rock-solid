@@ -229,7 +229,8 @@ deployed. What follows the colon says what each node waits for:
   node. See [A drive that something else holds](#a-drive-that-something-else-holds). The mount point can be pasted into bash or zsh as it
   is, `$'...'` too. One too long for the line is only in the node's log.
 - `node 11 waits for /dev/sdb, which something else holds`, with no more after it: the node still looks for the holder, a few seconds after its
-  start. Run the command again to read what it found.
+  start. Run the command again to read what it found. If the line stays so for a minute, the search is stuck on
+  a mount that does not answer, so look [on the host itself](#a-drive-that-something-else-holds).
 - `node 11 waits for /dev/sdb, which something else holds that this daemon cannot see (a mount or a process of the host, swap, another
   container, or a killed daemon's last I/O)`: a storage pod sees neither its host's mounts nor its processes. Look
   [on the host itself](#a-drive-that-something-else-holds), then do as above.

@@ -47,9 +47,21 @@ type wantedDrive struct {
 	procs []string
 }
 
-// driveHolders says of the drive at each path what holds it, as far as this process may see: a mount, a RAID or device-mapper
-// volume, on the drive or a partition of it, or the processes that have it open, for which it goes through /proc once.
+// driveHolders is findHolders, or nil once ctx ends: a search stuck in the stat of a file on a dead mount is left behind.
 func driveHolders(ctx context.Context, paths []string) []string {
+	by := make(chan []string, 1)
+	go func() { by <- findHolders(ctx, paths) }()
+	select {
+	case by := <-by:
+		return by
+	case <-ctx.Done():
+		return nil
+	}
+}
+
+// findHolders says of the drive at each path what holds it, as far as this process may see: a mount, a RAID or device-mapper
+// volume, on the drive or a partition of it, or the processes that have it open, for which it goes through /proc once.
+func findHolders(ctx context.Context, paths []string) []string {
 	by := make([]string, len(paths))
 	drives := make([]*wantedDrive, len(paths))
 	mounts, _ := os.ReadFile("/proc/self/mountinfo")

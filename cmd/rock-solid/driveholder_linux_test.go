@@ -8,8 +8,10 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 	"unicode"
@@ -63,14 +65,78 @@ func TestAHoldersNameIsPrintable(t *testing.T) {
 	}
 }
 
-// A node that stops does not wait for the end of its search.
+// The search goes through no more processes once its node stops.
 func TestTheSearchForAHolderEndsWithItsNode(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "dev-a")
-	openFile(t, path)
+	d := &wantedDrive{name: path}
+	if err := unix.Fstat(int(openFile(t, path).Fd()), &d.st); err != nil {
+		t.Fatal(err)
+	}
 	ctx, cancel := context.WithCancel(t.Context())
 	cancel()
-	if got := driveHolders(ctx, []string{path})[0]; got != heldUnseen {
-		t.Errorf("%q: the search went on", got)
+	if findOpeners(ctx, "/proc", []*wantedDrive{d}); len(d.procs) > 0 {
+		t.Errorf("%q: the search went on", d.procs)
+	}
+	if findOpeners(t.Context(), "/proc", []*wantedDrive{d}); len(d.procs) == 0 {
+		t.Error("a search that goes on does not find this process")
+	}
+}
+
+// deadMount mounts at at a file system that answers nothing, and opens it, until the test ends or what it returns fails all that waits for it.
+func deadMount(t *testing.T, at string) func() {
+	t.Helper()
+	if unix.Geteuid() != 0 {
+		t.Skip("needs root")
+	}
+	if err := os.MkdirAll(at, 0o755); err != nil {
+		t.Fatal(err)
+	}
+	fuse, err := unix.Open("/dev/fuse", unix.O_RDWR, 0)
+	if err != nil {
+		t.Skip(err)
+	}
+	end := sync.OnceFunc(func() { _ = unix.Close(fuse) })
+	t.Cleanup(end)
+	if err := unix.Mount("x", at, "fuse", 0, fmt.Sprintf("fd=%d,rootmode=40000,user_id=0,group_id=0", fuse)); err != nil {
+		t.Skip(err)
+	}
+	t.Cleanup(func() { _ = unix.Unmount(at, unix.MNT_DETACH) })
+	fd, err := unix.Open(at, unix.O_PATH, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = unix.Close(fd) })
+	return end
+}
+
+// A node stops though its search for the holder of a drive is stuck in the stat of a file that has the drive's name, on a mount that
+// answers nothing.
+func TestAStuckSearchDoesNotKeepANodeFromStopping(t *testing.T) {
+	dir := testDir(t)
+	a := filepath.Join(dir, "dev-a")
+	device(t, a, false)
+	holdDrive(t, a)
+	end := deadMount(t, filepath.Join(dir, "dead", "dev-a"))
+	c := runCtl(t, dir)
+	_, stop := runNodeStop(t, nodeConfig{Node: 2, Ctls: []voter{{1, local(c.Port)}}, Group: ctlGroup, Listen: local(freeBase(t, 2)), Devices: []string{a}, Class: "ssd"})
+	stacks := make([]byte, 1<<20)
+	searches := func() bool { return strings.Contains(string(stacks[:runtime.Stack(stacks, true)]), ".findOpeners(") }
+	if !within(10*time.Second, func() bool {
+		was := searches()
+		time.Sleep(500 * time.Millisecond)
+		return was && searches()
+	}) {
+		end()
+		t.Fatal("the search is not stuck")
+	}
+	stopped := make(chan struct{})
+	go func() { stop(); close(stopped) }()
+	select {
+	case <-stopped:
+	case <-time.After(10 * time.Second):
+		t.Error("the node goes on 10 s after it was told to stop")
+		end()
+		<-stopped
 	}
 }
 
@@ -243,28 +309,8 @@ func TestTheHolderOfARealBlockDevice(t *testing.T) {
 
 // The search touches no file of a mount that answers nothing, as it would never end.
 func TestAHungMountDoesNotStopTheSearchForAHolder(t *testing.T) {
-	if unix.Geteuid() != 0 {
-		t.Skip("needs root")
-	}
 	dir := testDir(t)
-	at := filepath.Join(dir, "dead")
-	if err := os.Mkdir(at, 0o755); err != nil {
-		t.Fatal(err)
-	}
-	fuse, err := unix.Open("/dev/fuse", unix.O_RDWR, 0)
-	if err != nil {
-		t.Skip(err)
-	}
-	defer func() { _ = unix.Close(fuse) }()
-	if err := unix.Mount("x", at, "fuse", 0, fmt.Sprintf("fd=%d,rootmode=40000,user_id=0,group_id=0", fuse)); err != nil {
-		t.Skip(err)
-	}
-	defer func() { _ = unix.Unmount(at, unix.MNT_DETACH) }()
-	fd, err := unix.Open(at, unix.O_PATH, 0)
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer func() { _ = unix.Close(fd) }()
+	deadMount(t, filepath.Join(dir, "dead"))
 	drive := filepath.Join(dir, "drive")
 	if err := os.WriteFile(drive, nil, 0o600); err != nil {
 		t.Fatal(err)
