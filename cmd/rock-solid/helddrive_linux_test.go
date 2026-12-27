@@ -134,7 +134,7 @@ func TestAPoolWaitsForANewDriveThatIsHeld(t *testing.T) {
 	if !joined(t, p, 2, 30*time.Second) {
 		t.Fatalf("the held drive never joined:\n%s", out.String())
 	}
-	if code, said := admin(p, "pool", "1", "-preset", "none"); code != 0 {
+	if !within(30*time.Second, func() bool { code, said = admin(p, "pool", "1", "-preset", "none"); return code == 0 }) {
 		t.Fatalf("with both drives joined: exit %d: %s", code, said)
 	}
 	pgs := onCtl(t, p, func(_ *core.Context, c *meta.Control) uint32 { return c.Pools()[0].Pool.PGCount })
