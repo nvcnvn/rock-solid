@@ -73,6 +73,7 @@ func (r *Recovery) take(ctx *core.Context, d *DecodedRecord, seg, block uint32, 
 		// In doubt, it would end the log before a record that an earlier start's dead header hides.
 		r.holes = append(r.holes, hole{seg: seg, block: block, img: d.marked(recordMagic)[:core.BlockSize], lo: lsn, hi: lsn, used: true, lost: lsn, own: true})
 		r.leaveSlots(d)
+		r.landed[lsn] = landedLost
 		r.lose(lsn, lsn+1)
 		r.expected++
 		return
