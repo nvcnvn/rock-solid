@@ -23,9 +23,9 @@ func setParity(h []byte, used int) {
 // heal sets right in img the one damaged sector of the record header at its start, whose length need not read, and reports whether
 // that header checks now and names its place, with the sector's offset. The checksum and the place lie in the first sector, so a
 // header with that one damaged is rebuilt at each length img holds, unless keepFirst; img stays as it was where that gives another
-// place's header, as the remains of an older one can.
+// place's header, as the remains of an older one can. A dead header is left as it is.
 func heal(img []byte, named func(h []byte) bool, keepFirst bool) (at int, ok bool) {
-	if len(img) < core.BlockSize {
+	if len(img) < core.BlockSize || isDead(img, placeOf(img)) {
 		return 0, false
 	}
 	if hlen := int(binary.LittleEndian.Uint16(img[recHeaderBlocks:])) * core.BlockSize; hlen > 0 && hlen <= len(img) && named(img) {

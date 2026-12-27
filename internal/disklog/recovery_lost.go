@@ -102,8 +102,15 @@ func deadHeader(was []byte, at Place, lsn uint64) []byte {
 	return b
 }
 
+// isDead reports a dead header, by all but the last sector of its block, which a power cut may have kept from landing.
 func isDead(img []byte, at Place) bool {
-	return bytes.Equal(img[:core.BlockSize], deadHeader(img[:core.BlockSize], at, binary.LittleEndian.Uint64(img[recLSN:])))
+	const end = core.BlockSize - sectorSize
+	return bytes.Equal(img[:end], deadHeader(img[:core.BlockSize], at, binary.LittleEndian.Uint64(img[recLSN:]))[:end])
+}
+
+// longHeader reports that img, the first block of a record header that named its place, holds bytes of the record in its last sector.
+func longHeader(img []byte) bool {
+	return img != nil && string(img[:len(recordMagic)]) == recordMagic && binary.LittleEndian.Uint16(img[recHeaderBlocks:]) > 1
 }
 
 // landing is what a lane's scan found of an LSN whose header reads, 0 for none.
@@ -277,6 +284,12 @@ func (r *Recovery) PassLost(ctx *core.Context, after uint64, out *Output) error 
 			}
 		}
 		f := foundHeader{segment: h.seg, block: h.block, lsn: r.lost[k].LSN, mark: b}
+		if h.ents == nil && longHeader(h.img) {
+			// What proves this record durable may be its header alone, which its last sector is part of: that one goes over
+			// once the first sector says so itself.
+			r.deadEnds = append(r.deadEnds, f)
+			f.mark = slices.Concat(b[:core.BlockSize-sectorSize], h.img[core.BlockSize-sectorSize:])
+		}
 		if h.read {
 			r.dead = append(r.dead, f)
 		} else {
@@ -292,6 +305,7 @@ func (r *Recovery) PassLost(ctx *core.Context, after uint64, out *Output) error 
 // settle writes what recovery changes past the end of the log and over lost records: first the marks in doubt and the dead
 // headers, and once they are flushed the erasures, then syncs it. A dropped record that failed a block puts those after
 // it in doubt at every start while its header lies there, so a power cut may not land its erasure and not their marks.
+// The last sector of a dead header over a long one (deadEnds) follows once its first is flushed.
 // The first sure of them lie where this start read the header of the lost record, and are flushed before those that lie where it only may have:
 // a power cut that landed one of these alone would leave the record to read well beside a dead header naming it (strayDead).
 func (r *Recovery) settle(ctx *core.Context, sure int, out *Output) {
@@ -306,16 +320,23 @@ func (r *Recovery) settle(ctx *core.Context, sure int, out *Output) {
 			r.eraseLeft++
 		}
 	}
+	r.marksLeft = nil
 	if sure > 0 && sure < len(r.dead) {
 		sure += len(r.healing)
-		r.markQueue, r.marksLeft = r.markQueue[:sure:sure], r.markQueue[sure:]
+		r.markQueue, r.marksLeft = r.markQueue[:sure:sure], [][]foundHeader{r.markQueue[sure:]}
+	}
+	if len(r.deadEnds) > 0 {
+		r.marksLeft = append(r.marksLeft, r.deadEnds)
 	}
 	r.writeMarks(ctx, out)
 }
 
 // marksSynced goes on after a flush of marks.
 func (r *Recovery) marksSynced(ctx *core.Context, out *Output) {
-	r.markQueue, r.marksLeft = r.marksLeft, nil
+	r.markQueue = nil
+	if len(r.marksLeft) > 0 {
+		r.markQueue, r.marksLeft = r.marksLeft[0], r.marksLeft[1:]
+	}
 	r.writeMarks(ctx, out)
 }
 

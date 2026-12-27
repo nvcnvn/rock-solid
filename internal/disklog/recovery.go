@@ -159,7 +159,8 @@ type Recovery struct {
 	win       []window
 	one       []core.IOBuf
 	markQueue []foundHeader
-	marksLeft []foundHeader // for after the flush of markQueue
+	marksLeft [][]foundHeader // each for after the flush of the ones before it
+	deadEnds  []foundHeader
 	// healing is the header blocks to write back, rebuilt those whose first sector nothing shows landed.
 	healing, rebuilt []foundHeader
 	scratch          []Entry
