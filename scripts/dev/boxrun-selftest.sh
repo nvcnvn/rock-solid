@@ -57,7 +57,8 @@ check "hosted refuses past tryrun's cap" "$rc $(grep -c 'hosted has 9 try jobs q
 # ci-supply.py --hosted reads poll.py's file and gives 20 askers at one moment no more slots than the cap leaves: of 20 hosted jobs 15 try jobs, and 7
 # once a gate has a job waiting. hub RUN...: the file, as poll.py writes it now; RUN is "id workflow branch minutes-old job-name:status:label...".
 printf '#!/bin/bash\necho "$*" >>"%s"; exit 1\n' "$T/calls" >"$T/bin/gh"; : >"$T/calls"
-printf '#!/bin/bash\n[ -e "%s" ]\n' "$T/shipping" >"$T/bin/pgrep"; chmod +x "$T/bin/"*
+# pgrep looks through the command lines in shipping.
+printf '#!/bin/bash\n[ -e "%s" ] && grep -qE -- "${@: -1}" "%s"\n' "$T/shipping" "$T/shipping" >"$T/bin/pgrep"; chmod +x "$T/bin/"*
 hub() { printf '%s\n' "$@" | jq -Rsc '(split("\n") | map(select(. != "") | split(" "))) as $r | {at: (now - '"${AGO:-0}"'), left: 4000, reset: 0, hours: {}, pulls: [], mac_runners: "", runners: [],
 	runs: [$r[] | {id: (.[0] | tonumber), path: ".github/workflows/\(.[1]).yml", head_branch: .[2], display_title: "\(.[1]) \(.[2]) s", event: "push", status: "in_progress",
 		created_at: (now - (.[3] | tonumber) * 60 | todate), run_started_at: (now - (.[3] | tonumber) * 60 | todate)}],
@@ -68,7 +69,13 @@ fresh() { rm -f "$T/H/runs/hosted-claims.json"; hub "$@"; }
 one="1 try try/x-box-1 5 try:in_progress:ubuntu-latest"
 fresh "$one"; check "20 asks of an idle account" "$(asks)" "14 no 5 0 0 15 15 0"
 fresh "$one"; check "the same of an account of 40" "$(HOSTED_JOBS=40 asks)" "20 yes 20 0 0 20 30 0"
-touch "$T/shipping"; fresh "$one"; check "the same while lane.py ships a gate" "$(HOSTED_JOBS=40 asks)" "14 no 25 0 0 15 15 0"; rm "$T/shipping"
+main=$("$here/env.sh" | sed -n 's/^main=//p')
+echo "/opt/x/Python.app/Contents/MacOS/Python $main/scripts/dev/lane.py ship bug12 --reviewed 4f2a91c" >"$T/shipping"; fresh "$one"; check "the same while lane.py ships a gate" "$(HOSTED_JOBS=40 asks)" "14 no 25 0 0 15 15 0"
+printf '%s\n' '/bin/zsh -c python3 scripts/dev/lane.py ship bug12' 'claude -p then run scripts/dev/lane.py batch b1 a:1' 'python3 scripts/dev/lane.py listen' 'python3 /x/res run -- scripts/dev/lane.py ship bug12' 'python3 /var/folders/T/tmp.x1/repo/scripts/dev/lane.py ship twin' >"$T/shipping"
+fresh "$one"; check "a shell that only names lane.py ship, and a copy in a temporary folder, ship nothing" "$(HOSTED_JOBS=40 asks)" "20 yes 20 0 0 20 30 0"; rm "$T/shipping"
+echo "python3 $main/.claude/worktrees/x/scripts/dev/lane.py plan --go" >"$T/shipping"; fresh "$one"; check "a ship from a worktree counts" "$(HOSTED_JOBS=40 asks | cut -d' ' -f1)" 14
+echo "python3 -u -B $main/.claude/worktrees/a lane/scripts/dev/lane.py ship x" >"$T/shipping"; fresh "$one"; check "so does one with flags, from a folder with a space" "$(HOSTED_JOBS=40 asks | cut -d' ' -f1)" 14
+echo "python3 $main/scripts/dev/poll.py run scripts/dev/lane.py ship x" >"$T/shipping"; fresh "$one"; check "another script told of lane.py ships nothing" "$(HOSTED_JOBS=40 asks | cut -d' ' -f1)" 20; rm "$T/shipping"
 fresh "$one"; asks >/dev/null; hub "$one"; check "a pass of the poller just after does not give their slots again" "$(asks)" "0 no 5 0 0 15 15 0"
 fresh "$one"; asks >/dev/null; sed -i.bak -E 's/\[[0-9]+\.[0-9]+/[1000.0/g' "$T/H/runs/hosted-claims.json"
 check "a later pass counts by what GitHub says" "$(asks)" "14 no 5 0 0 15 15 0"
@@ -78,7 +85,7 @@ fresh "$one" "$first first:completed:self-hosted plan:completed:self-hosted"; ch
 fresh "$one" "$first first:completed:self-hosted wait:in_progress:ubuntu-latest"; check "a gate whose plan waits on an earlier one" "$(HOSTED_JOBS=40 asks)" "20 yes 18 0 0 20 30 0"
 fresh "$one" "3 try try/y 1"; check "a tryrun just dispatched holds 3 slots before GitHub lists its jobs" "$(asks)" "11 no 5 3 0 15 15 0"
 fresh "$one" "3 try main 20000"; check "a try run queued for good with no job holds no slot" "$(asks)" "14 no 5 0 0 15 15 0"
-touch "$T/shipping"; fresh "$one"; check "20 asks while lane.py ships a gate" "$(asks)" "6 no 13 0 0 7 7 0"; rm "$T/shipping"
+echo 'python3 scripts/dev/lane.py batch b1 a:1' >"$T/shipping"; fresh "$one"; check "20 asks while lane.py ships a gate" "$(asks)" "6 no 13 0 0 7 7 0"; rm "$T/shipping"
 g="2 gate gate/x 5"
 fresh "$one" "$g test:queued:ubuntu-latest"; check "no slot while a gate's job waits" "$(asks)" "0 no 18 1 0 1 7 1"
 fresh "$one" "$g changes:in_progress:sys2-gate"; check "a gate still planning keeps the low cap" "$(asks)" "6 no 13 0 0 7 7 0"

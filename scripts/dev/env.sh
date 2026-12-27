@@ -1,6 +1,6 @@
 #!/bin/bash
 # env.sh: where the scripts of scripts/dev keep their state and which hosts and key they use. Sourced, it sets the dev_ names
-# below; run, it prints main=, state=, repo=, cloud=, hosts=, key= and ssh= (dev_ssh) lines and one a machine, which the Python scripts read (machines.py).
+# below; run, it prints main=, shipping=, state=, repo=, cloud=, hosts=, key= and ssh= (dev_ssh) lines and one a machine, which the Python scripts read (machines.py).
 #   dev_cloud  1 on a cloud session's machine, else empty: Claude Code sets CLAUDE_CODE_REMOTE=true there and nowhere else, and a session of
 #              the Mac driven from a phone has none. RS_DEV_CLOUD, empty or 1, says it instead, for the tests. There, the list of machines is
 #              this one alone, the ledger is cloud-res.py, and what only the coordinator's Mac may do refuses (dev_refuse)
@@ -39,6 +39,9 @@ case $dev_cloud:$(basename -- "$0") in
 1:land-after.sh | 1:loops.sh | 1:preempt-loop.sh | 1:night-dispatch.sh | 1:rs-ci.sh | 1:rs-test.sh | 1:mac-runners.sh | 1:cloudwait.sh | 1:cloudbrief.sh) dev_refuse "$(basename -- "$0")" ;;
 esac
 dev_main=$(dirname "$(git -C "$(dirname "${BASH_SOURCE[0]}")" rev-parse --path-format=absolute --git-common-dir)")
+# The command line of a lane.py that is sending a lane to its gate, for pgrep -f: the Python that runs it, by a path within the main checkout (its worktrees
+# lie there, one with a space in its name too, but no other .py comes first) or a relative one; not a shell or an agent whose text names it, nor a self-test's copy in a temporary folder.
+dev_shipping="^([^ ]*/)?[Pp]ython[0-9.]*( -[A-Za-z]+)* ($(sed 's/[][\.*^$+?(){}|]/\\&/g' <<<"$dev_main")/(([^.]|[.][^p])*/)?|([^/ ][^ ]*/)?)lane\\.py (ship|batch|batch-drop|plan --go)( |\$)"
 dev_state=${RS_DEV_STATE:-$HOME/.claude/projects/$(tr /. -- <<<"$dev_main")/handoff}
 dev_repo=${GITHUB_REPOSITORY:-$(git -C "$dev_main" remote get-url origin 2>/dev/null | sed -E 's#\.git$##; s#^.*[:/]([^/]+/[^/]+)$#\1#' || true)}
 dev_hosts=${RS_DEV_HOSTS:-$HOME/.config/rock-solid/dev-hosts}
@@ -158,7 +161,7 @@ dev_ago() {
 }
 if [ "${BASH_SOURCE[0]}" = "$0" ]; then
 	case ${1:-} in fleet) dev_fleet; exit ;; room) dev_room "$2"; exit ;; esac
-	printf '%s\n' "main=$dev_main" "state=$dev_state" "repo=$dev_repo" "cloud=$dev_cloud" "hosts=$dev_hosts" "key=$(dev_conf key)" "ssh=$(dev_ssh)"
+	printf '%s\n' "main=$dev_main" "shipping=$dev_shipping" "state=$dev_state" "repo=$dev_repo" "cloud=$dev_cloud" "hosts=$dev_hosts" "key=$(dev_conf key)" "ssh=$(dev_ssh)"
 	while read -r n reach cpu gb runners _; do
 		case $n in '' | '#'*) continue ;; esac
 		h=$(dev_host "$n")

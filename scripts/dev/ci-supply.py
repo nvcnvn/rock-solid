@@ -139,7 +139,7 @@ if ENV["cloud"]:
 
 if HOSTED:
     import fcntl
-    pushing = subprocess.run(["pgrep", "-f", r"lane\.py (ship|batch|batch-drop|plan --go)( |$)"], capture_output=True).returncode == 0
+    pushing = subprocess.run(["pgrep", "-f", ENV["shipping"]], capture_output=True).returncode == 0
     claims = f"{ENV['state']}/runs/hosted-claims.json"
     with open(claims + ".lock", "w") as lock:
         fcntl.flock(lock, fcntl.LOCK_EX)
