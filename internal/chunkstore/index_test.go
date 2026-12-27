@@ -681,3 +681,27 @@ func TestLookupOver24Runs(t *testing.T) {
 		t.Fatalf("runs searched: %.3f per lookup of a written chunk, %.3f of an unwritten one", written, unwritten)
 	}
 }
+
+// A start writes over a place past the log's end, or one that may have held a lost record, unless the index says the block is of a record it reads. A record is
+// in one piece, header first, so all of it up to its last live block is, whatever block of the header failed its read. A slot write's data lies in another segment,
+// and its header is two blocks long.
+func TestReadsNamesEveryBlockOfARecordInUse(t *testing.T) {
+	x := NewIndex(newIndex(t).Tree(), 1024, 12)
+	log := record(2100, disklog.WriteEntry(1, chunk(1), 1, 0, 4), disklog.WriteEntry(1, chunk(2), 1, 0, 2))
+	log.HeaderBlocks = 3
+	apply(t, x, log)
+	apply(t, x, record(2130, disklog.SlotEntry(1, chunk(3), 1, 3, 0)))
+	apply(t, x, record(2140, disklog.WriteEntry(1, chunk(2), 2, 0, 2)))
+	for at, want := range map[core.LBA]bool{
+		2099: false, 2100: true, 2101: true, 2102: true, 2103: true, 2106: true,
+		2107: false, // chunk 2's blocks there, written again since
+		2130: true, 2131: true, 2132: false, 2139: false, 2140: true, 2142: true, 2143: false,
+	} {
+		if got := x.Reads(2049, at); got != want {
+			t.Errorf("block %d in use: %v, want %v", at, got, want)
+		}
+	}
+	if x.Reads(2101, 2103) {
+		t.Error("a block behind a record that starts before from is in use")
+	}
+}

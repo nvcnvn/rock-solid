@@ -347,7 +347,7 @@ func (f *factsRing) firstGrants(id uint32) string {
 // them, and the facts a failing run leaves name each replica and disk with its error, which status
 // reads as a halted replica and a failing disk.
 func TestTheDumpNamesAHaltedReplica(t *testing.T) {
-	const failAt, failed = 20 * Interval, firstStore + 1
+	const failAt, failed = 23 * Interval, firstStore + 1 // once the restarts are over, as a start writes too
 	r := newNodesRun(t, 0, loopPlants{})
 	injected := false
 	r.planted = func() {

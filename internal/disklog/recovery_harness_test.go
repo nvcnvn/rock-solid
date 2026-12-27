@@ -330,10 +330,12 @@ func decodeRef(b []byte) disklog.BlobRef {
 	}
 }
 
-// headersInUse reports a header whose record holds a block the index of res maps, or one of h.inUse.
-func (h *harness) headersInUse(res *recovered) func(core.LBA) bool {
-	of := map[core.LBA]core.LBA{}
+// readsOf reports a block of a record the index of res sends reads to: one it maps, one of the header of a record that holds one, or one of h.inUse,
+// and whose header lies at from or later.
+func (h *harness) readsOf(res *recovered) func(from, at core.LBA) bool {
+	of, heads := map[core.LBA]core.LBA{}, map[core.LBA]int{}
 	for _, ev := range slices.Concat(h.eventsOf(disklog.Durable), res.replayed) {
+		heads[ev.LBA] = int(ev.HeaderBlocks)
 		for i, e := range ev.Entries {
 			if e.Kind == disklog.EntryWrite {
 				for b := range core.LBA(e.Count) {
@@ -347,9 +349,14 @@ func (h *harness) headersInUse(res *recovered) func(core.LBA) bool {
 		used[at] = true
 	}
 	for _, v := range res.index {
-		used[of[v.lba]] = true
+		used[v.lba] = true
+		for b := range heads[of[v.lba]] {
+			used[of[v.lba]+core.LBA(b)] = true
+		}
 	}
-	return func(at core.LBA) bool { return used[at] }
+	return func(from, at core.LBA) bool {
+		return used[at] && (from < at || heads[at] > 0 || bytes.HasPrefix(h.disk.Durable(at), []byte("RSRC")))
+	}
 }
 
 // recovered is what one recovery delivered.
@@ -558,7 +565,7 @@ func (h *harness) recoverOnce(mode disklog.Mode, crash func(core.Action) bool) (
 				}
 				return
 			}
-			if err := h.rec.PassLost(&h.ctx, res.replayLSN, h.headersInUse(res), &h.out); err != nil {
+			if err := h.rec.PassLost(&h.ctx, res.replayLSN, h.readsOf(res), &h.out); err != nil {
 				res.err = err
 				if err := h.rec.Close(&h.ctx); err != nil {
 					h.t.Fatalf("refuse the log: %v", err)
