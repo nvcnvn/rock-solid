@@ -327,14 +327,14 @@ func TestATornAndRottedDiskOpensAtEveryStart(t *testing.T) {
 	}
 }
 
-// The run finds a planted bug of each of its three kinds.
+// The run finds each planted bug.
 func TestTheTornDiskRunFindsPlantedBugs(t *testing.T) {
 	for _, p := range []struct {
 		name, want string
 		plant      func(*harness)
 	}{
 		{"a round behind a lost record is taken for whole", "whose data never landed", func(h *harness) { h.plant = disklog.TrustTorn }},
-		{"a loss at the log's end takes no mark's word", "refused later", func(h *harness) { h.plant = disklog.DeafToMarks }},
+		{"a loss at the log's end takes no mark's word", "gone without a doubt", func(h *harness) { h.plant = disklog.DeafToMarks }},
 		{"a doubt is kept in memory alone", "gone without a doubt", func(h *harness) { h.cfg.Plants.DoubtInMemory = true }},
 	} {
 		t.Run(p.name, func(t *testing.T) {

@@ -917,7 +917,11 @@ func (r *Recovery) advance(ctx *core.Context, s int, out *Output) {
 		}
 		switch {
 		case err != nil || lsn <= st.lastLSN:
-			r.found = append(r.found, foundHeader{segment: seg, block: pos, lsn: lsn, repeat: err == nil, unread: d.unread, mark: r.blobDoubt(&d, err)})
+			f := foundHeader{segment: seg, block: pos, lsn: lsn, repeat: err == nil, unread: d.unread, mark: r.blobDoubt(&d, err)}
+			if errors.Is(err, ErrBadChecksum) && d.Layout.HeaderBlocks > 0 {
+				f.proof = d.markBlock(doubtMagic)
+			}
+			r.found = append(r.found, f)
 		case lsn <= r.minReplay:
 			st.lastLSN = lsn
 		default:

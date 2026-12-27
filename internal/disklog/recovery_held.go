@@ -423,7 +423,9 @@ func (r *Recovery) passMark(st *laneScan, seg, pos uint32, h *RecordHeader) {
 // its doubt in the store's index, so the cleaner leaves its segment as it does one marked now (heldMarks).
 func (r *Recovery) noteMark(seg uint32, h *RecordHeader) {
 	r.marks = append(r.marks, h.Record.LSN)
-	r.maxDurable, r.markDurable = max(r.maxDurable, h.Record.Durable), max(r.markDurable, h.Record.Durable)
+	if !r.deafToMarks {
+		r.maxDurable, r.markDurable = max(r.maxDurable, h.Record.Durable), max(r.markDurable, h.Record.Durable)
+	}
 	if h.Record.LSN > r.replayFrom {
 		r.markSegs = append(r.markSegs, seg)
 	}
