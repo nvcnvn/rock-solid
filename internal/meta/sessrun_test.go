@@ -353,6 +353,10 @@ func sessionRunCalls(t *testing.T, seed uint64, pl sessionPlants, cp clientPlant
 			}
 		}
 	}
+	// A disk counts as it was at the commit: one down then may be up, its node still behind, by the end of the run's step.
+	var held [5]chunkstore.SessionTable
+	var ackedSeen uint64
+	var early error
 	commit := func(in *ControlInputs) {
 		in.Now, firstStep = r.now, min(firstStep, now)
 		proposed := r.propose(fz.pool(r, in))
@@ -370,6 +374,14 @@ func sessionRunCalls(t *testing.T, seed uint64, pl sessionPlants, cp clientPlant
 		for _, e := range r.ctl.SessionTable().Sessions {
 			if e.Fenced != 0 {
 				fences[e.ID] = e.Fenced
+			}
+		}
+		if acked := r.ctl.SessionTable().Acked; acked > ackedSeen {
+			ackedSeen = acked
+			for _, d := range r.ctl.Disks() {
+				if d.Up && held[d.Node].Version < acked && early == nil {
+					early = fmt.Errorf("version %d acknowledged while node %d holds %d", acked, d.Node, held[d.Node].Version)
+				}
 			}
 		}
 	}
@@ -419,23 +431,7 @@ func sessionRunCalls(t *testing.T, seed uint64, pl sessionPlants, cp clientPlant
 	inv.Register(invOneStart, func() error { return twice })
 	inv.Register(invNoTrip, func() error { return trip })
 	fz.register(&inv, seed)
-	var held [5]chunkstore.SessionTable
-	disks := r.ctl.Disks()
-	behind := func(d DiskEntry, v uint64) bool { return d.Up && held[d.Node].Version < v }
-	var ackedSeen uint64
-	inv.Register(invSessionAcks, func() error {
-		acked := r.ctl.SessionTable().Acked
-		if acked <= ackedSeen {
-			return nil
-		}
-		ackedSeen = acked
-		for _, d := range disks {
-			if behind(d, acked) {
-				return fmt.Errorf("version %d acknowledged while node %d holds %d", acked, d.Node, held[d.Node].Version)
-			}
-		}
-		return nil
-	})
+	inv.Register(invSessionAcks, func() error { return early })
 
 	leased := func(c *runClient) bool { return c.sc.Leased(c.clk.at(now)) }
 	holds := func(c *runClient) bool {
@@ -718,7 +714,7 @@ func sessionRunCalls(t *testing.T, seed uint64, pl sessionPlants, cp clientPlant
 		// start, the leader's lease start or a stall's end, whichever is last, plus a run step (100 ms):
 		// the leader counts a start from its next step, where a real host steps after each answer.
 		tbl := r.ctl.SessionTable()
-		disks = r.ctl.Disks()
+		disks := r.ctl.Disks()
 		countable := now >= leaseFrom && !stalled
 		boot := nodes[r.l].at(now).Boot
 		silent := boot-nodes[r.l].at(max(cutAt, stallTo)).Boot < chunkstore.NodeDownAfter+3*sec ||
