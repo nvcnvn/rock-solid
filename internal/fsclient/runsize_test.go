@@ -221,6 +221,19 @@ func (r *fsRun) roomLeft(k int, from, to core.Tick) uint64 {
 	return room
 }
 
+// outgrows reports whether op, a write of ino by daemon k, adds more to the file than the least room k's
+// figures left while it ran: from the size stored, which a write past lost bytes grows by the hole they leave too.
+func (r *fsRun) outgrows(k int, ino uint64, op sim.Op) bool {
+	var stored uint64
+	if s := r.current(); s != nil {
+		if a, _, _, ok := r.look(s, ino); ok {
+			stored = a.Size
+		}
+	}
+	end := op.Input[1] + op.Input[2]
+	return r.roomLeft(k, op.Invoke, op.Complete) < max(op.Input[2], end-min(end, stored))
+}
+
 // resize has a live daemon's loop send a Txn growing the volume's record by sizeStep, checked on
 // the record the current state holds, and draws the next resize's time.
 func (r *fsRun) resize() {
@@ -323,6 +336,34 @@ func TestPlantedSizeBugsFailTheSizedRun(t *testing.T) {
 			return breaks(r.run(), c.inv)
 		}) {
 			t.Errorf("planted %+v: the scan from seed %d broke no %q", c.p, c.seed, c.inv)
+		}
+	}
+}
+
+// The sized run excuses ENOSPC from a write by what it adds to the volume, which counts a file by its size: a write past bytes a
+// failed fsync lost adds the hole they leave too. One that adds no more than the room is refused for no reason.
+func TestAWriteIsRefusedForTheHoleItLeavesToo(t *testing.T) {
+	r := newSizedRun(t, 1, plants{})
+	if err := r.run(); err != nil {
+		t.Fatal(err)
+	}
+	ino := r.files[0].ino
+	a, _, _, ok := r.look(r.current(), ino)
+	if !ok || a.Size == 0 {
+		t.Fatalf("the run left file %#x with size %d", ino, a.Size)
+	}
+	for _, c := range []struct {
+		off, n, room uint64
+		wants        bool
+	}{
+		{a.Size + 416, 384, 496, true},
+		{a.Size + 416, 384, 800, false},
+		{a.Size, 384, 383, true},
+		{a.Size, 384, 384, false},
+	} {
+		r.rooms[0] = []roomAt{{0, c.room}}
+		if got := r.outgrows(0, ino, sim.Op{Invoke: 1, Complete: 2, Input: [sim.OpWords]uint64{sim.FileWrite, c.off, c.n}}); got != c.wants {
+			t.Errorf("%d bytes at %d of a file of %d with room for %d: excused %v", c.n, c.off, a.Size, c.room, got)
 		}
 	}
 }

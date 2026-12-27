@@ -272,7 +272,7 @@ func overlaps(w [2]core.Tick, from, to core.Tick) bool {
 // setup, ENOENT from an open overlapping a gap of the name it opened, or ESTALE where its walk
 // again met another gap, as the kernel walks once more only; ENOSPC from any call but
 // an open or a write that does not sync under a flush of its file refused since the handle's open or last report;
-// in a sized run, ENOSPC from a write longer than the least room its mount's figures left while it ran; and
+// in a sized run, ENOSPC from a write that adds more than the least room its mount's figures left while it ran (outgrows); and
 // EFAULT from an append of a bad buffer (sim.Process.AppendDirect).
 func (r *fsRun) excused(pr *runProc, op sim.Op, errno int32) bool {
 	k, kind := pr.d.k, op.Input[0]&0xff
@@ -298,7 +298,7 @@ func (r *fsRun) excused(pr *runProc, op sim.Op, errno int32) bool {
 	if errno == int32(ENOSPC) && (kind != sim.FileWrite || write) && kind != sim.FileAppend && kind != sim.FileOpen && within(r.refusedAt[k][pr.ino], since, op.Complete) {
 		return true
 	}
-	if errno == int32(ENOSPC) && kind == sim.FileWrite && r.sizing && r.roomLeft(k, op.Invoke, op.Complete) < op.Input[2] {
+	if errno == int32(ENOSPC) && kind == sim.FileWrite && r.sizing && r.outgrows(k, pr.ino, op) {
 		return true
 	}
 	if errno == int32(EIO) && (kind == sim.FileRead || kind == sim.FileMapRead) && !pr.direct && r.besideUntold(pr, op) {
