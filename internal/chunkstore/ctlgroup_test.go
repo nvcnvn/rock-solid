@@ -336,14 +336,20 @@ func (g *ctlGroup) Ask(f chunkstore.PGFields) { g.ctl.Ask(f) }
 
 // Edit stages each edit as the leader's host stages an operator's, and sets the moves. The run edits by the table its
 // replicas were handed, which may be behind the committed one, so an edit the leader refuses for a PG that has moved or
-// changed members since is dropped, as the operator's command would be refused.
+// changed members since, or a disk that is gone since, is dropped, as the operator's command would be refused.
 func (g *ctlGroup) Edit(edits []chunkstore.Edit, moves int) {
 	for _, ed := range edits {
-		if err := g.ctl.Edit(ed); err != nil && !errors.Is(err, meta.ErrPGMoving) && !errors.Is(err, meta.ErrEditMembers) {
+		if err := g.ctl.Edit(ed); err != nil && !errors.Is(err, meta.ErrPGMoving) && !errors.Is(err, meta.ErrEditMembers) && !(errors.Is(err, meta.ErrUnknownDisk) && g.recorded(ed.Disks)) {
 			g.t.Fatalf("edit %+v: %v", ed, err)
 		}
 	}
 	g.moves = moves
+}
+
+// recorded reports whether the committed record has every disk of ds, gone or not.
+func (g *ctlGroup) recorded(ds []uint32) bool {
+	n := uint32(len(g.ctl.Disks()))
+	return !slices.ContainsFunc(ds, func(d uint32) bool { return d == 0 || d > n })
 }
 
 func (g *ctlGroup) Drain(id uint32, on bool) error { return g.ctl.Drain(id, on) }
