@@ -78,7 +78,7 @@ func (r *Recovery) take(ctx *core.Context, d *DecodedRecord, seg, block uint32, 
 	switch {
 	case torn && !r.gapped && lsn == r.expected && r.gaveUp(lsn):
 		// In doubt, it would end the log before a record that an earlier start's dead header hides.
-		r.holes = append(r.holes, hole{seg: seg, block: block, img: d.marked(recordMagic)[:core.BlockSize], lo: lsn, hi: lsn, used: true, lost: lsn, own: true})
+		r.holes = append(r.holes, hole{seg: seg, block: block, img: d.marked(recordMagic)[:core.BlockSize], lo: lsn, hi: lsn, used: true, lost: lsn, own: true, read: true})
 		r.leaveSlots(d)
 		r.landed[lsn] = landedLost
 		r.lose(lsn, lsn+1)
@@ -405,7 +405,10 @@ func (r *Recovery) fill(g uint64, own bool, asked []bool) bool {
 		}
 	}
 	if best < 0 {
-		return false
+		// A start took g for lost at a place that, as more reads now show, did not hold it, and wrote over the place that did. It stands for g alone.
+		if best = slices.IndexFunc(r.holes, func(h hole) bool { return h.dead == g && !h.used }); best < 0 {
+			return false
+		}
 	}
 	h := &r.holes[best]
 	h.used, h.lost, h.own = true, g, own
