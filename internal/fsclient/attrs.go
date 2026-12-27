@@ -838,32 +838,32 @@ func revalidation(r *fuseproto.Request, ino uint64) bool {
 	return (r.Opcode == fuseproto.OpGetattr || r.Opcode == fuseproto.OpStatx) && r.OpFlags&fuseproto.GetattrFh != 0 && r.NodeID == ino
 }
 
-// asksAttr reports an attribute request for ino in hand that the kernel sent with no attributes
-// of ino given with a timeout since: it found the ones it held expired, and holds no newer. A
-// resent request does not count: the predecessor that read it may have given ino's attributes
-// since, which only it knew.
-func (m *Machine) asksAttr(ino uint64) bool {
+// asksAttr reports an attribute request for ino in hand, its unique past queued, that the kernel sent
+// with no attributes of ino given with a timeout since: it found the ones it held expired, and holds
+// no newer. A resent request does not count: the predecessor that read it may have given ino's
+// attributes since, which only it knew; nor does one from before the node the machine holds of ino.
+func (m *Machine) asksAttr(ino, queued uint64) bool {
 	n := m.nodes[ino]
-	return slices.ContainsFunc(m.ops, func(o *op) bool {
+	return n != nil && slices.ContainsFunc(m.ops, func(o *op) bool {
 		return (o.req.Opcode == fuseproto.OpGetattr || o.req.Opcode == fuseproto.OpStatx) && o.req.NodeID == ino &&
-			o.req.Unique&fuseproto.UniqueResend == 0 && (n == nil || n.given < o.seq)
+			o.req.Unique > queued && o.req.Unique&fuseproto.UniqueResend == 0 && n.given < o.seq
 	})
 }
 
-// lostUnique is r's unique without UniqueResend if the kernel resent it and it revalidates ino's
-// attributes, else 0.
+// lostUnique is r's unique without UniqueResend if it revalidates ino's attributes, else 0.
 func lostUnique(r *fuseproto.Request, ino uint64) uint64 {
-	if r.Unique&fuseproto.UniqueResend == 0 || !revalidation(r, ino) {
+	if !revalidation(r, ino) {
 		return 0
 	}
 	return r.Unique &^ fuseproto.UniqueResend
 }
 
-// attrRequest reports whether frame asks for ino's attributes and was not resent: its header's
-// opcode, unique and node ID.
-func attrRequest(frame []byte, ino uint64) bool {
-	op := fuseproto.Opcode(binary.LittleEndian.Uint32(frame[4:]))
-	return (op == fuseproto.OpGetattr || op == fuseproto.OpStatx) && binary.LittleEndian.Uint64(frame[8:])&fuseproto.UniqueResend == 0 &&
+// attrRequest reports whether frame asks for ino's attributes, and the kernel sent it after the last
+// attributes a predecessor gave: it neither resent it nor had it queued, unmarked, as the mount
+// started. It reads its header's opcode, unique and node ID.
+func (g *Mount) attrRequest(frame []byte, ino uint64) bool {
+	op, unique := fuseproto.Opcode(binary.LittleEndian.Uint32(frame[4:])), binary.LittleEndian.Uint64(frame[8:])
+	return (op == fuseproto.OpGetattr || op == fuseproto.OpStatx) && unique&fuseproto.UniqueResend == 0 && unique > g.queued &&
 		binary.LittleEndian.Uint64(frame[16:]) == ino
 }
 
@@ -872,14 +872,14 @@ func attrRequest(frame []byte, ino uint64) bool {
 // counts its timeouts in jiffies, which stop in a suspend, so it would trust them past the lease.
 // It spares a file whose attribute request it holds, read while the lease had lapsed or with no
 // attributes of the file given since, as the kernel found those it held expired; a drop would make
-// it discard the request's answer and read on with its old size. A request the kernel resent
-// spares nothing, as the predecessor that read it may have given the file's attributes since. The
-// drop makes the kernel discard the answer of each attribute request sent before it, so a read or
-// lseek waiting on a resent one (FUSE_GETATTR_FH) would go on with pages from before another
-// node's close: those fail EIO, up to the last one's unique, which the file's handles carry to a
-// successor (Handle.AttrLost), written before the drop. A stat's is answered, as its caller gets
-// the answer either way. The caller reads the kernel's queue dry first, so that every request the
-// kernel sent before the drop is in hand.
+// it discard the request's answer and read on with its old size. A request the kernel resent, or
+// one a predecessor left unread, spares nothing, as the predecessor may have given the file's
+// attributes since. The drop makes the kernel discard the answer of each attribute request sent
+// before it, so a read or lseek waiting on one (FUSE_GETATTR_FH) would go on with pages from
+// before another node's close: those fail EIO, up to the last one's unique, which the file's
+// handles carry to a successor (Handle.AttrLost), written before the drop. A stat's is answered, as
+// its caller gets the answer either way. The caller reads the kernel's queue dry first, so that
+// every request the kernel sent before the drop is in hand.
 func (g *Mount) Resumed(out *MountOutput) {
 	if g.m == nil || g.plant.keepOnResume {
 		return
@@ -898,23 +898,24 @@ func (g *Mount) dropFiles(out *MountOutput) {
 			continue
 		}
 		seen[ino] = true
-		if g.m.asksAttr(ino) || slices.ContainsFunc(g.waiting, func(w waitingFrame) bool { return attrRequest(w.frame, ino) }) {
+		if g.m.asksAttr(ino, g.queued) || slices.ContainsFunc(g.waiting, func(w waitingFrame) bool { return g.attrRequest(w.frame, ino) }) {
 			continue
 		}
 		out.Replies = fuseproto.AppendInvalInode(out.Replies, ino, -1, 0)
 		g.m.changed = true
-		n := g.m.nodes[ino]
-		if n == nil {
-			continue
-		}
+		var lost uint64
 		for _, o := range g.m.ops {
-			n.attrLost = max(n.attrLost, lostUnique(&o.req, ino))
+			lost = max(lost, lostUnique(&o.req, ino))
 		}
 		var r fuseproto.Request
 		for _, w := range g.waiting {
 			if fuseproto.Decode(w.frame, &r) == nil {
-				n.attrLost = max(n.attrLost, lostUnique(&r, ino))
+				lost = max(lost, lostUnique(&r, ino))
 			}
+		}
+		if lost != 0 {
+			n := g.m.node(ino)
+			n.attrLost = max(n.attrLost, lost)
 		}
 	}
 }

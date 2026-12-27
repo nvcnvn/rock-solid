@@ -17,7 +17,7 @@ import (
 // was opened under a session the mount has left. Failed is the unique of the FLUSH or FSYNC that
 // took a Lost handle's EIO, without UniqueResend, which fails again if resent. AttrLost is the
 // unique, without UniqueResend, of the last revalidation of its file that a resume dropped while
-// resent: the kernel discards the answer of each sent no later, which fails EIO. Unheld is set on
+// it was in hand: the kernel discards the answer of each sent no later, which fails EIO. Unheld is set on
 // one whose release the mount began, the kernel's RELEASE or its own of one the kernel never
 // took, which a successor ends, Lost or Wrote too while its file has such writes, which the
 // successor commits first, as no FLUSH will. Direct is set on one its open answered with direct I/O, which

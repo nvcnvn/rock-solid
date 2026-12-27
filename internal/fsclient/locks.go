@@ -636,7 +636,7 @@ func ownCommit(o *op) bool { return o.req.Unique == 0 && o.req.Opcode == fusepro
 func (m *Machine) keyTaken(o *op, settle bool, out *Output) {
 	n := m.node(o.req.NodeID)
 	if !m.plant.lockKeepsAttrs {
-		if m.plant.keyDropsAsked || !settle || !m.asksAttr(o.req.NodeID) {
+		if m.plant.keyDropsAsked || !settle || !m.asksAttr(o.req.NodeID, 0) {
 			out.Replies = fuseproto.AppendInvalInode(out.Replies, o.req.NodeID, -1, 0)
 		}
 		n.appendFetch = true

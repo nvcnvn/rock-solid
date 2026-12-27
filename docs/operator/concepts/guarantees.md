@@ -161,6 +161,10 @@ line is linked; this page says what to expect.
   the new open can show the old size as well, until the one-byte `pread`. Or turn `sendfile` off, so the
   program copies with plain reads.
   ([`sendfile` and `splice`](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/fill-window.md#sendfile-and-splice))
+- **A `read` in progress while its node sleeps can fail with `EIO`:** a laptop's suspend or a VM paused for a
+  second or more, when another program on that node opens or looks at the same file at that moment. Nothing is
+  lost: read again. Without this the read could return what the file held before the pause. An `lseek` to the
+  file's end can fail the same way.
 - **After a node lost its session, a change that failed with `EIO` there can still appear** a moment later,
   as on an NFS soft mount, where a call that timed out can still run on the server. A program that takes the
   file's lock never sees that: once it holds the lock and has looked at the file, nothing the earlier holder

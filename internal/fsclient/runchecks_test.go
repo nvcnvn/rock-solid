@@ -255,10 +255,10 @@ func overlaps(w [2]core.Tick, from, to core.Tick) bool {
 // after one since the handle's open or last report, as a loss the handle holds fails those, or, in a
 // sized run, from a write after one since the sum its mount had in flight at its start started, as
 // the write waits for that sum and fails EIO when it fails with no sum read before, an
-// adoption that resumed its session counting for a read only if it listed the handle Lost or, for
-// the read's GETATTR, its node resumed from a stop while the read ran too, or a successor
-// took a state whose Sleep the node's clocks had slept past then, as the drop fails a revalidation
-// the kernel resent at the adoption, whose answer it would discard (issues #188, #296); ENOENT
+// adoption that resumed its session counting for a read only if it listed the handle Lost; from a
+// read's GETATTR while its node resumed from a stop, or a successor took a state whose Sleep the
+// node's clocks had slept past, as the drop fails a revalidation in hand, whose answer the kernel
+// would discard (issues #188, #296, #561); ENOENT
 // from the fstat sizing a mapping, which names no handle, of a file on a handle that session
 // fenced, as its owner may have freed the file; EIO from a read through a cached handle while
 // another handle of its file on the node held a loss untold; EIO or ENOSPC from an fsync, or a write that
@@ -292,7 +292,7 @@ func (r *fsRun) excused(pr *runProc, op sim.Op, errno int32) bool {
 	syncs := kind == sim.FileFsync || kind == sim.FileClose || write
 	if errno == int32(EIO) && (faulted(k, op.Invoke, op.Complete) || r.fenced(pr, op) || reads && faulted(k, since, op.Complete) || r.leftLocked(k, op) || r.leftUnlocked(k, op) ||
 		(syncs || reads) && r.letGoLost(k, pr.ino, since, op.Complete) || kind == sim.FileWrite && r.sizing && faulted(k, r.sumFrom(k, op.Invoke), op.Complete) ||
-		pr.p.AttrErrno == int32(EIO) && within(r.adopt.resumed[k], op.Invoke, op.Complete) && within(r.adopt.woke[k], op.Invoke, op.Complete)) {
+		pr.p.AttrErrno == int32(EIO) && within(r.adopt.woke[k], op.Invoke, op.Complete)) {
 		return true
 	}
 	if errno == int32(ENOSPC) && (kind != sim.FileWrite || write) && kind != sim.FileAppend && kind != sim.FileOpen && within(r.refusedAt[k][pr.ino], since, op.Complete) {

@@ -399,11 +399,11 @@ func TestAGetattrInHandAsksForAttributesUntilAReplyGivesThem(t *testing.T) {
 	h.held = true
 	h.send(fuseproto.Request{Opcode: fuseproto.OpGetattr, NodeID: ino})
 	h.held = false
-	if !h.m.asksAttr(ino) {
+	if !h.m.asksAttr(ino, 0) {
 		t.Fatal("a GETATTR fetching asks for no attributes")
 	}
 	h.lookup(meta.RootInode, "f")
-	if h.m.asksAttr(ino) {
+	if h.m.asksAttr(ino, 0) {
 		t.Fatal("after a LOOKUP gave the file's attributes, the GETATTR still asks")
 	}
 }
@@ -418,7 +418,7 @@ func TestAResentGetattrInHandAsksForNoAttributes(t *testing.T) {
 	h.m.Request(&h.ctx, h.now, &fuseproto.Request{Opcode: fuseproto.OpGetattr, NodeID: ino, Unique: h.unique | fuseproto.UniqueResend}, &h.out)
 	h.serve()
 	h.held = false
-	if h.m.Pending() != 1 || h.m.asksAttr(ino) {
+	if h.m.Pending() != 1 || h.m.asksAttr(ino, 0) {
 		t.Fatalf("%d in hand: a resent GETATTR asks for the file's attributes", h.m.Pending())
 	}
 }

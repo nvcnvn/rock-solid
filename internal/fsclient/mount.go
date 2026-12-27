@@ -110,6 +110,8 @@ type Mount struct {
 	resumedSent    []FirstSent
 	resumedAppends []Append
 	woke           bool
+	// queued is the last unique the kernel had queued when the mount took a predecessor's session (attrRequest).
+	queued uint64
 	// adopted is the handles the predecessor gave the kernel, until the machine takes them.
 	adopted    []Handle
 	unreported []Unreported
@@ -615,6 +617,9 @@ func (g *Mount) Request(ctx *core.Context, now int64, frame []byte, out *MountOu
 		out.Replies = fuseproto.AppendError(out.Replies, binary.LittleEndian.Uint64(frame[8:]), errno)
 	case err != nil:
 	case g.rq.Opcode != fuseproto.OpInit && (ctx.Now >= g.until || g.cfg.Pool == 0):
+		if g.resumed != 0 && g.session == 0 {
+			g.queued = max(g.queued, g.rq.Unique&^fuseproto.UniqueResend)
+		}
 		if n := len(g.waiting); n < cap(g.waiting) {
 			g.waiting = g.waiting[:n+1]
 		} else {

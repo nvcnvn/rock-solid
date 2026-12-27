@@ -54,7 +54,7 @@ type node struct {
 	parent uint64
 	// last is the sequence of the last request read for the inode, changed that of the machine's
 	// last change of its attributes, and given the last sequence read when the machine gave the
-	// kernel its attributes with a timeout.
+	// kernel its attributes with a timeout, or before it made this node, not knowing what it gave till then.
 	last    uint64
 	changed uint64
 	given   uint64
@@ -63,7 +63,7 @@ type node struct {
 	opens int
 	sess  uint64
 	// attrLost is the unique, without UniqueResend, of the last revalidation of the file a resume
-	// dropped while it was resent (Mount.Resumed); 0 if none.
+	// dropped while it was in hand (Mount.Resumed); 0 if none.
 	attrLost uint64
 	// opened is the attributes its last open saw, which say whether the kernel's pages are current.
 	opened meta.Attr
@@ -353,7 +353,7 @@ func dropping(n *node, a *meta.Attr, held uint64) {
 func (m *Machine) node(ino uint64) *node {
 	n := m.nodes[ino]
 	if n == nil {
-		n = &node{}
+		n = &node{given: max(m.seq, 1) - 1}
 		m.nodes[ino] = n
 	}
 	return n
@@ -437,6 +437,7 @@ func (m *Machine) change(n *node) {
 
 func (m *Machine) drop(ino uint64, n *node) {
 	if n.lookups == 0 && m.opens(n) == 0 && n.busy == nil && !n.wrote && ino != meta.RootInode {
+		m.seq++
 		delete(m.nodes, ino)
 	}
 }

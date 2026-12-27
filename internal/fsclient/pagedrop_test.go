@@ -515,18 +515,16 @@ func TestAReadOnAResentGetattrAcrossAResumeServesNoStalePage(t *testing.T) {
 	}
 }
 
-// resentGetattrResumed brings a mount to a read waiting on a GETATTR the kernel resent to the
-// mount's successor after another node closed new bytes into the file, the successor holding that
-// GETATTR's fetch, and the successor resumed from a stop, its drop written to the kernel.
-func resentGetattrResumed(t *testing.T) (h *mount, k *sim.Mount, p *sim.Process, old, fresh []byte) {
-	old, fresh = bytes.Repeat([]byte{1}, sim.PageSize), bytes.Repeat([]byte{2}, sim.PageSize)
+// cachedPage brings a mount and its kernel, whose clock is now, to an open file whose page, old, process p read and the
+// kernel caches; closes has another node close fresh into it.
+func cachedPage(t *testing.T) (h *mount, k *sim.Mount, p *sim.Process, now *core.Tick, old, fresh []byte, closes func()) {
+	old, fresh, now = bytes.Repeat([]byte{1}, sim.PageSize), bytes.Repeat([]byte{2}, sim.PageSize), new(core.Tick)
 	h = newMount(t, Config{})
 	ino, fh := h.create(meta.RootInode, "f")
 	h.ok(h.write(ino, fh, 0, old))
 	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}))
 	h.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: ino, Fh: fh})
-	var now core.Tick
-	k = sim.NewMount(func() core.Tick { return now }, sim.NewHistory(sim.New(1, sim.DefaultSettings()), 16))
+	k = sim.NewMount(func() core.Tick { return *now }, sim.NewHistory(sim.New(1, sim.DefaultSettings()), 16))
 	h.m.left = meta.SessionLease
 	h.kernel(k, -1)
 	p = k.Process(0)
@@ -537,11 +535,21 @@ func resentGetattrResumed(t *testing.T) (h *mount, k *sim.Mount, p *sim.Process,
 	if p.Busy() || !bytes.Equal(p.Data, old) {
 		t.Fatalf("the first read gave %d bytes, busy %v", len(p.Data), p.Busy())
 	}
-	h.data[ino] = fresh
-	a := h.attr(ino)
-	a.Mtime += 1e9
-	h.setAttr(ino, a)
-	now = 2 * cacheTime
+	return h, k, p, now, old, fresh, func() {
+		h.data[ino] = fresh
+		a := h.attr(ino)
+		a.Mtime += 1e9
+		h.setAttr(ino, a)
+	}
+}
+
+// resentGetattrResumed brings a mount to a read waiting on a GETATTR the kernel resent to the
+// mount's successor after another node closed new bytes into the file, the successor holding that
+// GETATTR's fetch, and the successor resumed from a stop, its drop written to the kernel.
+func resentGetattrResumed(t *testing.T) (h *mount, k *sim.Mount, p *sim.Process, old, fresh []byte) {
+	h, k, p, now, old, fresh, closes := cachedPage(t)
+	closes()
+	*now = 2 * cacheTime
 	p.Read(0, sim.PageSize)
 	if _, ok := k.Read(); !ok {
 		t.Fatal("the read after the attributes expired sent no GETATTR")
@@ -590,6 +598,130 @@ func TestAReadAcrossAResumeAndASecondCrashServesNoStalePage(t *testing.T) {
 	}
 }
 
+// A read's GETATTR waits in the kernel's queue, unread, as the daemon answers another's, so the kernel trusts the file's
+// attributes again; the daemon crashes, and its successor reads the waiting one, which the kernel does not mark resent. The host
+// then sleeps past the lease and another node closes new bytes into the file. No read after the resume serves the old page: the
+// request the successor holds does not show that the kernel holds no attributes.
+func TestAGetattrUnreadAtACrashKeepsNoStalePageAcrossAResume(t *testing.T) {
+	h, k, p, now, old, fresh, closes := cachedPage(t)
+	q, later := k.Process(1), k.Process(2)
+	for _, o := range []*sim.Process{q, later} {
+		o.Open("f", 0)
+		h.kernel(k, -1)
+	}
+	*now = 2 * cacheTime
+	p.Read(0, sim.PageSize)
+	answered, _ := k.Read()
+	q.Read(0, sim.PageSize)
+	h.frame(k, answered)
+	if p.Busy() || !q.Busy() {
+		t.Fatalf("the answered read is busy %v, the one unread at the crash %v", p.Busy(), q.Busy())
+	}
+	g := NewMount(Config{Volume: vol, Pool: 1, Mount: 1, SlotLimit: 1 << 20}, 1)
+	g.Resume(7, 9, fuseproto.Params{}, h.m.Handles(nil), nil, 0)
+	var out MountOutput
+	ctx := &core.Context{Now: 1, Pool: sim.NewPool(64<<20, 1<<16)}
+	unread, _ := k.Read()
+	if err := g.Request(ctx, 0, unread, &out); err != nil {
+		t.Fatal(err)
+	}
+	g.SetSession(ctx, 7, meta.SessionLease, &out)
+	closes()
+	g.Resumed(&out)
+	for b := out.Replies; len(b) > 0; b = b[binary.LittleEndian.Uint32(b):] {
+		if err := k.Write(b[:binary.LittleEndian.Uint32(b)]); err != nil {
+			t.Fatal(err)
+		}
+	}
+	h.m = New(h.m.cfg)
+	h.m.left = meta.SessionLease
+	h.m.nextFh = 1 << 40
+	h.m.adopt(g.Handles(nil), &h.out)
+	h.serve()
+	h.replies = h.replies[:0]
+	later.Read(0, sim.PageSize)
+	h.frame(k, unread)
+	h.kernel(k, -1)
+	for i, r := range []*sim.Process{q, later} {
+		if r.Busy() || r.Errno == 0 && !bytes.Equal(r.Data, fresh) {
+			t.Errorf("read %d after the resume served the old page: %v, errno %d, busy %v", i, bytes.Equal(r.Data, old), r.Errno, r.Busy())
+		}
+	}
+	if later.Errno != 0 {
+		t.Errorf("the read begun after the resume failed with errno %d", later.Errno)
+	}
+}
+
+// A read's GETATTR is in hand as an open's answer gives the file's attributes, which the kernel then trusts; the host sleeps past
+// the lease and another node closes new bytes into the file. The resume's drop makes the kernel discard that GETATTR's answer, so
+// the read must fail rather than go on with the old page, and no later read may serve it. Nor may one after a stat in hand (here a
+// mapped read's) when the readers' handles are from a session the mount has left and the kernel gave up the file's last lookup and
+// open under this one, as after a fence.
+func TestAReadInHandAsAnOpenGaveAttributesServesNoStalePageAcrossAResume(t *testing.T) {
+	for _, fenced := range []bool{false, true} {
+		h, k, p, now, old, fresh, closes := cachedPage(t)
+		q, opener := k.Process(1), k.Process(2)
+		q.Open("f", 0)
+		h.kernel(k, -1)
+		if fenced {
+			hs := h.m.Handles(nil)
+			for i := range hs {
+				hs[i].Fenced = true
+			}
+			h.m = New(h.m.cfg)
+			h.m.left = meta.SessionLease
+			h.m.nextFh = 1 << 40
+			h.m.adopt(hs, &h.out)
+			h.serve()
+			h.replies = h.replies[:0]
+		}
+		*now = 2 * cacheTime
+		reads := []*sim.Process{p, q}
+		if fenced {
+			reads = reads[:1]
+			q.MapRead(0, sim.PageSize)
+		} else {
+			q.Read(0, sim.PageSize)
+		}
+		fr, _ := k.Read()
+		h.held = true
+		h.frame(k, fr)
+		h.held = false
+		rs := h.reads
+		h.reads = nil
+		opener.Open("f", 0)
+		h.kernel(k, -1)
+		if fenced {
+			ino := h.m.handles[opener.Fh()].ino
+			opener.Read(0, sim.PageSize)
+			h.kernel(k, -1)
+			opener.Close()
+			h.kernel(k, -1)
+			h.send(fuseproto.Request{Opcode: fuseproto.OpForget, NodeID: ino, NLookup: 1 << 20})
+		}
+		closes()
+		var out MountOutput
+		(&Mount{m: h.m}).Resumed(&out)
+		for b := out.Replies; len(b) > 0; b = b[binary.LittleEndian.Uint32(b):] {
+			if err := k.Write(b[:binary.LittleEndian.Uint32(b)]); err != nil {
+				t.Fatal(err)
+			}
+		}
+		p.Read(0, sim.PageSize)
+		for _, rd := range rs {
+			h.answerRead(rd)
+		}
+		h.serve()
+		h.deliver(k)
+		h.kernel(k, -1)
+		for i, r := range reads {
+			if len(rs) == 0 || r.Busy() || r.Errno == 0 && !bytes.Equal(r.Data, fresh) {
+				t.Errorf("fenced %v: read %d served the old page: %v, errno %d, busy %v, %d fetches held", fenced, i, bytes.Equal(r.Data, old), r.Errno, r.Busy(), len(rs))
+			}
+		}
+	}
+}
+
 // crashedResume caches a page of a file at the kernel, has another node close new bytes into it
 // while the host sleeps, and has the daemon resume and crash after its state, before its drop, or,
 // if beforeState, before that state. At now = at a successor under session takes the state,
@@ -597,28 +729,8 @@ func TestAReadAcrossAResumeAndASecondCrashServesNoStalePage(t *testing.T) {
 // serves the rest; the kernel reads the file again before the successor once its timeout ran out
 // by then, else after its first pass. It returns the read and the page before and after the close.
 func crashedResume(t *testing.T, at core.Tick, session uint64, beforeState bool) (p *sim.Process, old, fresh []byte) {
-	old, fresh = bytes.Repeat([]byte{1}, sim.PageSize), bytes.Repeat([]byte{2}, sim.PageSize)
-	h := newMount(t, Config{})
-	ino, fh := h.create(meta.RootInode, "f")
-	h.ok(h.write(ino, fh, 0, old))
-	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: ino, Fh: fh}))
-	h.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: ino, Fh: fh})
-	var now core.Tick
-	k := sim.NewMount(func() core.Tick { return now }, sim.NewHistory(sim.New(1, sim.DefaultSettings()), 16))
-	h.m.left = meta.SessionLease
-	h.kernel(k, -1)
-	p = k.Process(0)
-	p.Open("f", 0)
-	h.kernel(k, -1)
-	p.Read(0, sim.PageSize)
-	h.kernel(k, -1)
-	if p.Busy() || !bytes.Equal(p.Data, old) {
-		t.Fatalf("the first read gave %d bytes, busy %v", len(p.Data), p.Busy())
-	}
-	h.data[ino] = fresh
-	a := h.attr(ino)
-	a.Mtime += 1e9
-	h.setAttr(ino, a)
+	h, k, p, now, old, fresh, closes := cachedPage(t)
+	closes()
 	handles := h.m.Handles(nil)
 	var cut MountOutput
 	(&Mount{m: h.m}).Resumed(&cut)
@@ -628,7 +740,7 @@ func crashedResume(t *testing.T, at core.Tick, session uint64, beforeState bool)
 	if len(handles) != 1 || len(cut.Replies) == 0 {
 		t.Fatalf("the state lists %+v, the resume dropped %x", handles, cut.Replies)
 	}
-	now = at
+	*now = at
 	if at > cacheTime {
 		p.Read(0, sim.PageSize)
 	}
@@ -678,10 +790,10 @@ func TestASuccessorWithinTheTimeoutServesNoStalePage(t *testing.T) {
 }
 
 // Once the timeout ran out the read sends a fresh GETATTR, which the successor holds as it takes
-// the state. Its drop then makes the kernel discard that GETATTR's answer, though it showed the
-// close, and the read goes on with the page cached before: the successor must spare a file whose
-// fresh attribute request it holds, as Resumed does.
-func TestASuccessorSparesAFileWhoseFreshGetattrItHolds(t *testing.T) {
+// the state, unable to tell it from one its predecessor left unread. Its drop then makes the kernel
+// discard that GETATTR's answer, though it showed the close: the read must fail rather than go on
+// with the page cached before.
+func TestASuccessorServesNoStalePageToAFreshGetattrItHolds(t *testing.T) {
 	p, old, fresh := crashedResume(t, 2*cacheTime, 7, false)
 	if p.Busy() || p.Errno == 0 && !bytes.Equal(p.Data, fresh) {
 		t.Fatalf("the read served the old page: %v, errno %d, busy %v", bytes.Equal(p.Data, old), p.Errno, p.Busy())
