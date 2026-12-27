@@ -113,11 +113,15 @@ func (h *CtlHost) sized(id core.PoolID, spec chunkstore.PoolSpec) error {
 		}
 		waits = append(waits, fmt.Sprintf("the leader waits up to %d s to hear from %s, which may have new drives", chunkstore.NodeDownAfter/1_000_000, nodeNames(ns)))
 	}
-	if _, err := p.CheckLayout(disks); err != nil {
-		if waits == nil {
+	if l, err := p.CheckLayout(disks); err != nil {
+		if l.Domains == 0 {
 			return err
 		}
-		return fmt.Errorf("%w, counting the drives yet to join", err)
+		counting := ""
+		if waits != nil {
+			counting = ", counting the drives yet to join"
+		}
+		return fmt.Errorf("%w%s; start the missing nodes, then run the command again", err, counting)
 	}
 	if waits == nil {
 		why, do := h.yetToSpeak()

@@ -246,8 +246,8 @@ deployed. What follows the colon says what each node waits for:
 - `the leader hears no storage node, and those that run may have new drives`: no node has reported to the leader for 2 seconds. This does not end by
   itself. Start the nodes, or mend the network between them and the control plane, then run the command again; or give `-pg-count`.
 
-Of each kind the line names 8 nodes or drives and counts the others. A pool that needs more nodes than there are is refused with `too few
-failure domains`, whatever is still to join: waiting does not help.
+Of each kind the line names 8 nodes or drives and counts the others. A pool that needs more nodes than the leader has heard from is refused
+with `too few failure domains`, whatever these still format: start the missing nodes, then run the command again.
 
 To go on without a drive that hangs or stays held, or without waiting for the nodes, make the pool by hand with the count the finished cluster needs, the
 smallest power of two that is at least 100 × drives ÷ copies: `rock-solid pool 1 -ctl $CTL -preset rep3 -pg-count 512`

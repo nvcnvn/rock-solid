@@ -296,7 +296,7 @@ func TestAPoolNoWaitCanMakeIsRefusedForItself(t *testing.T) {
 	}{
 		{0, chunkstore.PoolSpec{}, ErrReservedPool.Error()},
 		{chunkstore.RecordPool, chunkstore.PoolSpec{}, ErrReservedPool.Error()},
-		{1, chunkstore.PoolSpec{}, "needs 3 nodes with disks, and 2 have them, counting the drives yet to join"},
+		{1, chunkstore.PoolSpec{}, "needs 3 nodes with disks, and 2 have them, counting the drives yet to join; start the missing nodes, then run the command again"},
 		{1, chunkstore.PoolSpec{Replicas: new(2)}, ErrDrivesPending.Error()},
 		{1, disk, ErrDrivesPending.Error()},
 		{1, ssd, ErrDrivesPending.Error()},
@@ -304,6 +304,16 @@ func TestAPoolNoWaitCanMakeIsRefusedForItself(t *testing.T) {
 		if no := r.asked(uint64(i)+1, Admin{Op: AdminPool, Pool: c.pool, Spec: c.spec}); !strings.Contains(no, c.want) {
 			t.Errorf("pool %d, %+v: answered %q, which lacks %q", c.pool, c.spec, no, c.want)
 		}
+	}
+	none := newHostRun(t)
+	none.lead()
+	if no := none.asked(1, Admin{Op: AdminPool, Pool: 1}); !strings.HasSuffix(no, "no disk has joined yet") {
+		t.Errorf("with no node yet: answered %q, where the command line says itself what to do", no)
+	}
+	r.report(drives(2, 1, 1))
+	r.report(drives(3, 1, 1))
+	if no := r.asked(8, Admin{Op: AdminPool, Pool: 1}); !strings.HasSuffix(no, "needs 3 nodes with disks, and 2 have them; start the missing nodes, then run the command again") {
+		t.Errorf("3 copies on two nodes with no drive yet to join: answered %q", no)
 	}
 	r.restart(0)
 	r.lead()
