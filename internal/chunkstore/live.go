@@ -39,6 +39,9 @@ type item struct {
 	lsn          uint64
 	at           core.Tick
 	pos          uint64
+	// remaps is set for one that a later replay may map, though the store may drop it: a decision on the log left it
+	// held, or replay judges it by the records it read alone.
+	remaps bool
 }
 
 // ReplayFloor is what holds a store's replay floor and what waits on it: the oldest item durable but
@@ -130,21 +133,22 @@ func (s *Store) holdEmptied(n int, lsn uint64, early bool) {
 
 // holdSlot keeps chunk slot slot from the log until the replay floor passes LSN lsn.
 func (s *Store) holdSlot(slot core.LBA, lsn uint64) {
-	seg := uint64(slot) / uint64(s.sb.SegmentBlocks)
+	seg := uint64(slot) / uint64(s.ix.segmentBlocks)
 	s.overwrote[seg] = max(s.overwrote[seg], lsn)
 }
 
 // dropSlot queues for freeSlots the chunk slot of a durable slot write it dropped: no map ever
 // refers to it, so the index never frees it. The slot may already wait in s.freed on this very
 // write, and TakeFreed keeps out only the duplicates it would add itself, so dropSlot checks. A write
-// no decision on the log settles is dropped in memory alone, and replay holds it again. What replay itself
-// drops needs no wait: the record that dropped it lies after the write's, so every later replay drops it too.
+// no decision on the log settles is dropped in memory alone, and replay holds it again. One that remaps waits
+// too. Any other drop needs no wait: a record after the write's names the version kept, and every replay that reads the
+// write reads that record.
 func (s *Store) dropSlot(it *item) {
 	if it.entry.Kind != disklog.EntrySlot || it.state != itemDurable {
 		return
 	}
 	lba := s.ix.slotLBA(&it.entry)
-	if s.rec == nil && s.gates(&it.entry) {
+	if it.remaps || s.rec == nil && s.gates(&it.entry) {
 		s.holdSlot(lba, it.lsn)
 	}
 	if !slices.Contains(s.freed, lba) {
@@ -401,17 +405,17 @@ func (s *Store) CheckSlots() error {
 	return nil
 }
 
-// freeUnmapped frees, once a restart's replay ends, each chunk slot in use that no map refers to and no held write names,
-// skipping those already queued: a slot freed once the replay floor passed the write that emptied it is in use in the segment
-// table of the manifest that moved the floor, and replay, which starts past that write, never empties it again.
+// freeUnmapped frees, once a restart's replay ends, each chunk slot in use that no map refers to and no held write names.
+// It takes them from the log rather than from what replay freed: the log may have some of those free already, as the manifest
+// recorded a later free, and may have others in use that replay, which starts past the write that emptied them, never empties again.
 func (s *Store) freeUnmapped() {
-	n := len(s.freed)
+	s.freed = s.ix.TakeFreed(s.freed)[:0]
 	for _, lba := range s.log.SlotsInUse(nil) {
-		if s.ix.Live(lba) == 0 && s.pinned[lba] == 0 && !slices.Contains(s.freed[:n], lba) {
+		if s.ix.Live(lba) == 0 && s.pinned[lba] == 0 {
 			s.freed = append(s.freed, lba)
 		}
 	}
-	s.freeSlots(true)
+	s.freeSlots()
 }
 
 // provenSlotHeads fails the open on a slot segment whose block 1 failed its read, and whose block 0 failed too or shows no

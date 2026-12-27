@@ -275,6 +275,49 @@ func TestAStartPastAGiveUpOverATornWriteDropsASlotWrite(t *testing.T) {
 	h.checkSlots()
 }
 
+// Two whole writes held back, a's and then b's, lie in slots of one segment, and another PG's undecided write lies between them in the log. Both are dropped in
+// memory, b's first. The replay floor passes a's record and stops short of b's, which a restart holds again: b's slot must still wait.
+func TestASlotSegmentWaitsForItsNewestDroppedWrite(t *testing.T) {
+	t.Parallel()
+	h := newHarnessOn(t, testConfig(), slotGeometry)
+	for _, i := range []string{invReplay, invAcked, invReads, invVersions} {
+		h.inv.Off(i)
+	}
+	a, b := chunk(2), chunk(5)
+	pg := core.PGIndexOf(a.Hash(), 2)
+	for i := uint32(6); core.PGIndexOf(b.Hash(), 2) != pg; i++ {
+		b = chunk(i)
+	}
+	h.sync(h.persist(0, 2, 2, nil))
+	h.sync(h.persist(1, 2, 2, nil))
+	h.gated(a, 0, fill(core.ChunkSize, 0xaa), 2)
+	h.settle()
+	h.gated(otherPG(a), 0, fill(core.BlockSize, 0x77), 2)
+	h.settle()
+	h.gated(b, 0, fill(core.ChunkSize, 0xbb), 2)
+	h.settle()
+	slots := h.slotsInUse()
+	if len(slots) != 2 || uint32(slots[0])/slotGeometry.SegmentBlocks != uint32(slots[1])/slotGeometry.SegmentBlocks {
+		t.Fatalf("slots %v, want two of one segment", slots)
+	}
+	for _, c := range []core.ChunkID{b, a} {
+		if err := h.s.DropLeft(&h.ctx, testPool, c, &h.out); err != nil {
+			t.Fatal(err)
+		}
+		h.take()
+		h.settle()
+	}
+	h.checkpointed()
+	h.takeSlot(slots[1], 2)
+	restart(h)
+	h.sync(h.persist(pg, 2, 3, nil))
+	h.settleChunk(b, MakeVersion(2, 1))
+	if got := h.block(b, 0, 0)[0]; got != 0xbb {
+		t.Errorf("the disk calls b whole at 2.1, and its block 0 holds %x, not bb", got)
+	}
+	h.checkSlots()
+}
+
 // giveUp has the disk log that chunk c goes back to its newest whole version, as an operator gave its group's intervals up to interval up.
 func (h *harness) giveUp(c core.ChunkID, interval uint32) {
 	h.t.Helper()

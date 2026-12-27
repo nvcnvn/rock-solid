@@ -440,6 +440,9 @@ func (s *Store) settleHeld(d *disklog.Entry) {
 			keep = s.ix.imaged[j].Version
 		} else {
 			keep = wholeHeld(run, s.plant.settleTorn)
+			for k := range run {
+				run[k].remaps = true
+			}
 		}
 		top := keep
 		if !s.plant.settleByNumber {
@@ -461,5 +464,29 @@ func (s *Store) settleHeld(d *disklog.Entry) {
 	}
 	for _, c := range s.ix.ahead {
 		s.ix.caughtDown(d.Pool, c)
+	}
+}
+
+// settleListed settles what the store holds of the chunks persist o's list names, once o is durable, and marks the rest of what it
+// holds of the decision's PG: a replay maps those at o's marker, whatever a later decision does with them.
+func (s *Store) settleListed(ctx *core.Context, o *op, out *Output) {
+	last := o.items[len(o.items)-1].entry
+	for j := range o.items[:len(o.items)-1] {
+		e := &o.items[j].entry
+		// No chunk is unresolved here: PeerState answered only once the PG's were, and nothing of
+		// the PG is ordered again before activation.
+		_, _ = s.settle(ctx, e.Pool, e.Chunk, e.Version, false, out)
+	}
+	if last.Kind != disklog.EntryDecision {
+		return
+	}
+	for i := range s.ops {
+		if h := &s.ops[i]; h.kind != 0 && h.req.Gated && !h.dropped {
+			for j := range h.items {
+				if it := &h.items[j]; ofPG(&it.entry, last.Pool, last.Owner, uint32(last.Length)) {
+					it.remaps = true
+				}
+			}
+		}
 	}
 }

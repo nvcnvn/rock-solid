@@ -541,7 +541,6 @@ func (s *Store) resume(log *disklog.Log) error {
 		s.ix.EndReplay()
 		s.ix.forgetSessions(&s.fence)
 	}
-	s.overwrote = make([]uint64, s.sb.SegmentCount)
 	s.ix.TrackLive(true)
 	s.adm.bucket = bucket{}
 	s.phase, s.checkpointing, s.inPiece, s.piecesOut, s.pieceWait, s.retryAfter = serving, false, false, 0, false, false
@@ -565,7 +564,7 @@ func (s *Store) newIndex(maxPiece uint64, geo disklog.Geometry) error {
 	for _, r := range s.shards {
 		sched.Add(r.sh.Tree())
 	}
-	s.ix, s.sched = NewIndex(tree, geo.SegmentBlocks, geo.SegmentCount), sched
+	s.ix, s.sched, s.overwrote = NewIndex(tree, geo.SegmentBlocks, geo.SegmentCount), sched, make([]uint64, geo.SegmentCount)
 	s.ix.plant = &s.plant
 	return nil
 }
@@ -1455,7 +1454,7 @@ func (s *Store) persisted(ctx *core.Context, oi int32, err error, out *Output) {
 		if last := o.items[len(o.items)-1].entry; last.Kind == disklog.EntryDropped {
 			s.reportLive()
 			if s.rec == nil {
-				s.freeSlots(false)
+				s.freeSlots()
 			}
 			if ci, ok := s.chunkOf[PoolChunk{last.Pool, last.Chunk}]; ok {
 				cs := &s.chunks[ci]
@@ -1466,12 +1465,7 @@ func (s *Store) persisted(ctx *core.Context, oi int32, err error, out *Output) {
 		} else if s.plant.clearListed {
 			s.clearListed(last)
 		}
-		for j := range o.items[:len(o.items)-1] {
-			e := &o.items[j].entry
-			// No chunk is unresolved here: PeerState answered only once the PG's were, and nothing of
-			// the PG is ordered again before activation.
-			_, _ = s.settle(ctx, e.Pool, e.Chunk, e.Version, false, out)
-		}
+		s.settleListed(ctx, o, out)
 	}
 	s.full = s.full || errors.Is(o.err, disklog.ErrNoSpace) && o.items[len(o.items)-1].entry.Kind == disklog.EntryDecision
 	out.Replies = append(out.Replies, Reply{ID: o.req.ID, Err: o.err})
@@ -1820,7 +1814,7 @@ func (s *Store) logEvent(ctx *core.Context, ev *disklog.Event, out *Output) {
 		s.recoveryFailed(ctx, ev.Err)
 	}
 	if len(s.freed) > 0 && s.rec == nil {
-		s.freeSlots(false)
+		s.freeSlots()
 	}
 }
 
@@ -2003,21 +1997,20 @@ func (s *Store) mapResolved(ctx *core.Context, ci int32, out *Output) {
 		s.freeOp(oi)
 	}
 	if s.rec == nil {
-		s.freeSlots(false)
+		s.freeSlots()
 	}
 	s.releaseChunk(ci)
 	s.checkFlushes(out)
 }
 
 // freeSlots hands the log the chunk slots the index no longer refers to, now that the records that
-// rewrote or deleted their chunks are durable. After a recovery some may already be free in the log,
-// which the manifest recorded as of a later record than replay applied again. A slot a read in flight
+// rewrote or deleted their chunks are durable. A slot a read in flight
 // reads from waits until the read completes, so the log never reuses or TRIMs it under the read. A
 // slot a held write names waits too: replay can hold both a version that overwrote the slot and
 // another chunk's later write the log gave it to, and mapping the first takes away the index's last
 // reference while the second still names it. So does a slot in a segment replayRemaps holds: replay
 // would map there again the write that emptied it, or whose last block a repair copied out.
-func (s *Store) freeSlots(recovered bool) {
+func (s *Store) freeSlots() {
 	s.freed = s.ix.TakeFreed(s.freed)
 	if s.log.Err() != nil {
 		s.freed = s.freed[:0]
@@ -2030,7 +2023,7 @@ func (s *Store) freeSlots(recovered bool) {
 		case s.replayRemaps(uint32(uint64(lba)/uint64(s.sb.SegmentBlocks))) && !s.plant.freePastFloor || s.reading(lba) || s.pinned[lba] > 0:
 			waiting = append(waiting, lba)
 		default:
-			if err := s.log.FreeSlot(lba, &s.lout); err != nil && !recovered {
+			if err := s.log.FreeSlot(lba, &s.lout); err != nil {
 				panic("chunkstore: the log refused a chunk slot the index freed: " + err.Error())
 			}
 			if s.plant.freeNextSlot {

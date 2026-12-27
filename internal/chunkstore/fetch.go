@@ -221,7 +221,7 @@ func (s *Store) fetchDone(ctx *core.Context, fi int32, part uint64, derr core.Di
 	f.lba = 0
 	s.freeFetch = append(s.freeFetch, fi)
 	if len(s.freed) > 0 && s.rec == nil {
-		s.freeSlots(false)
+		s.freeSlots()
 	}
 	if o.kind == opRead && o.req.Recover {
 		s.nextFetch(ctx, oi)

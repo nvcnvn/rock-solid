@@ -354,7 +354,7 @@ func (s *Store) repairResolved(t disklog.Ticket, ev *disklog.Event, i int) bool 
 	s.rep.done = append(s.rep.done, d)
 	s.reportLive()
 	if s.rec == nil {
-		s.freeSlots(false)
+		s.freeSlots()
 	}
 	seg := uint32(uint64(ev.Entries[i].Source) / uint64(s.sb.SegmentBlocks))
 	if u, _ := s.log.Usage(seg); u.State == disklog.SegmentQuarantined && !slices.Contains(s.cl.retry, seg) {
