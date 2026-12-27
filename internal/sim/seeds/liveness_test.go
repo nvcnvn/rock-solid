@@ -77,6 +77,7 @@ var noCalls = map[string]string{
 	"TestP7SplitsAPoolWithWritesInFlight":                              "each write awaited in its round, which fails the run without an answer",
 	"TestTheFirstOpenAfterACleanStopWaitsForNoSession":                 "each call awaited in turn, which fails the run without an answer",
 	"TestACleanStopAroundAFaultLosesNothing":                           "each call awaited in turn, which fails the run without an answer",
+	"TestNoPoolIsMadeTooSmallInSilence":                                "node reports and an operator's commands, the last command answered within a bound of the faults, which fails the run otherwise",
 	"TestAVoterHaltedOnALostLogIsReplacedAcrossFailovers":              "node reports only, the halted voter's replacement within a bound of refill_after and of the faults, which fails the run otherwise",
 	"TestSubBlockWritesMatchTheByteOracle":                             "every write awaited at the run's end, which fails it without an answer",
 	"TestStickyBadRegionsAreRepairedAndNoAcknowledgedWriteIsLost":      "each write and read awaited in turn, which fails the run without an answer",

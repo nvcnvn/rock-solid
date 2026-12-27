@@ -129,6 +129,7 @@ internal/chunkstore TestRangeRemovalsMatchPointRemovals 6
 internal/loop/looptest TestSteppedLoopsReplayFromTheirSeed 200
 internal/meta TestTheDiskRecordKeepsItsIdentitiesAcrossFailovers 2000
 internal/meta TestAVoterHaltedOnALostLogIsReplacedAcrossFailovers 500
+internal/meta TestNoPoolIsMadeTooSmallInSilence 1000
 internal/loop/looptest TestSteppedResumedComesOncePerStop 2000
 internal/loop/looptest TestRoundsKeepTheirRules 400
 internal/loop/looptest TestShardsOnTheRoundDriverCheckpointCompactAndRecover 200
