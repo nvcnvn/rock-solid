@@ -164,8 +164,8 @@ func TestAFailedFlushOfRecoverysWritesNamesABlockItWasToFlush(t *testing.T) {
 			t.Errorf("flush %d of blocks %v failed: %v; want one of them named", n, pending, res.err)
 		}
 	}
-	if flushes != 2 {
-		t.Errorf("%d flushes of recovery's writes, want 2: the lost round's block, then the free one", flushes)
+	if flushes != 3 {
+		t.Errorf("%d flushes of recovery's writes, want 3: the lost round's block, then the free one, then the ends of the lanes", flushes)
 	}
 }
 

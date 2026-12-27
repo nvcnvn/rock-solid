@@ -380,7 +380,7 @@ func (s *Store) passLost(ctx *core.Context) {
 		err = s.forgets()
 	}
 	if err == nil {
-		err = s.rec.PassLost(ctx, s.replayLSN, func(header core.LBA) bool { return s.ix.Live(header) > 0 }, &s.lout)
+		err = s.rec.PassLost(ctx, s.replayLSN, s.ix.Reads, &s.lout)
 	}
 	if err != nil {
 		s.recoveryFailed(ctx, err)

@@ -1,0 +1,280 @@
+package disklog_test
+
+import (
+	"bytes"
+	"fmt"
+	"maps"
+	"slices"
+	"testing"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/disklog"
+)
+
+// A log of LSNs 1 to 5, whose newest record a start does not see: its header fails its reads beside a lost record's, or the drive returns
+// zeros or garbage for it and calls the read good. That start opens without LSN 5, and its number is given out again. However many writes
+// follow and wherever, every later start, when the header reads well again, opens the disk and holds what was written since, and not the old record.
+func TestWhatAStartOpenedWithoutNeverComesBack(t *testing.T) {
+	for kind, fault := range unseenNewest {
+		for _, lanes := range []string{"hhhhh", "hhchc"} {
+			for _, writes := range []int{0, 1, 3} {
+				for _, lane := range []disklog.Stream{disklog.Hot, disklog.Cold} {
+					t.Run(fmt.Sprintf("%s/%s/%d in %d", kind, lanes, writes, lane), func(t *testing.T) {
+						p := placesLog{depth: 1, lanes: lanes}
+						h, _ := p.build(t)
+						heal := fault(h, p.at)
+						first := h.reopen()
+						if first.durable != 4 {
+							t.Fatalf("start 1: %v; want the log to end at 4", first)
+						}
+						for i := range writes {
+							h.put(lane, h.chunkWrite(uint32(90+i), 0, 1, uint64(90+i)))
+						}
+						heal()
+						h.openWithout(4, 90, writes)
+					})
+				}
+			}
+		}
+	}
+}
+
+// unseenNewest is the ways a start does not see LSN 5 of a log of five, until heal.
+var unseenNewest = map[string]func(h *harness, at map[uint64]core.LBA) (heal func()){
+	"unread": func(h *harness, at map[uint64]core.LBA) func() { return h.failReads(at[2], at[5]) },
+	"zeros": func(h *harness, at map[uint64]core.LBA) func() {
+		return h.readWrong(make([]byte, core.BlockSize), at[5])
+	},
+	"garbage": func(h *harness, at map[uint64]core.LBA) func() {
+		return h.readWrong(bytes.Repeat([]byte{0xa5}, core.BlockSize), at[5])
+	},
+	"zeros beside a lost record": func(h *harness, at map[uint64]core.LBA) func() {
+		fail, wrong := h.failReads(at[2]), h.readWrong(make([]byte, core.BlockSize), at[5])
+		return func() { fail(); wrong() }
+	},
+}
+
+// openWithout starts the disk three times more: each opens with the writes of chunks from first on and not with chunk gone's.
+func (h *harness) openWithout(gone, first uint32, writes int) {
+	h.t.Helper()
+	for start := 2; start <= 4; start++ {
+		h.crashLanding()
+		res := h.recover(disklog.ModeOpen)
+		if res.err != nil {
+			h.t.Fatalf("start %d: the disk that served is refused: %v", start, res.err)
+		}
+		if res.holds(gone) {
+			h.t.Errorf("start %d: %v; the record start 1 opened without is back", start, res)
+		}
+		for i := range writes {
+			if !res.holds(first + uint32(i)) {
+				h.t.Errorf("start %d: %v; the write of chunk %d is gone", start, res, first+uint32(i))
+			}
+		}
+	}
+}
+
+// readWrong has every read of the blocks at give b and no error, until heal or a write of the block.
+func (h *harness) readWrong(b []byte, at ...core.LBA) (heal func()) {
+	h.wrong = map[core.LBA][]byte{}
+	for _, l := range at {
+		h.wrong[l] = b
+	}
+	return func() { maps.DeleteFunc(h.wrong, func(core.LBA, []byte) bool { return true }) }
+}
+
+// The cold lane's segment ends in chunk 3's record, the newest the checkpoint lists there and past the index's replay LSN, whose header fails its reads. Two
+// rounds of commit_depth 2 were in flight at a power cut: the first landed in part, the second, version 5 of a block, whole, and its header fails its reads for
+// one start. That start opens without version 5, and a client's write of the same block, version 20, is acknowledged in the hot lane. The next start may not
+// deliver version 5 after version 20: the owner's index keeps what it is given last.
+func TestAnAcknowledgedWriteIsNotHiddenByOneDroppedBefore(t *testing.T) {
+	oldOverNew(t, disklog.Cold, func(h *harness) { h.put(disklog.Hot, h.chunkWrite(5, 0, 1, 20)) })
+}
+
+// The lanes the chunk store writes: ordinary writes in the hot lane, a whole chunk in the slot lane.
+func TestAnAcknowledgedWholeChunkIsNotHiddenByAWriteDroppedBefore(t *testing.T) {
+	oldOverNew(t, disklog.Hot, func(h *harness) { h.put(disklog.Hot, h.whole(5, 20, chunkData(5, 20))) })
+}
+
+func oldOverNew(t *testing.T, lane disklog.Stream, newWrite func(h *harness)) {
+	cfg := testConfig(0)
+	cfg.CommitDepth = 2
+	h := slotHarness(t, 4096, 12, cfg)
+	for i := uint32(1); i <= 3; i++ {
+		h.put(lane, h.chunkWrite(i, 0, 1, uint64(i)))
+	}
+	three := placesOf(h)[h.log.DurableLSN()]
+	if lane == disklog.Cold {
+		checkpointAt(t, h, 2)
+	} else { // the round that names the manifest is a whole chunk's, so chunk 3's record stays the hot lane's newest
+		if err := h.log.BeginCheckpoint([]disklog.CheckpointIndex{{Owner: indexOwner, ReplayLSN: 2}}); err != nil {
+			t.Fatal(err)
+		}
+		if err := h.log.EndCheckpoint(&h.ctx, &h.out); err != nil {
+			t.Fatal(err)
+		}
+		h.absorb()
+		h.run()
+		for i := uint32(0); h.named() != h.log.Manifest(); i++ {
+			if i == 8 {
+				t.Fatal("the manifest is not named")
+			}
+			h.put(disklog.Hot, h.whole(50+i, 1, chunkData(50+i, 1)))
+		}
+	}
+	h.submit(lane, h.chunkWrite(4, 0, 1, 4))
+	h.submit(lane, h.chunkWrite(5, 0, 1, 5))
+	var heads []core.LBA
+	for _, p := range h.pending {
+		if p.act.Kind == core.ActDiskWrite {
+			heads = append(heads, p.act.LBA)
+		}
+	}
+	if len(heads) != 2 {
+		t.Fatalf("rounds in flight at %v, want 2", heads)
+	}
+	h.run() // on the disk this is a cut before either answered: neither header says the other is durable
+	h.crashLanding()
+	h.disk.FlipBit(heads[0]+1, 7, 1)
+
+	heal := h.failReads(three, heads[1])
+	res := h.recover(disklog.ModeOpen)
+	t.Logf("first start: %v", res)
+	if res.err != nil || res.holds(5) {
+		t.Fatalf("first start: %v; want it to open without chunk 5's write", res)
+	}
+	heal()
+	newWrite(h)
+	t.Logf("version 20 of the block acknowledged as LSN %d", h.log.DurableLSN())
+	h.crashLanding()
+	two := h.recover(disklog.ModeOpen)
+	t.Logf("second start: %v", two)
+	if two.err != nil {
+		t.Fatalf("the disk that served is refused: %v", two.err)
+	}
+	var last uint64
+	for _, ev := range two.replayed {
+		for _, e := range ev.Entries {
+			if (e.Kind == disklog.EntryWrite || e.Kind == disklog.EntrySlot) && e.Chunk == chunkOf(5) {
+				t.Logf("  LSN %d delivers version %d", ev.LSN, e.Version)
+				last = e.Version
+			}
+		}
+	}
+	if last != 20 {
+		t.Errorf("the block is at version %d after the start; version 20 was acknowledged, and nothing says it is lost: lost %v, in doubt %v", last, lostLSNs(two), two.doubted)
+	}
+}
+
+// damaged is block at, of a header longer than a sector, with a byte changed in two of its sectors past the first, so that nothing rebuilds it and it
+// reads as one a power cut tore.
+func (h *harness) damaged(at core.LBA) []byte {
+	b := bytes.Clone(h.disk.Durable(at))
+	b[600] ^= 1
+	b[core.BlockSize-1] ^= 1
+	return b
+}
+
+// The newest record a segment is listed with, whose blocks the index sends reads to, has a bad header, and so has the newest record of the log,
+// right behind it, for one start. Nothing is lost. The start cannot tell by the log where the live blocks end, and asks the index: the first
+// header stays as it is, and the second never comes back.
+func TestARecordDroppedBehindAHeaderInUseStaysGone(t *testing.T) {
+	bad := map[string]func(h *harness, live, dropped core.LBA) (heal func()){
+		"damaged": func(h *harness, live, dropped core.LBA) func() {
+			h.wrong = map[core.LBA][]byte{live: h.damaged(live), dropped: h.damaged(dropped)}
+			return func() { clear(h.wrong) }
+		},
+		"unread behind zeros": func(h *harness, live, dropped core.LBA) func() {
+			fail, wrong := h.failReads(dropped), h.readWrong(make([]byte, core.BlockSize), live)
+			return func() { fail(); wrong() }
+		},
+	}
+	for name, fault := range bad {
+		for _, lane := range []disklog.Stream{disklog.Hot, disklog.Cold} {
+			t.Run(fmt.Sprintf("%s, a write in %d", name, lane), func(t *testing.T) {
+				h := slotHarness(t, 1024, 12, testConfig(0))
+				h.put(disklog.Cold, h.chunkWrite(1, 0, 1, 1))
+				h.put(disklog.Cold, h.chunkWrite(2, 0, 120, 2))
+				live := placesOf(h)[2]
+				checkpointAt(t, h, 2)
+				h.put(disklog.Cold, h.chunkWrite(4, 0, 120, 4))
+				last := h.log.DurableLSN()
+				h.crashLanding()
+				h.inUse = []core.LBA{live}
+				was := bytes.Clone(h.disk.Durable(live))
+				heal := fault(h, live, placesOf(h)[last])
+				if res := h.recover(disklog.ModeOpen); res.err != nil || res.durable != last-1 {
+					t.Fatalf("start 1: %v; want the log to end at %d", res, last-1)
+				}
+				if !bytes.Equal(h.disk.Durable(live), was) {
+					t.Fatal("start 1 wrote over the header of a record the index sends reads to")
+				}
+				h.put(lane, h.chunkWrite(90, 0, 1, 90))
+				heal()
+				h.openWithout(4, 90, 1)
+			})
+		}
+	}
+}
+
+// Two rounds were in flight in one lane. The header of the first reads as damaged, and a data block of the second fails its reads, so that one is
+// marked in doubt, and the lane goes on behind it. The first lies in front of the mark, and does not come back beside the write that got its LSN.
+func TestARecordDroppedInFrontOfAMarkStaysGone(t *testing.T) {
+	for name, read := range map[string]func(h *harness, at core.LBA) []byte{
+		"damaged": (*harness).damaged,
+		"zeros":   func(*harness, core.LBA) []byte { return make([]byte, core.BlockSize) },
+	} {
+		t.Run(name, func(t *testing.T) {
+			cfg := testConfig(0)
+			cfg.CommitDepth = 2
+			h := slotHarness(t, 1024, 12, cfg)
+			for i := range uint32(3) {
+				h.put(disklog.Hot, h.chunkWrite(i, 0, 1, uint64(i+1)))
+			}
+			h.submit(disklog.Hot, h.chunkWrite(3, 0, 120, 4))
+			h.submit(disklog.Hot, h.chunkWrite(4, 0, 1, 5))
+			h.run()
+			at := placesOf(h)
+			h.crashLanding()
+			heal, wrong := h.failReads(at[5]+1), h.readWrong(read(h, at[4]), at[4])
+			if res := h.reopen(); res.durable != 3 || !res.doubts(4) {
+				t.Fatalf("start 1: %v; want the log to end at 3 and chunk 4 in doubt", res)
+			}
+			h.put(disklog.Hot, h.chunkWrite(90, 0, 1, 90))
+			heal()
+			wrong()
+			h.openWithout(3, 90, 1)
+		})
+	}
+}
+
+func (r *recovered) doubts(idx uint32) bool {
+	return slices.ContainsFunc(r.doubted, func(e disklog.Entry) bool { return e.Chunk == chunkOf(idx) })
+}
+
+// The header and a data block of a record the index sends reads to fail their reads for one start, and so does the header right behind them,
+// whose record is lost. The data block passes for no place of the lost record: the start writes over the one that held it alone.
+func TestDataInUsePassesForNoPlaceOfALostRecord(t *testing.T) {
+	h := slotHarness(t, 1024, 12, testConfig(0))
+	h.put(disklog.Cold, h.chunkWrite(1, 0, 1, 1))
+	h.put(disklog.Cold, h.chunkWrite(2, 0, 3, 2))
+	h.put(disklog.Cold, h.chunkWrite(3, 0, 1, 3))
+	at := placesOf(h)
+	checkpointAt(t, h, 2)
+	h.put(disklog.Hot, h.chunkWrite(4, 0, 1, 4))
+	h.crashLanding()
+	h.inUse = []core.LBA{at[2], at[2] + 1, at[2] + 2, at[2] + 3}
+	head, data := bytes.Clone(h.disk.Durable(at[2])), bytes.Clone(h.disk.Durable(at[2]+2))
+	heal := h.failReads(at[2], at[2]+2, at[3])
+	for start := 1; start <= 3; start++ {
+		res := h.recover(disklog.ModeOpen)
+		if res.err != nil || !slices.Equal(lostLSNs(res), []uint64{3}) {
+			t.Fatalf("start %d: %v; want LSN 3 alone lost", start, res)
+		}
+		if !bytes.Equal(h.disk.Durable(at[2]), head) || !bytes.Equal(h.disk.Durable(at[2]+2), data) {
+			t.Fatalf("start %d wrote over blocks the index sends reads to", start)
+		}
+		h.crashLanding()
+		heal()
+	}
+}

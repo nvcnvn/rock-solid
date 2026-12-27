@@ -388,7 +388,7 @@ func TestAStartThatCannotWriteAHeaderBackSaysSo(t *testing.T) {
 }
 
 // Blocks 0 and 1 of a slot segment fail their reads, so the caller may still fail the start, and one sector of a record's header is
-// damaged: the start reads the record and writes nothing.
+// damaged: the start asks the caller before it writes the header back, and writes nothing where that one refuses.
 func TestAStartTheIndexMayStillFailWritesNoHeaderBack(t *testing.T) {
 	h := slotHarness(t, 4096, 8, testConfig(0))
 	h.put(disklog.Hot, h.write(1, 1, 1))
@@ -400,12 +400,16 @@ func TestAStartTheIndexMayStillFailWritesNoHeaderBack(t *testing.T) {
 	h.disk.StickyBad(h.geo.LBA(2, 0), h.geo.LBA(2, 1), sim.FailIO)
 	h.crashLanding()
 	h.damageSector(core.NewRand(1), at, 0, sectorDamage["zeros"])
+	h.refuseLost = true
+	if res := h.recover(disklog.ModeOpen); res.err == nil || len(res.wrote) > 0 {
+		t.Fatalf("%v; want the start refused and nothing written", res)
+	}
 	res := h.recover(disklog.ModeOpen)
 	if res.err != nil || res.durable != 4 || !slices.Equal(res.slotHeads, []uint32{2}) {
 		t.Fatalf("%v, durable %d, slot heads %v; want 4 records and segment 2 left to the caller", res.err, res.durable, res.slotHeads)
 	}
-	if h.disk.Flush(); !isZeroBlock(append(h.read(at, 1)[:sim.SectorSize], make([]byte, core.BlockSize-sim.SectorSize)...)) {
-		t.Fatal("a start that the caller may still fail wrote to the disk")
+	if h.disk.Flush(); isZeroBlock(h.read(at, 1)[:sim.SectorSize]) {
+		t.Fatal("the start the caller let go on did not write the header back")
 	}
 }
 
@@ -452,8 +456,8 @@ func TestARottedBitInTheFirstSectorOfARaftRoundCostsNothing(t *testing.T) {
 	}
 }
 
-// One read of a sound header gives a wrong sector: the start reads it again, keeps the record and writes nothing.
-func TestOneMisreadOfARecordHeaderWritesNothing(t *testing.T) {
+// One read of a sound header gives a wrong sector: the start reads it again, keeps the record and does not write it back.
+func TestOneMisreadOfARecordHeaderWritesNoHeader(t *testing.T) {
 	for s := range 8 {
 		h := slotHarness(t, 1024, 8, testConfig(0))
 		h.twoBlockWrites(3)
@@ -470,7 +474,7 @@ func TestOneMisreadOfARecordHeaderWritesNothing(t *testing.T) {
 			}
 			return false
 		})
-		if res.err != nil || res.durable != 3 || slices.ContainsFunc(res.trace, func(s string) bool { return strings.HasPrefix(s, "write ") }) {
+		if res.err != nil || res.durable != 3 || slices.ContainsFunc(res.wrote, func(w string) bool { return strings.HasPrefix(w, fmt.Sprintf("write %d+", at)) }) {
 			t.Errorf("sector %d misread: %v, durable %d of 3, actions %v", s, res.err, res.durable, res.trace)
 		}
 	}
