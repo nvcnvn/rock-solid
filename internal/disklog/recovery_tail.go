@@ -17,6 +17,8 @@ type foundHeader struct {
 	repeat  bool
 	// headerless is set for a record under no segment header of its own.
 	headerless, unread bool
+	// aside is set for a whole record replay reached past an LSN it knew no place for.
+	aside bool
 	// blank is set for a place that read as no header, as the end of a lane does.
 	blank bool
 	// hi is the newest LSN a record at a place recovery may erase may have, 0 where nothing bounds it yet.
@@ -113,8 +115,8 @@ func (r *Recovery) take(ctx *core.Context, d *DecodedRecord, seg, block uint32, 
 		mark = nil
 	}
 	r.leaveSlots(d)
+	f := foundHeader{segment: seg, block: block, lsn: lsn, mark: mark, ents: appendDoubt(nil, d.Entries), aside: !torn && !d.rot && !d.unread && !r.gapped}
 	r.gapped = !r.pastGaps
-	f := foundHeader{segment: seg, block: block, lsn: lsn, mark: mark, ents: appendDoubt(nil, d.Entries)}
 	f.proof = d.marked(doubtMagic)
 	if mark == nil && !r.cfg.Plants.DoubtInMemory {
 		f.later = f.proof
@@ -470,6 +472,11 @@ func (r *Recovery) Headerless() (lsn uint64) {
 func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
 	r.dropPastBlanks()
 	for g := r.expected; (r.vouched(g) || r.gaveUp(g)) && r.fillHole(g); g++ {
+		// Whole, and set aside behind an LSN whose place a lane's scan found only later, it is no lost record.
+		if slices.ContainsFunc(r.found, func(f foundHeader) bool { return f.lsn == g && f.aside }) {
+			r.fail(ctx, &CorruptError{LSN: g}, out)
+			return
+		}
 		r.lose(g, g+1)
 		r.expected++
 	}
@@ -573,8 +580,22 @@ func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
 			r.halves = append(r.halves, foundHeader{segment: h.seg, block: h.block})
 		}
 	}
+	for _, s := range r.headless {
+		if slices.Contains(r.unread, r.sb.LBA(s, 1)) {
+			r.halves = append(r.halves, foundHeader{segment: s, block: 1})
+		}
+	}
 	for _, f := range r.halves {
-		if r.segs[f.segment].state != segUsed || kept[r.sb.LBA(f.segment, f.block)] {
+		switch state := r.segs[f.segment].state; {
+		case state == segSlot || kept[r.sb.LBA(f.segment, f.block)]:
+			continue
+		case state == segFree:
+			r.erase = append(r.erase, f)
+			continue
+		case state == segQuarantined:
+			// Its own header does not read, so nothing says how far the segment goes on.
+			f.hi = openHole
+			r.asks = append(r.asks, f)
 			continue
 		}
 		hi := r.newestBefore(f.segment, f.block)

@@ -794,9 +794,13 @@ func (r *Recovery) noHeader(s int, seg, pos uint32, rot uint64, img []byte) {
 func (r *Recovery) dropPastBlanks() {
 	n := core.LBA(r.sb.SegmentBlocks)
 	r.unread = slices.DeleteFunc(r.unread, func(l core.LBA) bool {
-		return slices.ContainsFunc(r.blanks, func(b core.LBA) bool {
+		past := slices.ContainsFunc(r.blanks, func(b core.LBA) bool {
 			return b < l && b/n == l/n && !r.endsBetween(b, l)
 		})
+		if past && slices.Contains(r.scanBad, l) { // No hole stands for it.
+			r.halves = append(r.halves, foundHeader{segment: uint32(l / n), block: uint32(l % n)})
+		}
+		return past
 	})
 }
 

@@ -152,3 +152,50 @@ func TestAVoterReadsAnUnreadableHeaderAgain(t *testing.T) {
 		}
 	}
 }
+
+// Every record of a segment lies behind the replay point of a voter's checkpoints. The segment's header and one record's rot. None is lost, and the voter, which reads none of them, opens with its whole state at every restart.
+func TestAVoterOpensPastABadSegmentBehindItsCheckpoint(t *testing.T) {
+	r := compactingRun(t, 0)
+	token, tried := uint64(0), 0
+	add := func() {
+		token++
+		if a := r.ask(0, token, addOne()); a == nil || a.Err != nil {
+			t.Fatalf("Txn %d is not answered: %v", token, a)
+		}
+	}
+	for range 60 {
+		for add(); r.h.cp.running; add() {
+		}
+		lbas, lsns, _ := ctlRoundHeaders(r.disks[0], r.geo)
+		newest, some := map[core.LBA]uint64{}, map[core.LBA]core.LBA{}
+		for i, l := range lbas {
+			seg := l / core.LBA(r.geo.SegmentBlocks)
+			newest[seg], some[seg] = max(newest[seg], lsns[i]), l
+		}
+		for seg := range core.LBA(r.geo.SegmentCount) {
+			if newest[seg] == 0 || newest[seg] > r.h.Log().ReplayFloor() {
+				continue
+			}
+			tried++
+			for _, l := range []core.LBA{seg * core.LBA(r.geo.SegmentBlocks), some[seg]} {
+				for _, off := range []int{70, 1500, 3000, core.BlockSize - 440} {
+					r.disks[0].FlipBit(l, off, 0x5a)
+				}
+			}
+			want := r.count()
+			r.restart(0)
+			if r.h.Err() != nil {
+				t.Fatalf("segment %d, newest LSN %d, floor %d: %v", seg, newest[seg], r.h.Log().ReplayFloor(), r.h.Err())
+			}
+			r.lead()
+			if got := r.count(); got != want {
+				t.Fatalf("segment %d: counter %d, want %d", seg, got, want)
+			}
+			break
+		}
+	}
+	if tried == 0 {
+		t.Fatal("no segment lay behind the replay point")
+	}
+	t.Logf("%d segments tried", tried)
+}
