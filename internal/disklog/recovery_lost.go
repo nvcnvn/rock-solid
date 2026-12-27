@@ -143,6 +143,13 @@ func (r *Recovery) strayDead(h *hole) bool {
 	return h.dead > r.minReplay && (h.dead > h.hi || r.landed[h.dead] == landedWhole)
 }
 
+// deadPast reports a dead header that names a lost record past LSN g, and none that names g: g was durable, and no start gave it up. A header past the
+// end that rotted after it landed (hole.after) is no such proof, as the start that sees it may erase it, and the next one would not know.
+func (r *Recovery) deadPast(g uint64) bool {
+	return slices.ContainsFunc(r.holes, func(h hole) bool { return !h.used && h.dead > g && !r.strayDead(&h) }) &&
+		!slices.ContainsFunc(r.holes, func(h hole) bool { return h.dead == g })
+}
+
 // gaveUp reports that a header which holds no record any more shows a record of LSN g or later was durable: a dead one that a start took
 // it for that, of the LSN it names or, where that lay elsewhere, of the one the place held; and one that rotted after it landed that
 // every record its round waited for was (hole.after).

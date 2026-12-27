@@ -68,6 +68,9 @@ func (r *Recovery) take(ctx *core.Context, d *DecodedRecord, seg, block uint32, 
 		r.lose(g, g+1)
 		r.expected++
 	}
+	if torn && lsn == r.expected && r.deadPast(lsn) {
+		torn = false // Its data rotted, or a sector of its header, and a start before replayed it so.
+	}
 	switch {
 	case torn && !r.gapped && lsn == r.expected && r.gaveUp(lsn):
 		// In doubt, it would end the log before a record that an earlier start's dead header hides.

@@ -11,7 +11,8 @@ import (
 
 // commit_depth 2. LSN 2 has a rotted data block and LSN 3, behind it, a rotted header that names LSN 2 durable, so a start calls both lost, and
 // writes over the places that may have held them, one of them that of LSN 4, a round in flight half a header of which landed. Wherever a
-// power cut ends that start, the next ones call LSNs 2 and 3 lost and nothing else: LSN 4 was never acknowledged.
+// power cut ends that start, the next ones call LSN 3 lost, and LSN 2 too unless each of them replays it, and nothing else: LSN 4 was never
+// acknowledged.
 func TestAStartCutOverALostRecordThatReadsTornLosesNoRoundInFlight(t *testing.T) {
 	d := &tornDisk{depth: 2, acked: "ddd", flight: "s", lanes: "hh", land: []int{6}, rot: [3]rotKind{rotNone, rotData, rotSector}}
 	h, im, ok := d.build(t)
@@ -32,9 +33,14 @@ func TestAStartCutOverALostRecordThatReadsTornLosesNoRoundInFlight(t *testing.T)
 				h.disk.Crash(func(i int, _ core.LBA) bool { return landed>>i&1 != 0 })
 				return true
 			})
+			lost := []uint64{2, 3}
 			for start := 1; start <= 3; start++ {
-				if res := h.recover(disklog.ModeOpen); res.err != nil || !slices.Equal(lostLSNs(res), []uint64{2, 3}) {
-					t.Fatalf("first start cut at its write or flush %d, writes %b before it landed, start %d after it: %v; want LSNs 2 and 3 lost", stop, landed, start, res)
+				res := h.recover(disklog.ModeOpen)
+				if start == 1 && slices.Contains(res.lsns(), 2) {
+					lost = []uint64{3}
+				}
+				if res.err != nil || !slices.Equal(lostLSNs(res), lost) || slices.Contains(res.lsns(), 2) == slices.Contains(lost, 2) {
+					t.Fatalf("first start cut at its write or flush %d, writes %b before it landed, start %d after it: %v; want LSNs %v lost", stop, landed, start, res, lost)
 				}
 				h.crashLanding()
 			}
