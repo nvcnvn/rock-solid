@@ -400,6 +400,90 @@ func TestTwoHeadersInUseThatReadDamagedAreLeftAlone(t *testing.T) {
 	}
 }
 
+// The newest record is the first of a segment opened since the manifest. For one start the segment's header and that record's fail their reads, beside
+// the header of a lost record. Nothing on the disk says what the segment is: the start opens, as the loss covers what was there, and the record does not come
+// back, whether the next start reads all well or the segment's header still fails.
+func TestTheRecordOfASegmentWhoseStartIsUnreadStaysGone(t *testing.T) {
+	for _, headerStays := range []bool{false, true} {
+		h, at := besideLost(t)
+		i := uint32(10)
+		put := func() (uint64, core.LBA) {
+			h.put(disklog.Hot, h.chunkWrite(i, 0, 120, uint64(i)))
+			i++
+			lsn := h.log.DurableLSN()
+			return lsn, placesOf(h)[lsn]
+		}
+		first, head := put()
+		for uint64(head)%uint64(h.geo.SegmentBlocks) != 1 {
+			first, head = put()
+		}
+		h.crashLanding()
+		heal := h.failReads(at[3], head-1, head)
+		for start := 1; start <= 4; start++ {
+			want := first - 1 + uint64(max(start-2, 0))
+			if res := h.recover(disklog.ModeOpen); res.err != nil || res.durable != want || !slices.Equal(lostLSNs(res), []uint64{3}) {
+				t.Fatalf("header stays %v, start %d: %v; want LSN 3 lost and the log up to %d", headerStays, start, res, want)
+			}
+			if start > 1 {
+				put()
+			}
+			h.crashLanding()
+			heal()
+			if headerStays && start == 1 {
+				heal = h.failReads(head - 1)
+			}
+		}
+	}
+}
+
+// LSN 1 lies behind the replay point and no index reads it. For two starts its header fails its reads, and for the first its one block of data does and the
+// header of LSN 2 reads as damaged. The power goes in the first start, and at times in the second, any one of the blocks not yet flushed landing, so the block of data
+// may hold a dead header. The next start, where it opens, takes writes. When LSN 1's header reads well again, what that one called lost still is, and the disk opens.
+func TestADeadHeaderInsideAnOlderRecordKeepsItsWord(t *testing.T) {
+	h := slotHarness(t, 1024, 12, testConfig(0))
+	h.put(disklog.Cold, h.chunkWrite(1, 0, 1, 1))
+	h.put(disklog.Hot, h.chunkWrite(2, 0, 120, 2))
+	h.put(disklog.Hot, h.chunkWrite(3, 0, 1, 3))
+	at := placesOf(h)
+	checkpointAt(t, h, 1)
+	h.put(disklog.Hot, h.chunkWrite(4, 0, 1, 4))
+	h.crashLanding()
+	im, damaged := h.image(nil), h.damaged(at[2])
+	lost := 0
+	opens := func() {
+		clear(h.wrong)
+		heal := h.failReads(at[1])
+		res := h.recover(disklog.ModeOpen)
+		if res.err != nil {
+			return
+		}
+		if len(lostLSNs(res)) > 0 {
+			lost++
+		}
+		h.put(disklog.Cold, h.chunkWrite(90, 0, 1, 90))
+		h.put(disklog.Cold, h.chunkWrite(91, 0, 1, 91))
+		heal()
+		h.openWithout(99, 90, 2)
+	}
+	for _, one := range h.cutOnce(im, func() {
+		h.failReads(at[1], at[1]+1)
+		h.wrong = map[core.LBA][]byte{at[2]: damaged}
+	}) {
+		h.load(one.im)
+		opens()
+		for _, two := range h.cutOnce(one.im, func() {
+			clear(h.wrong)
+			h.failReads(at[1])
+		}) {
+			h.load(two.im)
+			opens()
+		}
+	}
+	if lost == 0 {
+		t.Fatal("no cut start had the next call a record lost")
+	}
+}
+
 // The manifest holds two indexes: the store's, of LSN 4, and a replica's, which needs LSNs 2 to 4 again. For one start the header of LSN 1 fails its reads,
 // which no index needs, and that of LSN 2 reads as zeros. LSN 2 is lost, to LSN 1's place for all the start can tell, and the store's index covers it, so
 // the start writes over no place it may have had, the blank one neither: with it gone, the next start would find no place for LSN 2 and refuse the disk.
@@ -446,4 +530,63 @@ func TestDataInUseIsNoPlaceOfARecordTheIndexCovers(t *testing.T) {
 	if res := h.recover(disklog.ModeOpen); res.err == nil {
 		t.Fatalf("%v; want the disk refused", res)
 	}
+}
+
+// Two rounds were in flight in the cold lane at a power cut. The first left nothing, the second, right where it would have ended, is whole. For one start the
+// header of the segment does not read, so the start reads the segment in full, and neither does the second's. That start opens without it and gives its LSN
+// out again, and the next, which reads all well, does not bring it back.
+func TestARoundBehindABlankOfASegmentReadInFullStaysGone(t *testing.T) {
+	for _, reads := range []string{"fails", "damaged"} {
+		cfg := testConfig(0)
+		cfg.CommitDepth = 2
+		h := slotHarness(t, 1024, 12, cfg)
+		h.put(disklog.Cold, h.chunkWrite(1, 0, 1, 1))
+		at := placesOf(h)
+		checkpointAt(t, h, 1)
+		h.submit(disklog.Cold, h.chunkWrite(2, 0, 1, 2))
+		h.submit(disklog.Cold, h.chunkWrite(3, 0, 120, 3))
+		first := at[1] + 2
+		second := first + 2
+		h.stepWrites()
+		h.disk.Crash(func(_ int, l core.LBA) bool { return l >= second })
+		if h.disk.Durable(second) == nil {
+			t.Fatalf("nothing landed at %d", second)
+		}
+		var heal func()
+		if reads == "fails" {
+			heal = h.failReads(at[1]-1, second)
+		} else {
+			h.wrong = map[core.LBA][]byte{second: h.damaged(second)}
+			heal = h.failReads(at[1] - 1)
+		}
+		if res := h.recover(disklog.ModeOpen); res.err != nil || res.holds(3) {
+			t.Fatalf("%s: %v; want the disk open without chunk 3", reads, res)
+		}
+		h.put(disklog.Hot, h.chunkWrite(90, 0, 1, 90))
+		heal()
+		clear(h.wrong)
+		h.openWithout(3, 90, 1)
+	}
+}
+
+// The newest record of the hot lane is lost, its header not read for one start. By the disk a block of data of LSN 1, whose own header fails its reads too,
+// could have held it as well. The start writes a dead header over both. The lane goes on elsewhere: once LSN 1's header reads well again, starts pass the
+// block inside it, and the lost record's own place is all that says it is lost.
+func TestALaneDoesNotGoOnOverAPlaceOfALostRecord(t *testing.T) {
+	h := slotHarness(t, 1024, 12, testConfig(0))
+	h.put(disklog.Cold, h.chunkWrite(1, 0, 3, 1))
+	checkpointAt(t, h, 1)
+	h.put(disklog.Hot, h.chunkWrite(2, 0, 120, 2))
+	lost := h.log.DurableLSN()
+	h.put(disklog.Cold, h.chunkWrite(3, 0, 1, 3))
+	at := placesOf(h)
+	h.crashLanding()
+	heal := h.failReads(at[1], at[1]+3, at[lost])
+	if res := h.recover(disklog.ModeOpen); res.err != nil || !slices.Equal(lostLSNs(res), []uint64{lost}) {
+		t.Fatalf("%v; want LSN %d lost", res, lost)
+	}
+	h.put(disklog.Hot, h.chunkWrite(90, 0, 1, 90))
+	h.put(disklog.Hot, h.chunkWrite(91, 0, 1, 91))
+	heal()
+	h.openWithout(2, 90, 2)
 }

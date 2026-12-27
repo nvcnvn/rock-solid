@@ -573,8 +573,22 @@ func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
 			r.halves = append(r.halves, foundHeader{segment: h.seg, block: h.block})
 		}
 	}
+	for _, s := range r.headless {
+		if slices.Contains(r.unread, r.sb.LBA(s, 1)) {
+			r.halves = append(r.halves, foundHeader{segment: s, block: 1})
+		}
+	}
 	for _, f := range r.halves {
-		if r.segs[f.segment].state != segUsed || kept[r.sb.LBA(f.segment, f.block)] {
+		switch state := r.segs[f.segment].state; {
+		case state == segSlot || kept[r.sb.LBA(f.segment, f.block)]:
+			continue
+		case state == segFree:
+			r.erase = append(r.erase, f)
+			continue
+		case state == segQuarantined:
+			// Its own header does not read, so nothing says how far the segment goes on.
+			f.hi = openHole
+			r.asks = append(r.asks, f)
 			continue
 		}
 		hi := r.newestBefore(f.segment, f.block)
@@ -627,8 +641,8 @@ func (r *Recovery) resumeLanes() {
 // the block past that record, 1 for none.
 func (r *Recovery) appendable(seg uint32) (next uint32, ok bool) {
 	next, ok = r.keptEnd(seg)
-	// The lane would append over a hole hiding a lost record, which a replay before the next checkpoint must find again.
-	return next, ok && !slices.ContainsFunc(r.holes, func(h hole) bool { return h.used && h.seg == seg })
+	// The lane would append over a hole that may hide a lost record, which a replay before the next checkpoint must find again.
+	return next, ok && !slices.ContainsFunc(r.holes, func(h hole) bool { return h.seg == seg && r.standsForLost(&h) })
 }
 
 // newestBefore is the newest LSN a record at a block of used segment seg may have, by those found behind it in its lane.
