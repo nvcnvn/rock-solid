@@ -143,9 +143,10 @@ func refusal(refused string) error {
 	return err
 }
 
-// drivesPending reports whether refused is a pool's for drives yet to join, which can take minutes: it says itself what to do.
+// drivesPending reports whether refused is a pool's for drives that have or may have yet to join, which can take minutes: it says
+// itself what to do.
 func drivesPending(refused string) bool {
-	return strings.Contains(refused, meta.ErrDrivesPending.Error())
+	return strings.Contains(refused, meta.ErrDrivesPending.Error()) || strings.Contains(refused, meta.ErrNodesUnheard.Error())
 }
 
 // notLeader is why voter did not take the command: it names another node as leader, or knows none.

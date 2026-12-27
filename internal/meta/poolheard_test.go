@@ -65,7 +65,7 @@ func TestANewLeaderWaitsForTheNodesLongSilent(t *testing.T) {
 	}
 	r.run(12 * chunkstore.NodeDownAfter)
 	l = r.nextLead(l)
-	if no := r.newPool(l, 1); !strings.Contains(no, "hear from node 2 and node 3 and node 4") {
+	if no := r.newPool(l, 1); !strings.Contains(no, "hear from node 2, node 3 and node 4") {
 		t.Errorf("refused %q, %d PGs", no, r.pgCount(1))
 	}
 }
@@ -116,7 +116,7 @@ func TestALeaderThatStoodStillWaitsForItsNodesToSpeakAgain(t *testing.T) {
 			r.drain()
 			r.run(StepInterval)
 		}
-		if no := r.newPool(0, 2); !strings.Contains(no, "hear from node 2 and node 3 and node 4") {
+		if no := r.newPool(0, 2); !strings.Contains(no, "hear from node 2, node 3 and node 4") {
 			t.Errorf("first event %d: refused %q, %d PGs, where 12 drives call for %d", first, no, r.pgCount(2), chunkstore.PGCountFor(12, 3))
 		}
 		r.run(chunkstore.NodeDownAfter)

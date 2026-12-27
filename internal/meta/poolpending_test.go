@@ -69,7 +69,7 @@ func TestANewLeaderSizesNoPoolBeforeTheRecordsNodesSpeak(t *testing.T) {
 	for _, dead := range []bool{false, true} {
 		r, l := failedOver(t, says, false)
 		an, ok := r.command(l, 1, Admin{Op: AdminPool, Pool: 1})
-		if !ok || !strings.Contains(an.Refused, ErrDrivesPending.Error()+": a new leader has yet to hear from node 2 and node 3 and node 4; run") {
+		if !ok || !strings.Contains(an.Refused, ErrNodesUnheard.Error()+": the leader waits up to 5 s to hear from node 2, node 3 and node 4, which may have new drives; run the command again, or") {
 			t.Fatalf("answered %v, refused %q, %d PGs, where the nodes' 12 drives call for %d", ok, an.Refused, r.pgCount(1), chunkstore.PGCountFor(12, 3))
 		}
 		if an, ok := r.command(l, 2, Admin{Op: AdminPool, Pool: 1, Spec: chunkstore.PoolSpec{PGCount: new(uint32(64))}}); !ok || an.Refused != "" {
@@ -78,7 +78,7 @@ func TestANewLeaderSizesNoPoolBeforeTheRecordsNodesSpeak(t *testing.T) {
 		if dead {
 			r.reportAt(l, drives(2, 1, 1))
 			r.reportAt(l, drives(3, 1, 1))
-			if an, ok := r.command(l, 3, Admin{Op: AdminPool, Pool: 2}); !ok || !strings.Contains(an.Refused, "hear from node 4;") {
+			if an, ok := r.command(l, 3, Admin{Op: AdminPool, Pool: 2}); !ok || !strings.Contains(an.Refused, "hear from node 4, which") {
 				t.Errorf("with node 4 dead: answered %v, refused %q", ok, an.Refused)
 			}
 			for range chunkstore.NodeDownAfter/StepInterval + 1 {

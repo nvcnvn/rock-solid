@@ -3,6 +3,7 @@ package meta
 import (
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 
@@ -44,74 +45,142 @@ func (c *Control) undrainDoes(id uint32) (string, bool) {
 }
 
 // ErrDrivesPending refuses a new pool with no pg_count while drives have yet to join: its count goes by the disks there are, and
-// only ever doubles from there.
-var ErrDrivesPending = errors.New("meta: with drives yet to join the pool would get too few placement groups for good")
+// only ever doubles from there. ErrNodesUnheard refuses it while a node may still tell of such drives.
+var (
+	ErrDrivesPending = errors.New("meta: with drives yet to join the pool would get too few placement groups for good")
+	ErrNodesUnheard  = errors.New("meta: the pool may get too few placement groups for good")
+)
 
-// maxHeldNamed is how many held drives a refusal names; it counts the others.
-const maxHeldNamed = 8
+// maxNamed is how many nodes or held drives a refusal names of a kind; it counts the others.
+const maxNamed = 8
 
 // sized is ErrDrivesPending, saying of each node heard from which drives have yet to join, for a pool whose pg_count the disks
 // known now would set. A drive the record holds a disk of is counted already. A node with a disk that this leader has not heard from
-// may have new drives beside it, so it is waited for too, for NodeDownAfter from the lead. A setting spec may not have is refused for itself.
+// may have new drives beside it, so it is waited for too, for NodeDownAfter from the lead. What no wait can mend is refused for itself:
+// an ID no pool may take, a setting spec may not have, and too few failure domains even with all that is waited for.
 func (h *CtlHost) sized(id core.PoolID, spec chunkstore.PoolSpec) error {
 	if _, ok := slices.BinarySearchFunc(h.ctl.pools, id, cmpPool); ok || spec.PGCount != nil {
 		return nil
 	}
-	if _, err := chunkstore.NewPool(spec, 1); err != nil {
+	if id == 0 || chunkstore.Reserved(id) {
+		return ErrReservedPool
+	}
+	p, err := chunkstore.NewPool(spec, 1)
+	if err != nil {
 		return err
 	}
-	var waits []string
-	held := 0
-	for _, n := range h.nodes {
-		if n.formatting > 0 {
-			waits = append(waits, fmt.Sprintf("%s of node %d under format", driveCount(n.formatting), n.at.Node))
-		}
-		reading := uint32(0)
-		for _, p := range n.pending {
-			switch {
-			case h.ctl.records(n.at.Node, p.Device):
-			case p.Held == "":
-				reading++
-			default:
-				if held++; held <= maxHeldNamed {
-					waits = append(waits, fmt.Sprintf("node %d waits for %s", n.at.Node, p.Held))
-				}
-			}
-		}
-		if reading > 0 {
-			waits = append(waits, fmt.Sprintf("%s of node %d still being read", driveCount(reading), n.at.Node))
+	disks := h.ctl.poolDisks(h.ctl.AppendDisks(h.disks[:0]))
+	joins := func(node uint32, drives int) {
+		for range min(drives, p.Replicas) {
+			disks = append(disks, chunkstore.Disk{ID: math.MaxUint32 - uint32(len(disks)), Node: node, Class: p.DiskClass})
 		}
 	}
+	var waits []string
+	formatting, reading, held := moreDrives{}, moreDrives{}, 0
+	for _, n := range h.nodes {
+		joins(n.at.Node, int(n.formatting))
+		waits = formatting.add(waits, n.formatting, n.at.Node, "under format")
+		read := uint32(0)
+		for _, d := range n.pending {
+			if h.ctl.records(n.at.Node, d.Device) {
+				continue
+			}
+			joins(n.at.Node, 1)
+			if d.Held == "" {
+				read++
+			} else if held++; held <= maxNamed {
+				waits = append(waits, fmt.Sprintf("node %d waits for %s", n.at.Node, d.Held))
+			}
+		}
+		waits = reading.add(waits, read, n.at.Node, "still being read")
+	}
+	waits = reading.rest(formatting.rest(waits, "under format"), "still being read")
+	if held > maxNamed {
+		waits = append(waits, fmt.Sprintf("%s more held by something else", driveCount(uint32(held-maxNamed))))
+	}
+	refusal, again := ErrDrivesPending, "run the command again once they have joined, which rock-solid status shows, or give -pg-count"
+	if held > 0 {
+		again = "free a held drive that is its node's and take any other off the node's devices, then " + again
+	}
+	if waits == nil {
+		refusal, again = ErrNodesUnheard, "run the command again, or give -pg-count"
+	}
 	if ns := h.unheard(); len(ns) > 0 {
-		waits = append(waits, "a new leader has yet to hear from "+strings.Join(ns, " and "))
+		for _, n := range ns {
+			joins(n, p.Replicas)
+		}
+		waits = append(waits, fmt.Sprintf("the leader waits up to %d s to hear from %s, which may have new drives", chunkstore.NodeDownAfter/1_000_000, nodeNames(ns)))
 	}
 	if waits == nil {
 		return nil
 	}
-	if held > maxHeldNamed {
-		waits = append(waits, fmt.Sprintf("%s more held by something else", driveCount(uint32(held-maxHeldNamed))))
+	if _, err := p.CheckLayout(disks); err != nil {
+		return fmt.Errorf("%w, counting the drives yet to join", err)
 	}
-	again := "run the command again once they have joined, which rock-solid status shows, or give -pg-count"
-	if held > 0 {
-		again = "free a held drive that is its node's and take any other off the node's devices, then " + again
+	return fmt.Errorf("%w: %s; %s", refusal, strings.Join(waits, ", "), again)
+}
+
+// moreDrives counts the nodes with drives that wait for one thing, and the drives of those past maxNamed.
+type moreDrives struct {
+	nodes  int
+	drives uint32
+}
+
+// add names node's drives in waits, or counts them once maxNamed nodes are named.
+func (m *moreDrives) add(waits []string, drives, node uint32, what string) []string {
+	if drives == 0 {
+		return waits
 	}
-	return fmt.Errorf("%w: %s; %s", ErrDrivesPending, strings.Join(waits, ", "), again)
+	if m.nodes++; m.nodes > maxNamed {
+		m.drives += drives
+		return waits
+	}
+	return append(waits, fmt.Sprintf("%s of node %d %s", driveCount(drives), node, what))
+}
+
+func (m *moreDrives) rest(waits []string, what string) []string {
+	if m.nodes <= maxNamed {
+		return waits
+	}
+	return append(waits, fmt.Sprintf("%s of %s %s", driveCount(m.drives), moreNodes(m.nodes-maxNamed), what))
 }
 
 // unheard is the nodes with a disk in the record that this leader has not heard from within NodeDownAfter, none once it has led for as
 // long and was not cut off itself since.
-func (h *CtlHost) unheard() []string {
+func (h *CtlHost) unheard() []uint32 {
 	if h.ctl.now-max(h.ledAt, h.cut.last.Boot) >= chunkstore.NodeDownAfter {
 		return nil
 	}
-	var ns []string
+	var ns []uint32
 	for _, d := range h.ctl.rec.Disks() {
-		n := fmt.Sprintf("node %d", d.Node)
-		if !d.Gone && !slices.Contains(ns, n) && !slices.ContainsFunc(h.nodes, func(n heardNode) bool { return n.at.Node == d.Node }) {
-			ns = append(ns, n)
+		if !d.Gone && !slices.Contains(ns, d.Node) && !slices.ContainsFunc(h.nodes, func(n heardNode) bool { return n.at.Node == d.Node }) {
+			ns = append(ns, d.Node)
 		}
 	}
 	return ns
+}
+
+// nodeNames is "node 2, node 3 and node 4" of ns, the nodes past maxNamed counted.
+func nodeNames(ns []uint32) string {
+	var names []string
+	for i, n := range ns {
+		if i == maxNamed {
+			names = append(names, moreNodes(len(ns)-maxNamed))
+			break
+		}
+		names = append(names, fmt.Sprintf("node %d", n))
+	}
+	if len(names) == 1 {
+		return names[0]
+	}
+	return strings.Join(names[:len(names)-1], ", ") + " and " + names[len(names)-1]
+}
+
+func moreNodes(n int) string {
+	if n == 1 {
+		return "1 more node"
+	}
+	return fmt.Sprintf("%d more nodes", n)
 }
 
 // records reports whether the disk record holds a disk of node's device that is not gone.

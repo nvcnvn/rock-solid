@@ -1,6 +1,7 @@
 package meta
 
 import (
+	"math"
 	"slices"
 	"strings"
 	"testing"
@@ -244,5 +245,69 @@ func TestAReportOfAnEarlierBuildSaysNoDriveHasYetToJoin(t *testing.T) {
 		if c.bad != (err != nil) || !c.bad && (nr.Formatting != c.want || len(nr.Pending) != c.pending || len(nr.Opened) != 1) {
 			t.Errorf("%x decodes to %+v, %v, want %d drives under format and %d to open", c.body, nr, err, c.want, c.pending)
 		}
+	}
+}
+
+// A cluster of 98 nodes that starts is told of in one readable line: of each thing waited for the refusal names 8 nodes and counts the rest.
+func TestTheRefusalOfAPoolNamesFewNodes(t *testing.T) {
+	r := newHostRun(t)
+	r.lead()
+	hear := func(says func(n uint32) *NodeReport) {
+		for n := uint32(2); n <= 99; n++ {
+			r.report(says(n))
+		}
+	}
+	hear(func(n uint32) *NodeReport {
+		nr := yetToOpen(n, 1, "", "")
+		nr.Formatting = 3
+		return nr
+	})
+	r.run(3 * StepInterval)
+	no := r.asked(1, Admin{Op: AdminPool, Pool: 1})
+	for _, want := range []string{"3 drives of node 9 under format", "2 drives of node 9 still being read", "270 drives of 90 more nodes under format", "180 drives of 90 more nodes still being read"} {
+		if !strings.Contains(no, want) {
+			t.Errorf("answered %q, which lacks %q", no, want)
+		}
+	}
+	if strings.Contains(no, "node 10 ") {
+		t.Errorf("answered %q, which names a ninth node", no)
+	}
+	r.restart(0)
+	r.lead()
+	if no := r.asked(2, Admin{Op: AdminPool, Pool: 1}); !strings.Contains(no, "hear from node 2, node 3, node 4, node 5, node 6, node 7, node 8, node 9 and 90 more nodes, which may") {
+		t.Errorf("a leader that heard none answered %q", no)
+	}
+}
+
+// A pool that no wait can make valid is refused for itself, not told to wait: its ID is reserved, or its copies need more nodes or disks
+// than there are, also with the drives yet to join, however many a node tells of. One that these make valid waits.
+func TestAPoolNoWaitCanMakeIsRefusedForItself(t *testing.T) {
+	r := newHostRun(t)
+	r.lead()
+	r.report(yetToOpen(2, 1, "", "/dev/sdb, which something else holds"))
+	r.report(&NodeReport{Node: 3, Formatting: math.MaxUint32})
+	r.run(StepInterval)
+	disk := chunkstore.PoolSpec{FailureDomain: chunkstore.DomainDisk}
+	ssd := chunkstore.PoolSpec{Replicas: new(2), DiskClass: "ssd"}
+	for i, c := range []struct {
+		pool core.PoolID
+		spec chunkstore.PoolSpec
+		want string
+	}{
+		{0, chunkstore.PoolSpec{}, ErrReservedPool.Error()},
+		{chunkstore.RecordPool, chunkstore.PoolSpec{}, ErrReservedPool.Error()},
+		{1, chunkstore.PoolSpec{}, "needs 3 nodes with disks, and 2 have them, counting the drives yet to join"},
+		{1, chunkstore.PoolSpec{Replicas: new(2)}, ErrDrivesPending.Error()},
+		{1, disk, ErrDrivesPending.Error()},
+		{1, ssd, ErrDrivesPending.Error()},
+	} {
+		if no := r.asked(uint64(i)+1, Admin{Op: AdminPool, Pool: c.pool, Spec: c.spec}); !strings.Contains(no, c.want) {
+			t.Errorf("pool %d, %+v: answered %q, which lacks %q", c.pool, c.spec, no, c.want)
+		}
+	}
+	r.restart(0)
+	r.lead()
+	if no := r.asked(9, Admin{Op: AdminPool, Pool: 1, Spec: disk}); !strings.Contains(no, ErrNodesUnheard.Error()) {
+		t.Errorf("3 copies on the disks of a node not heard from: answered %q", no)
 	}
 }

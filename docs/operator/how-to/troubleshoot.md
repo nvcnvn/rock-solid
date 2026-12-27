@@ -227,11 +227,17 @@ deployed. What follows the colon says what each node waits for:
 - `node 11 waits for /dev/sdb, which is mounted at /mnt/old`: something else holds the drive, and the pool waits until it lets go. If the
   drive belongs to the node, stop the holder. If it is the wrong drive, take it off the node's devices and restart the
   node. See [A drive that something else holds](#a-drive-that-something-else-holds).
+- `node 11 waits for /dev/sdb, which something else holds`, with no more after it: the node still looks for the holder, a few seconds after its
+  start. Run the command again to read what it found.
 - `node 11 waits for /dev/sdb, which something else holds that this daemon cannot see (a mount or a process of the host, swap, another
   container, or a killed daemon's last I/O)`: a storage pod sees neither its host's mounts nor its processes. Look
   [on the host itself](#a-drive-that-something-else-holds), then do as above.
-- `a new leader has yet to hear from node 11`: wait. The control plane has just started or changed its leader, and goes on without a node
-  that says nothing for 5 seconds. If that node is to come back with new drives, start it first.
+- `the leader waits up to 5 s to hear from node 11, which may have new drives`: run the command again. With nothing else to wait for, the line
+  starts `the pool may get too few placement groups for good`. The control plane has just started, changed its leader or lost touch with the
+  nodes, and goes on without a node that says nothing for 5 seconds. If that node is down and is to come back with new drives, start it first.
+
+Of each kind the line names 8 nodes or drives and counts the others. A pool that needs more nodes than there are is refused with `too few
+failure domains`, whatever is still to join: waiting does not help.
 
 To go on without a drive that hangs or stays held, make the pool by hand with the count the finished cluster needs, the
 smallest power of two that is at least 100 × drives ÷ copies: `rock-solid pool 1 -ctl $CTL -preset rep3 -pg-count 512`
