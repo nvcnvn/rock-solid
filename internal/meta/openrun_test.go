@@ -4,7 +4,6 @@ import (
 	"errors"
 	"fmt"
 	"slices"
-	"strings"
 	"testing"
 
 	"go.etcd.io/raft/v3/raftpb"
@@ -877,9 +876,9 @@ func TestAnOrphanIsFreedAfterARunWhoseLeaderKeptFailing(t *testing.T) {
 // An answer the clients never see leaves its call open past the quiet period, which fails the run
 // the open, cut-off and fuzzed runs share.
 func TestADroppedAnswerFailsTheOpenRun(t *testing.T) {
-	r := newOpenRun(t, 1, regPlants{}, slewedClocks)
-	r.calls.Drop = 5
-	if err := r.run(); err == nil || !strings.Contains(err.Error(), "unanswered") {
-		t.Fatalf("a run with an answer dropped: %v", err)
-	}
+	scan(t, 1, seeds.For(300, 300), "an answer dropped", "unanswered", func(seed uint64) error {
+		r := newOpenRun(t, seed, regPlants{}, slewedClocks)
+		r.calls.Drop = 5
+		return r.run()
+	})
 }

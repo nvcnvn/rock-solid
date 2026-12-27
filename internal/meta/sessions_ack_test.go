@@ -5,17 +5,8 @@ import (
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
+	"github.com/nvcnvn/rock-solid/internal/core"
 )
-
-// Seed 11266 of the session run: the leader fences session 3 in version 1, and half a second
-// later, before any node acknowledged it, stands still for 3.6 s, so the session leaves the table
-// more than a heartbeat interval of leased time after the fence; the count restarts at the stall's
-// end (TestSeed11266StillStallsAcrossTheAckRound).
-func TestAStallSpanningTheAcknowledgmentRoundRestartsItsCount(t *testing.T) {
-	if err := sessionRun(t, 11266, sessionPlants{}, clientPlants{}, "", nil); err != nil {
-		t.Fatal(err)
-	}
-}
 
 // Seed 16488 of the session run: a client that died starts its session at a failover, the run
 // hands out its start at the commit's answer and the leader starts the session's dead_wait at its
@@ -32,7 +23,19 @@ func TestADeadClientsSessionStartedAtAFailoverIsFencedInTime(t *testing.T) {
 // fence. The new leader's failover grace for disk 5, which it never heard, starts at its first
 // step, after the stall, so the fence is acknowledged and the session leaves the table within
 // MoveAfter, a heartbeat and node_down_after of that step, plus the detector's next check.
+// With its grace 5 s late (the lateGrace plant), the session's locks outstay that.
 func TestALeaderStalledAcrossItsLeaseStartAcknowledgesAFenceWithinTheGraceFromItsFirstStep(t *testing.T) {
+	const bound = MoveAfter + chunkstore.RetryAfter + chunkstore.NodeDownAfter + 2*sec
+	if took := stalledAckTime(t, sessionPlants{}, bound); took > bound {
+		t.Errorf("the session is still in the table %v after the new leader's first step", took)
+	}
+	if took := stalledAckTime(t, sessionPlants{lateGrace: true}, bound); took <= bound {
+		t.Errorf("with the grace 5 s late the session left the table after %v, within its bound", took)
+	}
+}
+
+// stalledAckTime is how long after its first step the new leader takes the fenced session out of the table, or a time past bound.
+func stalledAckTime(t *testing.T, pl sessionPlants, bound core.Tick) core.Tick {
 	r := newCtlRun(t)
 	id := r.startSessions(1)[0].id
 	hear := func(nodes uint32) {
@@ -50,11 +53,12 @@ func TestALeaderStalledAcrossItsLeaseStartAcknowledgesAFenceWithinTheGraceFromIt
 		r.sessStep()
 	}
 	r.failover()
+	r.ctl.plant = pl
 	r.tick(5 * sec)
 	first := r.now
 	for i := 0; slices.ContainsFunc(r.ctl.SessionTable().Sessions, func(e SessionEntry) bool { return e.ID == id }); i++ {
-		if r.now-first > MoveAfter+chunkstore.RetryAfter+chunkstore.NodeDownAfter+2*sec {
-			t.Fatalf("session %d is still in the table %+v %v after the new leader's first step", id, r.ctl.SessionTable(), r.now-first)
+		if r.now-first > bound {
+			break
 		}
 		if i%10 == 0 {
 			hear(4)
@@ -62,13 +66,5 @@ func TestALeaderStalledAcrossItsLeaseStartAcknowledgesAFenceWithinTheGraceFromIt
 		r.sessStep()
 		r.tick(sec / 10)
 	}
-}
-
-// A new leader whose failover grace runs 5 s late keeps a dead client's locks past their bound in
-// one of the first 430 seeds of the seeded run, which only the grace's window, counted from the
-// lease start or the later first step, catches; about 1.2% of seeds do.
-func TestALateFailoverGraceKeepsADeadClientsLocksPastTheirBound(t *testing.T) {
-	if !breaksWithin(t, 430, sessionPlants{lateGrace: true}, clientPlants{}, invLocksFree) {
-		t.Errorf("430 seeds broke no %q with the failover grace 5 s late", invLocksFree)
-	}
+	return r.now - first
 }

@@ -9,6 +9,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/sim"
 	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
 
@@ -21,7 +22,7 @@ const replacedWithin = chunkstore.NodeDownAfter + 10*sec
 // is on another node replacedWithin after that and after the faults. With unreported, its node
 // leaves the halt out of its reports.
 func lostLogRun(t *testing.T, seed uint64, unreported bool) error {
-	rng := rand.New(rand.NewPCG(seed, 11))
+	rng := rand.New(rand.NewPCG(sim.Salted(seed), 11))
 	r, in := poolRun(t)
 	within := func(d core.Tick) core.Tick { return core.Tick(rng.Int64N(int64(d/sec)+1)) * sec }
 	g := &r.ctl.ShardMap().Groups[1]

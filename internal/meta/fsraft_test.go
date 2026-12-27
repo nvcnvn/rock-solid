@@ -6,7 +6,6 @@ import (
 	"maps"
 	"math/rand/v2"
 	"slices"
-	"strings"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -46,9 +45,9 @@ func fsRaftRun(t testing.TB, seed uint64, sp statePlants, resetRoot bool, only s
 // count of Txns before it: each is answered once its round settles, by an error if its replica was
 // deposed, or forgotten if that replica restarted.
 func fsRaftRunCalls(t testing.TB, seed uint64, sp statePlants, resetRoot bool, only string, calls *sim.Calls) error {
-	rng := rand.New(rand.NewPCG(seed, 1))
-	tw := rand.New(rand.NewPCG(seed, 3))
-	lr := rand.New(rand.NewPCG(seed, 4))
+	rng := rand.New(rand.NewPCG(sim.Salted(seed), 1))
+	tw := rand.New(rand.NewPCG(sim.Salted(seed), 3))
+	lr := rand.New(rand.NewPCG(sim.Salted(seed), 4))
 	c := newGroup(t, 3, false)
 	c.elect()
 	plant := func() {
@@ -451,32 +450,27 @@ func TestTheFilesystemWorkloadKeepsItsInvariantsAcrossElections(t *testing.T) {
 }
 
 // Each plant, a replay record ignored, a failed check that is not final stored as the request's
-// result, no mark kept of the records dropped and the root's creation without its check, breaks its invariant within about 5 ÷ the
-// share of 500 seeds that catch it: 500, 200 and 499.
+// result, no mark kept of the records dropped and the root's creation without its check, breaks its invariant.
 func TestFilesystemPlantsAreCaughtAcrossElections(t *testing.T) {
 	for _, p := range []struct {
 		sp        statePlants
 		resetRoot bool
 		inv       string
-		seeds     uint64
+		n         int
 	}{
-		{statePlants{replayIgnored: true}, false, invReplay, 5},
-		{statePlants{nonFinalStored: true}, false, invReplay, 5},
-		{statePlants{noMark: true}, false, invReplay, 5},
-		{statePlants{}, true, invInodeNew, 5},
+		{statePlants{replayIgnored: true}, false, invReplay, seeds.For(300, 300)},
+		{statePlants{nonFinalStored: true}, false, invReplay, seeds.For(300, 300)},
+		{statePlants{noMark: true}, false, invReplay, seeds.For(300, 300)},
+		{statePlants{}, true, invInodeNew, seeds.For(499, 500)},
 	} {
-		caught := false
-		for seed := uint64(1); seed <= p.seeds && !caught; seed++ {
-			caught = fsRaftRun(t, seed, p.sp, p.resetRoot, p.inv) != nil
-		}
-		if !caught {
-			t.Errorf("plant %+v, root reset %v passed %d seeds", p.sp, p.resetRoot, p.seeds)
-		}
+		scan(t, 1, p.n, fmt.Sprintf("plant %+v, root reset %v", p.sp, p.resetRoot), "", func(seed uint64) error {
+			return fsRaftRun(t, seed, p.sp, p.resetRoot, p.inv)
+		})
 	}
 }
 
 func TestADroppedAnswerFailsTheFilesystemRun(t *testing.T) {
-	if err := fsRaftRunCalls(t, 1, statePlants{}, false, "", &sim.Calls{Drop: 1}); err == nil || !strings.Contains(err.Error(), "unanswered") {
-		t.Fatalf("a run with an answer dropped: %v", err)
-	}
+	scan(t, 1, seeds.For(300, 300), "an answer dropped", "unanswered", func(seed uint64) error {
+		return fsRaftRunCalls(t, seed, statePlants{}, false, "", &sim.Calls{Drop: 1})
+	})
 }

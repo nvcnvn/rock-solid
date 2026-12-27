@@ -10,6 +10,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/raftshard"
+	"github.com/nvcnvn/rock-solid/internal/sim"
 	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
 
@@ -347,7 +348,7 @@ func (r *sizeRun) missed(l int) string {
 }
 
 func newSizeRun(t *testing.T, seed uint64) *sizeRun {
-	rng := rand.New(rand.NewPCG(seed, 553))
+	rng := rand.New(rand.NewPCG(sim.Salted(seed), 553))
 	voters := 1 + 2*min(1, rng.IntN(3))
 	r := &sizeRun{hostRun: newHostGroupWith(t, voters, ctlLogConfig(), func(r *hostRun) { r.renewing = true }), rng: rng, voters: make([]sizeVoter, voters)}
 	for i := range r.voters {

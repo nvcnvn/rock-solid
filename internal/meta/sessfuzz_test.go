@@ -47,7 +47,7 @@ func (f *sessFuzzer) pool(r *ctlRun, in *ControlInputs) *ControlInputs {
 // register registers the fuzzer's invariant for a run at seed, which draws its messages.
 func (f *sessFuzzer) register(inv *sim.Invariants, seed uint64) {
 	if f != nil {
-		f.rng, f.err = rand.New(rand.NewPCG(seed, 14)), nil
+		f.rng, f.err = rand.New(rand.NewPCG(sim.Salted(seed), 14)), nil
 		inv.Register(invFuzzRenews, func() error { return f.err })
 	}
 }

@@ -935,9 +935,9 @@ func TestAPurgersStateCountsPendingEntriesAndTheTimeSinceItMoved(t *testing.T) {
 }
 
 func TestADroppedAnswerFailsThePurgeRun(t *testing.T) {
-	r := newPurgeRun(t, 1, purgePlants{}, false, slewedClocks)
-	r.calls.Drop = 5
-	if err := r.run(); err == nil || !strings.Contains(err.Error(), "unanswered") {
-		t.Fatalf("a run with an answer dropped: %v", err)
-	}
+	scan(t, 1, seeds.For(300, 300), "an answer dropped", "unanswered", func(seed uint64) error {
+		r := newPurgeRun(t, seed, purgePlants{}, false, slewedClocks)
+		r.calls.Drop = 5
+		return r.run()
+	})
 }

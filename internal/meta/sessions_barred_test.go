@@ -6,6 +6,7 @@ import (
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/sim"
 	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
 
@@ -296,7 +297,7 @@ func TestADeadStorageNodeEndsTheWaitForAnIncarnation(t *testing.T) {
 func restartRun(t *testing.T, seed uint64, p sessionPlants) error {
 	const step, healthyFor, loopsFor = sec / 2, 240 * sec, 300 * sec
 	r := newBarredRun(t, p)
-	rng := rand.New(rand.NewPCG(seed, 19))
+	rng := rand.New(rand.NewPCG(sim.Salted(seed), 19))
 	upTo := func(d core.Tick) core.Tick { return core.Tick(rng.IntN(int(d/step)+1)) * step }
 	lags := func(d core.Tick) {
 		for n := range r.lag {
@@ -370,16 +371,9 @@ func TestOnlyADaemonThatKeepsRestartingIsEvicted(t *testing.T) {
 	})
 }
 
-func TestPlantedEvictionBugsFailTheRestartRun(t *testing.T) {
-	for _, p := range []sessionPlants{{evictBarred: true}, {barEachRestart: true}} {
-		caught := false
-		for seed := uint64(0); seed < 60 && !caught; seed++ {
-			caught = restartRun(t, seed, p) != nil
-		}
-		if !caught {
-			t.Errorf("evictBarred %v, barEachRestart %v: no seed failed", p.evictBarred, p.barEachRestart)
-		}
-	}
+// An eviction that excuses a daemon at each of its restarts, which few seeds show, is TestADaemonThatKeepsRestartingIsEvicted's.
+func TestAnEvictionTakenWhateverTheWaitFailsTheRestartRun(t *testing.T) {
+	scan(t, 0, seeds.For(244, 300), "evictBarred", "", func(seed uint64) error { return restartRun(t, seed, sessionPlants{evictBarred: true}) })
 }
 
 // Restarts long apart are not in a row: a daemon restarted maxRestarts times before, each acknowledged
