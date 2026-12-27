@@ -116,7 +116,7 @@ func TestAnUnreadableHeadBlockOfASlotSegmentOpens(t *testing.T) {
 	for _, c := range []struct {
 		first, last uint32
 		torn        bool
-	}{{0, 0, false}, {1, 1, false}, {0, 1, false}, {0, 1, true}, {1, 1, true}} {
+	}{{0, 0, false}, {1, 1, false}, {0, 1, false}, {0, 0, true}, {0, 1, true}, {1, 1, true}} {
 		t.Run(fmt.Sprintf("blocks %d to %d, torn %v", c.first, c.last, c.torn), func(t *testing.T) {
 			h := slotHarness(t, 4096, 8, testConfig(0))
 			h.put(disklog.Hot, h.write(1, 1, 1))
@@ -136,9 +136,11 @@ func TestAnUnreadableHeadBlockOfASlotSegmentOpens(t *testing.T) {
 			if c.torn {
 				torn = bytes.Clone(h.read(land[0], 1))
 				h.refuseLost = true
-				if res := h.recover(disklog.ModeOpen); res.err == nil || !bytes.Equal(torn, h.read(land[0], 1)) {
-					t.Fatalf("recovery: %v; want the caller asked, and nothing written once it refuses", res.err)
+				res := h.recover(disklog.ModeOpen)
+				if asked := c.last == 1; asked != (res.err != nil) || asked && !bytes.Equal(torn, h.read(land[0], 1)) {
+					t.Fatalf("recovery: %v; want the caller asked only with a segment to prove, and nothing written once it refuses", res.err)
 				}
+				h.refuseLost = false
 				h.crashLanding()
 			}
 			res := h.recover(disklog.ModeOpen)
