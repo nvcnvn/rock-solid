@@ -227,7 +227,7 @@ deployed. What follows the colon says what each node waits for:
 - `node 11 waits for /dev/sdb, which is mounted at /mnt/old`: something else holds the drive, and the pool waits until it lets go. If the
   drive belongs to the node, stop the holder. If it is the wrong drive, take it off the node's devices and restart the
   node. See [A drive that something else holds](#a-drive-that-something-else-holds). The mount point can be pasted into bash or zsh as it
-  is, `$'...'` too. One too long for the line is only in the node's log.
+  is, `$'...'` too. One the line has no room for is only in the node's log.
 - `node 11 waits for /dev/sdb, which something else holds`, with no more after it: the node still looks for the holder, a few seconds after its
   start. Run the command again to read what it found. If the line stays so for a minute, the search is stuck on
   a mount that does not answer, so look [on the host itself](#a-drive-that-something-else-holds).

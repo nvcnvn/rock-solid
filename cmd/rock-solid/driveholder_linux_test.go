@@ -194,6 +194,9 @@ func TestALongMountPointIsNamedWholeOrNotAtAll(t *testing.T) {
 		t.Errorf("%d mount points given whole and %d left out, want 300 of each", whole, left)
 	}
 	long := "/dev/" + strings.Repeat("long/", 100) + "end"
+	if held := heldDrive("/dev/"+strings.Repeat("d", 240), heldMounted+"/mnt/old"); strings.Contains(held, "too long") || !strings.HasSuffix(held, heldFar) {
+		t.Errorf("a short mount point with no room beside a long path prints as %q", held)
+	}
 	for _, by := range []string{heldUnseen, heldMounted + "/mnt/old"} {
 		if held := heldDrive(long, by); !strings.HasPrefix(held, "...") || !strings.Contains(held, "/end, which ") || len(held) > maxHolder {
 			t.Errorf("a drive's path of %d bytes prints as %q", len(long), held)

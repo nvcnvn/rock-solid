@@ -23,11 +23,11 @@ const (
 	heldUnseen = heldUnsaid + " that this daemon cannot see (a mount or a process of the host, swap, another container, or a killed daemon's last I/O)"
 	// heldMounted precedes the mount point of a held drive, heldFar replaces the two where the report has no room for them.
 	heldMounted = "which is mounted at "
-	heldFar     = "which is mounted at a path too long to show here (its node's log has it)"
+	heldFar     = "which is mounted, with no room here to show where (its node's log has it)"
 )
 
 // heldDrive is the drive at path and by, what holds it, for the control-plane leader's refusal of a pool. A mount point that does not fit
-// is left out, as the first part of it may be another directory, and a path of the drive that does not shows only its end, after dots.
+// beside the path is left out, as the first part of it may be another directory, and a path of the drive that does not shows only its end, after dots.
 func heldDrive(path, by string) string {
 	path = printable(path)
 	if len(path)+len(", ")+len(by) > maxHolder && strings.HasPrefix(by, heldMounted) {
