@@ -28,7 +28,7 @@ func holderOf(t *testing.T, path string) string {
 	return heldDrive(path, driveHolders(t.Context(), []string{path})[0])
 }
 
-// openIn starts name, a copy of sleep, with files open, until the test ends, and returns its process ID.
+// openIn starts name, a sleep, with files open, until the test ends, and returns its process ID.
 func openIn(t *testing.T, name string, files ...*os.File) int {
 	t.Helper()
 	cmd := exec.Command(name, "120")
@@ -54,10 +54,20 @@ func openFile(t *testing.T, path string) *os.File {
 // The control characters a holder gave its own name reach neither the log nor the operator's terminal.
 func TestAHoldersNameIsPrintable(t *testing.T) {
 	dir := t.TempDir()
-	path, sleep := filepath.Join(dir, "dev-a"), filepath.Join(dir, "x\x1b[2J\ny")
-	sh(t, "cp", "/bin/sleep", sleep)
+	path, shell := filepath.Join(dir, "dev-a"), filepath.Join(dir, "x\x1b[2J\ny")
+	// Not a copy of sleep: where the coreutils are one program, it goes by the name it is run under and ends at once.
+	sh(t, "cp", "/bin/sh", shell)
 	f := openFile(t, path)
-	pid := openIn(t, sleep, f)
+	cmd := exec.Command(shell, "-c", "read x")
+	cmd.ExtraFiles = []*os.File{f}
+	if _, err := cmd.StdinPipe(); err != nil {
+		t.Fatal(err)
+	}
+	if err := cmd.Start(); err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { _ = cmd.Process.Kill(); _ = cmd.Wait() })
+	pid := cmd.Process.Pid
 	_ = f.Close()
 	want, got := fmt.Sprintf(`%s, which is open in process %d ("x\x1b[2J\ny")`, path, pid), ""
 	if !within(10*time.Second, func() bool { got = holderOf(t, path); return got == want }) {
