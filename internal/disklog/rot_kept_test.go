@@ -109,6 +109,22 @@ func TestRaftEntriesOneStartReplayedAreReplayedByTheNext(t *testing.T) {
 	}
 }
 
+// LSN 3 is a chunk of zeros in a slot, a block of which fails its reads from now on, and reads as zeros so. It is as bad as a rotted one: the
+// header of LSN 6 has to go on proving LSN 3, or the next start ends the log before the Raft entries of LSN 4.
+func TestASlotOfZerosWithABlockThatFailsKeepsItsProof(t *testing.T) {
+	zeros := func(h *harness) disklog.Item { return h.whole(3, 3, make([]byte, core.ChunkSize)) }
+	h, _ := keptByATornRound(t, zeros, raftItem(9), writeItem(6), true)
+	slot := h.log.SlotsInUse(nil)[0]
+	h.disk.FlipBit(slot, 7, 1) // keptByATornRound rotted it
+	h.failReads(slot + 5)
+	for start := 1; start <= 3; start++ {
+		if res := h.recover(disklog.ModeOpen); res.err != nil || !ownsRaft(res, 9) || res.durable != 4 || len(res.lostRecords) != 0 {
+			t.Fatalf("start %d: %v; want LSN 1 to 4, the Raft entries of LSN 4 among them", start, res)
+		}
+		h.crashLanding()
+	}
+}
+
 // LSN 4 is a chunk write whose header rotted in its LSN. The first start calls it lost, so the disk's word proves no write absent, and
 // every later one does too (#559).
 func TestAWriteOneStartCalledLostIsCalledLostByTheNext(t *testing.T) {
