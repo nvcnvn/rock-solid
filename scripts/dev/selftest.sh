@@ -7,6 +7,8 @@ t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
 # The tests are of the Mac's tools on any machine; cloud-selftest.sh turns them into a cloud session's for itself.
 export RS_DEV_HOSTS=$t/none RS_DEV_CLOUD=
+# git's cleanup in the background packs a scratch repository's objects away beneath a clone of it, which then fails.
+export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=maintenance.auto GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=gc.auto GIT_CONFIG_VALUE_1=0
 # Two at a time, the longest (lane's) first, beside the rest in turn: more would race the tests that time
 # background processes with sleeps.
 # lane.py batch needs git 2.45, which cloud machines and the laptop lack, and only the Mac runs it. The gate's machine has it, and must run the test.

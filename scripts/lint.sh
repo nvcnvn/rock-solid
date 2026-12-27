@@ -129,6 +129,8 @@ script_test seeds-full-due-test.sh 'scripts/seeds-full-due*' scripts/seeds.sh sc
 # The queued tests, LINT_JOBS (3) at a time, each one's output shown whole after the last ends.
 if [ ${#script_tests[@]} -gt 0 ]; then
 	logs=$(mktemp -d)
+	# git's cleanup in the background packs a scratch repository's objects away beneath a clone of it, which then fails.
+	export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=maintenance.auto GIT_CONFIG_VALUE_0=false GIT_CONFIG_KEY_1=gc.auto GIT_CONFIG_VALUE_1=0
 	echo "lint: ${#script_tests[@]} script tests, ${LINT_JOBS:-3} at a time: ${script_tests[*]}"
 	printf '%s\n' "${script_tests[@]}" | xargs -P "${LINT_JOBS:-3}" -I{} bash -c \
 		'l=$2/${1//\//_}; s=$SECONDS; rc=0; "scripts/$1" </dev/null >"$l.log" 2>&1 || rc=$?; echo "$rc $((SECONDS - s))" >"$l.rc"' _ {} "$logs"
