@@ -267,6 +267,40 @@ func TestAfterAStandstillOtherCommandsKnowTheNodesYet(t *testing.T) {
 	}
 }
 
+// A drive whose log the record refuses, as a clone of another node's disk or another cluster's drive has, opened while no voter led. The new
+// leader waits for it only until its node reports, though the record never takes it.
+func TestADriveWhoseLogIsRefusedHoldsNoPoolBackPastItsNodesReport(t *testing.T) {
+	r := newVoters(t)
+	r.failing = true
+	l := r.leading()
+	hear := func() {
+		for i := range r.hs {
+			for n := uint32(2); n <= 4 && !r.down[i]; n++ {
+				r.reportAt(i, drives(n, 1, 1))
+			}
+			if !r.down[i] {
+				cloned := drives(5, 1, 1)
+				cloned.Opened[0].Log = drives(2, 1, 1).Opened[0].Log
+				cloned.Opened = append(cloned.Opened, OpenedDisk{Device: 1, Log: 0x9999, Blocks: 1 << 20})
+				r.reportAt(i, cloned)
+			}
+		}
+	}
+	for range heardWithin/StepInterval + 1 {
+		hear()
+		r.run(StepInterval)
+	}
+	l = r.nextLead(l, hear)
+	if no := r.newPool(l, 1); !strings.Contains(no, "1 drive of node 5 just opened") {
+		t.Errorf("before node 5 reports: refused %q", no)
+	}
+	r.run(StepInterval)
+	hear()
+	if no := r.newPool(l, 2); no != "" {
+		t.Errorf("once node 5 reported: refused %q", no)
+	}
+}
+
 // No node reaches a voter for a while, though its loop runs on and the other voters speak with it; or a node of its own machine still does, and
 // the others do not. Nodes 2 to 4 are back first, each at its own time, and node 5, which has four new drives, last, as its connection tried
 // again last. No pool is made in between, however long the cut was; one is made once node 5's drives joined.
