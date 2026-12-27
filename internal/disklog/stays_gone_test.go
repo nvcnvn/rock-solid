@@ -54,6 +54,48 @@ var unseenNewest = map[string]func(h *harness, at map[uint64]core.LBA) (heal fun
 	},
 }
 
+// As above, and the power goes in each of the first two starts, at any of their writes or flushes, any one of the blocks not yet flushed landing. Whatever
+// they left, the third start opens, and what it says of LSN 5 each later one says.
+func TestWhatAStartOpenedWithoutNeverComesBackAfterCutStarts(t *testing.T) {
+	for kind, fault := range unseenNewest {
+		for _, lanes := range []string{"hhhhh", "hhchc"} {
+			t.Run(kind+"/"+lanes, func(t *testing.T) {
+				p := placesLog{depth: 1, lanes: lanes}
+				h, _ := p.build(t)
+				hurt := func() { fault(h, p.at) }
+				cuts, gone := 0, 0
+				for _, one := range h.cutOnce(h.image(nil), hurt) {
+					for _, two := range h.cutOnce(one.im, hurt) {
+						for _, healed := range []bool{false, true} {
+							cuts++
+							h.load(two.im)
+							heal := fault(h, p.at)
+							if healed {
+								heal()
+							}
+							third := h.reopen()
+							h.put(disklog.Hot, h.chunkWrite(90, 0, 1, 90))
+							heal()
+							if !third.holds(4) {
+								gone++
+								h.openWithout(4, 90, 1)
+							} else if res := h.recover(disklog.ModeOpen); res.err != nil || !res.holds(4) || !res.holds(90) {
+								t.Errorf("start 4: %v; want LSN 5, which start 3 replayed, and the write since", res)
+							}
+							if t.Failed() {
+								t.Fatalf("start 1 cut at %s, start 2 at %s, start 3 healed %v: %v", one.how, two.how, healed, third)
+							}
+						}
+					}
+				}
+				if cuts < 6 || gone == 0 {
+					t.Fatalf("%d ways to cut two starts, %d without LSN 5", cuts, gone)
+				}
+			})
+		}
+	}
+}
+
 // openWithout starts the disk three times more: each opens with the writes of chunks from first on and not with chunk gone's.
 func (h *harness) openWithout(gone, first uint32, writes int) {
 	h.t.Helper()
