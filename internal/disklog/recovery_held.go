@@ -27,20 +27,21 @@ type heldRecord struct {
 // write.
 func (r *Recovery) unsure(d *DecodedRecord) bool {
 	lsn := d.Record.LSN
-	return !r.gapped && lsn >= r.expected && r.passes(lsn) && !(r.trustTorn && lsn > r.expected) && (d.Layout.SlotBlocks > 0 || d.rot || d.rebuilt) &&
+	return !r.gapped && lsn >= r.expected && r.passes(lsn, true) && !(r.trustTorn && lsn > r.expected) && (d.Layout.SlotBlocks > 0 || d.rot || d.rebuilt) &&
 		lsn > r.maxDurable && lsn > r.manifestPos.LSN && lsn+uint64(r.cfg.CommitDepth) > r.maxKnown
 }
 
 // waits reports a record replay holds to read past it: one unsure, or one past a missing LSN no
 // header found so far vouches for, which a later header may yet show lost rather than torn.
 func (r *Recovery) waits(d *DecodedRecord) bool {
-	return r.unsure(d) || !r.gapped && !r.passes(d.Record.LSN)
+	return r.unsure(d) || !r.gapped && !r.passes(d.Record.LSN, false)
 }
 
-// passes reports that every LSN missing before found record lsn is vouched for, as all but the last commit_depth-1 are.
-func (r *Recovery) passes(lsn uint64) bool {
+// passes reports that every LSN missing before found record lsn is vouched for, as all but the last commit_depth-1 are, or, with gone, given
+// up by an earlier start, which only a scan to the end of every lane settles.
+func (r *Recovery) passes(lsn uint64, gone bool) bool {
 	for g := max(r.expected, lsn-min(lsn, uint64(r.cfg.CommitDepth)-1)); g < lsn; g++ {
-		if !r.vouched(g) {
+		if !r.vouched(g) && !(gone && r.gaveUp(g)) {
 			return r.oneWord && r.vouched(r.expected)
 		}
 	}
