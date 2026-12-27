@@ -187,12 +187,16 @@ func TestTheOperatorsCommandLineOverTCP(t *testing.T) {
 	if err := node3.Process.Kill(); err != nil {
 		t.Fatal(err)
 	}
+	// A balance move may have made a member of these disks a leaving one before the kill, while they are still up; a refill does once they
+	// are marked down, and the declaration is refused until every PG has them so.
+	kept := false
 	if !within(150*time.Second, func() bool {
-		return onLeader(t, p, func(_ *core.Context, c *meta.Control) bool {
-			return slices.ContainsFunc(members(c), func(m chunkstore.Member) bool { return onDead(m) && m.Leaving })
-		})
+		ms := onLeader(t, p, func(_ *core.Context, c *meta.Control) []chunkstore.Member { return members(c) })
+		refilled := func(m chunkstore.Member) bool { return m.Leaving && m.Mark == chunkstore.MarkDown }
+		kept = kept || slices.ContainsFunc(ms, func(m chunkstore.Member) bool { return onDead(m) && refilled(m) })
+		return kept && !slices.ContainsFunc(ms, func(m chunkstore.Member) bool { return onDead(m) && !refilled(m) })
 	}) {
-		t.Fatalf("no PG kept a dead disk of %v as a leaving member; members %+v", dead, onLeader(t, p, func(_ *core.Context, c *meta.Control) []chunkstore.Member { return members(c) }))
+		t.Fatalf("no PG refilled the dead disks %v and kept one as a leaving member, or some did not refill; members %+v", dead, onLeader(t, p, func(_ *core.Context, c *meta.Control) []chunkstore.Member { return members(c) }))
 	}
 	for _, id := range dead {
 		if code, said := admin(p, "disk", "lost", fmt.Sprint(id)); code != 0 || !strings.Contains(said, fmt.Sprintf("disk %d declared lost", id)) {
