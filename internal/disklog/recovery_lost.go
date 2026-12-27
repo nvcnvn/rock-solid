@@ -363,10 +363,12 @@ func (r *Recovery) pieceAt(seg, block uint32) uint64 {
 // The last sector of a dead header over a long one (deadEnds) follows once its first is flushed.
 // The first sure of them lie where this start read the header of the lost record, and are flushed before those that lie where it only may have:
 // a power cut that landed one of these alone would leave the record to read well beside a dead header naming it (strayDead).
+// The headers set right go first of all: a mark changes the first sector and the parity of a header, and landing in part over one with another
+// sector damaged it would leave a header no start can read, and its writes neither replayed nor in doubt.
 func (r *Recovery) settle(ctx *core.Context, sure int, out *Output) {
+	r.healing = r.healHeaders(r.phase == recLost)
 	r.phase = recErase
-	r.healing = r.healHeaders()
-	r.markQueue = append(append(r.markQueue[:0], r.healing...), r.dead...)
+	r.markQueue = append(r.markQueue[:0], r.dead...)
 	r.eraseLeft = 0
 	for _, f := range r.erase {
 		if f.mark != nil {
@@ -377,11 +379,16 @@ func (r *Recovery) settle(ctx *core.Context, sure int, out *Output) {
 	}
 	r.marksLeft = nil
 	if sure > 0 && sure < len(r.dead) {
-		sure += len(r.healing)
 		r.markQueue, r.marksLeft = r.markQueue[:sure:sure], [][]foundHeader{r.markQueue[sure:]}
 	}
 	if len(r.deadEnds) > 0 {
 		r.marksLeft = append(r.marksLeft, r.deadEnds)
+	}
+	if len(r.healing) > 0 {
+		if len(r.markQueue) > 0 {
+			r.marksLeft = slices.Insert(r.marksLeft, 0, r.markQueue)
+		}
+		r.markQueue = slices.Clone(r.healing)
 	}
 	r.writeMarks(ctx, out)
 }

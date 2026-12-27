@@ -332,15 +332,16 @@ func (r *Recovery) rebuilds(b []byte, pos uint32, seq uint64) bool {
 	return ok
 }
 
-// healHeaders is the blocks of the headers set right, but for one recovery writes over. It writes them back: a read of a record's
-// data takes its header's length from the first sector, and one more damaged sector would cost the header. It is none while the
-// caller has yet to prove a slot segment, as a failed open writes nothing.
-func (r *Recovery) healHeaders() []foundHeader {
-	if len(r.unproven) > 0 {
+// healHeaders is the blocks of the headers set right, but for one recovery erases or writes a dead header over. It writes them back: a read of a
+// record's data takes its header's length from the first sector, and one more damaged sector would cost the header. It is none while the
+// caller has yet to prove a slot segment (asked), as a failed open writes nothing.
+func (r *Recovery) healHeaders(asked bool) []foundHeader {
+	if len(r.unproven) > 0 && !asked {
 		return nil
 	}
 	return slices.DeleteFunc(r.healing, func(f foundHeader) bool {
 		over := func(e foundHeader) bool { return e.segment == f.segment && e.block == f.block }
-		return r.segs[f.segment].state != segUsed || slices.ContainsFunc(r.erase, over) || slices.ContainsFunc(r.dead, over)
+		erased := func(e foundHeader) bool { return over(e) && e.mark == nil }
+		return r.segs[f.segment].state != segUsed || slices.ContainsFunc(r.erase, erased) || slices.ContainsFunc(r.dead, over)
 	})
 }
