@@ -35,7 +35,7 @@ func (r *Recovery) isLost(lsn uint64) bool {
 // lostUnknown reports a lost record that may have named chunks, over which the disk's word proves no write absent, so a
 // block that hides another needs no failure of its own. One of blobs alone leaves the disk's word standing.
 func (r *Recovery) lostUnknown() bool {
-	return slices.ContainsFunc(r.lost, func(l LostRecord) bool { return !l.OnlyBlobs() })
+	return slices.ContainsFunc(r.lost, func(l LostRecord) bool { return r.passUnread || !l.OnlyBlobs() })
 }
 
 // Forgets is the error of a block that failed its read and may have held the newest acknowledged record, which the log then ended before
@@ -46,6 +46,9 @@ func (r *Recovery) Forgets(rounds bool) error {
 	may := func(seg uint32) bool {
 		lane := r.segs[seg].lane // laneHot also for a segment whose header no read found
 		return lane == laneHot || lane == laneSlot && !rounds
+	}
+	if r.passUnread {
+		return nil
 	}
 	for _, l := range r.unread {
 		seg := uint32(l / core.LBA(r.sb.SegmentBlocks))
