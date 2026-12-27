@@ -47,14 +47,14 @@ func (r *Recovery) checkKept(ctx *core.Context, out *Output) bool {
 			if st == readPending || r.phase == recFailed {
 				return false
 			}
-			unread := r.unreadIn(k.seg, k.block, k.end)
+			r.unreadIn(k.seg, k.block, k.end)
 			for i := range d.Entries {
 				if e := &d.Entries[i]; e.Kind == EntrySlot {
 					pos := uint32(e.Slot) * core.BlocksPerChunk
-					unread = r.unreadIn(e.Segment, pos, pos+core.BlocksPerChunk) || unread
+					r.unreadIn(e.Segment, pos, pos+core.BlocksPerChunk)
 				}
 			}
-			if st == readBad || unread {
+			if st == readBad {
 				r.keptRot = k.lsn
 			}
 		}
