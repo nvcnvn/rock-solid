@@ -343,11 +343,29 @@ func (s *Store) passLost(ctx *core.Context) {
 		err = &disklog.CorruptError{LSN: lsn}
 	}
 	if err == nil {
+		err = s.forgets()
+	}
+	if err == nil {
 		err = s.rec.PassLost(ctx, s.replayLSN, &s.lout)
 	}
 	if err != nil {
 		s.recoveryFailed(ctx, err)
 	}
+}
+
+// forgets fails the open on a block that may have held the newest record the disk acknowledged where no lost record covers what lay there: a
+// Raft round of a replica that none halts, as a replica cannot forget a round it acknowledged, or a client write when every PG would take the
+// disk's word that it holds all it acknowledged (chunkLost).
+func (s *Store) forgets() error {
+	if s.raft != nil && s.raft.Unhalted() {
+		if err := s.rec.Forgets(true); err != nil {
+			return err
+		}
+	}
+	if s.chunkLost() == 0 {
+		return s.rec.Forgets(false)
+	}
+	return nil
 }
 
 // recoveredLog is the log a recovery opened. Past a lost record that may hold what the index

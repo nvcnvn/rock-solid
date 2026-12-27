@@ -742,6 +742,7 @@ func (h *CtlHost) logEvents(ctx *core.Context, out *CtlHostOutput) {
 			h.replayed = true
 			err = h.disk.Replayed(&ev)
 		case disklog.LostFound:
+			// Any lost record may have held the voter's round, and so may a block Recovery.Forgets names.
 			err = &disklog.CorruptError{LSN: ev.LSN}
 		case disklog.Recovered:
 			var log *disklog.Log

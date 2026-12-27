@@ -100,6 +100,8 @@ type harness struct {
 	refuseLost bool
 	// hostsRaft has the owner of every recovery refuse a log past a record lost with its header, as a store hosting Raft shards does.
 	hostsRaft bool
+	// shards are the Raft shards it hosts beside those a lost record names: it opens past no block that may have held a round of one none halts.
+	shards    []uint32
 	holdTrims bool
 }
 

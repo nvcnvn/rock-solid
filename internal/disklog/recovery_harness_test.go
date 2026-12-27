@@ -493,8 +493,8 @@ func (h *harness) recoverOnce(mode disklog.Mode, crash func(core.Action) bool) (
 				res.index.Apply(ev)
 			}
 		case disklog.LostFound:
-			if h.refuseLost || h.hostsRaft && slices.ContainsFunc(h.rec.LostRecords(), func(l disklog.LostRecord) bool { return l.Entries == nil }) {
-				h.refuseLost, res.err = false, &disklog.CorruptError{LSN: ev.LSN}
+			if err := h.refuses(ev.LSN, res.replayLSN); err != nil {
+				h.refuseLost, res.err = false, err
 				if err := h.rec.Close(&h.ctx); err != nil {
 					h.t.Fatalf("refuse the log: %v", err)
 				}
@@ -575,6 +575,28 @@ func (h *harness) recoverOnce(mode disklog.Mode, crash func(core.Action) bool) (
 	h.own = h.pool.Live()
 	h.trace = nil
 	return res, false
+}
+
+// refuses is why the owner of a recovery that passed lost records, the first of LSN first, opens no log past them, as chunkstore's Store.passLost.
+func (h *harness) refuses(first, replayLSN uint64) error {
+	lost := h.rec.LostRecords()
+	if h.refuseLost || h.hostsRaft && slices.ContainsFunc(lost, func(l disklog.LostRecord) bool { return l.Entries == nil }) {
+		return &disklog.CorruptError{LSN: first}
+	}
+	unhalted := func(owner uint32) bool {
+		return !slices.ContainsFunc(lost, func(l disklog.LostRecord) bool {
+			return slices.ContainsFunc(l.Entries, func(e disklog.Entry) bool { return e.IsRaft() && e.Owner == owner })
+		})
+	}
+	if slices.ContainsFunc(h.shards, unhalted) {
+		if err := h.rec.Forgets(true); err != nil {
+			return err
+		}
+	}
+	if !slices.ContainsFunc(lost, func(l disklog.LostRecord) bool { return l.LSN > replayLSN && !l.OnlyBlobs() }) {
+		return h.rec.Forgets(false)
+	}
+	return nil
 }
 
 // reread fires the timer recovery waits on to read a block that failed again, and reports whether it now does.

@@ -471,7 +471,7 @@ func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
 	r.doubtLater()
 	if i := r.dropsUnread(); i >= 0 && !r.lostUnknown() {
 		f := r.found[i]
-		r.fail(ctx, &UnreadError{Rule: "a block of a record past the end of the log, which no doubt covers, failed its read", LBA: r.sb.LBA(f.segment, f.block), Err: r.unreadErr}, out)
+		r.fail(ctx, &UnreadError{Rule: RulePastEnd, LBA: r.sb.LBA(f.segment, f.block), Err: r.unreadErr}, out)
 		return
 	}
 	for _, f := range r.found {

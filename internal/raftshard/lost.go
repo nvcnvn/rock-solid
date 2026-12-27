@@ -1,6 +1,10 @@
 package raftshard
 
-import "github.com/nvcnvn/rock-solid/internal/disklog"
+import (
+	"slices"
+
+	"github.com/nvcnvn/rock-solid/internal/disklog"
+)
 
 // Lose takes a record replay passed as lost at lsn, whose header holds a Raft blob of owner,
 // before the Replayed events past it. A shard on the round driver that needs it halts for good
@@ -20,6 +24,11 @@ func (h *Host) Lose(owner uint32, lsn uint64) bool {
 		}
 	}
 	return true
+}
+
+// Unhalted reports a shard that no record passed as lost halts (Lose): a round of it recovery forgot, no one would tell it of.
+func (h *Host) Unhalted() bool {
+	return len(h.shards) > 0 || slices.ContainsFunc(h.remote, func(rs remoteShard) bool { return rs.lost == 0 })
 }
 
 // skip takes a replayed blob of a shard on the round driver that it is not mailed: it is dead,

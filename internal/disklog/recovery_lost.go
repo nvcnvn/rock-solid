@@ -38,6 +38,47 @@ func (r *Recovery) lostUnknown() bool {
 	return slices.ContainsFunc(r.lost, func(l LostRecord) bool { return !l.OnlyBlobs() })
 }
 
+// Forgets is the error of a block that failed its read and may have held the newest acknowledged record, which the log then ended before
+// though a lost record had it open, nil for none; with rounds set, of one that may have held a Raft round. Once LostFound asked, the owner
+// opens past the block, which PassLost writes over, only where what it halts or holds in doubt over LostRecords covers what lay there.
+// Client writes and rounds go to the hot stream alone, and of its lanes the slot lane takes no round.
+func (r *Recovery) Forgets(rounds bool) error {
+	may := func(seg uint32) bool {
+		lane := r.segs[seg].lane // laneHot also for a segment whose header no read found
+		return lane == laneHot || lane == laneSlot && !rounds
+	}
+	for _, l := range r.unread {
+		seg := uint32(l / core.LBA(r.sb.SegmentBlocks))
+		i := slices.IndexFunc(r.holes, func(h hole) bool { return h.unread && r.sb.LBA(h.seg, h.block) == l })
+		if may(seg) && (i < 0 || r.holes[i].hi > r.durable && r.spare(i)) {
+			rule := RuleOutsideRecord
+			if slices.Contains(r.headless, seg) {
+				rule = RuleHeadBlocks
+			}
+			return &UnreadError{Rule: rule, LBA: l, Err: r.unreadErr}
+		}
+	}
+	for i := range r.found {
+		if f := &r.found[i]; f.unread && f.lsn > r.durable && may(f.segment) {
+			return &UnreadError{Rule: RulePastEnd, LBA: r.sb.LBA(f.segment, f.block), Err: r.unreadErr}
+		}
+	}
+	return nil
+}
+
+// spare reports whether hole i need not be where the lost record it is used for lay, as another place may have held that one.
+func (r *Recovery) spare(i int) bool {
+	h := r.holes[i]
+	if !h.used {
+		return true
+	}
+	was := slices.Clone(r.holes)
+	r.holes[i] = hole{lo: 1}
+	other := r.fillHole(h.lost)
+	copy(r.holes, was)
+	return other
+}
+
 // deadHeader is the first block of a record header that every read finds rotted after it landed, and LSN lsn's
 // (placeRot): a header of no entries at place at whose checksum is inverted. Past its fields it keeps the bytes of
 // was, what lay there, for a person to read.

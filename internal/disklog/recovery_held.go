@@ -284,6 +284,9 @@ func (r *Recovery) dropsUnread() int {
 // RuleOutsideRecord is the UnreadError rule of a block outside any record, which may hide one.
 const RuleOutsideRecord = "a block outside any record, which may hide one, failed its read"
 
+// RulePastEnd is the UnreadError rule of a record past the log's end a block of which failed its read, which names the record's header.
+const RulePastEnd = "a block of a record past the end of the log, which no doubt covers, failed its read"
+
 // RuleHeadBlocks is the UnreadError rule of block 1 of a segment whose block 0 failed its read too, or holds no segment header,
 // when nothing shows the segment holds no record replay needs.
 const RuleHeadBlocks = "block 1 of a segment failed its read, block 0 shows no segment header, and nothing shows the segment holds no record replay needs"
