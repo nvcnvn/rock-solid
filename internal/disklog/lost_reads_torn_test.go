@@ -1,6 +1,7 @@
 package disklog_test
 
 import (
+	"errors"
 	"slices"
 	"testing"
 
@@ -37,6 +38,27 @@ func TestAStartCutOverALostRecordThatReadsTornLosesNoRoundInFlight(t *testing.T)
 				}
 				h.crashLanding()
 			}
+		}
+	}
+}
+
+// commit_depth 2. The headers of the last three records are damaged: two fail their reads, and the third, rotted, alone shows that the first was
+// durable, which no later start could find again. The disk is refused, and the error names a block that failed its read, which the operator can
+// act on: a restart may read it, or the drive is dying.
+func TestALossNoLaterStartCanProveIsRefusedByTheBlockThatFailed(t *testing.T) {
+	for _, d := range []*tornDisk{
+		{depth: 2, acked: "ddd", together: true, lanes: "x", rot: [3]rotKind{rotUnread, rotUnread, rotSector}},
+		{depth: 2, acked: "dbd", together: true, lanes: "hc", rot: [3]rotKind{rotUnread, rotUnread, rotSector}},
+	} {
+		h, im, ok := d.build(t)
+		if !ok {
+			t.Fatal("the rounds did not go out together")
+		}
+		h.load(im)
+		res := h.recover(disklog.ModeOpen)
+		var unread *disklog.UnreadError
+		if !errors.As(res.err, &unread) || !slices.Contains(im.bad, unread.LBA) {
+			t.Errorf("%v: %v; want a refusal over one of the blocks %d", d, res, im.bad)
 		}
 	}
 }

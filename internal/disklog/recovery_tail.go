@@ -471,6 +471,10 @@ func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
 		return
 	}
 	if l := r.unprovenLost(); l != 0 && !r.markProof(l) {
+		if len(r.unread) > 0 {
+			r.fail(ctx, r.unreadError(), out)
+			return
+		}
 		r.fail(ctx, &CorruptError{LSN: l}, out)
 		return
 	}
