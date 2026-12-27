@@ -49,7 +49,7 @@ A chunk with no entry after the record can miss a write too: the record may have
 
 The price is a doubt for a sound write that starts past block 0, once its writer's entry was logged again and its first blocks were not yet, and for one whose order a lost record broke.
 
-A decision's marker after the record ends no doubt the disk had before: a decision logs its lists before its marker, and the record may have held the list that named the chunk (`TestAChunkStaysInDoubtPastADecisionWhoseListIsLost`).
+A decision's marker after the record ends no doubt the disk had before: a decision logs its lists before its marker, and the record may have held the list that named the chunk (`TestAChunkStaysInDoubtPastADecisionWhoseListIsLost`). Nor does a marker that a later start reads again, once a checkpoint passed the record: it was logged before the start that found the loss. Only a decision the disk persists after that start ends the doubt (`TestASecondStartKeepsTheDoubtOfAChunk`).
 
 In every other case the disk names the version in doubt: a gap, a decision logged after the record, a recovery or a cleaner's copy of the chunk after it. One gap remains for snapshots: a freeze is an entry of its own with no number, so the disk does not notice one lost alone and the snapshot would show later writes; no client sends a snapshot epoch yet, and one must not before the freeze is covered. Rejected: a doubt for every chunk logged after the record. Two disks past one lost record each then both doubt a chunk that one of them holds whole, and the second give-up may take the other's copy, losing an acknowledged write.
 
