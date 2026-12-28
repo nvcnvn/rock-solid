@@ -33,7 +33,7 @@ case ${1:-} in -h | --help) sed -n '2,/^[^#]/{/^#/p;}' "$0"; exit ;; esac
 . "$H/ghrun.sh"
 usage() { echo "usage: $0 [--scale M] [--range R] [--on hosted|mac] [--dry] [TEST...]" >&2; exit 2; }
 # seeds.sh reads these, and one left in the caller's environment would shrink the round.
-unset SEEDS SEEDS_FIRST SEEDS_RANGE SEEDS_SCALE SEEDS_PAST SHARD SHARDS UNITS TIMEOUT
+unset SEEDS SEEDS_FIRST SEEDS_RANGE SEEDS_SALT SEEDS_SCALE SEEDS_PAST SHARD SHARDS UNITS TIMEOUT
 scale=2 range='' on=hosted dry='' tests=''
 while [ $# -gt 0 ]; do
 	case $1 in
