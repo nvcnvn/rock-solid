@@ -2,6 +2,7 @@ package chunkstore
 
 // replicaPlants are bugs tests plant in a replica, to show that a check catches each.
 type replicaPlants struct {
+	rotsDecisions bool
 	// resendNewestFirst sends a member a lost connection's writes again newest first.
 	resendNewestFirst bool
 	// peerInOldInterval has a restarted primary peer in the interval it led before, asking for none; mergeWhileLacking, with listerOrders, merges a partial-block write on a chunk before the primary holds the version peering kept (sub-block spike M8); mergeOnDropped merges one on a version the primary mapped and peering dropped.

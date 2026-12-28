@@ -137,6 +137,14 @@ func (rr *rotRun) attach(r *primaryRun) {
 	if rr == nil {
 		return
 	}
+	if rr != nil && rr.decision != nil {
+		r.c.replicaPlants.rotsDecisions = true
+		for _, x := range r.c.reps {
+			if x != nil {
+				x.plant.rotsDecisions = true
+			}
+		}
+	}
 	rr.r, r.rot = r, rr
 	r.c.inv.Register(invLostTruly, rr.lostTruly)
 	r.c.inv.Register(invFailsByDesign, func() error { return rr.undesigned })
