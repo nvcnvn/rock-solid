@@ -188,6 +188,8 @@ type epochChecks struct {
 	listedSource map[keptAt]bool
 	// readable is each version a decision kept that its primary could serve.
 	readable map[keptAt]bool
+	// sourced is, for each version, the intervals whose decision kept it from a copy a reply held whole: each may have served it.
+	sourced map[keptAt][]uint32
 	// rcvs is the version and interval of each disk's last recovery of an acknowledged chunk, the epoch model's rcv.
 	rcvs map[diskChunk]rcvAt
 	// prims is the primary disk of each PG interval the cluster's table recorded.

@@ -6,7 +6,8 @@ const invWaitsForADisk = "no decision leaves a chunk unfound for a version no cl
 
 // waitsForADisk checks each chunk lead l's decision leaves unfound (the epoch model's property 35): once a member that vouches
 // persisted the decision of the kept version's interval or a later one, holds none of it and names nothing in doubt, some client heard OK for it or could read it, or a disk the
-// table names holds it. A decision over a give-up, or with no reply left that lists the version for the last decision, knows too little.
+// table names holds it. A decision up to the newest a reply names that kept the version from a copy a reply held whole may have served it and the copy
+// gone since: the chunk may then wait for a give-up (#590). A decision over a give-up, or with no reply left that lists the version for the last decision, knows too little.
 func (x *epochChecks) waitsForADisk(r *Replica, l *lead) {
 	_, e := r.table.entry(l.pg)
 	if e == nil || l.peer == nil || !l.peer.decided || len(e.GiveUps) > 0 {
@@ -20,7 +21,20 @@ func (x *epochChecks) waitsForADisk(r *Replica, l *lead) {
 	}
 	for _, k := range l.peer.kept {
 		ch := PoolChunk{l.pg.Pool, k.chunk}
-		if !k.unfound || x.acked[ch] >= k.kept || x.readable[keptAt{ch, k.kept}] {
+		at := keptAt{ch, k.kept}
+		if !k.unfound {
+			if slices.ContainsFunc(l.peer.replies, func(rp peerReply) bool {
+				return slices.ContainsFunc(rp.chunks, func(c ChunkPeer) bool { return c.Chunk == k.chunk && c.Whole >= k.kept })
+			}) {
+				if x.sourced == nil {
+					x.sourced = map[keptAt][]uint32{}
+				}
+				x.sourced[at] = append(x.sourced[at], l.interval)
+			}
+			continue
+		}
+		if x.acked[ch] >= k.kept || x.readable[at] ||
+			slices.ContainsFunc(x.sourced[at], func(i uint32) bool { return i <= last }) {
 			continue
 		}
 		of := func(rp *peerReply) (c ChunkPeer) {

@@ -42,14 +42,15 @@ func TestWhatEndsAVersionNeverServed(t *testing.T) {
 func TestAVersionOfAGivenUpIntervalMayHaveBeenServed(t *testing.T) {
 	t.Parallel()
 	ch := core.ChunkID{Volume: 1, Inode: 2}
-	for _, given := range []bool{false, true} {
+	for _, tc := range []struct{ given, planted bool }{{}, {given: true}, {given: true, planted: true}} {
+		given := tc.given
 		e := keepEntry(map[uint32][]uint32{43: {2, 3}})
 		if given {
 			e.Activated, e.GiveUps = 42, []GiveUp{{Interval: 42}}
 		}
-		_, got := keep(e, []peerReply{{disk: 1, decided: 41, chunks: []ChunkPeer{{Chunk: ch, Whole: v41(7), Logged: v41(7), Doubt: v41(8)}}}}, nil, nil, replicaPlants{})
-		if len(got) != 1 || got[0].kept != v41(8) || !got[0].unfound || got[0].unserved == given {
-			t.Errorf("42 given up %v: decided %+v, want 41.8 unfound, and never served unless given up", given, got)
+		_, got := keep(e, []peerReply{{disk: 1, decided: 41, chunks: []ChunkPeer{{Chunk: ch, Whole: v41(7), Logged: v41(7), Doubt: v41(8)}}}}, nil, nil, replicaPlants{unservedPlants: unservedPlants{givenUpSaysNever: tc.planted}})
+		if len(got) != 1 || got[0].kept != v41(8) || !got[0].unfound || got[0].unserved != (!given || tc.planted) {
+			t.Errorf("%+v: decided %+v, want 41.8 unfound, and never served unless given up, or planted", tc, got)
 		}
 	}
 }
