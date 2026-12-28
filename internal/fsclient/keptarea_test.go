@@ -15,7 +15,7 @@ import (
 // keptMounts has every mount of these tests that buffers writes, a scripted one's or a random run's daemon, buffer them in
 // a kept area, which checks each entry against what the machine holds: go test ./internal/fsclient -kept. A
 // successor finds the area's entries void, as one does a state of another generation.
-var keptMounts = flag.Bool("kept", false, "buffer writes in a checked kept area")
+var keptMounts = flag.Bool("kept", true, "buffer writes in a checked kept area")
 
 // area is a kept area that records what the machine does to it, beside the mount's replies and calls, in log, and checks
 // that no buffer is freed while an entry names it, no entry names bytes of a buffer freed, and no
