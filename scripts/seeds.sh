@@ -8,6 +8,7 @@
 # test name in the list, matched whole, of PACKAGE alone with one; COUNT is how many seeds of it run, whatever SEEDS and SEEDS_SCALE say.
 # SEEDS_PAST=n has a process that fails at a seed go on after it, until n of its seeds failed, and print how many it left
 # unrun then; it needs SEEDS_RANGE or SEEDS_FIRST, as a test's own first seed is not known here.
+# SEEDS_SALT=s gives every seed another run (-seeds.salt), UNITS too; unset or 0 keeps each seed's own.
 # SHARD=i SHARDS=k (default 0 and 1) run only the i-th of k contiguous parts of each test's seeds, so k
 # runs, one per i, run every seed once.
 # UNITS, lines of "package test i/k [r | first count]" as scripts/gate-plan.sh --seeds plans them, runs
@@ -240,7 +241,7 @@ if [ -n "${UNITS:-}" ]; then
 			first=$(($4 * n)) judged=${FRESH_MAIN:+1}
 		fi
 		if ! (cd "$1" && exec "$tmp/${1//\//_}.test" -test.run "^$2\$" -test.timeout "${TIMEOUT:-30m}" -seeds "$n" \
-			${first:+-seeds.first "$first"} -seeds.shard "$3" >"$out" 2>&1) || grep -q "no tests to run" "$out"; then
+			${first:+-seeds.first "$first"} ${SEEDS_SALT:+-seeds.salt "$SEEDS_SALT"} -seeds.shard "$3" >"$out" 2>&1) || grep -q "no tests to run" "$out"; then
 			cat "$out"
 			replay=$(grep -o -m1 'replay: go test .*' "$out" | cut -c9- || true)
 			if [ -n "$judged" ] && [ -n "$replay" ] && [ -n "${FRESH_MAIN:-}" ]; then
@@ -315,7 +316,7 @@ binary() {
 process() {
 	local part=$((shard * jobs + $1)) parts=$((shards * jobs)) out=$tmp/out.$1 failures=0 lo hi seed child
 	trap 'kill "$child" 2>/dev/null; exit 143' TERM
-	binary -seeds "$n" ${first:+-seeds.first "$first"} -seeds.shard "$part/$parts" >"$out" 2>&1 && return
+	binary -seeds "$n" ${first:+-seeds.first "$first"} ${SEEDS_SALT:+-seeds.salt "$SEEDS_SALT"} -seeds.shard "$part/$parts" >"$out" 2>&1 && return
 	cp "$out" "$out.last"
 	lo=$((${first:-0} + n * part / parts)) hi=$((${first:-0} + n * (part + 1) / parts))
 	while :; do
@@ -331,7 +332,7 @@ process() {
 			echo "$pkg $test: left $((hi - lo)) of $n seeds unrun after $failures failures" >>"$out"
 			return 1
 		fi
-		! binary -seeds $((hi - lo)) -seeds.first "$lo" >"$out.last" 2>&1 || return 1
+		! binary -seeds $((hi - lo)) -seeds.first "$lo" ${SEEDS_SALT:+-seeds.salt "$SEEDS_SALT"} >"$out.last" 2>&1 || return 1
 		cat "$out.last" >>"$out"
 	done
 }
