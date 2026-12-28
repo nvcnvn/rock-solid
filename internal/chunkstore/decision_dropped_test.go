@@ -349,3 +349,39 @@ func TestADecisionIsNeverTakenWithoutItsList(t *testing.T) {
 		}
 	}
 }
+
+// Y, acknowledged as 8s, is unfound: it rotted on disk 2, which lists it, and disk 1 lost a record. An operator gives the chunk up, disk 2 logs that its
+// listing ends, and the header of that record, its newest, rots before the disk hears the next interval's decision. After its restart the listing is
+// there again: the table still names the give-up, so the disk ends it once more before it answers, and Y reads from disk 1.
+func TestAGiveUpWhoseRecordRottedIsMadeAgain(t *testing.T) {
+	t.Parallel()
+	c := newUnfoundRig(t, upAs(1), upAs(2))
+	c.acked(c.ch, 9)
+	x := c.top(1, c.ch)
+	c.acked(c.ch, 8)
+	c.rotAt(1, c.ch, 0, sim.DamageRead)
+	c.loseTop(1, x)
+	c.restart(1, 2)
+	c.interval(2, 0, upAs(1), upAs(2))
+	listed := func() bool { return c.listed(1, c.ch).ListedIn != 0 }
+	if !listed() {
+		t.Fatal("disk 2 does not list Y")
+	}
+	c.s.Partition(0, 1, false)
+	c.publish(c.next(func(t *Table) {
+		_, e := t.entry(pg0)
+		e.GiveUps = []GiveUp{{Interval: 2, Drop: true, Chunks: []core.ChunkID{c.ch}}}
+		setInterval(t, pg0, 3)
+	}), false)
+	c.runFor(3 * RetryAfter)
+	c.tearNewest(2, 1, disklog.EntryDropped)
+	c.restart(2)
+	c.runFor(3 * RetryAfter)
+	if listed() {
+		t.Error("disk 2 lists Y again")
+	}
+	c.s.Heal(0, 1)
+	c.untilActive()
+	c.runFor(100 * RetryAfter)
+	c.reads("after the give-up", StatusOK, 8)
+}
