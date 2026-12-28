@@ -745,10 +745,7 @@ func (h *CtlHost) logEvents(ctx *core.Context, out *CtlHostOutput) {
 			err = h.disk.Replayed(&ev)
 		case disklog.LostFound:
 			// Any lost record may have held the voter's round, and so may a block Recovery.Forgets names.
-			if err = (&disklog.CorruptError{LSN: ev.LSN}); ev.LSN == 0 {
-				// None is lost, and of the records before the replay point a voter reads its checkpoint's alone, which the recovery knows.
-				err = h.rec.PassLost(ctx, 0, func(_, _ core.LBA) bool { return false }, &h.lout)
-			}
+			err = &disklog.CorruptError{LSN: ev.LSN}
 		case disklog.Recovered:
 			var log *disklog.Log
 			if log, err = h.rec.Log(ctx); err == nil && uint64(h.cfg.Tree.MaxPiece) > log.MaxBlobBytes() {

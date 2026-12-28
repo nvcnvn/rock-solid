@@ -219,15 +219,16 @@ func (h *harness) damaged(at core.LBA) []byte {
 }
 
 // The newest record a segment is listed with, whose blocks the index sends reads to, has a bad header, and so has the newest record of the log,
-// right behind it, for one start. Nothing is lost. The start cannot tell by the log where the live blocks end, and asks the index: the first
-// header stays as it is, and the second never comes back.
+// right behind it, for one start. Nothing is lost. Either place may be that of the newest listed, but the second header shows an LSN past the log's end: the
+// first stays as it is, and the second never comes back. Where the first reads as zeros and the second not at all, nothing says so, and the disk is refused.
 func TestARecordDroppedBehindAHeaderInUseStaysGone(t *testing.T) {
+	const refused = "unread behind zeros"
 	bad := map[string]func(h *harness, live, dropped core.LBA) (heal func()){
 		"damaged": func(h *harness, live, dropped core.LBA) func() {
 			h.wrong = map[core.LBA][]byte{live: h.damaged(live), dropped: h.damaged(dropped)}
 			return func() { clear(h.wrong) }
 		},
-		"unread behind zeros": func(h *harness, live, dropped core.LBA) func() {
+		refused: func(h *harness, live, dropped core.LBA) func() {
 			fail, wrong := h.failReads(dropped), h.readWrong(make([]byte, core.BlockSize), live)
 			return func() { fail(); wrong() }
 		},
@@ -246,7 +247,14 @@ func TestARecordDroppedBehindAHeaderInUseStaysGone(t *testing.T) {
 				h.inUse = []core.LBA{live}
 				was := bytes.Clone(h.disk.Durable(live))
 				heal := fault(h, live, placesOf(h)[last])
-				if res := h.recover(disklog.ModeOpen); res.err != nil || res.durable != last-1 {
+				res := h.recover(disklog.ModeOpen)
+				if name == refused {
+					if heal(); res.err == nil || !h.reopen().holds(4) {
+						t.Fatalf("%v; want the disk refused, and LSN %d there once it reads well", res, last)
+					}
+					return
+				}
+				if res.err != nil || res.durable != last-1 {
 					t.Fatalf("start 1: %v; want the log to end at %d", res, last-1)
 				}
 				if !bytes.Equal(h.disk.Durable(live), was) {
@@ -406,7 +414,7 @@ func TestAnIndexOlderThanTheLaneInFrontKeepsNoRecordInIt(t *testing.T) {
 }
 
 // The two newest records of a segment, whose blocks the index sends reads to, each have a header that reads as damaged for one start. Nothing is lost. By the log
-// alone the second place could hold a record past its end: the start asks the index, and writes over neither.
+// alone the second place could hold a record past its end, or the newest the manifest lists: the start writes over neither.
 func TestTwoHeadersInUseThatReadDamagedAreLeftAlone(t *testing.T) {
 	h := slotHarness(t, 1024, 12, testConfig(0))
 	for i := uint32(1); i <= 3; i++ {
@@ -690,7 +698,7 @@ func TestAWholeRecordBeforeTheProofOfALossIsNotLost(t *testing.T) {
 }
 
 // A segment the manifest lists holds two records behind the replay point, whose blocks the index sends reads to. For one start the segment's header fails its
-// reads, so the start reads the segment in full, and the second record's header reads as damaged. The start asks the index before it writes there, and leaves it.
+// reads, so the start reads the segment in full, and the second record's header reads as damaged. That is a place of an acknowledged record, and the start leaves it.
 func TestALiveHeaderOfASegmentReadInFullIsLeftAlone(t *testing.T) {
 	h := slotHarness(t, 1024, 12, testConfig(0))
 	h.put(disklog.Cold, h.chunkWrite(1, 0, 1, 1))

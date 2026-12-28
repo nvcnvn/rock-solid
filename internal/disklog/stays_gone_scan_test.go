@@ -9,7 +9,7 @@ import (
 
 // The cold lane's segment is listed with chunk 2's record, the newest there. Two rounds of commit_depth 2 were in flight behind it at a power cut, the
 // first without its data, the second whole. The start that dropped both was cut as the mark over the first had landed. At the next, for that start alone,
-// chunk 2's header reads as zeros, its data does not read, and the header of the second round reads as damaged. The mark is newer than the segment's newest, so what lies behind
+// chunk 2's header reads as zeros, and the header of the second round as damaged, its LSN among what is. The mark is newer than the segment's newest, so what lies behind
 // it is past the end of the log: the start writes over it, and it does not come back beside the write that got its LSN.
 func TestARecordDroppedBehindAMarkStaysGone(t *testing.T) {
 	cfg := testConfig(0)
@@ -33,13 +33,11 @@ func TestARecordDroppedBehindAMarkStaysGone(t *testing.T) {
 	}); !cut {
 		t.Fatal("the first start did not flush what it wrote")
 	}
-	fail := h.failReads(listed + 1)
-	h.wrong = map[core.LBA][]byte{listed: make([]byte, core.BlockSize), torn + 2: h.damaged(torn + 2)}
+	h.wrong = map[core.LBA][]byte{listed: make([]byte, core.BlockSize), torn + 2: rotted(rotted(h.disk.Durable(torn+2), 33, 1), 60, 1)}
 	if res := h.reopen(); !res.doubts(3) || res.holds(4) {
 		t.Fatalf("start 2: %v; want chunk 3 in doubt and chunk 4 gone", res)
 	}
 	h.put(disklog.Hot, h.chunkWrite(90, 0, 1, 90))
-	fail()
 	clear(h.wrong)
 	h.openWithout(4, 90, 1)
 }

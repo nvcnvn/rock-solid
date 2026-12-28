@@ -224,6 +224,7 @@ type Recovery struct {
 	scanSeq     uint64     // the sequence of the records that lie end to end from block 1 of the segment read in full
 	scanEnd     uint32     // where the last of them ends, 0 for none
 	scanEnds    []core.LBA
+	scanned     []scannedRecord
 	blanks      []core.LBA
 	slotHeads   []core.LBA
 	headless    []uint32

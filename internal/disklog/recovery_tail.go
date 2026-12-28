@@ -21,6 +21,8 @@ type foundHeader struct {
 	aside bool
 	// blank is set for a place that read as no header, as the end of a lane does.
 	blank bool
+	// shows is the LSN a header there that did not decode shows it had (shownLSN).
+	shows uint64
 	// hi is the newest LSN a record at a place recovery may erase may have, 0 where nothing bounds it yet.
 	hi uint64
 	// mark is the record's header marked, which recovery writes in place of erasing it.
@@ -43,6 +45,12 @@ type tailRecord struct {
 	seg uint32
 	lsn uint64
 	end uint32
+}
+
+// scannedRecord is a record found in a segment read in full, of its use of sequence seq.
+type scannedRecord struct {
+	tailRecord
+	seq uint64
 }
 
 type laneScan struct {
@@ -234,6 +242,24 @@ func provenLSN(hdr []byte, depth uint64) (lsn, durable uint64) {
 	return 0, 0
 }
 
+// shownLSN is the LSN of the record header at the start of img, which failed to decode, as its checksum proves it or the LSN it names durable fits
+// it, 0 where neither does.
+func (r *Recovery) shownLSN(img []byte) uint64 {
+	depth := uint64(r.cfg.CommitDepth)
+	hdr := img[:min(len(img), int(binary.LittleEndian.Uint16(img[recHeaderBlocks:]))*core.BlockSize)]
+	if len(hdr) == 0 {
+		return 0
+	}
+	if lsn, _ := provenLSN(hdr, depth); lsn != 0 {
+		return lsn
+	}
+	lsn := binary.LittleEndian.Uint64(hdr[recLSN:])
+	if lsn-binary.LittleEndian.Uint64(hdr[recDurable:])-1 >= depth {
+		return 0
+	}
+	return lsn
+}
+
 // decodeHeader is DecodeHeader where a header that fails its checksum is judged by its first
 // sector (decodeSectorHeader), which it does not rebuild; rot is its LSN when that sector rotted after it landed.
 func decodeHeader(img []byte, at Place, blocksLeft uint32, entries []Entry) (h RecordHeader, rot uint64, err error) {
@@ -340,7 +366,7 @@ func (r *Recovery) badHeader(s int, seg, pos uint32, rot uint64, img []byte) {
 		}
 	}
 	r.holes = append(r.holes, h)
-	r.halves = append(r.halves, foundHeader{segment: seg, block: pos, hi: h.hi})
+	r.halves = append(r.halves, foundHeader{segment: seg, block: pos, hi: h.hi, shows: r.shownLSN(img)})
 }
 
 // openHole is the hi of a hole no header after it in its lane bounds yet.
@@ -600,35 +626,27 @@ func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
 		case state == segFree:
 			r.erase = append(r.erase, f)
 			continue
-		case state == segQuarantined:
-			// Its own header does not read, so nothing says how far the segment goes on.
-			f.hi = openHole
-			r.asks = append(r.asks, f)
-			continue
 		}
 		hi := r.newestBefore(f.segment, f.block)
 		if f.hi != 0 {
 			hi = min(hi, f.hi)
 		}
-		if f.hi = hi; hi <= r.durable {
-			if len(r.lost) > 0 {
-				r.asks = append(r.asks, f) // PassLost writes there only beside a record it may have held.
-			}
-			continue
-		}
+		f.hi = hi
 		// A header past the log's end that did not decode, as a power cut landing part of it or a
 		// misread leaves, would read whole again at a later start, as a dropped round's LSN given
 		// out again, or completed by a round writing the same bytes over the part that is missing.
 		// So would one the drive returned other bytes for and no error, and nothing tells that from the end of a lane.
-		if _, ok := ends(f.segment); ok {
+		// Where the segment's newest record was not found, the place may hold it, or one before it: acknowledged, and not reported lost.
+		_, met := ends(f.segment)
+		switch past := met || f.shows > r.durable || r.pastNewest(f.segment, f.block); {
+		case hi > r.durable && past:
 			r.erase = append(r.erase, f)
-		} else {
-			r.asks = append(r.asks, f)
+		case len(r.lost) > 0:
+			r.asks = append(r.asks, f) // PassLost writes there only beside a record it may have held.
 		}
 	}
-	// What a slot segment is, or a place in a segment whose newest record was not found, the caller's index says, which LostFound asks before the
-	// first write.
-	if len(r.lost) > 0 || len(r.asks) > 0 || len(r.unproven) > 0 {
+	// What a slot segment is, or whether a reader needs a place beside a lost record, the caller's index says, which LostFound asks before the first write.
+	if len(r.lost) > 0 || len(r.unproven) > 0 {
 		r.phase = recLost
 		out.Events = append(out.Events, Event{Kind: LostFound, LSN: r.Lost()})
 		return
@@ -660,17 +678,41 @@ func (r *Recovery) appendable(seg uint32) (next uint32, ok bool) {
 	return next, ok && !slices.ContainsFunc(r.holes, func(h hole) bool { return h.used && h.seg == seg })
 }
 
-// newestBefore is the newest LSN a record at a block of used segment seg may have, by those found behind it in its lane.
+// newestBefore is the newest LSN a record at a block of seg may have, by those found behind it: in its lane, or in the segment alone where its own
+// header does not read.
 func (r *Recovery) newestBefore(seg, block uint32) uint64 {
 	hi := uint64(openHole)
+	for _, t := range r.scanned {
+		if t.seg == seg && t.end > block && t.seq == r.scannedSeq(seg) {
+			hi = min(hi, t.lsn-1)
+		}
+	}
 	for s := range r.lanes {
 		for _, t := range r.lanes[s].tail {
-			if s == r.scanLane(int(seg)) && t.lsn != 0 && (t.seg == seg && t.end > block || r.segs[t.seg].seq > r.segs[seg].seq) {
+			if r.segs[seg].state == segUsed && s == r.scanLane(int(seg)) && t.lsn != 0 && (t.seg == seg && t.end > block || r.segs[t.seg].seq > r.segs[seg].seq) {
 				hi = min(hi, t.lsn-1)
 			}
 		}
 	}
 	return hi
+}
+
+// pastNewest reports a place behind the newest record the manifest lists for seg, as the read of that segment in full found it, or behind a mark in doubt
+// newer than that one.
+func (r *Recovery) pastNewest(seg, block uint32) bool {
+	newest := r.segs[seg].newest
+	return newest == 0 || slices.ContainsFunc(r.scanned, func(t scannedRecord) bool { return t.seg == seg && t.end <= block && t.lsn == newest }) ||
+		slices.ContainsFunc(r.holes, func(h hole) bool { return h.mark && h.seg == seg && h.block < block && h.lo > newest })
+}
+
+// scannedSeq is the sequence of the last use of seg that the read of it in full found a record of.
+func (r *Recovery) scannedSeq(seg uint32) (seq uint64) {
+	for _, t := range r.scanned {
+		if t.seg == seg {
+			seq = max(seq, t.seq)
+		}
+	}
+	return seq
 }
 
 // keptEnds is keptEnd, worked out once a segment.
