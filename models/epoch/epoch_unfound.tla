@@ -269,15 +269,17 @@ SpecDoubtWithheld == Init /\ [][Next /\ DoubtWithheldOrder]_vars
 \* interval starts. Once disks 1 and 4 have their copies, 1 and 2 go down, and at once disk 4 restarts without the record
 \* that ended its copy: it says once more that nobody read the write.
 DoubtEndLostPlans == {[x EXCEPT !.f = (@ \ {"aimed1"}) \cup {"endrot"}, !.k = 4] : x \in DoubtWithheldPlans}
-DoubtEndLostOrder ==
+DoubtEndLostLater ==
     /\ DoubtWithheldOrder
     /\ run'[2] = run[2] /\ run'[3] = run[3]
     /\ rot[1] = {} \/ run[1] # 1 \/ run'[1] # 1
     /\ Cur(1) < 3 \/ full # {} \/ full' # {}
     /\ step # 3 \/ step' = 3 \/ (miss[1][1] = NoMiss /\ miss[4][1] = NoMiss)
-    /\ step < 4 \/ run[4] # 1 \/ run'[4] # 1
     /\ faults # 3 \/ faults' = 3 \/ run'[4] # run[4]
     /\ run'[4] = run[4] \/ (step > 3 /\ miss[4][1] = NoMiss /\ miss'[4][1] # NoMiss)
     /\ run'[1] = run[1] \/ miss'[1] = miss[1]
+DoubtEndLostOrder == DoubtEndLostLater /\ (step < 4 \/ run[4] # 1 \/ run'[4] # 1)
 SpecDoubtEndLost == Init /\ [][Next /\ DoubtEndLostOrder]_vars
+\* deep-doubt-end-lost: disk 4 restarts so at any moment after 1 and 2 go down.
+SpecDoubtEndLostLater == Init /\ [][Next /\ DoubtEndLostLater]_vars
 =============================================================================
