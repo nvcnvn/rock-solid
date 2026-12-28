@@ -329,21 +329,6 @@ hub "2 gate gate/x 5 changes:completed:sys2-gate seeds:in_progress:ubuntu-latest
 hub "2 gate gate/x 5 plan:in_progress:sys2-gate"; check "not while a gate plans" "$(lent)" "130 0"
 hub "2 try try/x 5 try:queued:rs-mac"; check "not while a job wants the runner" "$(lent)" "130 0"
 rm "$T/bin/pgrep"; ended completed
-# The laptop's night sweep waits for our runs and our runs for its job to end, so a run that fits cancels it, also beside another run
-# that holds the heavy lock; one that does not fit leaves it.
-echo "lap dev@lap.example" >>"$T/hosts"; mkdir -p "$T/bin.was"; cp "$T/bin/gh" "$T/bin.was/"
-cat >"$T/bin/ssh" <<EOF
-#!/bin/bash
-case "\$*" in *"; kb="*) echo 0; exit 0 ;; *"flock -n "*"true && pgrep"*) exit 1 ;; *"-- true; rc="*) [ ! -e "$T/full" ] || exit 75; exit 0 ;;
-*"res run --now"* | *"pgrep -x Runner.Worker >/dev/null") ;; *) exit 0 ;; esac
-case "\$*" in *"res run --now"*) [ ! -e "$T/worker" ] || exit 75 ;; *) [ -e "$T/worker" ] ;; esac
-EOF
-printf '#!/bin/bash\ncase "$*" in "run view"*) echo "sweep-night main" ;; "run cancel 9") rm "%s" ;; *) exit 1 ;; esac\n' "$T/worker" >"$T/bin/gh"
-printf '#!/bin/bash\necho >>"%s"; [ $(grep -c "" "%s") -lt 5 ] || kill -TERM $PPID\n' "$T/naps" "$T/naps" >"$T/bin/sleep"
-night() { hub "9 sweep-night main 5 seeds:in_progress:night"; touch "$T/worker"; : >"$T/naps"; rc=0; BOXRUN_RUNNER=lap bash "$script" true >"$T/out" 2>&1 </dev/null || rc=$?; echo "$rc $(ls "$T/worker" 2>/dev/null | wc -l | tr -d ' ')"; }
-check "a run that fits cancels the night sweep, whoever holds the lock" "$(night)" "0 0"
-touch "$T/full"; check "one that does not fit leaves it" "$(night)" "130 1"; rm "$T/full" "$T/worker"; cp "$T/bin.was/gh" "$T/bin/gh"; ended completed
-
 # TLC takes the workers the Mac has free, from half of what it asks; a long one takes the Mac's VM last.
 printf '#!/bin/bash\n' >"$T/bin/pgrep"; chmod +x "$T/bin/pgrep" # its VM is up, whatever machine this runs on
 printf '#!/bin/bash\ncase "$*" in *"; kb="*) echo 0 ;; esac\n' >"$T/bin/ssh"

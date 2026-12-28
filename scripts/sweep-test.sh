@@ -39,21 +39,19 @@ export CANARY_WAIT=0 PATH="$tmp/bin:$PATH" TMP="$tmp" GH_TOKEN=t GITHUB_API_URL=
 GITHUB_SHA=$(git rev-parse HEAD)
 export GITHUB_SHA
 unset GITHUB_OUTPUT RS_SWEEP_CANARY SWEEP_LEDGER SWEEP_FLAGS SWEEP_NOTE SWEEP_RUN
-next() { scripts/sweep-next.sh "$@" 2>"$tmp/next.err" || { cat "$tmp/next.err" >&2; return 1; }; }
+next() { scripts/sweep-next.sh 2>"$tmp/next.err" || { cat "$tmp/next.err" >&2; return 1; }; }
 ledger() { git -C "$tmp/origin.git" show sweep-ledger:ledger.tsv; }
 row() { printf '2026-12-09T00:00:00Z\t%s\t%s\t1000\t1\t10.0\t%s\t%s\n' "$1" "$2" "$3" "${4:--}"; }
 base=$((1 << 29))
 
 echo 1 >"$tmp/busy"
 [ "$(next)" = "[]" ] || die "the hosted lane plans parts beside a gate"
-next -night | jq -e 'length == 16' >/dev/null || die "a gate stops the night lane"
 rm "$tmp/busy"
 plan=$(GITHUB_OUTPUT=$tmp/output next)
 [ "$(cat "$tmp/output")" = "parts=$plan" ] || die "the workflow is given $(cat "$tmp/output"), not the plan"
 whole=$plan
 canary=$(jq -r '.[0] | select(.canary == "1" and .tests == "TestTheFixedProtocolKeepsEveryAcknowledgedWrite") | .row' <<<"$plan")
 [ "$canary" = $(((1 << 30) - (1 << 16))) ] || die "with no ledger the first part is not the canary: $plan"
-! next -night | jq -e 'any(.[]; .canary)' >/dev/null || die "the night lane plans the hosted lane's canary"
 jq -e '[.[] | select(.canary)] | length == 1' <<<"$plan" >/dev/null || die "the plan has more than one canary: $plan"
 plan=$(jq -c '.[1:]' <<<"$plan")
 [ "$(jq length <<<"$plan")" = 32 ] || die "with no ledger and recent changes the plan is not 16 parts of each kind: $plan"
@@ -93,7 +91,7 @@ git -C "$tmp/seed" pull -q origin sweep-ledger
 printf '2026-12-09T00:00:00Z\tcut\t53687' >>"$tmp/seed/ledger.tsv"
 git -C "$tmp/seed" -c user.name=t -c user.email=t@t commit -qam cut
 git -C "$tmp/seed" push -q origin sweep-ledger
-next -night | jq -e 'length == 16' >/dev/null || die "a ledger line cut short stops the night lane's plan: $(cat "$tmp/next.err")"
+next | jq -e 'length >= 16' >/dev/null || die "a ledger line cut short stops the plan: $(cat "$tmp/next.err")"
 
 # The canary for real, as the workflow runs it: a plan of one part, run, recorded, looked for. Its failure is found and
 # its issue closed; recorded again at another commit with an issue that names another seed, it is lost, its issue still

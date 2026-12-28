@@ -41,7 +41,7 @@ G=$T/state/runs/github.json
 gate=$(run 5 gate gate/a in_progress 600) try=$(run 6 try try/x-box-1 in_progress 300) dead=$(run 2 try main queued 900000)
 list status=queued_per_page=100 "$dead"; list status=in_progress_per_page=100 "$gate" "$try"
 mv "$T/hub/actions/runs_status=queued_per_page=100" "$T/hub/actions/x"; mv "$T/hub/actions/x" "$T/hub/actions/runs_status=queued_per_page=100"
-list status=pending_per_page=100 "$(run 1 sweep-night main pending 7200)"; jobs 1 x 0
+list status=pending_per_page=100 "$(run 1 sweep main pending 7200)"; jobs 1 x 0
 list per_page=100 "$try" "$gate" "$(run 4 gate gate/old completed 400000)"
 jobs 5 queued 130 1; jobs 5 queued 130 2; jobs 6 in_progress; jobs 2 x 0
 echo '{"runners":[{"id":1,"name":"r","status":"online","busy":false,"labels":[{"name":"sys2"}]}]}' >"$T/hub/actions/runners_per_page=100"

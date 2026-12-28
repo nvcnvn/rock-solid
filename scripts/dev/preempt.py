@@ -2,7 +2,7 @@
 """preempt.py [--act] [--selftest]: GitHub Actions has no job priority, so this adds it by cancelling.
 One pass per call, with --act the one that asks GitHub for all the tools (poll.py); dry-run (print decisions, cancel nothing) unless --act. Classes, highest first:
   0 gate, and posix/maelstrom/getting-started on a gate/ branch; 1 agents' try and try/ models (tryrun, deeprun, boxrun's
-  spill); 2 nightly models/conform/sqlite/retriage and the rest of posix/maelstrom/getting-started; 3 sweep, sweep-night.
+  spill); 2 nightly models/conform/sqlite/retriage and the rest of posix/maelstrom/getting-started; 3 sweep.
   release, pages and anything else are never cancelled and never ask for room. Nor is the daily run of a suite whose health
   figure counts each night (posix, sqlite, conform, maelstrom, getting-started on a schedule on main): it asks for room as a
   nightly, and holds its slots against a gate, which waits for it. Nightly models is cancelled and rerun.
@@ -61,7 +61,7 @@ def klass(wf, br):
         return 1
     if wf in ("models", "conform", "conform-explore", "sqlite", "retriage", "posix", "maelstrom", "getting-started"):
         return 2
-    return 3 if wf in ("sweep", "sweep-night") else None
+    return 3 if wf == "sweep" else None
 
 
 def medians(durs):

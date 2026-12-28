@@ -23,7 +23,7 @@ DAY, STANDS, WAITED = 86400, 1800, 600
 RED_ELSEWHERE = {
     "seeds-main": "a test that fails there gets an issue naming the landings it covers",
     "sweep": "a seed that fails gets an issue with its replay",
-    "sweep-night": "the same as sweep, and boxrun.sh cancels it for an agent's run",
+    "sweep-night": "nobody: it was removed, and its last run stays red on GitHub's list",
 }
 PASS = 1500  # two passes of the watchdog at most this far apart are one after the other
 

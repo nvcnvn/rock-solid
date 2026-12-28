@@ -1,5 +1,5 @@
 #!/bin/bash
-# One part of a seed sweep (sweep.yml, sweep-night.yml, tools/fleet): scripts/seeds.sh with the caller's
+# One part of a seed sweep (sweep.yml, tools/fleet): scripts/seeds.sh with the caller's
 # SEEDS_RANGE, SEEDS_SCALE, SHARD, SHARDS and JOBS, over the tests TESTS names (all with none), run past a
 # failing test (KEEP_GOING), its log and what explains
 # a failure in OUT (default out/): the first failing run's status and dump, and for each failing test
@@ -7,7 +7,7 @@
 # seeds.sh did. A part that did not run every test (its modules did not download, a build failed, a signal) leaves no
 # meta, says why in an ::error:: line and fails.
 #   SEEDS_RANGE=5 SHARD=0 SHARDS=16 scripts/sweep-part.sh   by hand, as the fleet and seeds-main.yml run it
-#   scripts/sweep-part.sh -plan "$(scripts/sweep-next.sh -night | jq -c '.[0]')"
+#   scripts/sweep-part.sh -plan "$(scripts/sweep-next.sh | jq -c '.[0]')"
 # runs one part of a lane's plan instead, the workflows' way, on any machine: into parts/sweep-part-<row>, in as many
 # processes as a hosted runner has cpus, or on another Linux machine as its free memory holds, two cpus left to its
 # owner. It exits 0 once the part finished, its tests failing or not, as scripts/sweep-record.sh reads which.

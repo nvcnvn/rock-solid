@@ -24,8 +24,8 @@
 # has 6 GB at most, and 12 in all while no job or gate wants them; boxrun starts it when it is down and waits for up to 2 minutes
 # before hosted. The Lima VM rs-test is tried while it is up (arm64, no java, so no TLC). A run that fits either books its cpu in
 # the Mac's ledger too, seeds.sh with fewer processes and TLC with fewer workers when less is free there. A models.sh ci run of 10 minutes or more by
-# scripts/model-times.tsv tries the Mac and its VM last, once hosted refused it too. On a lent machine that is the night sweep's runner
-# (lap) a sweep job is cancelled for the run; lap2 is Linux in Windows. The box (SYS-2, amd64) gives 8 of work.slice's 10
+# scripts/model-times.tsv tries the Mac and its VM last, once hosted refused it too. lap2 is Linux in Windows.
+# The box (SYS-2, amd64) gives 8 of work.slice's 10
 # threads, less the soak, the posix suites and the jobs of its GitHub runners. Runs at once on one runner have worktrees of their own.
 # BOXRUN_RUNNER names the runners to try, in order, every 10 s (default: the list's, then "hosted local", with each
 # lent machine only if it answers as the run starts); mac is rs-ci. On a cloud machine they are local, that machine itself (Linux, its whole
@@ -306,7 +306,7 @@ find ~/soak -maxdepth 1 -name 'kept.*' -mtime +1 -exec rm -rf {} + 2>/dev/null |
 
 # attempt <runner> <waited s> <command...> runs the command if it fits on the runner now, else exits 75 at once.
 attempt() {
-	local r=$1 waited=$2 res=() room room_mac lock="\$HOME/.cache/rock-solid/heavy.lock" wait=''
+	local r=$1 waited=$2 res=() room room_mac lock="\$HOME/.cache/rock-solid/heavy.lock"
 	shift 2
 	[ "$r" != local ] || { local_run "$waited"; return; }
 	room=$(dev_room "$r")
@@ -315,10 +315,6 @@ attempt() {
 		# Old boxrun.sh runs take boxrun.lock alone; the soak holds the heavy lock for good.
 		# 8 of the slice's 10 threads: its 12 are 6 cores, and conform's slowest trace beside runs is near its limit (testing-clusters.md).
 		lock="\$HOME/.cache/rock-solid/boxrun.lock" ;;
-	*,night=*)
-		# The laptop's night sweep job waits while an agent's run holds the heavy lock (sweep-night.yml), and a run here for that job
-		# to end, whichever of the two came first: so once the run fits, the job is cancelled, below, even while it only waits.
-		wait='t=0; while pgrep -x Runner.Worker >/dev/null; do [ $t -lt 120 ] || { echo "boxrun: the night sweep job did not end" >&2; exit 75; }; sleep 5; t=$((t + 5)); done; ' ;;
 	rs-test,*)
 		# rs-test.sh books the VM's memory in the Mac's ledger; one started by hand has booked none, so the run books its own.
 		~/.claude/bin/res ls 2>/dev/null | grep -F 'lima rs-test' >/dev/null && room_mac=1 || room_mac=$mem
@@ -329,12 +325,12 @@ attempt() {
 	esac
 	# $wt is this process's own: a retry on the same runner after a killed attempt (preempted for a gate) finds
 	# that attempt's worktree, so it is removed before the add.
-	# Every run holds the heavy lock shared: old boxrun.sh runs, which take it alone, and the laptop's
-	# night sweep see it. Its scope's cgroup and GNU time's peak go beside the pid file, for peak.
+	# Every run holds the heavy lock shared: old boxrun.sh runs, which take it alone,
+	# see it. Its scope's cgroup and GNU time's peak go beside the pid file, for peak.
 	local job="env CAPPED_MEM=${mem}G ~/runs/capped flock -n -s -E 75 $lock sh -c 'cd ~/rock-solid && { flock 9; git worktree remove --force $wt 2>/dev/null; git worktree add -q --detach $wt $sha; } 9>~/runs/.boxrun-wt.lock || exit 1
 cut -d: -f3 /proc/self/cgroup >$pidf.cg
 cd $wt
-${wait}echo \"boxrun: $r (\$(hostname)) at \$(git rev-parse --short HEAD), waited $waited s, $booking\" >&2
+echo \"boxrun: $r (\$(hostname)) at \$(git rev-parse --short HEAD), waited $waited s, $booking\" >&2
 [ ! -x /usr/bin/time ] || set -- /usr/bin/time -f %M -o $pidf.peak \"\$@\"
 env $runenv CI_LIMIT=\${CI_LIMIT:-1500} \"\$@\"; rc=\$?
 cd ~/rock-solid && { flock 9; git worktree remove --force $wt; } 9>~/runs/.boxrun-wt.lock
@@ -381,12 +377,6 @@ exit \$rc" </dev/null 2>&1 1>&3 || rc=$?
 		rc=0 room=${room/m=12/m=6}
 		res=("${res[@]/boxrun in rs-ci:/boxrun in rs-ci (lent):}")
 		in_ledger true
-	fi
-	if [ $rc = 0 ] && [ -n "$wait" ] && [ -z "${BOXRUN_DRY:-}" ] && $(sshcmd "$r") "$(dev_host "$r")" "pgrep -x Runner.Worker >/dev/null" </dev/null; then
-		echo "boxrun: cancelling the laptop's night sweep" >&2
-		for id in $(dev_github -r '.runs[] | select((.path | endswith("/sweep-night.yml")) and .status != "completed") | .id'); do
-			ghrun_cancel "$id" sweep-night main "boxrun takes the laptop" || true
-		done
 	fi
 	if [ $rc = 0 ]; then in_ledger "$job" ${res[@]+"${res[@]}"}; else res=(); fi
 	[ ! -s "$sshlog" ] || cat "$sshlog" >&2

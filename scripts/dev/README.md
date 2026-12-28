@@ -23,7 +23,7 @@ your own worktree, whose committed HEAD they check.
 | `opscheck.py`, `waits.py`, `workflow-check.md` | the tools checked by themselves: cases of the watchdog; the numbers of a check; the brief of the session that makes one every 3 days |
 | `machines` (`machines.py`) | the list of machines, which every tool reads |
 | `rs-ci.sh`, `rs-test.sh` (`*.yaml`) | the Mac's two Lima VMs; `../mac-runners.sh` offers the first one's GitHub runners to gates |
-| `loops.sh`, `preempt-loop.sh` (`preempt.py`, `poll.py`), `night-dispatch.sh` | the Mac's LaunchAgents: keep the long-running ones alive, ask GitHub how the runs stand for every other script (`poll.py`), cancel lesser runs while a gate waits (never a daily suite's scheduled run), start the night sweep and run the watchdog |
+| `loops.sh`, `preempt-loop.sh` (`preempt.py`, `poll.py`), `night-dispatch.sh` | the Mac's LaunchAgents: keep the long-running ones alive, ask GitHub how the runs stand for every other script (`poll.py`), cancel lesser runs while a gate waits (never a daily suite's scheduled run), run the watchdog |
 | `env.sh` | where state, hosts and the key are, for the others |
 | `install.py` | once per Mac: the old paths of these scripts run the main checkout's, and the LaunchAgents |
 | `cloud-setup.sh`, `cloud-push.sh`, `cloud-res.py` | a cloud machine's: what a new one needs, the push of its branch at a milestone, its resource ledger |

@@ -10,7 +10,7 @@ import concurrent.futures, fcntl, json, os, re, subprocess, sys, time
 OLD, EACH = 180, int(os.environ.get("POLL_EACH") or 60)
 with open(os.path.join(os.path.dirname(os.path.realpath(__file__)), "hosted-jobs")) as f:
     HOSTED_JOBS = int(os.environ.get("HOSTED_JOBS") or f.read())  # the hosted jobs the account runs at once; gate-plan.sh reads it too
-HELD_BACK = ("models", "sqlite", "sweep", "sweep-night")  # workflows whose queued hosted jobs, past their max-parallel, wait on the run, not for a runner
+HELD_BACK = ("models", "sqlite", "sweep")  # workflows whose queued hosted jobs, past their max-parallel, wait on the run, not for a runner
 FEW = 300  # requests left this hour: the rest is for pushes, dispatches and land.sh
 TRY_STARTED = 240  # a try run whose jobs have all started: they can only end, and a run that ended leaves the active ones
 KEEP_GATES = 4 * 86400

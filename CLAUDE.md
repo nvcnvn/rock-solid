@@ -70,12 +70,12 @@
 - A job on a self-hosted runner runs only on `push`, `schedule` or `workflow_dispatch`, never on
   `pull_request`: its `runs-on` or `if:` says so.
 - Runners: GitHub hosted (40 jobs across the account), `rs-mac` (two Linux arm64 runners in the Mac's
-  Lima VM `rs-ci`, started on demand by `scripts/dev/rs-ci.sh`, which books it in the Mac's ledger), `sys2` and
-  `sys2-gate` (the OVH SYS-2 box) and `night` (a lent laptop, when it is on). Every self-hosted runner is
+  Lima VM `rs-ci`, started on demand by `scripts/dev/rs-ci.sh`, which books it in the Mac's ledger), and `sys2` and
+  `sys2-gate` (the OVH SYS-2 box). Every self-hosted runner is
   Linux. The gate's plan places each model job
   where it finishes first, cached passes skipped; test, seeds and conform run on hosted. `try` and
   `models` are dispatched from main with the commit to check out (`sha`), so a workflow change reaches
-  every branch once it lands. `sweep` (hosted, half-hourly, yields to gates) and `sweep-night` widen
+  every branch once it lands. `sweep` (hosted, half-hourly, yields to gates) and the fleet on idle machines widen
   the seed sweep; `models` runs every deep configuration and the sims nightly, `conform` the
   conformance check on `sys2`.
 - Order of claim on runners: gates, then an agent's runs, then sweep, soak and fleet.
