@@ -1072,14 +1072,39 @@ ProvesUnsaid(d, c, v) ==
        /\ r.doubt < v
        /\ r.doubt <= r.whole \/ Bug("DoubterProves")
 
+\* The newest interval whose decision a member of V persisted, or L.
+NewestOf(p, V, L) == Max({persIv[AnsDisk(d)][p] : d \in V} \cup {L})
+
+\* Whether no interval of p after version v's own, up to the newest whose decision
+\* a member of V, those that vouch, persisted, ever activated: each has a member of
+\* V that was up in it and persisted no decision as new. An interval activates only
+\* once every up member persisted its decision (Activate, PeerOn), and a member
+\* answers only while no list is on its way to its log (CanAnswer), so one that names
+\* an older decision never will persist that one. A member that was not up proves
+\* nothing (AnyProvesIdle), nor does the newest interval speak for the others
+\* (OneProvesIdle). A give-up of the last activated interval (L = 0) may cover one
+\* that activated past the newest named, with no disk left to say so
+\* (GivenUpSaysNever). A primary serves before a table records its interval active, so a table that
+\* does not proves nothing (UnrecordedIsNever).
+NeverActive(p, V, L, v) ==
+    LET Idle(j) == \E d \in V : persIv[AnsDisk(d)][p] < j /\ (d \in UpIn(p, j) \/ Bug("AnyProvesIdle"))
+        LS == NewestOf(p, V, L)
+    IN /\ L # 0 \/ Bug("GivenUpSaysNever")
+       /\ \A j \in IvOfV(v) + 1..LS : Idle(j) \/ (Bug("OneProvesIdle") /\ Idle(LS))
+\* Peering takes that for its word that no client read v. With IdleUnheard it does
+\* only where there is no later interval.
+Unread(p, V, L, v) ==
+    /\ NeverActive(p, V, L, v)
+    /\ IvOfV(v) >= NewestOf(p, V, L) \/ ~Bug("IdleUnheard")
+
 \* Whether version v of c, which peering of p over V, the members that vouch,
 \* keeps in table e with no source, was never served: no interval activated
-\* since v's own, or the decision that fixed v says so of itself. Intervals an
-\* operator gave up may have served it.
+\* since v's own, or the decision that fixed v says so of itself.
 NeverServed(e, p, V, L, c, v) ==
-    LET LS == Max({Reply(d, c).decided : d \in V} \cup {L})
+    LET LS == NewestOf(p, V, L)
     IN /\ ~Bug("KeptInDoubtForGood")
-       /\ \/ IvOfV(v) >= LS /\ ~DecisionGivenUp(e, p)
+       /\ \/ Unread(p, V, L, v)
+          \/ Bug("UnrecordedIsNever") /\ tbl[e][p].la < LS /\ ~DecisionGivenUp(e, p)
           \/ \E d \in V : Reply(d, c).decided = LS /\ Reply(d, c).list = v /\ Reply(d, c).doubt = v
 
 \* The keep rule over the replies of J. LS is the newest interval whose peering
@@ -1118,8 +1143,10 @@ NeverServed(e, p, V, L, c, v) ==
 \* it, so its newest whole version is kept, and it is a source of it. A listing
 \* that does not say so may be of a version that was served and lost since, which
 \* no such member speaks for (DropsServed); without one the unreached member may
-\* hold it still (DropsUnproved). With KeptInDoubtForGood LS fixes it like any
-\* other, and the chunk stays unfound until an operator gives it up (#576).
+\* hold it still (DropsUnproved). Nor was it served where no interval since its own
+\* activated (Unread), though a decision kept it from a copy. With KeptInDoubtForGood
+\* LS fixes it like any other, and the chunk stays unfound until an operator gives it
+\* up (#576).
 \* X are the members peering reached that answered lost, once the decision that
 \* fixed the older versions was given up: they still prove nothing, but no other
 \* disk need say what they hold, so their versions are candidates too, which a
@@ -1139,7 +1166,9 @@ Kept(p, la, L, J, X, c, k, U) ==
         disproved == /\ fixed # 0
                      /\ ~Bug("KeptInDoubtForGood")
                      /\ \/ \E d \in RS : r[d].list = fixed /\ r[d].doubt = fixed
+                        \/ Unread(p, J, L, fixed)
                         \/ Bug("DropsServed")
+                        \/ Bug("UnrecordedIsNever") /\ la < LS
                      /\ provers # {} \/ Bug("DropsUnproved")
                      /\ ~\E d \in J \cap UpIn(p, k) : r[d].whole >= fixed /\ r[d].list = NoMiss
         base == IF disproved THEN Newest({r[d].whole : d \in IF provers = {} THEN J ELSE provers}) ELSE fixed
@@ -4077,11 +4106,28 @@ HolderStaysOff == [][\A x \in Decides : \A c \in ChunksOf(x.p), d \in Vouching(e
 \* 35. Peering leaves no chunk unfound for a version no client ever saw, neither
 \* acknowledged nor served, that no disk the table names holds whole, once an up
 \* member proves it: with nobody left to wait for, only an operator's give-up
-\* would end it.
+\* would end it. A decision up to the newest a reply names that kept the version from
+\* a whole copy may have served it and the copy gone since: the chunk may then wait
+\* where the replies do not prove that no such interval activated (NeverActive), which
+\* they do not always say (#590). The members peering reached beside the up ones, J,
+\* may name a newer decision than those.
 UnfoundIsWaitedFor == [][\A x \in Decides : \A c \in x.unf :
     \/ \E d \in Disk : Named(Len(tbl), x.p, d) /\ Reply(d, c).whole >= x.kept[c]
     \/ \E u \in EverCommitAt(c) : x.kept[c] \in Chain(c, u.v)
-    \/ ~\E d \in Vouching(ep[x.n], x.p, UpIn(x.p, x.k)) : ProvesUnsaid(d, c, x.kept[c])]_vars
+    \/ ~\E d \in Vouching(ep[x.n], x.p, UpIn(x.p, x.k)) : ProvesUnsaid(d, c, x.kept[c])
+    \/ \E J \in SUBSET PeerElig(x.n, x.p) :
+         LET L == FixedBy(ep[x.n], x.p)
+             V == Vouching(ep[x.n], x.p, J)
+         IN /\ UpIn(x.p, x.k) \subseteq J
+            /\ ~NeverActive(x.p, V, L, x.kept[c])
+            /\ \E y \in dec : y.p = x.p /\ y.k <= NewestOf(x.p, V, L) /\ y.kept[c] = x.kept[c] /\ c \notin y.unf]_vars
+
+\* 36. A decision says "never served" (dk) of no version that an activated interval
+\* kept and could serve, unless it takes the word over from an older decision past
+\* a give-up of that interval.
+UnservedIsTrue == [][\A x \in Decides : \A c \in x.dk :
+    \/ ~\E y \in ActDecs : y.p = x.p /\ y.kept[c] = x.kept[c] /\ c \notin y.dk \ y.sv
+    \/ DecisionGivenUp(ep[x.n], x.p) /\ \E d \in UpIn(x.p, x.k) : Reply(d, c).list = x.kept[c] /\ Reply(d, c).doubt = x.kept[c]]_vars
 
 \* The versions of c a later activated decision does not rest on. A give-up of
 \* the stopped PG gives up that decision too: a write it dropped, which nobody

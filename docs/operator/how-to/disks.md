@@ -149,7 +149,10 @@ that node: declare it lost, as [above](#replace-a-dead-disk).
 
 **When:** `status` names a PG with unfound chunks (UNAVAILABLE, or DEGRADED while the PG peers again) or a PG
 `Blocked`, and every disk that could hold them is lost for good, or `explain pg` says that no disk left can say
-what the PG keeps. This can lose data: each chunk goes back to the newest version a disk left holds,
+what the PG keeps. Rarely, a chunk stays unfound with every disk up: the only copy of a write that no application was
+told had been saved is damaged, and no disk can say whether one read it. Then no disk is left to wait for either.
+
+A give-up can lose data: each chunk goes back to the newest version a disk left holds,
 so the writes after it are gone, and a chunk no disk holds reads as zeros. Restore the files they
 belong to from your own backups if those writes matter.
 

@@ -27,7 +27,7 @@ A member whose replay dropped its last records as a torn tail with a bad chunk b
 
 The decision that kept such a version fixes it for later ones, so without more the chunk would stay unfound with every disk up, though every acknowledged write is there (`UnfoundIsWaitedFor`, `neg-doubt-kept-for-good`). So a later peering drops it, and keeps what the disk that proves it holds, when all three hold:
 
-- **It was never served.** The decision says so in each listing it makes for the version: no interval activated between the version's own and the decision, or the decision before said the same. Without that word a reader may have seen the version before its last whole copy went, and no disk can tell (`neg-doubt-drops-served`).
+- **It was never served.** The decision says so in each listing it makes for the version: no interval activated between the version's own and the decision, or the decision before said the same. Without that word a reader may have seen the version before its last whole copy went (`neg-doubt-drops-served`), and only a disk that [has no decision of an interval it was up in](#a-copy-that-went-before-its-interval-activated) tells otherwise. That no table records the decision's interval active proves nothing, as a primary serves before one does (`neg-doubt-unrecorded-is-never`).
 - **A disk proves that no client heard OK for it.** The disk persisted the decision of the version's own interval, so it was up in it and had to log the version first, or a later decision, which kept less on the same proof; and it holds neither the version nor a later one, whole or in doubt. One such disk is enough, and as it holds every write acknowledged before that version, its copy is what the chunk goes back to. A disk that names an older version in doubt is none: that one may have been acknowledged and rotted there, and going back to what it holds would lose it (`neg-doubt-doubter-proves`). The chunk then waits for another such disk or a give-up. A disk that is still down proves nothing (`neg-doubt-drops-unproved`), nor does one that answers lost, as the lost record may have been the version's (`neg-doubt-lost-proves`).
 - **No up member can serve it.**
 
@@ -42,6 +42,22 @@ Rejected:
 - To serve a copy found late within the interval, and have each disk forget the word as it logs one, or as its replay finds that a record of one tore. That rests on each record the disk logs after the decision to be there at the next start, or to be missed.
 - To decide such a version afresh at each peering, from what the disks hold, with no word in the listing. The disks can prove that it was never acknowledged, never that it was not read.
 - To record which disks the version waits for. It is one more list to keep right through moves, splits and lost disks, and a dead disk on it would hold the chunk for ever, though another could give the proof.
+
+### A copy that went before its interval activated
+
+A decision keeps such a version from the one disk that holds it whole, so it can't say "never served". Then the next interval comes before that decision's own activates, and the copy goes. Nobody read the version, and the chunk is unfound for it.
+
+An interval activates only once every disk up in it has persisted its decision, and a disk answers peering only while it is writing none. So a disk that was up in an interval and names an older decision proves that the interval never activated. Where the replies prove that of every interval after the version's own, up to the newest decision, no client read the version, and it goes as one said to be never served (`ci-doubt-idle`, `neg-doubt-idle-unheard`). The proof costs no message, record or wait. It needs:
+
+- **A disk that was up in that interval.** One that was down in it would name an older decision anyway (`neg-doubt-down-proves`).
+- **One for each interval.** An interval that never activated says nothing of the one before it, which may have served the version (`neg-doubt-one-proves`).
+- **No give-up of the last activated interval.** The interval given up may be a later one that activated, with no disk left to say so (`neg-doubt-given-up-unserved`).
+- **A disk that forgot nothing.** One that lost its decision would name an older one too. Peering does not take its word where its log goes on after the lost record or a table records the interval active, and [takes the decision](#a-disk-whose-newest-decision-is-damaged) from a damaged record that still names it.
+
+Two limits stay:
+
+- **No such disk answers.** Then the replies and the table are the same as if the interval had activated and a client had read the version, so the chunk waits for a [give-up](give-up.md), with every disk up or not (`ci-doubt-kept-then-lost`, [#590](https://github.com/nvcnvn/rock-solid/issues/590)). No acknowledged write is lost: the give-up goes back to the newest version a disk holds whole.
+- **A disk forgets its newest decision without a word** ([#587](https://github.com/nvcnvn/rock-solid/issues/587)). While another disk names that decision, this one then proves falsely that its interval never activated, and a write that a client read, though it never heard OK for it, can go.
 
 ## A disk past a lost record
 

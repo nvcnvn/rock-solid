@@ -435,6 +435,11 @@ epoch/neg-doubt-drops-unproved	chunkstore.dropsUnproved	TestAnAcknowledgedVersio
 epoch/neg-doubt-lost-proves	chunkstore.lostCounts	TestADiskPastALostRecordProvesNoVersionInDoubtUnacknowledged
 epoch/neg-doubt-doubter-proves	chunkstore.doubterProves	TestADiskThatDoubtsAnOlderWriteProvesNoVersionUnacknowledged
 epoch/neg-doubt-drops-served	chunkstore.dropsServed	TestAVersionAClientReadIsNotDroppedThoughNeverAcknowledged
+epoch/neg-doubt-unrecorded-is-never	chunkstore.unrecordedIsNever	TestAVersionAClientReadIsNotDroppedThoughNeverAcknowledged
+epoch/neg-doubt-idle-unheard	chunkstore.idleUnheard	TestAnIntervalAnUpDiskNeverPersistedServedNobody
+epoch/neg-doubt-down-proves	chunkstore.anyProvesIdle	TestAVersionGoesOnceNoIntervalSinceItsOwnActivated
+epoch/neg-doubt-one-proves	chunkstore.oneProvesIdle	TestAVersionGoesOnceNoIntervalSinceItsOwnActivated
+epoch/neg-doubt-given-up-unserved	chunkstore.givenUpSaysNever	TestAVersionOfAGivenUpIntervalMayHaveBeenServed
 epoch/neg-doubt-serves-unproved	chunkstore.servesUnproved	TestAVersionFoundAfterItWasInDoubtIsReadOnlyInTheNextInterval
 epoch/neg-doubt-serves-recopied	chunkstore.servesRecopied	TestAVersionServedFromACopyWhoseEndRottedIsNotDropped
 epoch/neg-unfound-former-dropped	open	A version whole on a former disk alone gives way to a member's later one

@@ -224,22 +224,35 @@ func TestKeptInDoubtForGoodLeavesTheChunkUnfound(t *testing.T) {
 }
 
 // W reached disk 1 alone, and was kept from its copy there and read, with disk 3 down. Disk 1 goes down as disk 3 comes back: its
-// word that no client heard OK is not enough, as one read W, so W is not rolled back to X and waits for disk 1.
+// word that no client heard OK is not enough, as one read W, so W is not rolled back to X and waits for disk 1. Nor is it where no
+// table records that the interval which served W activated (#590).
 func TestAVersionAClientReadIsNotDroppedThoughNeverAcknowledged(t *testing.T) {
 	t.Parallel()
-	for _, planted := range []bool{false, true} {
+	for _, tc := range []struct{ unrecorded, dropsServed, unrecordedIsNever bool }{
+		{}, {dropsServed: true}, {unrecorded: true}, {unrecorded: true, unrecordedIsNever: true},
+	} {
 		c := newUnfoundRig(t, upAs(1), upAs(2), upAs(3))
-		c.plant(func(p *replicaPlants) { p.noRecovery, p.dropsServed = true, planted })
+		c.plant(func(p *replicaPlants) {
+			p.noRecovery, p.dropsServed, p.unrecordedIsNever = true, tc.dropsServed, tc.unrecordedIsNever
+		})
 		c.interval(2, 0, upAs(1), downAs(2), upAs(3))
 		c.wOnPrimary()
 		c.drop = nil
 		c.s.Partition(0, 2, false)
-		c.interval(3, 0, upAs(1), upAs(2), downAs(3))
+		if tc.unrecorded {
+			heldReplyTable(c.rcluster, 3, false, upAs(1), upAs(2), downAs(3))
+			c.untilActive()
+		} else {
+			c.interval(3, 0, upAs(1), upAs(2), downAs(3))
+		}
 		c.reads("with W whole on disk 1", StatusOK, 8)
+		if tc.unrecorded {
+			c.activations = nil
+		}
 		c.s.Heal(0, 2)
 		c.plant(func(p *replicaPlants) { p.noRecovery = false })
 		c.interval(4, 0, downAs(1), upAs(2), upAs(3))
-		if planted {
+		if tc.dropsServed || tc.unrecordedIsNever {
 			c.reads("planted: dropped though read", StatusOK, 7)
 			continue
 		}
@@ -353,6 +366,7 @@ func TestTheKeepRuleOverAVersionNeverServed(t *testing.T) {
 	}{
 		{"C was up in 41 and lacks it", peerReply{chunks: marked}, peerReply{decided: 41, chunks: says(v41(7), 0)}, v41(7), false},
 		{"a listing with no mark, as an older build's", peerReply{chunks: unmarked}, peerReply{decided: 41, chunks: says(v41(7), 0)}, v41(8), true},
+		{"such a listing, and C was up in 42 and lacks its decision", peerReply{chunks: unmarked}, peerReply{decided: 41, chunks: says(v41(7), 0)}, v41(7), false},
 		{"C persisted a decision after the version's interval that kept less", peerReply{chunks: older}, peerReply{decided: 41, chunks: says(MakeVersion(40, 7), 0)}, MakeVersion(40, 7), false},
 		{"C persisted none since before 41", peerReply{chunks: marked}, peerReply{decided: 40, chunks: says(MakeVersion(40, 9), 0)}, v41(8), true},
 		{"C answers lost", peerReply{chunks: marked}, peerReply{decided: 41, lost: true, chunks: says(v41(7), 0)}, v41(8), true},
@@ -361,8 +375,13 @@ func TestTheKeepRuleOverAVersionNeverServed(t *testing.T) {
 		{"C holds it", peerReply{chunks: marked}, peerReply{decided: 41, chunks: says(v41(8), 0)}, v41(8), false},
 	} {
 		tc.a.disk, tc.a.decided, tc.c.disk = 1, 42, 3
-		_, got := keep(keepEntry(nil), []peerReply{tc.a, tc.c}, nil, nil, replicaPlants{})
-		if len(got) != 1 || got[0].kept != tc.kept || got[0].unfound != tc.unfound || got[0].unserved && tc.name == "a listing with no mark, as an older build's" {
+		older := tc.name == "a listing with no mark, as an older build's"
+		var down []uint32
+		if older {
+			down = []uint32{3}
+		}
+		_, got := keep(keepEntry(map[uint32][]uint32{42: down}), []peerReply{tc.a, tc.c}, nil, nil, replicaPlants{})
+		if len(got) != 1 || got[0].kept != tc.kept || got[0].unfound != tc.unfound || got[0].unserved && older {
 			t.Errorf("%s: decided %+v, want %#x unfound %v", tc.name, got, tc.kept, tc.unfound)
 		}
 	}
