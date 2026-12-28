@@ -274,13 +274,15 @@ RepairedMaps(l) ==
 
 \* A rot line is blocks the run made bad over version v of c on disk d. Where a
 \* disk later reports v in doubt (need, rotDoubted in tools/tracedata), RotBlock
-\* takes a block of the disk's map stored at v, so the replay may drop v
+\* takes a block of the disk's map stored at v, or of a write it logged and
+\* keeps gated, so the replay may drop v
 \* (Doubtful), or the line stutters where none is good: the rot is already
 \* there. Any other rot line stutters: the trace takes a write as its first
 \* block, so the spec's block of the rot is not the code's.
 RotLine(l) ==
-    LET B == {b \in 1..Blocks[l.c] : Content(l.c, MapOf(l.d, l.c))[b] = l.v /\ ~Damaged(l.d, l.c, b, MapOf(l.d, l.c))}
-    IN IF l.need /\ dnode[l.d] # 0 /\ B # {} THEN \E b \in B : RotBlock(l.d, l.c, b) ELSE UNCHANGED vars
+    LET Bad(S) == {b \in 1..Blocks[l.c] : Content(l.c, S)[b] = l.v /\ ~Damaged(l.d, l.c, b, S)}
+        S == IF Bad(MapOf(l.d, l.c)) # {} THEN MapOf(l.d, l.c) ELSE Held(l.d, l.c)
+    IN IF l.need /\ dnode[l.d] # 0 /\ Bad(S) # {} THEN \E b \in Bad(S) : RotBlockOf(l.d, l.c, b, S) ELSE UNCHANGED vars
 
 Line(l) ==
     \/ /\ l.k = "table"

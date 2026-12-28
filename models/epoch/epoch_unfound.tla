@@ -198,4 +198,86 @@ SpecFormerCopyStale == Init /\ [][Next /\ CopyStaleOrder]_vars
 \* activated, disk 3 restarts and asks for another, while the new primary may hold its own copy of the read from disk 1 gated.
 FullLatePlans == {[x EXCEPT !.f = {"fill", "restart", "stop2", "late"}, !.k = 2, !.s = 3] : x \in FillSourcePlans}
 SpecFullLate == Init /\ [][Next /\ full' \subseteq {1} /\ (run' = run \/ \E x \in act : x.k = 2)]_vars
+
+\* ci-doubt-back, neg-doubt-kept-for-good, neg-doubt-drops-unproved: x on the three disks, then y with disk 2 down. Disk 1
+\* restarts naming y in doubt: it rotted there, acknowledged or not. Disk 3, which may
+\* hold y or not, goes down as disk 2 comes back: y is kept, unfound. Then disk 3 is back (#576), and says which. Any
+\* interval may start over: the restart asks for one.
+Up3(a, b, c) == Tab(1, <<1, 2, 3>>, <<a, b, c>>, {})
+DoubtBackMoves == <<Mark(2, "down"), Up3("up", "up", "down"), Mark(3, "up")>>
+DoubtBackPlans == {[Plan(DoubtBackMoves, TwoWhole, {"rot", "rotheld", "norot3", "restart", "aimed1"}) EXCEPT !.k = 2]}
+\* neg-doubt-drops-unproved: disk 3, still down, restarts, for which the PG decides again without it.
+DoubtAwayPlans == {[Plan(SubSeq(DoubtBackMoves, 1, 2), TwoWhole, {"rot", "rotheld", "norot3", "restart"}) EXCEPT !.k = 3]}
+\* ci-doubt-back-lost, neg-doubt-lost-proves: disk 3 comes back past a lost record, which may have held y. The intervals that
+\* the restarts ask for are left to ci-doubt-back ("heard").
+DoubtBackLostPlans == {[Plan(DoubtBackMoves, TwoWhole, {"rot", "rotheld", "norot3", "restart", "lostrec", "heard"}) EXCEPT !.k = 3]}
+\* ci-doubt-back-rotted, neg-doubt-doubter-proves: disk 3 comes back naming x in doubt, which rotted there.
+DoubtBackRottedPlans == {[Plan(DoubtBackMoves, TwoWhole, {"rot", "rotheld", "restart", "heard"}) EXCEPT !.k = 4]}
+\* The order of #576: y is ordered with disk 2 down, disk 1 alone rots, and only disks 1 and then 3 restart, 3 while it is
+\* down and once disk 2 has the decision that keeps y.
+DoubtBackOrder ==
+    /\ sends'[2] = sends[2] \/ \A n \in Node : IvAt(n, 1) = 2
+    /\ tbl' = tbl \/ Len(tbl) # 2 \/ run[1] = 2
+    /\ rot'[2] = rot[2]
+    /\ rot'[1] \subseteq rot[1] \/ Cardinality(dlog[1][1]) = 2
+    /\ run'[2] = run[2]
+    /\ run'[1] = run[1] \/ (run[1] = 1 /\ rot[1] # {} /\ Cur(1) = 2)
+    /\ run'[3] = run[3] \/ persIv[2][1] > 2
+    /\ lost'[1] = {}
+SpecDoubtBack == Init /\ [][Next /\ DoubtBackOrder]_vars
+\* The same where y alone rots, disk 1 still holds x, and disk 3 loses its record once both others decided, before it is back.
+DoubtLostOrder ==
+    /\ DoubtBackOrder
+    /\ run'[1] = run[1] \/ dlog'[1][1] # {}
+    /\ rot'[1] \subseteq rot[1] \/ \E e \in rot'[1] : IvOfV(e.v) = 2
+    /\ run'[3] = run[3] \/ (persIv[1][1] > 2 /\ lost'[3] # {})
+    /\ tbl' = tbl \/ Len(tbl) # 3 \/ lost[3] # {}
+SpecDoubtLost == Init /\ [][Next /\ DoubtLostOrder]_vars
+\* The same with a copy that rots on disk 3 in place of the lost record.
+DoubtRottedOrder ==
+    /\ DoubtBackOrder
+    /\ run'[1] = run[1] \/ dlog'[1][1] # {}
+    /\ rot'[1] \subseteq rot[1] \/ \E e \in rot'[1] : IvOfV(e.v) = 2
+    /\ rot'[3] = rot[3] \/ (persIv[1][1] > 2 /\ persIv[2][1] > 2)
+    /\ run'[3] = run[3] \/ rot[3] # {}
+    /\ tbl' = tbl \/ Len(tbl) # 3 \/ run[3] = 2
+SpecDoubtRotted == Init /\ [][Next /\ DoubtRottedOrder]_vars
+
+\* ci-doubt-served, neg-doubt-drops-served: y, ordered with disk 2 down, reaches no disk but 1, or 3 too, and is kept and
+\* served with disk 3 down. Disk 1 goes down before disk 2 has its copy, as disk 3 comes back: disk 3 proves that no client
+\* heard OK for y, not that none read it.
+DoubtServedPlans == {Plan(<<Mark(2, "down"), Up3("up", "up", "down"), Up3("down", "up", "up")>>, TwoWhole, {})}
+
+\* ci-doubt-withheld, neg-doubt-serves-unproved: a write with disk 4 down reaches disks 1 and 2, not 3. It rots on disk 1,
+\* which restarts, and disk 2, whose log is full, is down with 3: the write is kept, unfound, until disk 2 serves the
+\* recovery's read, and lands on disks 1 and 4 one after the other, or in the interval the primary then asks for. Then 1
+\* and 2 are down, and 3 is back beside 4.
+Up4(a, b, c, d) == Tab(1, <<1, 2, 3, 4>>, <<a, b, c, d>>, {})
+DoubtWithheldPlans ==
+    {[Plan(<<Mark(4, "down"), Up4("up", "down", "down", "up"), Up4("down", "down", "up", "up")>>, OneWhole,
+           {"rot", "rotheld", "norot3", "fill", "aimed2", "restart", "aimed1"}) EXCEPT !.k = 3]}
+Mem4 == [p \in PGs |-> <<1, 2, 3, 4>>]
+DoubtWithheldOrder ==
+    /\ sends'[1] = sends[1] \/ \A n \in Node : IvAt(n, 1) = 2
+    /\ step # 2 \/ step' = 2 \/ (run[1] = 2 /\ dlog'[2][1] # {} /\ dlog'[3][1] = {})
+    /\ full' = full \/ Cur(1) > 2
+    /\ run'[1] = run[1] \/ (rot[1] # {} /\ dlog[2][1] # {} /\ Cur(1) = 2)
+    /\ \A d \in Disk \ {1} : rot'[d] = rot[d]
+    /\ step # 3 \/ step' = 3 \/ \E x \in act : x.k > 2
+SpecDoubtWithheld == Init /\ [][Next /\ DoubtWithheldOrder]_vars
+\* ci-doubt-end-lost, neg-doubt-serves-recopied: the same, with the restart right after the rot and disk 2 full as soon as the
+\* interval starts. Once disks 1 and 4 have their copies, 1 and 2 go down, and at once disk 4 restarts without the record
+\* that ended its copy: it says once more that nobody read the write.
+DoubtEndLostPlans == {[x EXCEPT !.f = (@ \ {"aimed1"}) \cup {"endrot"}, !.k = 4] : x \in DoubtWithheldPlans}
+DoubtEndLostOrder ==
+    /\ DoubtWithheldOrder
+    /\ run'[2] = run[2] /\ run'[3] = run[3]
+    /\ rot[1] = {} \/ run[1] # 1 \/ run'[1] # 1
+    /\ Cur(1) < 3 \/ full # {} \/ full' # {}
+    /\ step # 3 \/ step' = 3 \/ (miss[1][1] = NoMiss /\ miss[4][1] = NoMiss)
+    /\ step < 4 \/ run[4] # 1 \/ run'[4] # 1
+    /\ faults # 3 \/ faults' = 3 \/ run'[4] # run[4]
+    /\ run'[4] = run[4] \/ (step > 3 /\ miss[4][1] = NoMiss /\ miss'[4][1] # NoMiss)
+    /\ run'[1] = run[1] \/ miss'[1] = miss[1]
+SpecDoubtEndLost == Init /\ [][Next /\ DoubtEndLostOrder]_vars
 =============================================================================

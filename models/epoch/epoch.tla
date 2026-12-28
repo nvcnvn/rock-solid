@@ -128,7 +128,7 @@ VARIABLES
               \* and stays there once a restart ended that listing, until its primary recovers it (Lacks)
     ldrp,     \* [Disk -> SUBSET [c, v]]: gated versions a store dropped, until a restart: of a PG that left its
               \* disk, one an earlier marker kept (Marked), or with IgnoreImageFlag at an image entry
-    mrecv,    \* [Disk -> SUBSET [p, k, ent, se, pin]]: with "inflight", or ActivateBeforeDurable, lists a disk
+    mrecv,    \* [Disk -> SUBSET [p, k, ent, se, dk, pin]]: with "inflight", or ActivateBeforeDurable, lists a disk
               \* logs that are not durable yet
     gat,      \* [Disk -> SUBSET [c, v]]: versions a store keeps gated, unsettled, after a restart or a lost lead
     failed,   \* [Disk -> SUBSET [c, v]]: versions of its current intervals a member refused or
@@ -136,7 +136,8 @@ VARIABLES
     ids,      \* [Disk -> SUBSET [c, v, w]]: the disk's resend table, the write each version it logged took
     wm,       \* [Disk -> SUBSET 1..Len(Writes)]: the writes at or below their session's trimmed watermark
     dbt,      \* [Disk -> [Chunk -> Nat]]: the newest version of each chunk a replay left in doubt, 0 for none,
-              \* until the disk persists a decision of its PG
+              \* until the disk persists a decision of its PG; or the version a decision listed the chunk
+              \* for as never served (Unserved), until its recovery or the disk's next decision
     lost,     \* [Disk -> SUBSET PG]: the PGs whose peering the disk answers as lost, since a replay passed a
               \* record it could not read, until it persists a decision of each
     rot,      \* [Disk -> SUBSET [c, b, v, w]]: block b of chunk c, whose record at version v on the disk
@@ -152,11 +153,11 @@ VARIABLES
     sf,       \* SUBSET Node: the nodes holding the session table that fences write 1's session
     cf,       \* SUBSET Node: the nodes that copied from a source holding that table, or from
               \* one that copied so, and order no client write until the table reaches them
-    dec,      \* set of [p, k, n, r, kept, gone, ims, unch, took, torn, unf, ol, fs, kl, lw]: peering decisions; gone: per chunk
+    dec,      \* set of [p, k, n, r, kept, gone, ims, unch, took, torn, unf, dk, sv, ol, fs, kl, lw]: peering decisions; gone: per chunk
               \* the gated versions of the primary the decision drops; ims: per chunk the
               \* members whose image is the kept version once they settled; unch: per chunk the holders
               \* whose copy it does not take (Unchosen), and took the bytes of the one it does; unf: the chunks
-              \* left with no source; ol: the chunks its activation listed on the primary's disk;
+              \* left with no source; dk: those of unf kept at a version never served (NeverServed), sv: those of dk a plant served all the same; ol: the chunks its activation listed on the primary's disk;
               \* fs: per unfound chunk the disks the PG left that the table names (Left)
               \* kl: the unfound chunks it kept a version of for a lost member (KeptForLost)
               \* lw: the chunks it listed on a member that could serve the kept version (CouldServe)
@@ -342,10 +343,11 @@ WOf(c, v) == (CHOOSE r \in vers : r.c = c /\ r.v = v).w
 Content(c, S) == [b \in 1..Blocks[c] |-> Newest({v \in S : BlkOf(c, v) = b})]
 
 \* Versions committed: acknowledged in their interval, or kept by an activated
-\* interval's peering.
+\* interval's peering, but for one that peering found no source of and that
+\* the interval never serves (dk): no client can have seen it.
 EverCommitAt(c) ==
     {[v |-> u, at |-> IvOfV(u)] : u \in AllAckedV(c)}
-    \cup {[v |-> x.kept[c], at |-> x.k] : x \in {y \in ActDecs : y.p = ChunkPG[c] /\ y.kept[c] # 0}}
+    \cup {[v |-> x.kept[c], at |-> x.k] : x \in {y \in ActDecs : y.p = ChunkPG[c] /\ y.kept[c] # 0 /\ c \notin y.dk \ y.sv}}
 CommitAt(c) == {u \in EverCommitAt(c) : ~GivenUp(c, u.at) /\ ~LostOnEveryCopy(c, u.v)}
 
 -----------------------------------------------------------------------------
@@ -409,7 +411,7 @@ Init ==
     /\ cf = {}
     /\ dec = {[p |-> p, k |-> 1, n |-> InitMem[p][1], r |-> 1, kept |-> [c \in Chunk |-> 0],
                 gone |-> [c \in ChunksOf(p) |-> {}], ims |-> [c \in ChunksOf(p) |-> {}], unch |-> [c \in ChunksOf(p) |-> {}], took |-> [c \in ChunksOf(p) |-> <<>>], unf |-> {}, ol |-> {},
-                dl |-> [c \in Chunk |-> {}], fs |-> [c \in Chunk |-> {}], kl |-> {}, lw |-> {}] : p \in PG}
+                dl |-> [c \in Chunk |-> {}], fs |-> [c \in Chunk |-> {}], dk |-> {}, sv |-> {}, kl |-> {}, lw |-> {}] : p \in PG}
     /\ act = {[p |-> p, k |-> 1, r |-> 1] : p \in PG}
     /\ rm = {}
     /\ vers = {}
@@ -938,6 +940,10 @@ Reverted(d, c) ==
     LET h == Newest(Held(d, c))
         keep == IF rcv[d][c].v <= h THEN {u \in Held(d, c) : u <= h} ELSE {}
     IN IF Bug("RevertNonWhole") /\ miss[d][c] > h THEN keep \cup {miss[d][c]} ELSE keep
+\* Disk d lists c for a version its decision kept unfound and never served: the
+\* listing says so by naming the version in doubt too. A replay's own doubt names
+\* no listed version, as it is of the disk's decided interval or later.
+Unserved(d, c) == ChunkPG[c] \notin lost[d] /\ miss[d][c] # NoMiss /\ dbt[d][c] = miss[d][c]
 GiveUpsAdopted(n, e) == UNION {g.cs : g \in {h \in UNION {tbl[e][p].gu \ tbl[ep[n]][p].gu : p \in PG} : h.drop}}
 
 Adopt(n, e) ==
@@ -969,9 +975,10 @@ Adopt(n, e) ==
           /\ drp' = [drp EXCEPT ![d] = {g \in @ : g.c \notin W}]
           /\ rdrp' = [rdrp EXCEPT ![d] = {g \in @ : g.c \notin W \/ g.v \in kept[g.c]}]
           /\ ahd' = [ahd EXCEPT ![d] = @ \ W]
+          /\ dbt' = [dbt EXCEPT ![d] = [c \in Chunk |-> IF c \in W /\ Unserved(d, c) THEN 0 ELSE @[c]]]
           /\ ids' = [ids EXCEPT ![d] = {g \in @ : g.c \notin W \/ g.v \in kept[g.c]}]
     /\ failed' = [failed EXCEPT ![ddisk[n]] = {f \in @ : tbl[e][ChunkPG[f.c]].iv = IvOfV(f.v)}]
-    /\ UNCHANGED <<rot, fix, wm, ctlVars, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, persIv, dbt, lost, mrecv,
+    /\ UNCHANGED <<rot, fix, wm, ctlVars, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, persIv, lost, mrecv,
                    pv, dec, act, sf, cf, rm, vers, ackd, wst, sends, dmn, bad, lsrc, ownw, leaseVars, clockVars, raftVars>>
 
 \* The resend table: each version's log entry carries its writer's identity,
@@ -1046,6 +1053,30 @@ Reply(d, c) ==
     LET s == AnsDisk(d)
     IN [whole |-> IF Unproven(s, c) THEN 0 ELSE Newest(Held(s, c)), list |-> miss[s][c], decided |-> persIv[s][ChunkPG[c]], doubt |-> dbt[s][c]]
 
+\* No client heard OK for version v of c, as disk d answers peering: it holds
+\* neither v nor a later version, whole, listed or in doubt, though it persisted
+\* the decision of v's interval, so was up in it and had to log v for that, or a
+\* later one, which then kept less than v on such a proof. One that names an older
+\* version in doubt does not speak: that one may have been acknowledged and
+\* rotted, and its newest whole version is older still (DoubterProves).
+ProvesUnsaid(d, c, v) ==
+    LET r == Reply(d, c)
+    IN /\ r.decided >= IvOfV(v)
+       /\ r.list = NoMiss
+       /\ r.whole < v
+       /\ r.doubt < v
+       /\ r.doubt <= r.whole \/ Bug("DoubterProves")
+
+\* Whether version v of c, which peering of p over V, the members that vouch,
+\* keeps in table e with no source, was never served: no interval activated
+\* since v's own, or the decision that fixed v says so of itself. Intervals an
+\* operator gave up may have served it.
+NeverServed(e, p, V, L, c, v) ==
+    LET LS == Max({Reply(d, c).decided : d \in V} \cup {L})
+    IN /\ ~Bug("KeptInDoubtForGood")
+       /\ \/ IvOfV(v) >= LS /\ ~DecisionGivenUp(e, p)
+          \/ \E d \in V : Reply(d, c).decided = LS /\ Reply(d, c).list = v /\ Reply(d, c).doubt = v
+
 \* The keep rule over the replies of J. LS is the newest interval whose peering
 \* decision a reached member persisted (at least the table's last activated
 \* interval L). A member that persisted it lists the version it kept or, listing
@@ -1074,6 +1105,16 @@ Reply(d, c) ==
 \* GiveWayUnclean has such a member give way though no up member of k holds the
 \* version clean. ListerVetoes and KeepPastMember remove the two cases; KeepDoubted keeps one
 \* held only in doubt.
+\* One version LS fixed is dropped after all: one it kept only as a member then
+\* unreached might hold it acknowledged, which it left unfound and so never
+\* served (Unserved), once a member up in the version's interval vouches without
+\* it (ProvesUnsaid), so that no client heard OK for it, and no up member could
+\* serve it. That member acknowledged every write a client heard OK for before
+\* it, so its newest whole version is kept, and it is a source of it. A listing
+\* that does not say so may be of a version that was served and lost since, which
+\* no such member speaks for (DropsServed); without one the unreached member may
+\* hold it still (DropsUnproved). With KeptInDoubtForGood LS fixes it like any
+\* other, and the chunk stays unfound until an operator gives it up (#576).
 \* X are the members peering reached that answered lost, once the decision that
 \* fixed the older versions was given up: they still prove nothing, but no other
 \* disk need say what they hold, so their versions are candidates too, which a
@@ -1087,8 +1128,16 @@ Kept(p, la, L, J, X, c, k, U) ==
     LET r == [d \in J |-> Reply(d, c)]
         LS == Max({r[d].decided : d \in J} \cup {L})
         RS == {d \in J : r[d].decided = LS}
-        base == Newest({IF r[d].list # NoMiss THEN r[d].list
-                        ELSE IF IvOfV(r[d].whole) < LS THEN r[d].whole ELSE 0 : d \in RS})
+        fixed == Newest({IF r[d].list # NoMiss THEN r[d].list
+                         ELSE IF IvOfV(r[d].whole) < LS THEN r[d].whole ELSE 0 : d \in RS})
+        provers == {d \in J : ProvesUnsaid(d, c, fixed)}
+        disproved == /\ fixed # 0
+                     /\ ~Bug("KeptInDoubtForGood")
+                     /\ \/ \E d \in RS : r[d].list = fixed /\ r[d].doubt = fixed
+                        \/ Bug("DropsServed")
+                     /\ provers # {} \/ Bug("DropsUnproved")
+                     /\ ~\E d \in J \cap UpIn(p, k) : r[d].whole >= fixed /\ r[d].list = NoMiss
+        base == IF disproved THEN Newest({r[d].whole : d \in IF provers = {} THEN J ELSE provers}) ELSE fixed
         lr == [d \in X |-> Reply(d, c)]
         wholes == ({r[d].whole : d \in J} \cup {lr[d].whole : d \in X}) \ {0}
         listed == {r[d].list : d \in J} \ {NoMiss, 0}
@@ -1386,11 +1435,16 @@ Ahead(d, p, e) ==
        /\ p \notin lost[d]
        /\ Newest(Held(d, c)) > e[c] \/ (c \in ahd[d] /\ miss[d][c] # NoMiss /\ Newest(Held(d, c)) = e[c])}
 
-\* The members in P persist, with interval k, their lists from ls and the
+\* What a disk names in doubt once it persisted the list ls, whose decision keeps
+\* the chunks D at versions never served: those it lists (Unserved).
+DoubtKept(ls, D, c) == IF c \in D /\ ls[c] # NoMiss THEN ls[c] ELSE 0
+
+\* The members in P persist, with interval k, their lists from ls, those of the
+\* chunks D as never served, and the
 \* versions se settles at, and their stores drop by se the versions of p they
 \* do not keep. A member maps the kept ones as it persists, the primary only as
 \* it activates, which this step does if a. Clients hear at activation.
-PersistAll(P, p, k, ls, se, a) ==
+PersistAll(P, p, k, ls, se, D, a) ==
     /\ miss' = [d \in Disk |-> IF d \in P
                    THEN [c \in Chunk |-> IF c \in ChunksOf(p) THEN ls[d][c] ELSE miss[d][c]]
                    ELSE miss[d]]
@@ -1405,7 +1459,7 @@ PersistAll(P, p, k, ls, se, a) ==
                   THEN rdrp[d] \cup ReplayDrops(d, p, ReplayEntry(ls[d], se[d]))
                   ELSE rdrp[d]]
     /\ ahd' = [d \in Disk |-> IF d \in P THEN (ahd[d] \ ChunksOf(p)) \cup Ahead(d, p, ls[d]) ELSE ahd[d]]
-    /\ dbt' = [d \in Disk |-> IF d \in P THEN [c \in Chunk |-> IF c \in ChunksOf(p) THEN 0 ELSE dbt[d][c]] ELSE dbt[d]]
+    /\ dbt' = [d \in Disk |-> IF d \in P THEN [c \in Chunk |-> IF c \in ChunksOf(p) THEN DoubtKept(ls[d], D, c) ELSE dbt[d][c]] ELSE dbt[d]]
     /\ lost' = [d \in Disk |-> IF d \in P THEN lost[d] \ {p} ELSE lost[d]]
     /\ gat' = [d \in Disk |->
                  IF d = PrimDisk(p, k) /\ a THEN {g \in gat[d] : ChunkPG[g.c] # p}
@@ -1539,6 +1593,7 @@ PeerOn(n, p, J, P, U) ==
                   /\ \A d \in UpIn(p, k) : lists[d][c] # NoMiss
                   /\ \A d \in V : St(p, k, d) = "down" /\ d \in full =>
                        Reply(d, c).whole # K[c] \/ Reply(d, c).list # NoMiss \/ ~KnowsChoice(ep[n], d, c, K[c])}
+        dk == {c \in unf : NeverServed(ep[n], p, V, L, c, K[c])}
         \* The bytes of each copy chosen (ChosenCopyStays), <<>> where none was.
         took == [c \in ChunksOf(p) |->
                    LET off == {d \in UpIn(p, k) : lists[d][c] = NoMiss}
@@ -1550,7 +1605,7 @@ PeerOn(n, p, J, P, U) ==
        /\ HeardLeft(ep[n], p, J, V)
        /\ LapseFor(J, p, k)
        /\ dec' = dec \cup {[p |-> p, k |-> k, n |-> n, r |-> run[n], kept |-> K,
-                            gone |-> gone, ims |-> ims, unch |-> unch, took |-> took, unf |-> unf, ol |-> OwnListed(own, lists),
+                            gone |-> gone, ims |-> ims, unch |-> unch, took |-> took, unf |-> unf, dk |-> dk, sv |-> {}, ol |-> OwnListed(own, lists),
                             dl |-> [c \in Chunk |-> IF c \in ChunksOf(p) THEN DoubtedEverywhere(p, V, c) ELSE {}], fs |-> fs,
                             kl |-> {c \in unf : KeptForLost(p, J, V, c, K[c])},
                             lw |-> {c \in ChunksOf(p) : \E d \in UpIn(p, k) : lists[d][c] # NoMiss /\ CouldServe(d, c, K[c])},
@@ -1562,20 +1617,20 @@ PeerOn(n, p, J, P, U) ==
        /\ ownw' = {r \in ownw : ~(r.n = n /\ ChunkPG[r.c] = p /\ r.v \in gone[r.c])}
        /\ IF Bug("ActivateBeforeDurable")
           THEN /\ mrecv' = [d \in Disk |-> IF d \in UpIn(p, k)
-                               THEN mrecv[d] \cup {[p |-> p, k |-> k, ent |-> lists[d], se |-> se[d], pin |-> LeftPinned(d, p)]}
+                               THEN mrecv[d] \cup {[p |-> p, k |-> k, ent |-> lists[d], se |-> se[d], dk |-> dk, pin |-> LeftPinned(d, p)]}
                                ELSE mrecv[d]]
                /\ Activated(n, p, k, K, lists)
                /\ UNCHANGED <<rot, fix, miss, persIv, drp, rdrp, ahd, ldrp, dbt, lost, gat>>
           ELSE IF CanStall(n, p, k)
-          THEN /\ PersistAll(P, p, k, lists, se, FALSE)
+          THEN /\ PersistAll(P, p, k, lists, se, dk, FALSE)
                /\ reports' = IF Bug("ReportBeforeActivate") THEN reports \cup {Rep(n, p, k)}
                              ELSE reports
                /\ \E F \in InFlight(p, k, P) :
                     mrecv' = [d \in Disk |-> IF d \in F
-                                THEN mrecv[d] \cup {[p |-> p, k |-> k, ent |-> lists[d], se |-> se[d], pin |-> LeftPinned(d, p)]}
+                                THEN mrecv[d] \cup {[p |-> p, k |-> k, ent |-> lists[d], se |-> se[d], dk |-> dk, pin |-> LeftPinned(d, p)]}
                                 ELSE mrecv[d]]
                /\ UNCHANGED <<pr, act, pend, refd, ackd, wst>>
-          ELSE /\ PersistAll(P, p, k, lists, se, TRUE)
+          ELSE /\ PersistAll(P, p, k, lists, se, dk, TRUE)
                /\ Activated(n, p, k, K, lists)
                /\ UNCHANGED mrecv
        /\ UNCHANGED <<rot, fix, ids, wm, tbl, ivs, plan, step, reqIv, recd, ep, dnode, ddisk, dhost, fmts, full, stale, run,
@@ -1609,7 +1664,7 @@ Activate(n, p) ==
        /\ "inflight" \in plan.f => \A d \in UpIn(p, k) : mrecv[d] = {}
        /\ \A d \in R : /\ dnode[d] # 0 /\ Running(dnode[d]) /\ IvAt(dnode[d], p) = k /\ d \notin full
                        /\ Heard(d, p, k) \/ Bug("ListPastRestart")
-       /\ PersistAll(R, p, k, lists, se, TRUE)
+       /\ PersistAll(R, p, k, lists, se, TheDec(n, p, k).dk, TRUE)
        /\ UNCHANGED ownw
        /\ Activated(n, p, k, K, lists)
        /\ dec' = (dec \ {TheDec(n, p, k)}) \cup {[TheDec(n, p, k) EXCEPT !.ol = OwnListed(PrimDisk(p, k), lists)]}
@@ -1633,7 +1688,7 @@ Persist(d) ==
        /\ drp' = [drp EXCEPT ![d] = @ \cup PinnedDrops(d, x.p, ReplayEntry(x.ent, x.se)) \cup x.pin]
        /\ rdrp' = [rdrp EXCEPT ![d] = @ \cup ReplayDrops(d, x.p, ReplayEntry(x.ent, x.se))]
        /\ ahd' = [ahd EXCEPT ![d] = (@ \ ChunksOf(x.p)) \cup Ahead(d, x.p, x.ent)]
-       /\ dbt' = [dbt EXCEPT ![d] = [c \in Chunk |-> IF c \in ChunksOf(x.p) THEN 0 ELSE dbt[d][c]]]
+       /\ dbt' = [dbt EXCEPT ![d] = [c \in Chunk |-> IF c \in ChunksOf(x.p) THEN DoubtKept(x.ent, x.dk, c) ELSE dbt[d][c]]]
        /\ lost' = [lost EXCEPT ![d] = @ \ {x.p}]
        /\ LET G == IF "inflight" \in plan.f /\ d = PrimDisk(x.p, x.k) THEN gat[d] \ Drops(d, x.p, x.se)
                    ELSE {g \in gat[d] : ChunkPG[g.c] # x.p}
@@ -1849,6 +1904,25 @@ Rewritten(d, c, k) == rot' = [rot EXCEPT ![d] = {e \in @ : e.c # c \/ IvOfV(e.v)
 \* the listing (Lacks), the one n's decision kept.
 CopyOf(n, p, c, d) == IF miss[d][c] # NoMiss \/ ~Decided(n, p, IvAt(n, p)) THEN miss[d][c] ELSE TheDec(n, p, IvAt(n, p)).kept[c]
 
+\* A copy of c lands on disk d, ordered under decision x. A version x kept as
+\* never served is not served in x's interval though a copy was found (Withheld):
+\* its primary asks for the next, whose decision finds the version whole and
+\* says so no more. What a disk says of a version kept so is then true for as
+\* long as x is the newest decision, whatever record of the copy it loses
+\* (EndsLost). With ServesUnproved the primary serves its own copy at once, with
+\* ServesRecopied once no up member of the interval lists the version.
+Found(x, c, d) ==
+    LET lands == c \in x.dk
+        asks == lands /\ Leads(x.n, x.p) /\ IvAt(x.n, x.p) = x.k /\ run[x.n] = x.r
+    IN /\ dbt' = IF Unserved(d, c) THEN [dbt EXCEPT ![d][c] = 0] ELSE dbt
+       /\ pr' = IF asks /\ ~Bug("ServesUnproved") /\ ~Bug("ServesRecopied") THEN [pr EXCEPT ![x.n][x.p].ask = TRUE] ELSE pr
+       /\ dec' = IF /\ lands
+                    /\ \/ Bug("ServesUnproved") /\ d = PrimDisk(x.p, x.k)
+                       \/ /\ Bug("ServesRecopied")
+                          /\ \A e \in UpIn(x.p, x.k) \ {d} : persIv[e][x.p] = x.k /\ miss[e][c] = NoMiss
+                 THEN (dec \ {x}) \cup {[x EXCEPT !.sv = @ \cup {c}]}
+                 ELSE dec
+
 \* A source answers a read only of the interval its table names. One whose table
 \* gave the chunk up after the primary's listed the chunk until it adopted that
 \* table, so it serves the primary no copy of it, before or after.
@@ -1911,8 +1985,9 @@ RecoverFrom(n, p, c, d, m, rv) ==
        /\ ahd' = [ahd EXCEPT ![d] = @ \ {c}]
        /\ ldrp' = [ldrp EXCEPT ![d] = {g \in @ : g.c # c}]
        /\ Rewritten(d, c, k)
-       /\ UNCHANGED <<fix, ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, persIv, dbt, lost, mrecv, gat, failed,
-                      pr, pv, pin, known, dec, act, dataVars, leaseVars, clockVars, raftVars>>
+       /\ Found(TheDec(n, p, k), c, d)
+       /\ UNCHANGED <<fix, ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, persIv, lost, mrecv, gat, failed,
+                      pv, pin, known, act, dataVars, leaseVars, clockVars, raftVars>>
 
 Recover(n, p, c, d) ==
     /\ Running(n)
@@ -2024,8 +2099,9 @@ CopyMaps(n, c, x, m) ==
        /\ ldrp' = [ldrp EXCEPT ![d] = {g \in @ : g.c # c \/ IvOfV(g.v) >= x.k}]
        /\ TakeFence(m.fence, d)
        /\ Rewritten(d, c, x.k)
-       /\ UNCHANGED <<fix, ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, persIv, dbt, lost, mrecv, gat,
-                      failed, pr, pv, pin, known, dec, act, dataVars, leaseVars, clockVars, raftVars>>
+       /\ Found(x, c, d)
+       /\ UNCHANGED <<fix, ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, persIv, lost, mrecv, gat,
+                      failed, pv, pin, known, act, dataVars, leaseVars, clockVars, raftVars>>
 
 \* With LateCopyListed alone: a copy that lands after a later decision, which
 \* listed the disk as it knew of no copy, leaves it listed, the listing being of
@@ -3170,6 +3246,23 @@ LostRecords(d) ==
              \cup (IF "lostrec" \in plan.f THEN UNION {{[c |-> c, v |-> v] : v \in dlog[d][c]} : c \in Chunk} ELSE {})
              \cup IF "lostlist" \in plan.f THEN {ListRecord(c) : c \in {x \in Chunk : miss[d][x] # NoMiss}} ELSE {}
 
+\* With "endrot", a replay may drop the record that ended a copy from recovery,
+\* the last its disk logged, without a word: it holds no write that the disk could
+\* report in doubt. The disk then lists the chunk again as its last decision did,
+\* also as never served, whether or not the copy's own records stay.
+NoEnd == [c |-> 0, v |-> 0, dk |-> FALSE, data |-> TRUE]
+EndsLost(d) ==
+    {NoEnd} \cup
+    IF "endrot" \notin plan.f THEN {}
+    ELSE {[c |-> x[1], v |-> x[2].kept[x[1]], dk |-> x[1] \in x[2].dk, data |-> b] : b \in BOOLEAN,
+          x \in {y \in Chunk \X dec :
+                /\ y[2].p = ChunkPG[y[1]]
+                /\ y[2].k = persIv[d][y[2].p]
+                /\ miss[d][y[1]] = NoMiss
+                /\ rcv[d][y[1]].k = y[2].k
+                /\ rcv[d][y[1]].v = y[2].kept[y[1]]
+                /\ Newest(dlog[d][y[1]]) = y[2].kept[y[1]]}}
+
 \* A record passed as lost is lost for good: before it answers anyone, the disk
 \* writes over whatever hid it (disklog's PassLost), so the model drops it from
 \* dlog. With LostReturns the disk leaves it, and the next restart reads it
@@ -3198,11 +3291,12 @@ RestartState(n) ==
     /\ known' = [known EXCEPT ![n] = [p \in PG |-> 0]]
     /\ mrecv' = [mrecv EXCEPT ![ddisk[n]] = {}]
     /\ \E k \in Cuts(ddisk[n]), X \in IF HeaderRotted(ddisk[n]) = {} \/ Bug("HeaderRotUnseen") THEN LostRecords(ddisk[n])
-                                     ELSE {[c |-> c, v |-> Newest(dlog[ddisk[n]][c])] : c \in HeaderRotted(ddisk[n])} :
+                                     ELSE {[c |-> c, v |-> Newest(dlog[ddisk[n]][c])] : c \in HeaderRotted(ddisk[n])},
+          E \in EndsLost(ddisk[n]) :
        LET d == ddisk[n]
            top(c) == Newest(dlog[d][c])
            hdr(c, v) == Bug("HeaderRotUnseen") /\ c \in HeaderRotted(d) /\ v = top(c)
-           gone(c, v) == (k[c] # 0 /\ v >= k[c]) \/ (c = X.c /\ v = X.v) \/ hdr(c, v)
+           gone(c, v) == (k[c] # 0 /\ v >= k[c]) \/ (c = X.c /\ v = X.v) \/ hdr(c, v) \/ (~E.data /\ c = E.c /\ v = E.v)
            \* The chunk the record held a write of, 0 for none.
            wc == IF X.v = NoMiss THEN 0 ELSE X.c
        IN /\ dlog' = [dlog EXCEPT ![d] = [c \in Chunk |-> {v \in dlog[d][c] \cup Returns(d, c) : ~gone(c, v)}]]
@@ -3229,7 +3323,8 @@ RestartState(n) ==
                                          \cup (IF X # NoLost /\ ~("proof" \in plan.f /\ Unbroken(d, c, dlog'[d][c])) /\ c # wc /\ dlog'[d][c] # {} THEN {Newest(dlog'[d][c])} ELSE {})]} :
              \E t \in [Chunk -> UNION {torn[c] : c \in Chunk}] :
                /\ \A c \in Chunk : t[c] \in torn[c]
-               /\ dbt' = [dbt EXCEPT ![d] = [c \in Chunk |-> Max({IF Bug("DoubtInMemory") THEN 0 ELSE dbt[d][c], t[c]} \cup (IF k[c] # 0 THEN {Newest({v \in dlog[d][c] : v >= k[c] /\ ~hdr(c, v)})} ELSE {}))]]
+               /\ dbt' = [dbt EXCEPT ![d] = [c \in Chunk |-> Max({IF Bug("DoubtInMemory") THEN 0 ELSE dbt[d][c], t[c]} \cup (IF k[c] # 0 THEN {Newest({v \in dlog[d][c] : v >= k[c] /\ ~hdr(c, v)})} ELSE {})
+                                                                        \cup (IF E.dk /\ c = E.c THEN {E.v} ELSE {}))]]
           /\ ids' = [ids EXCEPT ![d] = {g \in @ : ~gone(g.c, g.v)}]
           /\ rot' = [rot EXCEPT ![d] = {e \in @ : ~gone(e.c, e.v)}]
           /\ \E ck \in IF ldrp[d] = {} THEN {FALSE} ELSE BOOLEAN :
@@ -3249,7 +3344,7 @@ RestartState(n) ==
                                   /\ ~Bug("AheadStaysListed")
                                   /\ rcv[d][c].v <= miss[d][c]
                                   /\ Newest({v \in dlog'[d][c] : [c |-> c, v |-> v] \notin drp'[d] \cup ldrp'[d]}) = miss[d][c]}
-                   IN miss' = [miss EXCEPT ![d] = [c \in Chunk |-> IF c \in back \/ X = ListRecord(c) THEN NoMiss ELSE @[c]]]
+                   IN miss' = [miss EXCEPT ![d] = [c \in Chunk |-> IF c = E.c THEN E.v ELSE IF c \in back \/ X = ListRecord(c) THEN NoMiss ELSE @[c]]]
                 /\ UNCHANGED ahd
     /\ rdrp' = [rdrp EXCEPT ![ddisk[n]] = {}]
     /\ failed' = [failed EXCEPT ![ddisk[n]] = {}]
@@ -3467,7 +3562,8 @@ EndTransfer(n) ==
 \* (Mend). A repair writes no record of a version and changes no map, so it is
 \* a stutter of the protocol (RepairStutters), and every copy it writes holds
 \* its version's bytes (RightBytes). With "rot3" only disk 3 rots, with
-\* "norot3" every disk but 3.
+\* "norot3" every disk but 3. With "rotheld" a write the disk logged and keeps gated,
+\* which no read meets, may rot too: a restart then finds it torn (TopRotted).
 \* RepairAnyVersion takes any member's copy; RepairLate maps it over whatever
 \* version the disk holds the block at once the answer comes, as a copy entry
 \* whose source LBA a newer version reused would.
@@ -3475,16 +3571,17 @@ notRepair == <<ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, d
                ldrp, dbt, lost, mrecv, gat, failed, ids, wm, priVars, dataVars, leaseVars, now, raw, boot, rawR, bootR,
                slew, runId, frz, suspAt, rstAt, rq, gm, hbm, lastAsk, lastHb, net, arrived, dirty, hs, raftVars>>
 
-RotBlock(d, c, b) ==
-    LET v == Content(c, MapOf(d, c))[b]
+RotBlockOf(d, c, b, S) ==
+    LET v == Content(c, S)[b]
     IN /\ dnode[d] # 0
        /\ "rot3" \in plan.f => d = 3
        /\ "norot3" \in plan.f => d # 3
        /\ v # 0
-       /\ ~Damaged(d, c, b, MapOf(d, c))
+       /\ ~Damaged(d, c, b, S)
        /\ Fault("rot")
        /\ rot' = [rot EXCEPT ![d] = @ \cup {[c |-> c, b |-> b, v |-> v, w |-> 0]}]
        /\ UNCHANGED <<notRepair, fix>>
+RotBlock(d, c, b) == RotBlockOf(d, c, b, IF "rotheld" \in plan.f THEN Held(d, c) ELSE MapOf(d, c))
 
 \* With "hdrrot", the header of the record of a disk's newest version of c,
 \* logged since its PG's last decision marker, rots: an entry with block 0,
@@ -3950,12 +4047,15 @@ PrimarySource ==
                          /\ d = PrimDisk(p, IvOfV(miss[d][c]))
                          /\ miss[d][c] \notin dlog[d][c]
 
+\* The decisions a step takes. One it only marks, as a copy lands, is no decision.
+Decides == {x \in dec' : ~\E y \in dec : y.p = x.p /\ y.k = x.k /\ y.n = x.n /\ y.r = x.r}
+
 \* 29. Peering leaves no chunk unfound that an up member could serve: where it
 \* does, no up member lists nothing and holds the kept version or, resting on it
 \* and not dropped by an earlier decision (LS), a later one of its interval. One
 \* that answered lost cannot tell what it misses, so its copy does not count, nor
 \* does one of a version given up since, of which one copy is chosen (Unchosen).
-FoundWhereHeld == [][\A x \in dec' \ dec : \A c \in x.unf, d \in Vouching(x.p, UpIn(x.p, x.k)) :
+FoundWhereHeld == [][\A x \in Decides : \A c \in x.unf, d \in Vouching(x.p, UpIn(x.p, x.k)) :
     LET LS == Max({persIv[e][x.p] : e \in Mem(x.p, x.k)} \cup {FixedBy(ep[x.n], x.p)})
         w == Newest(Held(d, c))
     IN \/ miss[d][c] # NoMiss
@@ -3966,8 +4066,17 @@ FoundWhereHeld == [][\A x \in dec' \ dec : \A c \in x.unf, d \in Vouching(x.p, U
 \* listing nothing, is not listed for it by the decision, unless an operator
 \* gave that version up: a listed one serves nothing and is no source, so the
 \* version would be unfound with the disk it is refilled from.
-HolderStaysOff == [][\A x \in dec' \ dec : \A c \in ChunksOf(x.p), d \in Vouching(x.p, UpIn(x.p, x.k)) :
+HolderStaysOff == [][\A x \in Decides : \A c \in ChunksOf(x.p), d \in Vouching(x.p, UpIn(x.p, x.k)) :
     (GivenUpAt(ep[x.n], c) < IvOfV(x.kept[c]) /\ miss[d][c] = NoMiss /\ Newest(Held(d, c)) = x.kept[c]) => d \notin x.unch[c]]_vars
+
+\* 35. Peering leaves no chunk unfound for a version no client ever saw, neither
+\* acknowledged nor served, that no disk the table names holds whole, once an up
+\* member proves it: with nobody left to wait for, only an operator's give-up
+\* would end it.
+UnfoundIsWaitedFor == [][\A x \in Decides : \A c \in x.unf :
+    \/ \E d \in Disk : Named(Len(tbl), x.p, d) /\ Reply(d, c).whole >= x.kept[c]
+    \/ \E u \in EverCommitAt(c) : x.kept[c] \in Chain(c, u.v)
+    \/ ~\E d \in Vouching(x.p, UpIn(x.p, x.k)) : ProvesUnsaid(d, c, x.kept[c])]_vars
 
 \* The versions of c a later activated decision does not rest on. A give-up of
 \* the stopped PG gives up that decision too: a write it dropped, which nobody
@@ -3989,10 +4098,16 @@ Dropped(c) ==
 Served(n, own, c) ==
     Held(own, c) \ {r.v : r \in {x \in pend \cup (IF Bug("ServeRefused") THEN {} ELSE refd) : x.n = n /\ x.c = c}}
 
+\* Primary n refuses reads of c, though its own copy landed: the newest decision
+\* it activated keeps a version never served.
+Withheld(n, p, c) ==
+    \E x \in dec : /\ x.p = p /\ x.n = n /\ x.r = run[n] /\ c \in x.dk \ x.sv
+                   /\ \A y \in ActDecs : y.p = p /\ y.n = n /\ y.r = run[n] => y.k <= x.k
+
 ReadsAcked ==
     \A n \in Node, p \in PG : Reading(n, p) =>
        LET own == PrimDisk(p, IvAt(n, p))
-       IN \A c \in ChunksOf(p) : miss[own][c] = NoMiss =>
+       IN \A c \in ChunksOf(p) : miss[own][c] = NoMiss /\ ~Withheld(n, p, c) =>
             LET got == Content(c, Served(n, own, c))
                 want == Content(c, UNION {Chain(c, v) : v \in AckedV(c)})
                 gone == Dropped(c)
@@ -4004,7 +4119,7 @@ ReadsAcked ==
 ReadsMapped ==
     \A n \in Node, p \in PG : Reading(n, p) =>
        LET own == PrimDisk(p, IvAt(n, p))
-       IN \A c \in ChunksOf(p) : miss[own][c] = NoMiss =>
+       IN \A c \in ChunksOf(p) : miss[own][c] = NoMiss /\ ~Withheld(n, p, c) =>
             LET got == Content(c, Served(n, own, c))
                 mapped == AllAckedV(c) \cup UNION {Chain(c, u.v) : u \in EverCommitAt(c)}
             IN \A b \in 1..Blocks[c] : got[b] = 0 \/ got[b] \in mapped
