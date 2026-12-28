@@ -6,6 +6,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"maps"
+	"math"
 	"slices"
 	"strings"
 
@@ -361,6 +362,8 @@ type recovered struct {
 	replayed  []disklog.Event
 	manifest  disklog.ManifestPos
 	durable   uint64
+	taken     []disklog.TakenDecision
+	takenAt   []uint64 // The LSN replayed next, MaxUint64 for none.
 
 	replayedBytes uint64
 	trace         []string
@@ -546,6 +549,7 @@ func (h *harness) recoverOnce(mode disklog.Mode, crash func(core.Action) bool) (
 			res.index = decodeModel(body)
 			replay()
 		case disklog.Replayed:
+			h.takeDecisions(res, ev.LSN)
 			res.replayed = append(res.replayed, ev)
 			if ev.LSN > res.replayLSN {
 				res.index.Apply(ev)
@@ -620,6 +624,7 @@ func (h *harness) recoverOnce(mode disklog.Mode, crash func(core.Action) bool) (
 	res.slotHeads = h.rec.SlotHeads()
 	res.erased, res.headerless = h.rec.Erased(), h.rec.Headerless()
 	res.doubted = h.rec.Doubted()
+	h.takeDecisions(res, math.MaxUint64)
 	res.lost = h.rec.Lost()
 	res.lostRecords = h.rec.LostRecords()
 	if res.durable != h.rec.DurableLSN() {
@@ -704,4 +709,10 @@ func lsnRange(from, to uint64) []uint64 {
 		l = append(l, i)
 	}
 	return l
+}
+
+func (h *harness) takeDecisions(res *recovered, before uint64) {
+	for _, t := range h.rec.Taken(before) {
+		res.taken, res.takenAt = append(res.taken, t), append(res.takenAt, before)
+	}
 }

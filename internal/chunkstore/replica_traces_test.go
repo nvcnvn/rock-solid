@@ -159,7 +159,7 @@ func stopPreviousTrace(t *testing.T, plant bool) error {
 
 // reportDecidedTrace is neg-report-before-activate's trace: primary 2's write W is on its way to disk 3 when interval 2 replaces disk 3 with disk 1; primary 2 decides to keep W, but its missing list never reaches disk 1, and W completes; interval 3 puts disk 2 in maintenance, cut off from the control plane like disk 3, and makes disk 1 primary.
 func reportDecidedTrace(t *testing.T, plant bool) error {
-	c := plantedPG2(t, func(p *replicaPlants) { p.reportDecided = plant })
+	c := plantedPG2(t, func(p *replicaPlants) { p.reportDecided, p.gapVouches = plant, plant })
 	ch := chunkIn(pg0, 1, 0)
 	c.s.Queue(1, 2, 500_000)
 	w := c.incWrite(map[core.RequestID]incWrite{}, ch, 1, 1)

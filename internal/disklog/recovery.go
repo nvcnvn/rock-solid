@@ -197,6 +197,7 @@ type Recovery struct {
 	doubted     []Entry
 	marks       []uint64
 	marked      []Entry
+	taken       []TakenDecision
 	markSegs    []uint32
 	maxKnown    uint64
 	maxDurable  uint64

@@ -361,15 +361,18 @@ func (info *segInfo) hasFirst() bool {
 // there, so the record may have been acknowledged, and its owner reports its versions in doubt
 // rather than as never logged. It returns the record's header marked in doubt,
 // which endReplay writes in place of the header's erasure, nil for a record not in doubt. One with a rebuilt header and no
-// chunk write puts the records within commit_depth after it in doubt, as blobDoubt does, and is erased.
+// chunk write puts the records within commit_depth after it in doubt, as blobDoubt does, and is erased unless it holds a decision (takes).
 func (r *Recovery) doubt(d *DecodedRecord, torn bool) []byte {
 	if !torn && len(r.doubted) == 0 && !r.follows(d.Record.LSN) {
 		return nil
 	}
 	if d.rebuilt && len(appendDoubt(nil, d.Entries)) == 0 {
 		r.marks = append(r.marks, d.Record.LSN)
-		return nil
+		if !r.takes(&d.RecordHeader) {
+			return nil
+		}
 	}
+	r.noteTaken(&d.RecordHeader)
 	r.doubted = appendDoubt(r.doubted, d.Entries)
 	return d.marked(doubtMagic)
 }
@@ -409,7 +412,9 @@ func (r *Recovery) blobDoubt(d *DecodedRecord, err error) []byte {
 	}
 	if len(appendDoubt(nil, d.Entries)) == 0 {
 		r.marks = append(r.marks, d.Record.LSN)
-		return nil
+		if !r.takes(&d.RecordHeader) {
+			return nil
+		}
 	}
 	if mark := r.doubt(d, true); !r.cfg.Plants.DoubtInMemory {
 		return mark
@@ -468,6 +473,7 @@ func (r *Recovery) noteMark(seg uint32, h *RecordHeader) {
 		r.markSegs = append(r.markSegs, seg)
 	}
 	r.marked = appendDoubt(r.marked, h.Entries)
+	r.noteTaken(h)
 }
 
 // headerlessMark is a header dropped under no header of its segment, marked or about to be: its LSN, its segment

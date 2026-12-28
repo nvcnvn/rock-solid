@@ -16,6 +16,10 @@ type Plants struct {
 	DoubtInMemory bool
 	// HeaderRotUnseen has recovery read a record header whose magic, version, length, place or LSN rotted as a torn round's.
 	HeaderRotUnseen bool
+	// DecisionDropped has recovery drop a decision record at the log's end whose header reads without a word.
+	DecisionDropped bool
+	// DecisionUnlisted has a decision's marker go out beside the round of its list, and recovery take it without that round.
+	DecisionUnlisted bool
 	// NoRoom has the log find no segment free, as on a full disk: a fault, not a bug (SetNoRoom).
 	NoRoom bool
 	// LostReturns has recovery leave a lost record's place as it is, so a later start that reads it well replays it.

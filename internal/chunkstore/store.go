@@ -284,7 +284,7 @@ type plants struct {
 	// leftDropInMemory has DropLeft drop in memory alone, as Settle does (the epoch model's LeftDropInMemory). imageOverMarker takes a copy for the image of a version below a gated one an earlier decision marker kept; leftOverMarker has DropLeft drop such a one too, and leftDropBesidePersist one whose marker is in flight.
 	leftDropInMemory, imageOverMarker, leftOverMarker, leftDropBesidePersist bool
 	// replayCopyAsWrite replays a copy entry as a write of its blocks, mapping them whether or not a map still stores them at the source.
-	replayCopyAsWrite, mergeCommitted bool
+	replayCopyAsWrite, mergeCommitted, lateTaken, lateSkipped bool
 	// heldPool, when set, is the pool under which Newest and Whole look every chunk up, whatever its own.
 	heldPool core.PoolID
 	// missingPunchFails answers a punch of a chunk with no entry ErrNoVersion, so a purge run
@@ -511,7 +511,7 @@ func (s *Store) logIO() core.IOID {
 
 func (s *Store) recover(ctx *core.Context, diskBlocks uint64, mode disklog.Mode) error {
 	s.closeIndex()
-	s.log, s.mode, s.replayLSN, s.held, s.heldAt, s.indexed = nil, mode, 0, s.held[:0], nil, nil
+	s.log, s.mode, s.replayLSN, s.held, s.heldAt, s.indexed, s.lost.passed = nil, mode, 0, s.held[:0], nil, nil, nil
 	s.loading, s.pieceOf = map[disklog.BlobRef]*loadingRun{}, map[disklog.BlobRef]disklog.BlobRef{}
 	rec, err := disklog.Recover(ctx, s.cfg.Log, diskBlocks, mode, s.logIO(), &s.lout)
 	if err != nil {
@@ -1783,7 +1783,7 @@ func (s *Store) logEvent(ctx *core.Context, ev *disklog.Event, out *Output) {
 			ev.Entries = slices.DeleteFunc(ev.Entries, func(e disklog.Entry) bool { return e.Kind == disklog.EntryPunch })
 		}
 		if ev.LSN > s.replayLSN {
-			if err := s.replay(ev); err != nil {
+			if err := cmp.Or(s.takeDecisions(ev.LSN), s.replay(ev)); err != nil {
 				s.recoveryFailed(ctx, err)
 			}
 		}
@@ -1794,7 +1794,7 @@ func (s *Store) logEvent(ctx *core.Context, ev *disklog.Event, out *Output) {
 		if s.phase == failed {
 			return
 		}
-		s.erased, s.lost.headerless, s.doubt = s.rec.Erased(), max(s.lost.headerless, s.rec.Headerless()), s.keepDoubt(s.rec.Doubted())
+		s.erased, s.lost.headerless = s.rec.Erased(), max(s.lost.headerless, s.rec.Headerless())
 		log, err := s.recoveredLog(ctx)
 		if err == nil {
 			err = s.resume(log)

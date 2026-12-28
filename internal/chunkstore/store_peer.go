@@ -412,6 +412,10 @@ func (s *Store) recoveredLog(ctx *core.Context) (*disklog.Log, error) {
 	if err := s.provenSlotHeads(); err != nil {
 		return nil, err
 	}
+	if err := s.takeDecisions(math.MaxUint64); err != nil {
+		return nil, err
+	}
+	s.doubt = s.keepDoubt(s.rec.Doubted())
 	s.lost.lsn, s.lost.overwritten, s.lost.givenUp = s.chunkLost(), s.rec.Overwritten(), s.rec.GivenUp()
 	log, err := s.rec.Log(ctx)
 	if err != nil {
@@ -433,6 +437,7 @@ func (s *Store) recoveredLog(ctx *core.Context) (*disklog.Log, error) {
 func (s *Store) keepLost() {
 	if s.lost.lsn != 0 {
 		s.noteGaps(nil)
+		s.passedLost()
 	}
 	// doubted is whether each chunk named after the record may rest on it, as one with an entry there that is no write or
 	// punch, whose versions tell nothing.
@@ -543,12 +548,15 @@ func ofPG(e *disklog.Entry, pool core.PoolID, pg, pgs uint32) bool {
 
 // chunkLost is the first record replay passed as lost so far that may hold what the index needs,
 // 0 for none: one past the index's replay LSN whose header no read found or holds more than blobs,
-// which the index never replays.
+// which the index never replays, or else the record of a decision found too late to take (passed).
 func (s *Store) chunkLost() uint64 {
 	for _, l := range s.rec.LostRecords() {
 		if l.LSN > s.replayLSN && !l.OnlyBlobs() {
 			return l.LSN
 		}
+	}
+	if len(s.lost.passed) > 0 {
+		return s.lost.passed[0].Durable + 1
 	}
 	return 0
 }
@@ -588,6 +596,8 @@ type lostRecord struct {
 	after     []disklog.Entry
 	marks     []disklog.Entry
 	decided   []disklog.Entry
+	// passed is the decisions recovery found damaged only once replay was past them (takeDecisions).
+	passed []disklog.TakenDecision
 	// headerless is Headerless's LSN, overwritten Overwritten's blocks, and givenUp GivenUp's.
 	headerless           uint64
 	overwritten, givenUp []disklog.LostAt
@@ -597,7 +607,7 @@ type lostRecord struct {
 // in the index each replayed decision logged since an earlier restart found the disk lost.
 func (s *Store) noteLost(ev *disklog.Event) {
 	lost := s.chunkLost()
-	past := lost != 0 && ev.LSN > lost
+	past := lost != 0 && ev.LSN >= lost // A lost record is never replayed: at its LSN is a decision takeDecisions replays, logged after it.
 	for i := range ev.Entries {
 		switch e := &ev.Entries[i]; {
 		case e.Kind == disklog.EntryDecision:

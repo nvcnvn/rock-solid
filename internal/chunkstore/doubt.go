@@ -3,6 +3,7 @@ package chunkstore
 import (
 	"bytes"
 	"encoding/binary"
+	"slices"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
@@ -187,4 +188,50 @@ func (s *Store) keepDoubt(es []disklog.Entry) []item {
 		s.ix.KeepDoubt(e.Pool, e.Chunk, e.Version)
 	}
 	return d
+}
+
+// takeDecisions applies each decision that replay dropped at the log's end or finds marked by an earlier start (disklog's Taken) and that went out
+// before LSN lsn, where its record would have been replayed but for the damage. It comes at the LSN durable as it went out, as the log gives the
+// record's own out again, and ends no lostness an earlier start found by then. One up to the replay point is in the index, as is any once a later segment's
+// header names the first checkpoint of the start that took it.
+// One found too late for its place (Passed) is lost: over what the disk logged since, as with lateTaken, it would drop writes made after it; left out
+// without a word, as with lateSkipped, what it dropped would be back.
+func (s *Store) takeDecisions(lsn uint64) error {
+	for _, t := range s.rec.Taken(lsn) {
+		switch {
+		case s.plant.lateTaken && t.Durable >= s.replayLSN:
+		case t.Durable <= s.replayLSN, s.plant.lateSkipped && t.Passed:
+			continue
+		case t.Passed:
+			s.lost.passed = append(s.lost.passed, t)
+			continue
+		}
+		if err := s.replay(&disklog.Event{Kind: disklog.Replayed, LSN: t.Durable, Entries: t.Entries, Payloads: make([]uint64, len(t.Entries))}); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// passedLost takes each chunk that a decision found too late lists, in its own record or in those before it (unmarked), for named after a lost record, at
+// the newest version the disk logged of it: the disk may list it no more, or hold a write again that the decision dropped.
+func (s *Store) passedLost() {
+	if len(s.lost.passed) == 0 {
+		return
+	}
+	es := slices.Clone(s.ix.unmarked)
+	for _, t := range s.lost.passed {
+		es = append(es, t.Entries...)
+	}
+	for _, e := range es {
+		if e.Kind == disklog.EntryDecision {
+			continue
+		}
+		ch, _ := s.ix.Chunk(e.Pool, e.Chunk)
+		e.Version = max(e.Version, ch.Version)
+		for _, i := range s.heldOf(PoolChunk{e.Pool, e.Chunk}) {
+			e.Version = max(e.Version, s.held[i].entry.Version)
+		}
+		s.lost.after = append(s.lost.after, e)
+	}
 }
