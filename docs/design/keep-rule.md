@@ -27,7 +27,7 @@ A member whose replay dropped its last records as a torn tail with a bad chunk b
 
 The decision that kept such a version fixes it for later ones, so without more the chunk would stay unfound with every disk up, though every acknowledged write is there (`UnfoundIsWaitedFor`, `neg-doubt-kept-for-good`). So a later peering drops it, and keeps what the disk that proves it holds, when all three hold:
 
-- **It was never served.** The decision says so in each listing it makes for the version: no interval activated between the version's own and the decision, or the decision before said the same. Without that word a reader may have seen the version before its last whole copy went, and no disk can tell (`neg-doubt-drops-served`).
+- **It was never served.** The decision says so in each listing it makes for the version: no interval activated between the version's own and the decision, or the decision before said the same. Without that word a reader may have seen the version before its last whole copy went, and [no disk can be trusted to tell](#a-copy-that-went-before-its-interval-activated) (`neg-doubt-drops-served`). That no table records the decision's interval active proves nothing, as a primary serves before one does (`neg-doubt-unrecorded-is-never`).
 - **A disk proves that no client heard OK for it.** The disk persisted the decision of the version's own interval, so it was up in it and had to log the version first, or a later decision, which kept less on the same proof; and it holds neither the version nor a later one, whole or in doubt. One such disk is enough, and as it holds every write acknowledged before that version, its copy is what the chunk goes back to. A disk that names an older version in doubt is none: that one may have been acknowledged and rotted there, and going back to what it holds would lose it (`neg-doubt-doubter-proves`). The chunk then waits for another such disk or a give-up. A disk that is still down proves nothing (`neg-doubt-drops-unproved`), nor does one that answers lost, as the lost record may have been the version's (`neg-doubt-lost-proves`).
 - **No up member can serve it.**
 
@@ -42,6 +42,15 @@ Rejected:
 - To serve a copy found late within the interval, and have each disk forget the word as it logs one, or as its replay finds that a record of one tore. That rests on each record the disk logs after the decision to be there at the next start, or to be missed.
 - To decide such a version afresh at each peering, from what the disks hold, with no word in the listing. The disks can prove that it was never acknowledged, never that it was not read.
 - To record which disks the version waits for. It is one more list to keep right through moves, splits and lost disks, and a dead disk on it would hold the chunk for ever, though another could give the proof.
+
+### A copy that went before its interval activated
+
+A decision keeps such a version from the one disk that holds it whole, so it can't say "never served". Then the next interval comes before that decision's own activates, and the copy goes. Nobody read the version, but the primary can't know that, so it treats the version as one that a client may have read: the chunk is unfound for it and waits for a [give-up](give-up.md), with every disk up or not (`ci-doubt-kept-then-lost`, [#590](https://github.com/nvcnvn/rock-solid/issues/590)). No acknowledged write is lost: the give-up goes back to the newest version a disk holds whole.
+
+Two proofs that nobody read the version were tried and are refused:
+
+- **No table records the interval active.** A primary serves before a table does, so a write that a client read would go (`neg-doubt-unrecorded-is-never`), and also one that it heard OK for.
+- **A disk that was up in the interval names an older decision.** An interval activates only once every up disk has persisted its decision, so in the model this is a proof, and it would end the wait in some of these histories at no cost. But a disk can [forget its newest decision without a word](#a-disk-whose-newest-decision-is-damaged) ([#587](https://github.com/nvcnvn/rock-solid/issues/587)), and then it proves falsely: a write that a client heard OK for in that interval goes for good, though other disks hold it. The rule can't be had before no disk forgets so.
 
 ## A disk past a lost record
 

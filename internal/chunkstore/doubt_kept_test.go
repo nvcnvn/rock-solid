@@ -224,22 +224,35 @@ func TestKeptInDoubtForGoodLeavesTheChunkUnfound(t *testing.T) {
 }
 
 // W reached disk 1 alone, and was kept from its copy there and read, with disk 3 down. Disk 1 goes down as disk 3 comes back: its
-// word that no client heard OK is not enough, as one read W, so W is not rolled back to X and waits for disk 1.
+// word that no client heard OK is not enough, as one read W, so W is not rolled back to X and waits for disk 1. Nor is it where no
+// table records that the interval which served W activated (#590).
 func TestAVersionAClientReadIsNotDroppedThoughNeverAcknowledged(t *testing.T) {
 	t.Parallel()
-	for _, planted := range []bool{false, true} {
+	for _, tc := range []struct{ unrecorded, dropsServed, unrecordedIsNever bool }{
+		{}, {dropsServed: true}, {unrecorded: true}, {unrecorded: true, unrecordedIsNever: true},
+	} {
 		c := newUnfoundRig(t, upAs(1), upAs(2), upAs(3))
-		c.plant(func(p *replicaPlants) { p.noRecovery, p.dropsServed = true, planted })
+		c.plant(func(p *replicaPlants) {
+			p.noRecovery, p.dropsServed, p.unrecordedIsNever = true, tc.dropsServed, tc.unrecordedIsNever
+		})
 		c.interval(2, 0, upAs(1), downAs(2), upAs(3))
 		c.wOnPrimary()
 		c.drop = nil
 		c.s.Partition(0, 2, false)
-		c.interval(3, 0, upAs(1), upAs(2), downAs(3))
+		if tc.unrecorded {
+			heldReplyTable(c.rcluster, 3, false, upAs(1), upAs(2), downAs(3))
+			c.untilActive()
+		} else {
+			c.interval(3, 0, upAs(1), upAs(2), downAs(3))
+		}
 		c.reads("with W whole on disk 1", StatusOK, 8)
+		if tc.unrecorded {
+			c.activations = nil
+		}
 		c.s.Heal(0, 2)
 		c.plant(func(p *replicaPlants) { p.noRecovery = false })
 		c.interval(4, 0, downAs(1), upAs(2), upAs(3))
-		if planted {
+		if tc.dropsServed || tc.unrecordedIsNever {
 			c.reads("planted: dropped though read", StatusOK, 7)
 			continue
 		}
