@@ -460,10 +460,13 @@ func TestAClientReadsCommittedBytesFromThePrimary(t *testing.T) {
 	}
 }
 
+// tightWindow is a window of request IDs that a few writes fill.
+const tightWindow = 8
+
 // idRules holds a client's writes to the rules of request IDs: every send names its own ID at most
 // RequestWindow past an oldest at or below it, no ID below the oldest that a write of the same PG, as
 // the pool was made, took lacks a final answer, a write
-// goes again only under its request ID, or a new one once the one copy sent under the old was refused as untaken, and never
+// goes again only under its request ID, or a new one once every copy sent under the old was refused as untaken, and never
 // under an ID given up so or once it has a final answer. It also holds what the
 // client tells its caller: a write completes once, on its first final answer, as answered.
 type idRules struct {
@@ -474,7 +477,7 @@ type idRules struct {
 	made  uint32
 	open  map[core.RequestID]uint32
 	named map[uint32]uint64
-	// sends is how often each ID was sent, and dead the IDs whose one copy was refused as untaken.
+	// sends is how many copies of each ID have no answer as untaken, and dead the IDs with none that a later send shows given up.
 	sends map[core.RequestID]int
 	dead  map[core.RequestID]bool
 	idOf  map[core.IOBuf]core.RequestID
@@ -503,9 +506,17 @@ func (r *idRules) send(a *core.Action) {
 	id, buf, pg := u.ID, a.Msg.Buf, core.PGIndexOf(u.Chunk.Hash(), r.made)
 	low := id
 	for o, at := range r.open {
-		if at == pg {
+		switch {
+		case at != pg:
+		case r.sends[o] == 0 && uint64(o) < u.Oldest:
+			r.giveUp(o)
+		default:
 			low = min(low, o)
 		}
+	}
+	if old := r.idOf[buf]; old != 0 && old != id && r.sends[old] == 0 {
+		r.giveUp(old)
+		delete(r.idOf, buf)
 	}
 	switch {
 	case u.Oldest > uint64(id) || uint64(id)-u.Oldest > RequestWindow:
@@ -527,6 +538,11 @@ func (r *idRules) send(a *core.Action) {
 	r.idOf[buf], r.bufOf[id], r.open[id], r.named[pg] = id, buf, pg, max(r.named[pg], u.Oldest)
 }
 
+func (r *idRules) giveUp(id core.RequestID) {
+	r.dead[id] = true
+	delete(r.open, id)
+}
+
 func (r *idRules) answered(rp Response) {
 	r.due = rp.Kind == KindReply && final(rp.Status) && !r.final[rp.ID]
 	if rp.Kind == KindReply && final(rp.Status) {
@@ -534,10 +550,8 @@ func (r *idRules) answered(rp Response) {
 		delete(r.open, rp.ID)
 		delete(r.idOf, r.bufOf[rp.ID])
 	}
-	if rp.Status == StatusUntaken && r.sends[rp.ID] == 1 {
-		r.dead[rp.ID] = true
-		delete(r.open, rp.ID)
-		delete(r.idOf, r.bufOf[rp.ID])
+	if rp.Status == StatusUntaken {
+		r.sends[rp.ID]--
 	}
 }
 
@@ -550,7 +564,7 @@ func (r *idRules) completed(rp Response, done []Completion) {
 // clientRun drives a client against replicas the run plays: writes of up to 3 blocks to 8 chunks
 // of 4 PGs, answered OK, refused for space, refused, half of them as untaken (naming a newer table, given later, half the
 // time), answered unfound or left unanswered; lost connections; and tables that move a PG's primary
-// or leave it with none, or split the pool, which one seed in four finds already split. It then
+// or leave it with none, or split the pool, which one seed in four finds already split. Half the seeds have a small window. It then
 // answers everything OK and checks that every byte written completes.
 func clientRun(t *testing.T, seed uint64, plant clientPlants) error {
 	rng := core.NewRand(seed ^ 0xc11e)
@@ -563,6 +577,9 @@ func clientRun(t *testing.T, seed uint64, plant clientPlants) error {
 	h.ids = newIDRules(h.ctx.Pool, made)
 	if seed%2 == 1 {
 		h.c.room = tightRoom
+	}
+	if seed%4 >= 2 {
+		h.c.window = tightWindow
 	}
 	var inflight []core.Action
 	written := map[uint64]uint64{}
@@ -786,8 +803,8 @@ func TestPlantedClientBugsBreakItsRequestIDRules(t *testing.T) {
 		{"IDs taken past the window", clientPlants{pastWindow: true}, "names oldest"},
 		{"a refused write completed OK", clientPlants{refusedOK: true}, "answered 2 at 0x0 completed"},
 		{"the oldest counted over a half of a split PG", clientPlants{oldestInHalf: true}, "which has no final answer"},
-		{"a write sent more than once under a new ID", clientPlants{renewResent: true}, "sent again as"},
-		{"a refusal that does not say untaken taken as one", clientPlants{renewRefused: true}, "sent again as"},
+		{"a write sent more than once under a new ID", clientPlants{renewResent: true}, "which has no final answer"},
+		{"a refusal that does not say untaken taken as one", clientPlants{renewRefused: true}, "which has no final answer"},
 		{"a split pool taken as made with the PGs it has", clientPlants{madeAsFound: true}, "which has no final answer"},
 	} {
 		var err error

@@ -89,6 +89,9 @@ func newClientNode(r *readRun, first, second *incWriter) *clientNode {
 		if w.cl.plant = r.clientPlant; c.tight {
 			w.cl.room = tightRoom
 		}
+		if r.unheard != nil {
+			w.cl.window = tightWindow
+		}
 		if x := c.hist; x != nil {
 			w.hist = x.clients
 			x.clients++
@@ -127,7 +130,9 @@ func (w *clientWriter) call(ctx *core.Context, acts []core.Action, rp *Response,
 	cctx.Pool = detachPool{BufPool: ctx.Pool, s: c.s, node: w.node.Node}
 	out := &w.n.out
 	out.Reset()
+	noteGivenUp := w.n.r.unheard.watch(w.cl)
 	f(&cctx, out)
+	noteGivenUp()
 	w.want = max(w.want, out.Fetch)
 	for _, a := range out.Actions {
 		switch a.Kind {
@@ -315,6 +320,9 @@ func (w *clientWriter) Next(ctx *core.Context, acts []core.Action) []core.Action
 			op.off, op.n = uint32(w.rng.Below(4*core.BlockSize-300)), 1+uint32(w.rng.Below(300))
 		}
 		read = w.rng.Chance(1, 4)
+		if w.n.r.unheard != nil && !read {
+			op.off += core.BlockSize * uint32(w.rng.Below(1000))
+		}
 		if !read {
 			op.data = make([]byte, op.n)
 			for i := range op.data {

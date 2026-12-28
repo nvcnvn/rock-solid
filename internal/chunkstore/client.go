@@ -101,6 +101,8 @@ type clientOp struct {
 	expect  uint64
 	sent    bool
 	again   bool
+	// untaken says that every send of the write under its ID was refused as untaken: nothing took it, nor can.
+	untaken bool
 	peer    core.NodeID
 	last    core.Tick
 	at      core.Tick
@@ -123,8 +125,9 @@ type clientPlants struct {
 	// refusedOK completes a refused write OK and sends it again, completing it no more; oldestInHalf
 	// counts the oldest over the PG of the table it holds, and madeAsFound over that of its first
 	// table, though the pool split since or before; renewResent gives up the ID of a write sent more than once,
-	// renewRefused that of one whose refusal does not say it was not taken, and keepUntaken gives up none.
-	resendNewID, oldestOwn, oldestSent, refusedFinal, keepAnswered, pastWindow, refusedOK, oldestInHalf, madeAsFound, renewResent, renewRefused, keepUntaken bool
+	// renewRefused that of one whose refusal does not say it was not taken, keepUntaken gives up none, and renewAtOnce gives each up
+	// at the refusal, though no other write needs the window.
+	resendNewID, oldestOwn, oldestSent, refusedFinal, keepAnswered, pastWindow, refusedOK, oldestInHalf, madeAsFound, renewResent, renewRefused, keepUntaken, renewAtOnce bool
 }
 
 // madePG is the unanswered writes of one PG of a pool as it was made but those that gave up their ID, a list in the order they were
@@ -144,8 +147,8 @@ type madePool struct {
 // Client is the client side of chunk I/O for one session incarnation, its only one: it sends each chunk's
 // writes, punches and reads to the primary the table it holds names for the chunk's PG, after a
 // hello naming the session and incarnation on each connection. Writes take request IDs in order,
-// each named by every send of its write, but one sent once and refused as untaken, which nothing took nor can: it gives its ID up
-// while it waits to go again, and takes a new one then, so it holds up no other write. A write names the lowest ID with no final answer among the
+// each named by every send of its write, but one whose every send was refused as untaken, which nothing took nor can: while it waits
+// to go again it gives its ID up to a write of its made PG that the window stops, and takes a new one when it goes. A write names the lowest ID with no final answer among the
 // writes of its made PG, its chunk's PG as its pool was made, and no ID is taken more than
 // RequestWindow past it, so a write waits for an ID rather than run ahead, and holds up its made PG
 // alone. A disk raises the watermark a write names in its PG and in every PG that one split from,
@@ -165,6 +168,8 @@ type Client struct {
 	known []bool
 	links []clientLink
 	room  int
+	// window is RequestWindow but in tests.
+	window uint64
 	// next is the last request ID a write took and nextRead a read's or hello's count.
 	next, nextRead uint64
 	// ops holds every part with no final answer, free its empty slots. writes is the slots of the
@@ -193,7 +198,7 @@ func NewClient(cfg ClientConfig) *Client {
 	if cfg.Timer == 0 {
 		cfg.Timer = ClientTimer
 	}
-	return &Client{cfg: cfg, room: LinkRoom}
+	return &Client{cfg: cfg, room: LinkRoom, window: RequestWindow}
 }
 
 // SetAddr names the loop that owns disk.
@@ -415,8 +420,12 @@ func (c *Client) leave(s int32) {
 // number gives the writes of g that wait for an ID theirs, in their order, up to its window's end.
 func (c *Client) number(g *madePG) {
 	for g.queued != 0 {
-		if g.oldest != g.queued && c.next+1-uint64(c.op(g.oldest).id-c.cfg.IDBase) > RequestWindow && !c.plant.pastWindow {
-			return
+		if g.oldest != g.queued && c.next+1-uint64(c.op(g.oldest).id-c.cfg.IDBase) > c.window && !c.plant.pastWindow {
+			if !c.op(g.oldest).untaken {
+				return
+			}
+			c.giveUp(g.oldest - 1)
+			continue
 		}
 		op := c.op(g.queued)
 		c.next++
@@ -425,6 +434,15 @@ func (c *Client) number(g *madePG) {
 		c.waiting--
 		g.queued = op.next
 	}
+}
+
+// giveUp takes its ID from the untaken write in slot s, which goes again under a new one.
+func (c *Client) giveUp(s int32) {
+	c.leave(s)
+	i := slices.Index(c.writes, s)
+	c.writes = slices.Delete(c.writes, i, i+1)
+	c.ops[s].id, c.ops[s].untaken = 0, false
+	c.untaken = append(c.untaken, s)
 }
 
 // fill puts op in an empty slot.
@@ -606,11 +624,11 @@ func (c *Client) recv(ctx *core.Context, ev *core.Event, out *ClientOutput) {
 		}
 		untaken := rp.Status == StatusUntaken && !c.plant.keepUntaken || rp.Status == StatusRefused && c.plant.renewRefused
 		if op.kind == KindWrite && untaken && (!op.again || c.plant.renewResent) {
-			c.leave(s)
-			c.writes = slices.Delete(c.writes, i, i+1)
-			op.id = 0
-			c.untaken = append(c.untaken, s)
-			c.number(c.madePG(op))
+			g := c.madePG(op)
+			if op.untaken = true; c.plant.renewAtOnce {
+				c.giveUp(s)
+			}
+			c.number(g)
 		}
 	case c.plant.keepAnswered && rp.Kind == KindReply:
 		out.Done = append(out.Done, Completion{Token: op.token, Off: op.file, Len: op.n, Status: rp.Status, Version: rp.Version})
@@ -637,11 +655,14 @@ func (c *Client) recv(ctx *core.Context, ev *core.Event, out *ClientOutput) {
 
 // renew puts each write that gave its ID up and is due again last in its made PG, for a new ID.
 func (c *Client) renew(now core.Tick) {
-	wait := c.untaken[:0]
-	for _, s := range c.untaken {
+	n := 0
+	// number may append a write whose ID it takes, which may be due too.
+	for i := 0; i < len(c.untaken); i++ {
+		s := c.untaken[i]
 		op := &c.ops[s]
 		if op.wait > c.table.Epoch || op.at > now {
-			wait = append(wait, s)
+			c.untaken[n] = s
+			n++
 			continue
 		}
 		op.sent, op.again = false, false
@@ -649,7 +670,7 @@ func (c *Client) renew(now core.Tick) {
 		c.waiting++
 		c.number(c.madePG(op))
 	}
-	c.untaken = wait
+	c.untaken = c.untaken[:n]
 }
 
 // release frees answered op's buffer, or keeps it as spent while a send of this pass names it: one
@@ -801,7 +822,7 @@ func (c *Client) send(ctx *core.Context, op *clientOp, out *ClientOutput) sendRe
 	case n > 0:
 		l.add(op.id, n)
 	}
-	op.again = op.sent
+	op.again, op.untaken = op.sent && !op.untaken, false
 	op.sent, op.peer, op.interval, op.last, op.at = true, to, e.Interval, ctx.Now, ctx.Now+ClientResendAfter
 	return sendGone
 }

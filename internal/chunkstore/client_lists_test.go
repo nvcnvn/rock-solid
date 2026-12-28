@@ -52,13 +52,14 @@ type plainOp struct {
 	sent  bool
 	// passed says a link broke while the write was not sent: it stays behind the writes that go again, and new ones may pass it.
 	passed bool
-	// sends is how often the write was sent under its ID, and untaken says it gave that up and has not come back for another.
-	sends   int
-	untaken bool
+	// sends is how often the write was sent under its ID since clear, which says that every send was refused as untaken, and untaken
+	// says it gave its ID up and has not come back for another.
+	sends          int
+	clear, untaken bool
 }
 
 type plainCounts struct {
-	answers, refusals, untaken, unfound, late, dropped, tables, splits, named, abandons, replaced, failed, lost, waited, regrouped int
+	answers, refusals, untaken, gaveUp, unfound, late, dropped, tables, splits, named, abandons, replaced, failed, lost, waited, regrouped int
 }
 
 // plainLists makes random calls on a client and holds it against a plain list of its unanswered parts in the order asked.
@@ -159,6 +160,23 @@ func plainLists(seed uint64, plant clientPlants, n *plainCounts) (err error) {
 			}
 			last = c.ops[s].id
 		}
+		// A write gives its ID up only once nothing can have taken it and its window's end stops another.
+		for _, o := range list {
+			if o.id == 0 || o.kind == KindRead {
+				continue
+			}
+			s := slices.IndexFunc(c.ops, func(op clientOp) bool { return op.token == o.token && op.chunk == o.chunk })
+			if s < 0 || c.ops[s].id == o.id {
+				continue
+			}
+			if !o.clear || c.next+1-uint64(o.id-c.cfg.IDBase) <= RequestWindow {
+				return fmt.Errorf("ID %d was given up, every send untaken %v, %d IDs past it", o.id, o.clear, c.next-uint64(o.id-c.cfg.IDBase))
+			}
+			heard[o.id] = true
+			o.id, o.sent, o.sends, o.clear, o.untaken = 0, false, 0, false, true
+			were = append(were, o)
+			n.gaveUp++
+		}
 		var back []*plainOp
 		list = slices.DeleteFunc(list, func(o *plainOp) bool {
 			if o.untaken && !slices.ContainsFunc(c.untaken, func(s int32) bool { return c.ops[s].token == o.token && c.ops[s].chunk == o.chunk }) {
@@ -216,6 +234,7 @@ func plainLists(seed uint64, plant clientPlants, n *plainCounts) (err error) {
 				queued := int32(0)
 				ops := plain[key{m.id, uint32(g)}]
 				var first core.RequestID
+				freed := false
 				for l := pg.oldest; l != 0; l = c.ops[l-1].next {
 					op := &c.ops[l-1]
 					if k == len(ops) {
@@ -245,7 +264,7 @@ func plainLists(seed uint64, plant clientPlants, n *plainCounts) (err error) {
 							return fmt.Errorf("ID %d is not in writes", op.id)
 						}
 						if first == 0 {
-							first = op.id
+							first, freed = op.id, o.clear
 						}
 					}
 					prev, k, inLists = l, k+1, inLists+1
@@ -253,7 +272,7 @@ func plainLists(seed uint64, plant clientPlants, n *plainCounts) (err error) {
 				if pg.newest != prev || pg.queued != queued || k != len(ops) {
 					return fmt.Errorf("PG %d: newest %d, queued %d, %d writes, want %d, %d, %d", g, pg.newest, pg.queued, k, prev, queued, len(ops))
 				}
-				if queued != 0 && (first == 0 || c.next+1-uint64(first-c.cfg.IDBase) <= RequestWindow) {
+				if queued != 0 && (first == 0 || freed || c.next+1-uint64(first-c.cfg.IDBase) <= RequestWindow) {
 					return fmt.Errorf("a write of PG %d waits though its window has room", g)
 				}
 			}
@@ -293,7 +312,9 @@ func plainLists(seed uint64, plant clientPlants, n *plainCounts) (err error) {
 						}
 					}
 				}
-				list[i].sent = true
+				if list[i].sent = true; list[i].clear {
+					list[i].sends, list[i].clear = 0, false
+				}
 				list[i].sends++
 				sends = append(sends, wire{u: u, peer: a.Peer})
 			case KindRead:
@@ -395,14 +416,15 @@ func plainLists(seed uint64, plant clientPlants, n *plainCounts) (err error) {
 			once := -1
 			if untaken.Chance(1, 8) {
 				once = slices.IndexFunc(sends, func(w wire) bool {
-					return w.r == 0 && slices.ContainsFunc(list, func(o *plainOp) bool { return o.id == w.u.ID && o.kind == KindWrite && o.sends == 1 })
+					return w.r == 0 && slices.ContainsFunc(list, func(o *plainOp) bool { return o.id == w.u.ID && o.kind == KindWrite && o.sends == 1 && !o.clear })
 				})
 			}
 			if once >= 0 {
 				i = once
 			}
 			w := sends[i]
-			if below(4) > 0 {
+			kept := below(4) == 0
+			if !kept {
 				sends = slices.Delete(sends, i, i+1)
 			}
 			rp := Response{Kind: KindReply, ID: w.u.ID, Version: MakeVersion(1, 1)}
@@ -423,7 +445,10 @@ func plainLists(seed uint64, plant clientPlants, n *plainCounts) (err error) {
 				n.refusals++
 				what = "a refusal"
 				if once >= 0 || w.r == 0 && untaken.Chance(1, 2) {
-					rp.Status = StatusUntaken
+					// A connection brings each refusal once, on which the client's count of refused sends rests.
+					if rp.Status = StatusUntaken; kept {
+						sends = slices.Delete(sends, i, i+1)
+					}
 				}
 			case 1:
 				if w.r == 0 {
@@ -452,9 +477,7 @@ func plainLists(seed uint64, plant clientPlants, n *plainCounts) (err error) {
 			if ours < 0 {
 				n.late++
 			} else if o := list[ours]; rp.Status == StatusUntaken && o.kind == KindWrite && o.sends == 1 {
-				heard[o.id] = true
-				o.id, o.sent, o.sends, o.untaken = 0, false, 0, true
-				were = append(were, o)
+				o.clear = true
 				n.untaken++
 			} else if ends {
 				want = append(want, Completion{Token: list[ours].token, Status: rp.Status, Version: rp.Version})

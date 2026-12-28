@@ -87,10 +87,10 @@ func TestARefusedWriteThatWasTakenNeverLandsOverANewerOne(t *testing.T) {
 		resent bool
 		plant  clientPlants
 	}{
-		{"a second copy refused", true, clientPlants{renewResent: true}},
-		{"its version refused by a member", false, clientPlants{renewRefused: true}},
+		{"a second copy refused", true, clientPlants{renewResent: true, renewAtOnce: true}},
+		{"its version refused by a member", false, clientPlants{renewRefused: true, renewAtOnce: true}},
 	} {
-		if err := refusedTaken(t, clientPlants{}, x.resent); err != nil {
+		if err := refusedTaken(t, clientPlants{renewAtOnce: true}, x.resent); err != nil {
 			t.Errorf("%s: %v", x.name, err)
 		}
 		if err := refusedTaken(t, x.plant, x.resent); err == nil {
@@ -173,5 +173,54 @@ func TestAWaitingWriteHoldsUpNoFlushOfItsPG(t *testing.T) {
 	}
 	if took, _ := besideWaiting(t, clientPlants{keepUntaken: true}, RequestWindow+10); took < 5*sec {
 		t.Errorf("planted, the flush took %d ms", took/1000)
+	}
+}
+
+// besideResent has a write sent twice hold its PG's window while waits others, each refused as untaken at every try, wait for
+// room, and gives how many writes made one by one meanwhile went out, of 200 over some 10 minutes.
+func besideResent(t *testing.T, plant clientPlants, waits int) (went int) {
+	h := newPlantedTClient(t, rtable(2, 2), plant)
+	h.write(1, offIn(0), []byte("resent"))
+	h.updates()
+	h.at(h.ctx.Now + ClientResendAfter)
+	if _, as := h.updates(); len(as) != 1 {
+		t.Fatalf("%d sends of the write with no answer", len(as))
+	}
+	for i := range waits {
+		h.write(uint64(10+i), offIn(0)+uint64(i+1)*core.BlockSize, []byte("w"))
+	}
+	refuse := func(us []Update, as []core.Action) (other bool) {
+		for i, a := range as {
+			switch us[i].Off {
+			case 0:
+			case uint32(waits+1) * core.BlockSize:
+				other = true
+				h.answer(a, Response{Kind: KindReply, Version: MakeVersion(1, 1)})
+			default:
+				h.answer(a, Response{Kind: KindReply, Status: StatusUntaken, Epoch: h.c.Epoch(), Interval: 1})
+			}
+		}
+		return other
+	}
+	for i := range uint64(200) {
+		refuse(h.updates())
+		h.write(1_000_000+i, offIn(0)+uint64(waits+1)*core.BlockSize, []byte("f"))
+		if refuse(h.updates()) {
+			went++
+		}
+		h.at(h.ctx.Now + ClientRetryMax)
+	}
+	return went
+}
+
+// #557: a write sent more than once holds its PG's window, and writes that wait for room beside it use none of it up, however
+// often they go again: the PG's other writes, a flush among them, go on.
+func TestTriesOfWaitingWritesUseUpNoWindow(t *testing.T) {
+	const waits = 200
+	if went := besideResent(t, clientPlants{}, waits); went != 200 {
+		t.Errorf("%d of 200 writes went out beside %d that wait for room", went, waits)
+	}
+	if went := besideResent(t, clientPlants{renewAtOnce: true}, waits); went == 200 {
+		t.Error("planted, every write went out: the run shows nothing")
 	}
 }
