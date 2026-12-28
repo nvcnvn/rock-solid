@@ -562,17 +562,18 @@ func (x *Index) overlapping(dst []Extent, pool core.PoolID, c core.ChunkID, vers
 	return dst
 }
 
-// freeze copies the live map under version, or records version 0 absent with an empty map. A
-// version frozen already, which a write lost after its freeze leaves the chunk at, takes the later
-// cut's epoch, since its map is the chunk at both cuts; replaying an older freeze changes nothing. The
-// chunk's entry takes no version from it: the write it froze may be held back, and dropped.
+// freeze copies the live map under the version it is at, or records version 0 absent with an empty map: under version, whose
+// write may have failed or be held by replay, it would pass for the map of a later write given that number. A version frozen
+// already takes the later cut's epoch, since its map is the chunk at both cuts. A freeze for a cut the chunk has taken is a
+// replayed one and changes nothing. The chunk's entry takes no version from it: the write it froze may be dropped.
 func (x *Index) freeze(pool core.PoolID, c core.ChunkID, version, epoch uint64) {
-	x.key = binary.BigEndian.AppendUint64(appendChunkPrefix(x.key[:0], pool, c), version)
-	v, frozen := x.tree.Get(x.key)
-	if frozen && binary.LittleEndian.Uint64(v) >= epoch {
+	ch, _ := x.Chunk(pool, c)
+	if ch.Epoch >= epoch {
 		return
 	}
-	if !frozen && version != 0 {
+	version = min(version, ch.Version)
+	x.key = binary.BigEndian.AppendUint64(appendChunkPrefix(x.key[:0], pool, c), version)
+	if _, frozen := x.tree.Get(x.key); !frozen && version != 0 {
 		x.exts = x.overlapping(x.exts[:0], pool, c, 0, 0, core.BlocksPerChunk)
 		for _, e := range x.exts {
 			x.put(x.extentKey(pool, c, version, e.First), e)
@@ -582,8 +583,7 @@ func (x *Index) freeze(pool core.PoolID, c core.ChunkID, version, epoch uint64) 
 	x.key = binary.BigEndian.AppendUint64(appendChunkPrefix(x.key[:0], pool, c), version)
 	x.val = binary.LittleEndian.AppendUint64(x.val[:0], epoch)
 	x.must(x.tree.Put(x.key, x.val))
-	ch, _ := x.Chunk(pool, c)
-	ch.Epoch = max(ch.Epoch, epoch)
+	ch.Epoch = epoch
 	x.putChunk(pool, c, ch)
 }
 
