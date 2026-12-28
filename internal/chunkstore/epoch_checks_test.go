@@ -640,7 +640,7 @@ func (x *epochChecks) activations() error {
 			if e.Activated < x.activated[pg] {
 				return factsf(x.c.facts(core.ChunkID{}, nil, memberDisks(e.Members)...), "%s: %v last activated %d after %d", invActivations, pg, e.Activated, x.activated[pg])
 			}
-			if _, ok := x.decisions[pg][e.Activated]; e.Activated > x.activated[pg] && !ok {
+			if _, ok := x.decisions[pg][e.Activated]; e.Activated > x.activated[pg] && !ok && !x.c.activated[pgInterval{pg, e.Activated}] {
 				return factsf(x.c.facts(core.ChunkID{}, nil, memberDisks(e.Members)...), "%s: %v records interval %d activated, which no primary activated", invActivations, pg, e.Activated)
 			}
 			x.activated[pg] = e.Activated

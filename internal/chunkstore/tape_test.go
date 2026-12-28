@@ -45,6 +45,14 @@ func ver(v uint64) string { return fmt.Sprintf("%d.%d", v>>32, uint32(v)) }
 
 // noteSteps records the protocol steps of node d's pass that its trace notes.
 func (c *rcluster) noteSteps(d int, notes []trace.Record) {
+	for _, n := range notes {
+		if n.Name == trace.OutActivate {
+			if c.activated == nil {
+				c.activated = map[pgInterval]bool{}
+			}
+			c.activated[pgInterval{core.PGID{Pool: core.PoolID(n.Fields[0] >> 32), Index: uint32(n.Fields[0])}, uint32(n.Fields[1])}] = true
+		}
+	}
 	if c.tape == nil {
 		return
 	}

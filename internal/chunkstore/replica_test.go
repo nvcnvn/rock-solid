@@ -50,8 +50,10 @@ type rcluster struct {
 	// activations is every activation a primary reported, which next records in its table, and
 	// recovered every recovered interval.
 	activations []PGReport
-	recovered   []PGReport
-	inv         sim.Invariants
+	// activated is each interval a primary said it activated, of one too that a table ended in the same pass.
+	activated map[pgInterval]bool
+	recovered []PGReport
+	inv       sim.Invariants
 	// sentVer is the newest version of each chunk a primary sent each member on its current connection, boots counting each node's starts and lost the connections each lost; orderErr is the first send out of order.
 	sentVer map[sendKey]uint64
 	boots   []int
