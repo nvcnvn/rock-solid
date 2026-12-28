@@ -1,6 +1,7 @@
 package chunkstore
 
 import (
+	"fmt"
 	"errors"
 	"slices"
 
@@ -341,6 +342,9 @@ func (r *Replica) peerReply(ctx *core.Context, i int, rp peerReply, out *Replica
 	pr, pg := l.peer, l.pg
 	noteReply(pg, l.interval, rp.disk, rp.decided, rp.lost, rp.chunks, out)
 	pl, e := r.table.entry(pg)
+	if !rp.lost && missesDecision(e, &rp) && !r.plant.gapVouches && r.plant == (replicaPlants{}) {
+		panic(fmt.Sprintf("TRIPWIRE pg %v disk %d decided %d entry %+v", pg, rp.disk, rp.decided, *e))
+	}
 	rp.lost = rp.lost || missesDecision(e, &rp) && !r.plant.gapVouches
 	if j := slices.IndexFunc(pr.replies, func(p peerReply) bool { return p.disk == rp.disk }); j >= 0 {
 		pr.replies[j] = rp
