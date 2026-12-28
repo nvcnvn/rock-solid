@@ -139,7 +139,7 @@ type plants struct {
 	// lastingMissing takes a Read answered with an error that lasts as finding no key.
 	// oldestResending names an oldest request while the kernel may resend a lower one (replay's neg-no-window).
 	readPastWrite, resentUnsorted, lastingMissing, oldestResending bool
-	// readFromBuffer answers a READ of bytes the write-back buffer or its flush in flight holds with those,
+	// readFromBuffer answers a READ with the bytes the write-back buffer or its flush in flight holds,
 	// not from the chunks once the flush is answered (neg-read-from-buffer).
 	readFromBuffer bool
 	// noRegister registers no open at the owner, openUnheld holds an open's or CREATE's inode only

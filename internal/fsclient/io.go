@@ -461,6 +461,9 @@ func (m *Machine) read(o *op, out *Output) {
 			m.copied(o, out)
 			return
 		}
+		if m.plant.readFromBuffer {
+			m.overlay(o)
+		}
 		fuseproto.PutDataReply(m.pool.Bytes(o.buf)[:fuseproto.OutHeaderSize+int(o.req.Size)], o.req.Unique)
 		out.Data = append(out.Data, o.buf)
 		o.buf = core.NoBuf
@@ -473,10 +476,7 @@ func (m *Machine) read(o *op, out *Output) {
 		return
 	}
 	ino := o.req.NodeID
-	if m.plant.readFromBuffer && m.readBuffer(o, out) {
-		return
-	}
-	if n := m.node(ino); o.step == writeFlush || o.step == 0 && n.wb.buf != core.NoBuf {
+	if n := m.node(ino); o.step == writeFlush || o.step == 0 && n.wb.buf != core.NoBuf && !m.plant.readFromBuffer {
 		o.step = writeFlush
 		if !m.lock(o, n) || !m.flush(o, n, out) {
 			return

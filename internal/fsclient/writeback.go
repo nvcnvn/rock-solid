@@ -227,16 +227,11 @@ func (m *Machine) unbuffer(n *node) {
 	m.wbBytes -= w.size
 }
 
-// readBuffer is the plant readFromBuffer: it answers READ o where its file's buffer holds every byte of it.
-func (m *Machine) readBuffer(o *op, out *Output) bool {
-	w, lo, hi := &m.node(o.req.NodeID).wb, o.req.Offset, o.req.Offset+uint64(o.req.Size)
-	if o.step != 0 || o.copy || w.buf == core.NoBuf || lo < w.kept || hi > w.hi || !m.hold(o, fuseproto.OutHeaderSize+int(o.req.Size), out) {
-		return false
+// overlay is the plant readFromBuffer: it lays the bytes the file's buffer or its flush in flight holds over
+// what the chunks answered READ o.
+func (m *Machine) overlay(o *op) {
+	w, at := &m.node(o.req.NodeID).wb, o.req.Offset
+	if lo, hi := max(at, w.kept), min(at+uint64(o.req.Size), w.hi); w.buf != core.NoBuf && lo < hi {
+		copy(m.pool.Bytes(o.buf)[fuseproto.OutHeaderSize+int(lo-at):], m.buffers().Bytes(w.buf)[lo-w.at:hi-w.at])
 	}
-	b := m.pool.Bytes(o.buf)[:fuseproto.OutHeaderSize+int(o.req.Size)]
-	copy(b[fuseproto.OutHeaderSize:], m.buffers().Bytes(w.buf)[lo-w.at:hi-w.at])
-	fuseproto.PutDataReply(b, o.req.Unique)
-	out.Data, o.buf = append(out.Data, o.buf), core.NoBuf
-	m.done(o)
-	return true
 }

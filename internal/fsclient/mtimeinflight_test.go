@@ -194,9 +194,9 @@ func TestALockCarriesAWriteAfterASuccessorForgotTheShownMtime(t *testing.T) {
 // last (issue #597). A daemon that answers a READ from the bytes of a flush in flight (readFromBuffer)
 // leaves its kernel those under the other's mtime, and the read under the lock keeps them.
 func TestALockCarriesAWriteThatLandedOverOneWhoseAnswerIsOut(t *testing.T) {
-	for _, by := range []string{"write", "fsync", "close", "read"} {
+	for _, by := range []string{"write", "fsync", "close", "read", "write elsewhere"} {
 		for _, planted := range []bool{false, true} {
-			if by == "write" && planted {
+			if (by == "write" || by == "read") && planted {
 				continue
 			}
 			t.Run(fmt.Sprintf("%s/planted %v", by, planted), func(t *testing.T) {
@@ -206,7 +206,7 @@ func TestALockCarriesAWriteThatLandedOverOneWhoseAnswerIsOut(t *testing.T) {
 					if by == "write" {
 						cfg = Config{}
 					}
-					h, k, ino := pagedFileOn(t, cfg, 2)
+					h, k, ino := pagedFileOn(t, cfg, 4)
 					h.m.plant.readFromBuffer = planted
 					w, r := k.Process(1), k.Process(2)
 					w.Open("f", 2)
@@ -246,6 +246,8 @@ func TestALockCarriesAWriteThatLandedOverOneWhoseAnswerIsOut(t *testing.T) {
 					case "read":
 						k.DropCache(ino)
 						w.Read(0, 8)
+					case "write elsewhere":
+						w.Write(3*sim.PageSize, words(7, 0, sim.PageSize))
 					}
 					h.kernel(k, -1)
 					h.point, met = nil, points > at
