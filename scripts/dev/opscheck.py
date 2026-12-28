@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""opscheck.py: the daily tools and machines, checked by themselves. The watchdog (lane.py watch) runs its five cases every 10 minutes:
+"""opscheck.py: the daily tools and machines, checked by themselves. The watchdog (lane.py watch) runs its six cases every 10 minutes:
   advice    a line of ci-supply.py --advice that has stood for 30 minutes
   machine   a machine of dev-hosts that has not answered for a day, that refuses our logins on two passes, or that answers and got no boxrun
             for a day while runs that fit what boxrun.sh finds free there waited over 10 minutes; and one that dev-hosts or GitHub's
             runners name otherwise than the list (the file machines) does
   due       no workflow check for 3 days, or for one when the machines, the runners or a workflow changed since: workflow-check.md is its brief
   red       a workflow's run on main, on a schedule or for a release's tag failed, until one passes; those that tell it elsewhere are RED_ELSEWHERE
+  retried   a job of a gate's run failed on an earlier attempt, and its rerun has not ended, perhaps not begun: GitHub shows the rerun alone
   unstarted a gate's run that GitHub left queued with no job for 30 minutes, until a newer one of its workflow passed, which land.sh then counts
 lane.py listen waits for a finding by listen below, and the watchdog shows the user one that stood 30 minutes with nobody listening.
   opscheck.py checked REPORT    a check is done, its findings in REPORT: appends its line (time, setup, numbers of waits.py, REPORT) to
@@ -142,13 +143,23 @@ def cases(env, dry):
         yield from brief
         yield from ((who, f["text"]) for who, f in open_.items() if f["passes"] >= 2)
 
+    def retried(lanes, procs):
+        with contextlib.suppress(poll.Old):  # requests tells that
+            snap = poll.read(env)
+            for r in snap["runs"]:
+                bad = snap.get("failed_before", {}).get(str(r["id"]))
+                if bad and (r["head_branch"] or "").startswith("gate/") and r["status"] != "completed":
+                    yield f"{r['head_branch']} {os.path.splitext(os.path.basename(r['path']))[0]}", \
+                        f"{', '.join(f'{job} failed on attempt {n}' for job, n in bad)} of run {r['id']}, whose attempt {r['run_attempt']} is {r['status']}: " \
+                        f"gh run view {r['id']} --attempt {bad[-1][1]} --log-failed"
+
     def unstarted(lanes, procs):
         with contextlib.suppress(poll.Old):  # requests tells that
             snap = poll.read(env)
             gates = [r for r in snap["runs"] if (r["head_branch"] or "").startswith("gate/")]
             for r in gates:
                 since = now - datetime.datetime.fromisoformat(r["run_started_at"].replace("Z", "+00:00")).timestamp()
-                if r["status"] != "queued" or since < STANDS or snap["jobs"].get(str(r["id"])) != []:
+                if r["status"] != "queued" or (r.get("run_attempt") or 1) > 1 or since < STANDS or snap["jobs"].get(str(r["id"])) != []:
                     continue
                 branch = [o for o in gates if o["head_branch"] == r["head_branch"]]
                 others = [o for o in branch if o["path"] == r["path"] and o["head_sha"] == r["head_sha"] and o["id"] != r["id"]]
@@ -164,7 +175,7 @@ def cases(env, dry):
                     continue
                 yield f"{r['head_branch']} {name}", f"GitHub never started run {r['id']}, queued for {since / 60:.0f} min with no job: {todo}"
 
-    return advice, machine, due, red, unstarted
+    return advice, machine, due, red, retried, unstarted
 
 
 def registered(env):

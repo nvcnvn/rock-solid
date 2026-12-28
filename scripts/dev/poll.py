@@ -1,5 +1,5 @@
 """How GitHub's runs stand, asked by one: preempt.py --act calls poll each minute (preempt-loop.sh) and every other script reads runs/github.json:
-{at, runs, jobs: {run id: [job]}, runners, mac_runners (the variable MAC_RUNNERS), pulls (open ones' branches), left, reset (of the
+{at, runs, jobs: {run id: [job]}, failed_before: {run id: [job's name, attempt]} (of a run under way that is a rerun, the jobs that failed), runners, mac_runners (the variable MAC_RUNNERS), pulls (open ones' branches), left, reset (of the
 account's 5,000 requests an hour), hours: {hour: [requests that count, answers "not modified", which do not]}}. A dozen scripts that each asked for
 every run took 140 requests a minute at 47 runs (2026-12-22). runs holds the newest 100, every queued or running one, and the gate/ branches' of
 4 days; jobs those of the runs not completed. A reader that finds the file OLD waits: it never asks by itself.
@@ -14,8 +14,8 @@ HELD_BACK = ("models", "sqlite", "sweep", "sweep-night")  # workflows whose queu
 FEW = 300  # requests left this hour: the rest is for pushes, dispatches and land.sh
 TRY_STARTED = 240  # a try run whose jobs have all started: they can only end, and a run that ended leaves the active ones
 KEEP_GATES = 4 * 86400
-RUN = ("id", "path", "name", "display_title", "event", "head_branch", "head_sha", "status", "conclusion", "created_at", "run_started_at")
-JOB = ("id", "run_id", "name", "status", "conclusion", "labels", "created_at", "started_at", "completed_at")
+RUN = ("id", "path", "name", "display_title", "event", "head_branch", "head_sha", "status", "conclusion", "created_at", "run_started_at", "run_attempt")
+JOB = ("id", "run_id", "name", "status", "conclusion", "labels", "created_at", "started_at", "completed_at", "run_attempt")
 
 
 class Refused(Exception):
@@ -101,11 +101,11 @@ class Asker:
             self.has[path] = [etag, body]
         return body
 
-    def jobs(self, rid):
-        """jobs returns all of a run's jobs."""
+    def jobs(self, rid, of=""):
+        """jobs returns all jobs of a run's latest attempt, or of every one with of="&filter=all"."""
         got, page = [], 1
         while True:
-            a = self.get(f"actions/runs/{rid}/jobs?per_page=50&page={page}", lambda b: [b["total_count"], [pick(JOB)(j) for j in b["jobs"]]])
+            a = self.get(f"actions/runs/{rid}/jobs?per_page=50&page={page}{of}", lambda b: [b["total_count"], [pick(JOB)(j) for j in b["jobs"]]])
             got += a[1] if a else []
             if not a or not a[1] or len(got) >= a[0]:
                 return got
@@ -155,6 +155,16 @@ def poll(env):
 
         with concurrent.futures.ThreadPoolExecutor(6) as pool:
             got = dict(zip(ids, pool.map(asked, ids)))
+        failed_before = {}
+        for r in runs.values():
+            if r["status"] != "completed" and (r.get("run_attempt") or 1) > 1:
+                try:
+                    bad = [[j["name"], j["run_attempt"]] for j in ask.jobs(r["id"], "&filter=all")
+                           if j["conclusion"] in ("failure", "timed_out") and j["run_attempt"] < r["run_attempt"]]
+                except Refused:  # as below, one run's list stops nobody
+                    bad = was.get("failed_before", {}).get(str(r["id"]))
+                if bad:
+                    failed_before[str(r["id"])] = bad
         refused = [rid for rid, js in got.items() if isinstance(js, Refused)]
         for rid, js in got.items():
             jobs[rid], at[rid] = js, now
@@ -177,7 +187,7 @@ def poll(env):
     # GitHub lists two try runs of 2026-12-07 as queued for good, with no job, and refuses to cancel them.
     day = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - 86400))
     runs = {i: r for i, r in runs.items() if r["status"] != "queued" or jobs[str(i)] or r["run_started_at"] > day}
-    snap = {"at": now, "runs": sorted(runs.values(), key=lambda r: -r["id"]), "jobs": jobs, "jobs_at": at, "runners": runners or [], "pulls": pulls or [],
+    snap = {"at": now, "runs": sorted(runs.values(), key=lambda r: -r["id"]), "jobs": jobs, "jobs_at": at, "failed_before": failed_before, "runners": runners or [], "pulls": pulls or [],
             "mac_runners": mac or "", "left": ask.left, "reset": ask.reset, "hours": hours}
     save(path, snap)
     if os.path.exists(path + ".err"):

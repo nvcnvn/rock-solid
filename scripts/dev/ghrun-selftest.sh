@@ -31,8 +31,8 @@ polled() {
 	[ "$(cat "$T/mode" 2>/dev/null)" != refused ] || { echo "API rate limit exceeded" >"$T/state/runs/github.json.err"; return; }
 	gh pass >/dev/null 2>&1
 	# shellcheck disable=SC2046 # the files have plain names
-	jq -n --argjson at "$(cat "$T/clock")" --slurpfile r <(cat "$T/runners" 2>/dev/null || echo '{"runners": []}') '($at | todate) as $now
-		| [inputs | {f: (input_filename | split("/")[-1]), v: .}] as $all | {at: $at, runners: $r[0].runners, pulls: [], mac_runners: "2@1", left: 4000, reset: 0, hours: {},
+	jq -n --argjson at "$(cat "$T/clock")" --slurpfile fb <(cat "$T/before" 2>/dev/null || echo '{}') --slurpfile r <(cat "$T/runners" 2>/dev/null || echo '{"runners": []}') '($at | todate) as $now
+		| [inputs | {f: (input_filename | split("/")[-1]), v: .}] as $all | {at: $at, runners: $r[0].runners, pulls: [], mac_runners: "2@1", failed_before: $fb[0], left: 4000, reset: 0, hours: {},
 		runs: ([$all[] | select(.f | endswith(".jobs") | not).v] | sort_by(-.id)[:100] | map({event: "x", created_at: $now, run_started_at: $now} + .)),
 		jobs: ([$all[] | select(.f | endswith(".jobs")) | {key: .f[:-5], value: [.v.jobs[] | {labels: ["ubuntu-latest"], created_at: "2026-12-17T08:00:00Z"} + .]}] | from_entries)}' \
 		/dev/null $(find "$T/runs" -type f ! -name '*.bak') >"$T/state/runs/github.json"
@@ -278,6 +278,10 @@ for c in "no job, another passed:[]:success:0" "no job, another failed:[]:failur
 	echo '(($(cat "$T/clock") < C0 + 600)) || sed -i.bak "s/queued/completed/" "$T/runs/80"; rm -f "$T/runs/"*.bak' >"$T/onsleep"
 	la; check "land-after, a run never started: $what" "$? $(tail -1 "$T/out" | cut -c1-5) $(($(cat "$T/clock") - C0 >= 600))" "0 main= $waits"
 done
+# A rerun under way: the job that failed before it is in the lander's log, once.
+reset; echo '{"80": [["kills", 1]]}' >"$T/before"; run 80 posix gate/top "$top" in_progress:; sed -i.bak 's/^{/{"run_attempt":2,/' "$T/runs/80"
+echo '(($(cat "$T/clock") < C0 + 600)) || sed -i.bak "s/in_progress/completed/; s/\"conclusion\":\"\"/\"conclusion\":\"success\"/" "$T/runs/80"; rm -f "$T/runs/"*.bak' >"$T/onsleep"
+la; check "land-after, a rerun" "$? $(grep -c '^run 80: kills failed on attempt 1; waiting for attempt 2$' "$T/out")" "0 1"; rm "$T/before"
 git push -qf origin main
 for m in "" third0 third1 third2; do
 	reset; echo "$m" >"$T/mode"; run 77 gate gate/base "$base" completed:cancelled; run 78 gate gate/top "$(git rev-parse HEAD)" in_progress:

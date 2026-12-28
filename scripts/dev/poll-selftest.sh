@@ -55,6 +55,14 @@ check "a gate run off the newest list is kept, a run that ended loses its jobs" 
 list status=in_progress_per_page=100; run 5 gate gate/a completed 600 >"$T/hub/actions/runs/5.x"; rm -rf "$T/hub/actions/runs/5"; mv "$T/hub/actions/runs/5.x" "$T/hub/actions/runs/5"
 check "a gate that ended off the list is asked for by itself, once" "$(pass)$(grep -c 'runs/5$' "$T/calls") $(jq -r '.runs[] | select(.id == 5).status' "$G") $(pass)$(grep -c 'runs/5$' "$T/calls")" "1 completed 0"
 
+# A rerun: which jobs failed before it, by their attempt; of a first attempt nothing is asked, and those that passed or still run are not named.
+rm -rf "$T/hub/actions/runs/5"; list status=in_progress_per_page=100 "$(run 5 gate gate/a queued 600 | jq -c '.run_attempt = 2')"; jobs 5 x 0
+jq -nc '{total_count: 4, jobs: [["kills", "failure", 1], ["posix", "success", 1], ["late", "failure", 2], ["slow", "timed_out", 1]] | map({name: .[0], conclusion: .[1], run_attempt: .[2]})}' >"$T/hub/actions/runs/5/jobs_per_page=50_page=1_filter=all"
+check "a rerun's failed jobs" "$(pass)$(jq -c '[.failed_before, .jobs["5"]]' "$G") $(grep -c filter=all "$T/calls")" '[{"5":[["kills",1],["slow",1]]},[]] 1'
+echo "actions/runs/5/jobs?per_page=50&page=1&filter=all refuse" >"$T/bad"
+check "that list refused stops nobody, and the last one stands" "$(pass)$(jq -c '[.failed_before, .at == (.jobs_at["5"])]' "$G")" '[{"5":[["kills",1],["slow",1]]},true]'; rm "$T/bad"
+rm -rf "$T/hub/actions/runs/5"; jobs 5 queued
+
 # A part refused, or cut short, is no pass: the file stays as it was, and says why once it is old.
 list status=in_progress_per_page=100 "$gate"; jobs 7 queued; list status=queued_per_page=100 "$(run 7 try try/y queued 60)"
 was=$(cat "$G")

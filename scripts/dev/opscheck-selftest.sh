@@ -72,7 +72,7 @@ mv "$T/machines.was" "$T/machines"; mv "$T/hosts.was" "$T/hosts"
 [ ! -d "$here/../../tools/fleet" ] || { out=$(cd "$here/../.." && HOME=$(eval echo "~$(id -un)") go run ./tools/fleet status -dir "$T/fleet" 2>&1); has "the fleet" '^shed '; }
 
 # The watchdog: what it told now, of these cases.
-watch() { : >"$T/state/findings.tsv"; "$dev/lane.py" watch >"$T/out" 2>&1; out=$(cut -f2- "$T/state/findings.tsv" | tr '\t' '|' | grep -E '^(advice|machine|due|red|unstarted|unread)'); }
+watch() { : >"$T/state/findings.tsv"; "$dev/lane.py" watch >"$T/out" 2>&1; out=$(cut -f2- "$T/state/findings.tsv" | tr '\t' '|' | grep -E '^(advice|machine|due|red|retried|unstarted|unread)'); }
 back() { python3 - "$@" <<'P'
 import json, os, sys, time
 p = os.environ["T"] + "/state/runs/opscheck.json"
@@ -166,6 +166,11 @@ queued 31 '[]' 6:posix:a:in_progress; [ -z "$out" ] || bad "never started, and a
 queued 31 '[]' 6:gate:a:in_progress; [ "$out" = "unstarted|gate/x posix|GitHub never started run 5, queued for 31 min with no job: start another, which land.sh counts once it passes: gh workflow run posix --ref gate/x -f jobs=posix" ] || bad "never started"
 queued 31 '[]' 6:posix:a:completed:success; has "never started, and another passed" '^unstarted\|gate/x posix\|cleared'
 queued 31 '[]' 6:posix:a:completed:failure; has "never started, and another failed" '^unstarted\|gate/x posix\|.* its run 6 ended failure, so none counts: '
+# A rerun that GitHub has not started: the job that failed before it is named at once, and no other run is advised.
+retry() { jq --arg s "$1" '(.runs[] | select(.id == 5)) += {run_attempt: 2, status: $s} | .failed_before = {"5": [["posix-kills", 1]]}' "$T/state/runs/github.json" >"$T/on" && mv "$T/on" "$T/state/runs/github.json"; watch; }
+queued 31 '[]' 6:gate:a:in_progress; retry queued
+[ "$(grep -v cleared <<<"$out")" = "retried|gate/x posix|posix-kills failed on attempt 1 of run 5, whose attempt 2 is queued: gh run view 5 --attempt 1 --log-failed" ] || bad "a retry that waits"
+has "a retry is no run never started" '^unstarted\|gate/x posix\|cleared'; retry completed; has "a retry that ended" '^retried\|gate/x posix\|cleared'
 github 2; watch
 
 # Who listens. A command of the coordinator says that nobody does, a lane's own does not, nor does one while a listener lives.
