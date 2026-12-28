@@ -156,28 +156,53 @@ def in_cloud(lane):
     return bool(lane.get("cloud")) and not lane.get("reported")
 
 
-def life(lane, path, procs, others):
-    """life returns when the lane last showed a sign of life, in its worktree or one named after it (<worktree>-review), unless that one is
-    another lane's: others are the worktrees of them all. Of a cloud session at work it is its last push, whatever goes on here."""
+def works_on(session, lanes):
+    """works_on returns the lanes a session's name says it works on: poolfix2-fix and review-poolfix2 on poolfix2, and review-poolfix3 too while
+    no lane has that name."""
+    of = session if session in lanes else re.sub(r"^review-|-fix\d*$", "", session)
+    return [of] if of in lanes else [n for n in lanes if of != session and n.rstrip("0123456789") == of.rstrip("0123456789")]
+
+
+def session_trees(name, lanes):
+    """session_trees returns the worktrees of the sessions that session.sh started for the lane."""
+    out = set()
+    for f in glob.glob(f"{STATE}/runs/sessions/*{glob.escape(name.rstrip('0123456789'))}*.env"):
+        if name in works_on(os.path.basename(f)[:-4], lanes):
+            with contextlib.suppress(OSError), open(f) as e:
+                out |= {l[9:].strip() for l in e if l.startswith("worktree=")}
+    return out
+
+
+def life(lane, path, procs, others, more=()):
+    """life returns when the lane last showed a sign of life, in its worktree, one of more, its sessions', or one named after these
+    (<worktree>-review), unless that one is another lane's: others are the worktrees of them all. Of a cloud session at work it is the last push
+    to its branch, to one it went on in (cloud/x-b after cloud/x) or to a review's of it, whatever goes on here."""
+    tops = {t for t in (path, *more) if t}
+
     def under(p, top):
         return p == top or p.startswith(top + "-")
 
     def ours(p):
-        return under(p, path) and not any(under(p, o) for o in others if o != path and under(o, path))
+        return any(under(p, t) and not any(under(p, o) for o in others if o != t and under(o, t)) for t in tops)
     if in_cloud(lane):
-        return int(git("log", "-1", "--format=%ct", f"refs/remotes/origin/{lane['cloud']}", "--") or 0)
+        of = re.sub("-[a-z]$", "", lane["cloud"])
+        refs = (f"refs/remotes/origin/{r}" for r in (of, of + "-?", of.replace("cloud/", "cloud/review-", 1) + "*"))
+        return max(map(int, git("for-each-ref", "--format=%(committerdate:unix)", *refs).split()), default=0)
     seen = [int(git("log", "-1", "--format=%ct", lane["branch"], "--") or 0)]
-    if not path:
-        return seen[0]
+    with contextlib.suppress(OSError):  # the passes pregate.sh and round.sh record
+        seen.append(os.path.getmtime(f"{STATE}/runs/pregate/{lane['branch'].replace('/', '-')}.tsv"))
+    if not tops:
+        return max(seen)
     with contextlib.suppress(OSError, ValueError):
         with open(f"{HOME}/.cache/wt-guard/claims.json") as f:
             for wt, c in json.load(f).items():
                 if ours(wt):
                     seen += [c["at"]] + [os.path.getmtime(t) for t in glob.glob(f"{os.path.dirname(STATE)}/*/subagents/agent-{c['owner']}.jsonl")]
     # A lane's own session and its sub-agents write under a folder named after the worktree it started in.
-    for t in glob.glob(f"{os.path.dirname(os.path.dirname(STATE))}/{re.sub('[^A-Za-z0-9]', '-', path)}/**/*.jsonl", recursive=True):
-        with contextlib.suppress(OSError):
-            seen.append(os.path.getmtime(t))
+    for top in tops:
+        for t in glob.glob(f"{os.path.dirname(os.path.dirname(STATE))}/{re.sub('[^A-Za-z0-9]', '-', top)}/**/*.jsonl", recursive=True):
+            with contextlib.suppress(OSError):
+                seen.append(os.path.getmtime(t))
     if time.time() - max(seen) > 3600:
         # An agent that waits for a run writes nothing. A process over 3 hours old is no sign, it may hang, but for a run placed or booked
         # by our tools, which may wait that long for its turn, beside the live session it belongs to.
@@ -185,7 +210,7 @@ def life(lane, path, procs, others):
         for l in run("lsof", "-a", "-d", "cwd", "-u", str(os.getuid()), "-Fpn")[1].splitlines():
             if l[:1] == "p":
                 pid = int(l[1:])
-            elif l[:1] == "n" and ours(re.match(re.escape(os.path.dirname(path)) + "/[^/]*|", l[1:])[0]):
+            elif l[:1] == "n" and any(ours(re.match(re.escape(os.path.dirname(t)) + "/[^/]*|", l[1:])[0]) for t in tops):
                 _, age, cmd = procs.get(pid, (0, 1e9, ""))
                 session |= bool(re.match(r"(\S*/)?claude( |$)", cmd))
                 placed |= bool(re.match(r"\S*sh \S*(boxrun|tryrun|deeprun)\.sh |\S*[Pp]ython\S* \S*/res run ", cmd))
@@ -197,6 +222,25 @@ def life(lane, path, procs, others):
 def lane_trees(lanes, trees):
     """lane_trees returns the worktrees of the lanes not ended, trees being what worktrees returns."""
     return [trees[l["branch"]] for l in lanes.values() if l["stage"] not in ENDED and l["branch"] in trees]
+
+
+def ridden(name, lanes):
+    """ridden returns the lanes not ended whose branch holds every commit of this one's, by its patch, a cloud session's report aside: the stacks
+    it goes to the gate in. Not one it was just put on and has added nothing to."""
+    def tip(l):
+        return next(filter(None, (git("rev-parse", "-q", "--verify", f"{r}{l['branch']}") for r in ("refs/heads/", "refs/remotes/origin/"))), "")
+    l = lanes[name]
+    mine = tip(l)
+    for n, o in lanes.items():
+        if n == name or o["stage"] in ENDED:
+            continue
+        if o["branch"] == l["branch"]:
+            yield n
+        elif mine and (sha := tip(o)) and git("rev-list", "-1", mine, "^origin/main") and (not reflog(l["branch"]) or made_on(l["branch"], mine)):
+            rc, left = run("git", "cherry", sha, mine)
+            own = [x[2:] for x in left.splitlines() if x[0] == "+"]
+            if not rc and (not own or set(git("show", "--format=", "--name-only", *own).splitlines()) == {REPORT}):
+                yield n
 
 
 def on_main(sha):
@@ -1270,7 +1314,8 @@ def reported(lanes, procs):
 
 
 def quiet(lanes, procs):
-    """A lane somebody works on shows no sign of life for an hour, or for 3 when a cloud session does, of which only its pushes are seen. A session that
+    """A lane somebody works on, and each stack it rides in, shows no sign of life for an hour, or for 4 when a cloud session does, of which only its
+    pushes are seen; a stack at the gate is for `gates`. The hour starts no earlier than the stage was set, or this machine. A session that
     reported since it was put on the lane has ended: `reported` tells of that, and here is nobody to ask until fetch made the lane."""
     import lanecloud
     trees, ended = worktrees(), lanecloud.final(lanecloud.blobs(sorted({l["cloud"] for l in lanes.values() if l["stage"] in WORKED and l.get("cloud")})))
@@ -1279,10 +1324,18 @@ def quiet(lanes, procs):
             said = ended.get(l.get("cloud"))
             if not l.get("fetched") if l.get("reported") else said and said != l.get("before"):
                 continue
-            seen = life(l, trees.get(l["branch"], ""), procs, lane_trees(lanes, trees))
-            if time.time() - max(seen, l["since"]) > HOUR * (3 if in_cloud(l) else 1):
-                yield n, f"{l['stage']}, {l['cloud']} has not moved for {ago(seen or l['since'])}: read its cloud session, or set its stage" if in_cloud(l) \
-                    else f"{l['stage']}, no sign of life for {ago(seen)}: ask its agent, or set its stage"
+            def seen(n):
+                o = lanes[n]
+                at = max(life(o, trees.get(o["branch"], ""), procs, lane_trees(lanes, trees), session_trees(n, lanes)), o["since"])
+                return at if in_cloud(o) else max(at, time.time() - procs.get(1, (0, 1e10))[1])
+
+            def still(n):
+                return time.time() - seen(n) > HOUR * (4 if in_cloud(lanes[n]) else 1)
+            # A stack is told of itself, once: of lanes on the same commits the one named as its branch is it, else the first.
+            first = lambda x: (lanes[x]["branch"] != x, x)
+            if still(n) and all(lanes[s]["stage"] != "gate" and first(n) < first(s) and n in ridden(s, lanes) and still(s) for s in ridden(n, lanes)):
+                yield n, f"{l['stage']}, {l['cloud']} has not moved for {ago(seen(n))}: read its cloud session, or set its stage" if in_cloud(l) \
+                    else f"{l['stage']}, no sign of life for {ago(seen(n))}: ask its agent, or set its stage"
 
 
 # Hours after it was sent that a gate may still run, or wait to land once it passed; in any other state half an hour. A gate on one that
@@ -1439,7 +1492,7 @@ def show(everything):
         state = f"{l['gate']}: {gate(l['gate'], runs)[1]}" if l.get("gate") else "-"
         if l["stage"] not in ENDED and not state.endswith(": landed"):
             live[n] = l
-        rows.append((n, l["stage"] + " by hand" * bool(l.get("by_hand")), ago(l["since"]), sign(l, life(l, path, procs, others)) if l["stage"] in WORKED else "-",
+        rows.append((n, l["stage"] + " by hand" * bool(l.get("by_hand")), ago(l["since"]), sign(l, life(l, path, procs, others, session_trees(n, t["lanes"]))) if l["stage"] in WORKED else "-",
                      git("rev-parse", "--short=9", l["branch"], "--").split("\n")[0] or "none", state, l["branch"],
                      os.path.basename(path) or "none", l.get("next") or "-", l.get("note") or "-"))
     widths = [max(len(r[i]) for r in rows) for i in range(len(rows[0]) - 1)] + [0]

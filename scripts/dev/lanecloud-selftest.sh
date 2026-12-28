@@ -15,15 +15,15 @@ stops() {
 	[ "$was" = "$(r for-each-ref refs/heads/; git -C "$T/origin.git" for-each-ref; cat "$T/state/lanes.json" 2>/dev/null)" ] || bad "$1: something changed"
 }
 
-# A session that was started and has not pushed is in the table, and quiet only after 3 hours.
+# A session that was started and has not pushed is in the table, and quiet only after 4 hours.
 lane set disks cloud=elsewhere; has "a cloud branch by another name" '^lane.py: the table'
 lane set disks stage=building cloud=cloud/disks; lane; has "before its first push" '^disks +building +0m +no push +none '
 stops "fetch before its first push" 'origin has no cloud/disks' fetch cloud/disks
-aged disks 7200; lane watch --dry; hasnt "2 hours without a push" 'quiet'
-aged disks 11000; lane watch --dry; has "3 hours without a push" 'quiet, disks: building, cloud/disks has not moved for 3h: read its cloud session'
+aged disks 14000; lane watch --dry; hasnt "under 4 hours without a push" 'quiet'
+aged disks 14600; lane watch --dry; has "4 hours without a push" 'quiet, disks: building, cloud/disks has not moved for 4h: read its cloud session'
 # Its first commits, then the rest and the report: the lane is at the cloud's own commits, the report beside the table.
 session disks origin/main; wrote internal/disks/a.go one
-lane watch --dry; hasnt "a push is a sign of life" quiet; lane; has "it is named a push" '^disks +building +3h +push 0m +none '
+lane watch --dry; hasnt "a push is a sign of life" quiet; lane; has "it is named a push" '^disks +building +4h +push 0m +none '
 lane fetch cloud/disks || bad "disks was not fetched"; has "no report yet" '^lane: no report yet'
 [ "$(tip disks)" = "$(c rev-parse HEAD)" ] && [ "$(git -C "$T/repo/.claude/worktrees/disks" rev-parse --abbrev-ref HEAD)" = disks ] || bad "disks is not at the cloud's commit"
 wrote internal/disks/a.go two; code=$(c rev-parse HEAD); reports "it works"

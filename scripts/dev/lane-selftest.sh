@@ -468,6 +468,20 @@ rm "$T/jobs.json" "$T/online"; mv "$T/runs.was" "$T/runs.json"
 rm "$log"
 branch idle "$old"; lane set idle; lane set idle stage=building; sed -i.bak 's/"since": [0-9.]*/"since": 1000/' "$T/state/lanes.json"; touch "$T/wt/eps/.git"
 w eps commit -q --amend --no-edit
+# Signs of its own but in another place: a session named for it, in whatever worktree, a pass pregate.sh recorded, and this machine's start.
+calm() { watch; [ -z "$out" ] || bad "$1"; }
+mkdir -p "$T/state/runs/sessions"; echo "worktree=$T/wt/elsewhere" >"$T/state/runs/sessions/review-idle3.env"
+own=$(dirname "$T")/$(tr -c 'A-Za-z0-9\n' - <<<"$T/wt/elsewhere"); mkdir "$own"; touch "$own/1.jsonl"; calm "its review writes"
+echo "worktree=$T/wt/elsewhere" | tee "$T/state/runs/sessions/review-idler.env" >"$T/state/runs/sessions/idle3.env"; rm "$T/state/runs/sessions/review-idle3.env"; watch; has "another lane's review or session" '^quiet\|idle\|'; rm -r "$own"
+touch "$T/state/runs/pregate/idle.tsv"; calm_() { watch; has "$1" '^quiet\|idle\|cleared'; }; calm_ "a pass of its branch"; rm "$T/state/runs/pregate/idle.tsv"
+echo "    1     0 10:00 /sbin/launchd" >>"$T/ps"; calm "the machine started 10 minutes ago"; eval "$quiet"
+# In a stack, by its patch: the stack is told of, once for all the lanes on its commits, and one at the gate, or that somebody works on, not at all.
+change eps internal/idle.go one; old_() { GIT_COMMITTER_DATE="2026-12-01T00:00:00Z" w "$1" commit -q --amend --no-edit; }; w idle cherry-pick "$(tip eps)" >/dev/null; old_ idle
+branch pile "$old"; change pile internal/pile.go one; w pile cherry-pick "$(tip idle)" >/dev/null; old_ pile
+lane set pile stage=building; lane set rider branch=pile stage=review; aged rider 1000000; calm "a stack that somebody works on"
+aged pile 1000000; watch; [ "$(cut -d'|' -f1,2 <<<"$out")" = "quiet|pile" ] || bad "a quiet stack of three lanes"
+lane set pile stage=gate; aged pile 1000000; watch; hasnt "a stack at the gate" '^quiet\|(idle|rider)\|[^c]'
+for l in pile rider idle; do lane set $l stage=stopped; done; watch; lane set idle stage=building; aged idle 1000000
 case_ "a lane with no sign of life" 'quiet\|idle\|building, no sign of life' 'lane set idle stage=stopped'
 # The gate: a lander that died, a failed gate, and a landed one, which is no finding.
 branch fin; change fin internal/fin.go one; r push -q origin fin:gate/fin; r fetch -q origin
