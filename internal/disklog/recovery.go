@@ -249,6 +249,7 @@ type Recovery struct {
 	trustTorn, deafToMarks bool
 	oneWord, erasesAtOnce  bool
 	passUnread, forgetKept bool
+	resumesBehind          bool
 }
 
 // Recover starts recovering the log on a disk of diskBlocks blocks, with IO IDs counting up from firstIO, taking its read buffers from the pool at once and a window for each lane past the hot and slot ones when Replay starts. It flushes the device before it reads: a write that failed before a restart or a rebuild may sit in the drive's cache, which reads see until a flush decides whether it lands, so recovery reads only what the drive decided.

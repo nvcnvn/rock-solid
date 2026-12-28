@@ -215,6 +215,9 @@ func PassUnread(r *Recovery) { r.passUnread = true }
 // ForgetKept plants the bug of erasing the header that alone proves a record kept with a rotted block.
 func ForgetKept(r *Recovery) { r.forgetKept = true }
 
+// ResumesBehind plants the bug of a lane going on in a segment older than one the start set aside.
+func ResumesBehind(r *Recovery) { r.resumesBehind = true }
+
 // ZeroesASegment reports whether io, a write, is the write of zeros over a freed slot segment's first block.
 func ZeroesASegment(l *Log, io core.IOID) bool {
 	return slices.ContainsFunc(l.slots.trims, func(t trimIO) bool { return t.io == io })

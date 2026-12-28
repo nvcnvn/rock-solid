@@ -664,10 +664,22 @@ func (r *Recovery) resumeLanes() {
 			continue
 		}
 		seg := st.segs[len(st.segs)-1]
+		if r.maybeOlder(seg) && !r.resumesBehind {
+			continue
+		}
 		if next, ok := r.appendable(seg); ok {
 			r.resume[s] = cursor{segment: seg, seq: r.segs[seg].seq, next: next}
 		}
 	}
+}
+
+// maybeOlder reports that a segment this start set aside may be of seg's lane and newer: a later start that reads its header well replays the
+// lane from there, and would miss a record appended to seg now.
+func (r *Recovery) maybeOlder(seg uint32) bool {
+	info := &r.segs[seg]
+	return info.seq < r.nextSeq && slices.ContainsFunc(r.scan, func(q uint32) bool {
+		return r.segs[q].state == segQuarantined && r.segs[q].newest > info.newest
+	})
 }
 
 // appendable reports whether a lane may append to used segment seg past the last record the log keeps there, and
