@@ -227,6 +227,7 @@ type Recovery struct {
 	blanks      []core.LBA
 	slotHeads   []core.LBA
 	headless    []uint32
+	headBlank   []uint32 // the segments whose own header does not read and whose block 1 read as no record
 	unproven    []uint32
 	slotsLeft   []uint32
 	unreadErr   error

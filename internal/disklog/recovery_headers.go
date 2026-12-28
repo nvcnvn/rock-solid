@@ -155,6 +155,9 @@ func (r *Recovery) applyTable(ctx *core.Context, out *Output) bool {
 // sequence, which would wrap the next, is rot.
 func (r *Recovery) checkFirst(ctx *core.Context, s uint32, img []byte, out *Output) {
 	p, ok := r.candidate(img, 1, 0, true)
+	if info := &r.segs[s]; !ok && info.state == segSuspect && !info.foreign {
+		r.headBlank = append(r.headBlank, s)
+	}
 	if !ok {
 		return
 	}

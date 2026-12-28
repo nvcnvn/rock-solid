@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"testing"
 
+	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
 	"github.com/nvcnvn/rock-solid/internal/disklog/disklogtest"
 )
@@ -41,7 +42,8 @@ func TestALossElsewhereLeavesTheHeaderOfARecordBehindTheCheckpoint(t *testing.T)
 }
 
 // The cold lane's segment took LSN 2 after the checkpoint whose table names LSN 1 its newest. LSN 2's header fails its reads, and LSN 1's reads well, fails too or
-// is zeros. Each way LSN 2 has its own place there, so the disk opens with it lost, and the start leaves LSN 1's place as it was.
+// is zeros. Each way LSN 2 has its own place there, so the disk opens with it lost, and the start leaves LSN 1's place, whose block
+// the index sends reads to, as it was.
 func TestARecordBehindTheTableOfItsSegmentHasItsOwnPlace(t *testing.T) {
 	for _, one := range []string{"reads", "unread", "zeros"} {
 		h := slotHarness(t, 1024, 12, testConfig(0))
@@ -60,6 +62,7 @@ func TestARecordBehindTheTableOfItsSegmentHasItsOwnPlace(t *testing.T) {
 		}
 		was := bytes.Clone(h.disk.Durable(at[1]))
 		if one == "unread" {
+			h.inUse = []core.LBA{at[1], at[1] + 1}
 			h.failReads(at[1], at[lost])
 		} else {
 			h.failReads(at[lost])
