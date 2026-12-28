@@ -21,10 +21,13 @@ type goneDisk struct {
 	recs []goneRec
 	// held is each chunk a start replayed or one was acknowledged for since, and gone each a start opened without.
 	held, gone map[uint32]bool
+	noted      map[uint32]bool
 	// live is what the blocks the index sends reads to held before the first start.
 	live map[core.LBA][]byte
-	next uint32
-	said string
+	// wrote is what each block the start writes over held before.
+	wrote map[core.LBA][]byte
+	next  uint32
+	said  string
 }
 
 // goneRec is a record of one chunk's write: its header's block, and those of its data.
@@ -50,11 +53,16 @@ func (d *goneDisk) lane() disklog.Stream {
 	return []disklog.Stream{disklog.Hot, disklog.Cold}[d.r.Below(2)]
 }
 
-// note keeps the record each durable event names.
+// note keeps the record each durable event since the last note names.
 func (d *goneDisk) note() {
 	for _, ev := range d.eventsOf(disklog.Durable) {
 		if len(ev.Entries) != 1 || ev.Entries[0].Kind != disklog.EntryWrite || ev.Entries[0].Chunk.Index < 1000 {
 			continue
+		}
+		if idx := ev.Entries[0].Chunk.Index; d.noted[idx] {
+			continue
+		} else {
+			d.noted[idx] = true
 		}
 		first := ev.LBA + core.LBA(ev.HeaderBlocks)
 		last := first + core.LBA(ev.Entries[0].Count) - 1
@@ -134,8 +142,13 @@ func (d *goneDisk) build(t *testing.T) {
 func (d *goneDisk) hurt(seen *goneSeen) (heal func()) {
 	var fail []core.LBA
 	d.wrong = map[core.LBA][]byte{}
-	zeroed := false
-	for range d.r.Range(1, 4) {
+	zeroed, some := false, d.r.Range(1, 4)
+	if x := d.recs[d.r.Below(uint64(len(d.recs)))]; d.r.Chance(1, 8) && d.disk.Durable(x.head) != nil {
+		// Of a segment read in full, a header alone does not read, of a record behind the replay point as well as any.
+		d.wrong[x.head], some = d.misreadHeader(x.head), 0
+		fail = append(fail, x.head-x.head%core.LBA(d.geo.SegmentBlocks))
+	}
+	for range some {
 		n := min(len(d.recs), 6)
 		x := d.recs[len(d.recs)-1-int(d.r.Below(uint64(n)))]
 		seg := x.head - x.head%core.LBA(d.geo.SegmentBlocks)
@@ -149,7 +162,7 @@ func (d *goneDisk) hurt(seen *goneSeen) (heal func()) {
 		case k == 5:
 			fail = append(fail, x.first+core.LBA(d.r.Below(uint64(x.last-x.first)+1)))
 		case k == 6 && d.wrong[x.head] == nil && d.disk.Durable(x.head) != nil:
-			d.wrong[x.head] = d.damaged(x.head)
+			d.wrong[x.head] = d.misreadHeader(x.head)
 		case k == 7:
 			d.disk.FlipBit(x.first, 7, 1)
 		case k == 8:
@@ -171,6 +184,15 @@ func (d *goneDisk) hurt(seen *goneSeen) (heal func()) {
 	d.sayf("reads of %v fail, those of %v read as zeros and of %v as a damaged header", fail, zeros, damaged)
 	h := d.failReads(fail...)
 	return func() { h(); clear(d.wrong) }
+}
+
+// misreadHeader is the record header at l as one read may return it, past what its parity sets right: its fields damaged, or what lies behind its first sector,
+// which only a header that long reads as damaged by.
+func (d *goneDisk) misreadHeader(l core.LBA) []byte {
+	if d.r.Chance(1, 2) {
+		return d.damaged(l)
+	}
+	return rotted(d.disk.Durable(l), 8+int(d.r.Below(56)), 1<<d.r.Below(8))
 }
 
 // behind reports that l lies in front of z in its segment.
@@ -234,7 +256,7 @@ func (d *goneDisk) hurtLater() (heal func()) {
 		slices.ContainsFunc(d.recs, func(y goneRec) bool { return x.lsn != 0 && y.lsn > x.lsn && y.head != bad[0].head })
 	switch k := d.r.Below(4); {
 	case k == 0 && d.disk.Durable(x.head) != nil:
-		d.wrong[x.head] = d.damaged(x.head)
+		d.wrong[x.head] = d.misreadHeader(x.head)
 	case k < 3 && (!inFront || known):
 		d.wrong[x.head] = make([]byte, core.BlockSize)
 	default:
@@ -261,6 +283,7 @@ func (d *goneDisk) misread() (zeros, damaged []core.LBA) {
 
 // start opens the disk and holds it to what the starts before said.
 func (d *goneDisk) start(n int, opened, hurt bool) (*recovered, error) {
+	d.wrote = map[core.LBA][]byte{}
 	res := d.recover(disklog.ModeOpen)
 	d.sayf("start %d: %v", n, res)
 	if res.err != nil {
@@ -273,6 +296,9 @@ func (d *goneDisk) start(n int, opened, hurt bool) (*recovered, error) {
 		if _, err := d.headerAt(l); err != nil && !bytes.Equal(d.disk.Durable(l), b) { // a header may be set right
 			return res, fmt.Errorf("block %d, which the index sends reads to, was written over", l)
 		}
+	}
+	if err := d.untold(res); err != nil {
+		return res, err
 	}
 	for idx := range d.gone {
 		if res.holds(idx) {
@@ -287,12 +313,46 @@ func (d *goneDisk) start(n int, opened, hurt bool) (*recovered, error) {
 	return res, nil
 }
 
+// untold is an acknowledged record a start that opened wrote over and did not report lost, whether the index reads it or not. Not held to it from then on is a
+// record the start dropped past the log's end or reported lost, and one it wrote over as another was lost, whose place it may have been, but for one in a
+// segment read in full, which no lost record is looked for in.
+func (d *goneDisk) untold(res *recovered) error {
+	for i := range d.recs {
+		x := &d.recs[i]
+		head := x.head - x.head%core.LBA(d.geo.SegmentBlocks)
+		strict := len(res.lostRecords) == 0 || d.failWhen(core.Action{Kind: core.ActDiskRead, LBA: head, Len: core.BlockSize}) != core.DiskOK
+		if _, over := d.wrote[x.head]; x.lsn > res.durable || over && !strict || slices.Contains(lostLSNs(res), x.lsn) {
+			x.lsn = 0
+		}
+		for l := x.head; x.lsn != 0 && strict && l <= x.last; l++ {
+			was, wrote := d.wrote[l]
+			if !wrote || bytes.Equal(d.disk.Durable(l), was) {
+				continue
+			}
+			if _, err := d.headerAt(x.head); l > x.head || err != nil && !d.isDead(was) {
+				return fmt.Errorf("block %d, of acknowledged LSN %d at %d, was written over, and is not reported lost", l, x.lsn, x.head)
+			}
+		}
+	}
+	return nil
+}
+
+// isDead reports a dead header, which an earlier start left as it reported a loss.
+func (d *goneDisk) isDead(b []byte) bool {
+	return bytes.HasPrefix(b, []byte("RSRC")) && binary.LittleEndian.Uint32(b[40:]) == 0
+}
+
 func runGone(t *testing.T, seed uint64, seen *goneSeen) error {
 	r := core.NewRand(sim.Salted(seed))
 	cfg := testConfig(0)
 	cfg.CommitDepth = []int{1, 2, 2, 4}[r.Below(4)]
-	d := &goneDisk{harness: slotHarness(t, []uint32{256, 1024}[r.Below(2)], 16, cfg), r: r, held: map[uint32]bool{}, gone: map[uint32]bool{}, live: map[core.LBA][]byte{}, next: 1000}
+	d := &goneDisk{harness: slotHarness(t, []uint32{256, 1024}[r.Below(2)], 16, cfg), r: r, wrote: map[core.LBA][]byte{}, noted: map[uint32]bool{}, held: map[uint32]bool{}, gone: map[uint32]bool{}, live: map[core.LBA][]byte{}, next: 1000}
 	d.poolBytes = 12 << 20
+	d.onWrite = func(a core.Action) {
+		for l := a.LBA; d.rec != nil && l < a.LBA+core.LBA(a.Len/core.BlockSize); l++ {
+			d.wrote[l] = bytes.Clone(d.disk.Durable(l))
+		}
+	}
 	d.build(t)
 	if len(d.recs) == 0 {
 		return nil

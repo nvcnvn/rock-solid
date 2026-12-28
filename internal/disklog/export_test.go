@@ -219,3 +219,6 @@ func ForgetKept(r *Recovery) { r.forgetKept = true }
 func ZeroesASegment(l *Log, io core.IOID) bool {
 	return slices.ContainsFunc(l.slots.trims, func(t trimIO) bool { return t.io == io })
 }
+
+// HeldRecords is how many records replay holds to read past them.
+func HeldRecords(r *Recovery) int { return len(r.held) }

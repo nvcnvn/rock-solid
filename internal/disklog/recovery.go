@@ -208,7 +208,7 @@ type Recovery struct {
 	maxSeq      uint64
 	found       []foundHeader
 	halves      []foundHeader
-	asks        []foundHeader // past the log's end where only the owner's index says whether a live record lies
+	asks        []foundHeader // beside a lost record, where only the owner's index says whether a live one lies
 	aside       []core.LBA    // the blocks of window 0 that failed their reads before replay
 	asideOld    bool          // what window 0 was read for is read
 	asked       uint32        // how many blocks need was last asked for
@@ -224,9 +224,11 @@ type Recovery struct {
 	scanSeq     uint64     // the sequence of the records that lie end to end from block 1 of the segment read in full
 	scanEnd     uint32     // where the last of them ends, 0 for none
 	scanEnds    []core.LBA
+	scanned     []scannedRecord
 	blanks      []core.LBA
 	slotHeads   []core.LBA
 	headless    []uint32
+	headBlank   []uint32 // the segments whose own header does not read and whose block 1 read as no record
 	unproven    []uint32
 	slotsLeft   []uint32
 	unreadErr   error

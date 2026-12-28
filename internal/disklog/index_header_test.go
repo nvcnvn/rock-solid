@@ -60,18 +60,24 @@ func TestALostRecordWhoseOnlyPlaceIsInUseRefusesTheDisk(t *testing.T) {
 	}
 }
 
-// As above, but the header of LSN 2 reads, and is rotted. No reader of LSN 2's blocks can use it any more, so its place passes for LSN 3's: the disk opens.
-func TestARottedHeaderInUsePassesForTheOnlyPlaceOfALostRecord(t *testing.T) {
+// As above, but for one start LSN 2's header reads as damaged, and LSN 3's as zeros, so that the first is the only place LSN 3 may have had. That start cannot
+// tell a misread from a rotted header, and writing over it would cost the readers of LSN 2's blocks theirs: it refuses the disk and writes nothing, and
+// the next one finds every record.
+func TestADamagedHeaderInUseIsNoPlaceOfALostRecord(t *testing.T) {
 	h, at := besideLost(t)
-	h.disk.Put(at[3], make([]byte, core.BlockSize))
+	bad := bytes.Clone(h.disk.Durable(at[2]))
 	for _, off := range []int{70, 1500, 3000} {
-		h.disk.FlipBit(at[2], off, 0x5a)
+		bad[off] ^= 0x5a
 	}
-	for start := 1; start <= 3; start++ {
-		if res := h.recover(disklog.ModeOpen); res.err != nil || !slices.Equal(lostLSNs(res), []uint64{3}) {
-			t.Fatalf("start %d: %v; want LSN 3 alone lost", start, res)
-		}
-		h.crashLanding()
+	h.wrong = map[core.LBA][]byte{at[2]: bad, at[3]: make([]byte, core.BlockSize)}
+	var corrupt *disklog.CorruptError
+	if res := h.recover(disklog.ModeOpen); !errors.As(res.err, &corrupt) || corrupt.LSN != 3 || len(res.wrote) > 0 {
+		t.Fatalf("%v; want the disk refused for LSN 3 and nothing written", res)
+	}
+	clear(h.wrong)
+	h.crashLanding()
+	if res := h.recover(disklog.ModeOpen); res.err != nil || len(lostLSNs(res)) > 0 {
+		t.Fatalf("%v; want the disk open with nothing lost", res)
 	}
 }
 
@@ -114,10 +120,16 @@ func TestAHeaderInUseWhoseSecondBlockFailsItsReadsIsLeftAlone(t *testing.T) {
 }
 
 // The header of the manifest's record, always past the replay point, reads as the start loads the manifest and fails while it replays, or that and the first
-// block of the manifest do. Every start needs both, so they stay.
+// block of the manifest do, also of a manifest that lies behind another in its lane. Every start needs both, so they stay.
 func TestTheManifestsRecordKeepsAHeaderThatFailsOnceTheLogReplays(t *testing.T) {
-	for blocks := core.LBA(1); blocks <= 2; blocks++ {
+	for i := range 4 {
 		h, _ := besideLost(t)
+		blocks := i%2 + 1
+		if i >= 2 {
+			checkpointAt(t, h, 2)
+			h.put(disklog.Hot, h.chunkWrite(5, 0, 1, 5))
+			h.crashLanding()
+		}
 		pos := h.log.Manifest()
 		at := h.geo.LBA(pos.Segment, pos.Block)
 		was := bytes.Clone(h.read(at, 2))
@@ -132,10 +144,10 @@ func TestTheManifestsRecordKeepsAHeaderThatFailsOnceTheLogReplays(t *testing.T) 
 		for start := 1; start <= 2; start++ {
 			res := h.recover(disklog.ModeOpen)
 			if res.err != nil || !slices.Contains(res.lsns(), pos.LSN+1) {
-				t.Fatalf("%d blocks, start %d: %v", blocks, start, res)
+				t.Fatalf("case %d, start %d: %v", i, start, res)
 			}
 			if !bytes.Equal(h.read(at, 2), was) {
-				t.Fatalf("%d blocks, start %d, %v, wrote over the manifest's record", blocks, start, res)
+				t.Fatalf("case %d, start %d, %v, wrote over the manifest's record", i, start, res)
 			}
 			h.crashLanding()
 			fails()

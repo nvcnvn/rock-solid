@@ -27,21 +27,45 @@ type heldRecord struct {
 // write.
 func (r *Recovery) unsure(d *DecodedRecord) bool {
 	lsn := d.Record.LSN
-	return !r.gapped && lsn >= r.expected && r.passes(lsn, true) && !(r.trustTorn && lsn > r.expected) && (d.Layout.SlotBlocks > 0 || d.rot || d.rebuilt) &&
+	return !r.gapped && lsn >= r.expected && r.passes(lsn) && !(r.trustTorn && lsn > r.expected) && (d.Layout.SlotBlocks > 0 || d.rot || d.rebuilt) &&
 		lsn > r.maxDurable && lsn > r.manifestPos.LSN && lsn+uint64(r.cfg.CommitDepth) > r.maxKnown
 }
 
 // waits reports a record replay holds to read past it: one unsure, or one past a missing LSN no
-// header found so far vouches for, which a later header may yet show lost rather than torn.
+// header found so far vouches for, which a later header may yet show lost rather than torn, or that has no place yet, while a dead header behind
+// a record held may still stand for it (standsFor).
 func (r *Recovery) waits(d *DecodedRecord) bool {
-	return r.unsure(d) || !r.gapped && !r.passes(d.Record.LSN, false)
+	lsn := d.Record.LSN
+	if r.gapped {
+		return false
+	}
+	if r.unsure(d) || !r.passes(lsn) {
+		return true
+	}
+	g := r.unplaced(lsn)
+	return g < lsn && (len(r.held) == 0 || r.held[len(r.held)-1].d.Record.LSN < g+r.holdPast())
 }
 
-// passes reports that every LSN missing before found record lsn is vouched for, as all but the last commit_depth-1 are, or, with gone, given
-// up by an earlier start, which only a scan to the end of every lane settles.
-func (r *Recovery) passes(lsn uint64, gone bool) bool {
+// holdPast is how many LSNs past a missing one with no place replay holds records for a dead header of it, and so how many records at most.
+func (r *Recovery) holdPast() uint64 { return 4 * uint64(r.cfg.CommitDepth) }
+
+// unplaced is the first LSN missing before found record lsn with no place found so far to be lost at, lsn for none.
+func (r *Recovery) unplaced(lsn uint64) uint64 {
+	g := r.expected
+	if g < lsn {
+		was := slices.Clone(r.holes)
+		for g < lsn && r.fillHole(g) {
+			g++
+		}
+		copy(r.holes, was)
+	}
+	return g
+}
+
+// passes reports that every LSN missing before found record lsn is vouched for, as all but the last commit_depth-1 are, or given up by an earlier start.
+func (r *Recovery) passes(lsn uint64) bool {
 	for g := max(r.expected, lsn-min(lsn, uint64(r.cfg.CommitDepth)-1)); g < lsn; g++ {
-		if !r.vouched(g) && !(gone && r.gaveUp(g)) {
+		if !r.vouched(g) && !r.gaveUp(g) {
 			return r.oneWord && r.vouched(r.expected)
 		}
 	}
@@ -678,6 +702,9 @@ func (r *Recovery) pumpQuarantine(ctx *core.Context, out *Output) {
 			}
 			r.noteScanned(s, b, &h)
 			r.qPos = b + uint32(h.Layout.Blocks())
+			if !h.Doubt {
+				r.scanned = append(r.scanned, scannedRecord{tailRecord{seg: s, lsn: h.Record.LSN, end: r.qPos}, h.Record.Seq})
+			}
 			r.passScanned(s, b, &h)
 		}
 		r.qi++
@@ -704,16 +731,20 @@ func (r *Recovery) passScanned(s, b uint32, h *RecordHeader) {
 	r.scanEnds = append(r.scanEnds, r.sb.LBA(s, r.scanEnd))
 }
 
-// scanBlank notes a blank (dropPastBlanks) where the last record of segment s, read in full, ends; it reports false while it reads.
+// scanBlank notes a blank (dropPastBlanks) where the last record of segment s, read in full, ends, a place recovery writes over as it does the end of a
+// lane; it reports false while it reads.
 func (r *Recovery) scanBlank(ctx *core.Context, s uint32, out *Output) bool {
 	img, ok := r.need(ctx, 0, s, r.scanEnd, 1, out)
 	if !ok {
 		return false
 	}
 	place := Place{LogID: r.sb.LogID, Seq: r.scanSeq, Offset: r.scanEnd}
-	_, named := r.candidate(img, r.scanEnd, r.scanSeq, false)
+	if _, named := r.candidate(img, r.scanEnd, r.scanSeq, false); named {
+		return true
+	}
+	r.halves = append(r.halves, foundHeader{segment: s, block: r.scanEnd, blank: true})
 	// One whose read failed is a blank too: it comes before all it could pass, and still fails the start itself.
-	if !named && r.placeRot(img, place, r.sb.SegmentBlocks-r.scanEnd) == 0 {
+	if r.placeRot(img, place, r.sb.SegmentBlocks-r.scanEnd) == 0 {
 		r.blanks = append(r.blanks, r.sb.LBA(s, r.scanEnd))
 	}
 	return true
@@ -796,14 +827,25 @@ func (r *Recovery) noHeader(s int, seg, pos uint32, rot uint64, img []byte) {
 // of the segment found ending between them. A lane writes its records end to end and a round's
 // record is acknowledged only once every round before it is durable, so a record past a blank,
 // where an earlier round's header never landed, was never acknowledged: a bad block there, such as
-// a dead block of a segment reopened past the tail, hides nothing replay owes.
+// a dead block of a segment reopened past the tail, hides nothing replay owes. A blank where a record the manifest lists should
+// lie (isEnd) is no such end.
 func (r *Recovery) dropPastBlanks() {
 	n := core.LBA(r.sb.SegmentBlocks)
 	r.unread = slices.DeleteFunc(r.unread, func(l core.LBA) bool {
-		return slices.ContainsFunc(r.blanks, func(b core.LBA) bool {
-			return b < l && b/n == l/n && !r.endsBetween(b, l)
+		past := slices.ContainsFunc(r.blanks, func(b core.LBA) bool {
+			return b < l && b/n == l/n && !r.endsBetween(b, l) && r.isEnd(uint32(b/n), uint32(b%n))
 		})
+		if past { // One of a round in flight would read well at a later start.
+			r.halves = append(r.halves, foundHeader{segment: uint32(l / n), block: uint32(l % n)})
+		}
+		return past
 	})
+}
+
+// isEnd reports that a blank at a block of seg can be where its records end: the newest the manifest lists for it was found, or a mark newer than that.
+func (r *Recovery) isEnd(seg, block uint32) bool {
+	_, met := r.keptEnd(seg)
+	return met || r.pastNewest(seg, block)
 }
 
 // endsBetween reports whether a record a scan found ends after block lo and at or before hi.
@@ -902,7 +944,7 @@ func (r *Recovery) seek(ctx *core.Context, w int, seg, pos uint32, seq uint64, a
 			if !anySeq {
 				return b, RecordHeader{}, seekBad
 			}
-			r.halves = append(r.halves, foundHeader{segment: seg, block: b})
+			r.halves = append(r.halves, foundHeader{segment: seg, block: b, shows: r.shownLSN(blk)})
 		}
 		pos = end
 	}

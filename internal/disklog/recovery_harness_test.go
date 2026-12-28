@@ -389,6 +389,8 @@ type recovered struct {
 	// wrote is each block write the recovery issued, and cut that a crash ended it.
 	wrote []string
 	cut   bool
+	// asked is set where the owner was asked about the log (LostFound).
+	asked bool
 }
 
 // noteLast keeps res, whose actions h traced, among the last recoveries.
@@ -562,6 +564,7 @@ func (h *harness) recoverOnce(mode disklog.Mode, crash func(core.Action) bool) (
 				res.index.Apply(ev)
 			}
 		case disklog.LostFound:
+			res.asked = true
 			if err := h.refuses(ev.LSN, res.replayLSN); err != nil {
 				h.refuseLost, res.err = false, err
 				if err := h.rec.Close(&h.ctx); err != nil {
