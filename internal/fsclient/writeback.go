@@ -226,3 +226,17 @@ func (m *Machine) unbuffer(n *node) {
 	m.buffers().Free(w.buf)
 	m.wbBytes -= w.size
 }
+
+// readBuffer is the plant readFromBuffer: it answers READ o where its file's buffer holds every byte of it.
+func (m *Machine) readBuffer(o *op, out *Output) bool {
+	w, lo, hi := &m.node(o.req.NodeID).wb, o.req.Offset, o.req.Offset+uint64(o.req.Size)
+	if o.step != 0 || o.copy || w.buf == core.NoBuf || lo < w.kept || hi > w.hi || !m.hold(o, fuseproto.OutHeaderSize+int(o.req.Size), out) {
+		return false
+	}
+	b := m.pool.Bytes(o.buf)[:fuseproto.OutHeaderSize+int(o.req.Size)]
+	copy(b[fuseproto.OutHeaderSize:], m.buffers().Bytes(w.buf)[lo-w.at:hi-w.at])
+	fuseproto.PutDataReply(b, o.req.Unique)
+	out.Data, o.buf = append(out.Data, o.buf), core.NoBuf
+	m.done(o)
+	return true
+}

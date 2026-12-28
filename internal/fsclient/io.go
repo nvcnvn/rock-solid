@@ -473,6 +473,9 @@ func (m *Machine) read(o *op, out *Output) {
 		return
 	}
 	ino := o.req.NodeID
+	if m.plant.readFromBuffer && m.readBuffer(o, out) {
+		return
+	}
 	if n := m.node(ino); o.step == writeFlush || o.step == 0 && n.wb.buf != core.NoBuf {
 		o.step = writeFlush
 		if !m.lock(o, n) || !m.flush(o, n, out) {

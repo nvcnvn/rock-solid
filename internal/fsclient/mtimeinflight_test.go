@@ -2,6 +2,7 @@ package fsclient
 
 import (
 	"bytes"
+	"fmt"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
@@ -185,4 +186,88 @@ func TestALockCarriesAWriteAfterASuccessorForgotTheShownMtime(t *testing.T) {
 	h.successor(h.m.Handles(nil), h.m.Locks(nil))
 	counterElsewhere(h, ino)
 	wantCounter(t, h, k, r)
+}
+
+// Two nodes write the same page of a file under no lock, and the first's write waits in its buffer
+// or is sent through. At each step of that write or of its flush the other writes and closes, and a process of the first reads the page,
+// takes the lock and reads it again: what the disks hold then, the other's bytes where they landed
+// last (issue #597). A daemon that answers a READ from the bytes of a flush in flight (readFromBuffer)
+// leaves its kernel those under the other's mtime, and the read under the lock keeps them.
+func TestALockCarriesAWriteThatLandedOverOneWhoseAnswerIsOut(t *testing.T) {
+	for _, by := range []string{"write", "fsync", "close", "read"} {
+		for _, planted := range []bool{false, true} {
+			cfg := Config{Grants: granted(0, 64), WriteBack: 1 << 20}
+			if by == "write" {
+				if planted {
+					continue
+				}
+				cfg = Config{}
+			}
+			t.Run(fmt.Sprintf("%s/planted %v", by, planted), func(t *testing.T) {
+				theirs, stale := 0, 0
+				for at, met := 0, true; met; at++ {
+					h, k, ino := pagedFileOn(t, cfg, 2)
+					h.m.plant.readFromBuffer = planted
+					w, r := k.Process(1), k.Process(2)
+					w.Open("f", 2)
+					r.Open("f", 2)
+					h.kernel(k, -1)
+					b := otherNode(h)
+					fh := b.open(ino).Fh
+					if by != "write" {
+						w.Write(0, words(7, 0, sim.PageSize))
+						h.kernel(k, -1)
+					}
+
+					calls := []func(){func() { r.Read(0, 8) }, func() { r.Lock(true) }, func() { r.Read(0, 8) }}
+					reader := func() {
+						for ; len(calls) > 0 && !r.Busy(); calls = calls[1:] {
+							calls[0]()
+							h.kernel(k, -1)
+						}
+					}
+					points := 0
+					h.point = func() {
+						if points++; points == at+1 {
+							b.ok(b.write(ino, fh, 0, words(8, 0, sim.PageSize)))
+							b.ok(b.sync(fuseproto.OpFlush, ino, fh))
+						}
+						if points > at {
+							reader()
+						}
+					}
+					switch by {
+					case "write":
+						w.Write(0, words(7, 0, sim.PageSize))
+					case "fsync":
+						w.Fsync()
+					case "close":
+						w.Close()
+					case "read":
+						k.DropCache(ino)
+						w.Read(0, 8)
+					}
+					h.kernel(k, -1)
+					h.point, met = nil, points > at
+					reader()
+					if w.Busy() || r.Busy() {
+						t.Fatalf("at step %d a call did not return", at)
+					}
+					want := h.data[ino][:8]
+					if bytes.Equal(want, words(8, 0, 8)) {
+						theirs++
+					}
+					if !bytes.Equal(r.Data, want) {
+						stale++
+						if !planted {
+							t.Errorf("at step %d the read under the lock returned %x, and the disks hold %x", at, r.Data, want)
+						}
+					}
+				}
+				if theirs == 0 || planted && stale == 0 {
+					t.Fatalf("the other node's write landed last %d times, and %d reads were stale", theirs, stale)
+				}
+			})
+		}
+	}
 }
