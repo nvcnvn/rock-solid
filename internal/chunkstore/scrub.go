@@ -3,6 +3,7 @@ package chunkstore
 import (
 	"bytes"
 	"encoding/binary"
+	"math"
 	"slices"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -71,15 +72,17 @@ func (s *Store) armScrub(ctx *core.Context) {
 	s.lout.Actions = append(s.lout.Actions, core.Action{Kind: core.ActSetTimer, Timer: ScrubTimer, At: ctx.Now + scrubTick})
 }
 
-// scrubTick earns a tick's reads, holding at most one tick's unspent, and reads.
+// scrubTick earns a tick's reads, holding at most one tick's unspent and owing at most a period of what is live now, and reads.
 func (s *Store) scrubTick(ctx *core.Context, out *Output) {
 	sc := &s.scrub
 	sc.armed = false
 	if s.phase != serving {
 		return
 	}
-	earned := int64(s.log.LiveBlocks()) * int64(scrubTick)
-	sc.credit = min(sc.credit+earned, earned)
+	live, period := int64(s.log.LiveBlocks()), int64(s.cfg.ScrubPeriod)
+	earned := live * int64(scrubTick)
+	// 58 GiB live times a week of microseconds pass an int64; what fits is far more than one chunk's read, the most it can owe.
+	sc.credit = min(max(sc.credit, -min(live, math.MaxInt64/2/period)*period)+earned, earned)
 	s.scrubStep(ctx, out)
 }
 

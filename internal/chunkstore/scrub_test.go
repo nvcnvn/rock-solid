@@ -101,3 +101,44 @@ func TestTheScrubRepairsABlockOnlyASnapshotHolds(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// A disk whose data shrinks to a few blocks after its scrub read a whole chunk still scrubs what is left once a period.
+func TestTheScrubGoesOnOnceMostOfItsDataIsGone(t *testing.T) {
+	t.Parallel()
+	const period = core.Tick(2_000_000)
+	c := newRClusterWith(t, rtable(4, 2), sim.New(1, sim.DefaultSettings()), scrubbing(period))
+	ch := chunkIn(pg0, 4, 0)
+	c.writeWhole(pg0, ch, 0, core.BlocksPerChunk, 1)
+	m := (c.primary(pg0) + 1) % 3
+	st := c.reps[m].Store()
+	for read := st.ScrubStats().Passes; st.ScrubStats().Passes < read+2 || st.scrub.credit > -core.BlocksPerChunk/2*int64(period); {
+		c.runFor(period / 100)
+	}
+	w := c.update(c.pgFields(pg0), ch, core.BlockSize, nil, (core.BlocksPerChunk-1)*core.BlockSize, nil)
+	c.settle()
+	if rp := c.reply(w); rp.Status != StatusOK {
+		t.Fatalf("the punch answered %+v", rp)
+	}
+	bad := c.rotAt(m, ch, 0, 0)
+	c.runFor(3 * period)
+	if at := c.storedAt(m, ch, 0); at == bad || at == 0 {
+		t.Fatalf("the rotten block is still stored at %d after three periods; scrub %+v, credit %d, live %d", at, st.ScrubStats(), st.scrub.credit, st.log.LiveBlocks())
+	}
+}
+
+// Live blocks times scrub_period passes 2^63 from 58 GiB of live data on at the default week. The run holds four chunks and a period as much
+// longer, so the product is that of a disk of some 80 GiB: in 200 seconds, far below a period, the scrub reads one chunk, not one a second.
+func TestTheScrubKeepsItsPaceOnADiskOfMoreThan58GiB(t *testing.T) {
+	t.Parallel()
+	const live = 80 << 30 / core.BlockSize
+	period := DefaultScrubPeriod * live / (4 * core.BlocksPerChunk)
+	c := newRClusterWith(t, rtable(4, 2), sim.New(1, sim.DefaultSettings()), scrubbing(period))
+	for i := range uint32(4) {
+		c.writeWhole(pg0, chunkIn(pg0, 4, i), 0, core.BlocksPerChunk, 1)
+	}
+	st := c.reps[c.primary(pg0)].Store()
+	c.runFor(200_000_000)
+	if s := st.ScrubStats(); s.Passes > 0 {
+		t.Fatalf("%d live blocks, a period of %d s: the scrub went over the whole disk %d times in 200 s", st.log.LiveBlocks(), period/1_000_000, s.Passes)
+	}
+}
