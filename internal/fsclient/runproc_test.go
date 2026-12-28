@@ -42,6 +42,8 @@ type runProc struct {
 	// 0, when a device refused a flush of its file while it held it, a loss its next fsync or close
 	// invoked since reports.
 	reported, owed core.Tick
+	// reportedBy is the last call counted as such a report, a write that syncs too, by its number in the history, plus one.
+	reportedBy int
 	// reader is set while its handle is one opened read-only, and told is when its daemon marked the
 	// handle with a loss, 0 for none, both as of the last pass the process held it.
 	reader bool

@@ -529,3 +529,43 @@ func TestAWriteThatSyncsAcrossAnAdoptionMayReportARefusalFromBeforeTheCall(t *te
 		}
 	}
 }
+
+// A device refuses a second flush at the tick the call that reported the first returned, and the next fsync, called
+// at that tick too, reports it: nothing is owed then. A failed call reports no refusal of after its return, whether the
+// process takes it for the first time or again.
+func TestReviewAnFsyncCalledAsTheLastReturnedReportsItsLoss(t *testing.T) {
+	const ino = 0x1c2
+	for _, kind := range []uint64{sim.FileFsync, sim.FileWrite} {
+		r := &fsRun{s: sim.New(1, sim.DefaultSettings()), clients: 1, nodeOf: []int{0}, reps: [3]*metaRep{{}, {}, {}}, writeBack: true}
+		r.hist = sim.NewHistory(r.s, 1)
+		d := &daemon{r: r}
+		r.ds = []*daemon{d}
+		pr := &runProc{d: d, p: &sim.Process{}, open: true, ino: ino}
+		call := func(kind uint64, at core.Tick, errno int32) {
+			pr.op = r.hist.Invoke(0, [sim.OpWords]uint64{kind | ino<<8})
+			r.s.Advance(at)
+			pr.p.Errno = errno
+			r.hist.Complete(pr.op, [sim.OpWords]uint64{uint64(errno), 0, 0, 1})
+		}
+		r.s.Advance(10)
+		pr.owed = 5
+		call(kind, 20, int32(ENOSPC))
+		r.lossReported(pr)
+		pr.owed = 20
+		if r.lossReported(pr); pr.owed != 20 {
+			t.Errorf("call kind %d taken again reported a later loss", kind)
+		}
+		call(sim.FileFsync, 30, int32(ENOSPC))
+		r.lossReported(pr)
+		call(sim.FileFsync, 40, 0)
+		if r.lossReported(pr); r.lossErr != nil {
+			t.Errorf("after call kind %d, a loss an fsync reported is owed still: %v", kind, r.lossErr)
+		}
+		call(kind, 50, int32(ENOSPC))
+		pr.owed = 60
+		r.s.Advance(70)
+		if r.lossReported(pr); pr.owed != 60 {
+			t.Errorf("call kind %d reported a loss of after its return", kind)
+		}
+	}
+}
