@@ -392,13 +392,17 @@ func (r *fsRun) settle() {
 // The adoption run with WRITEs buffered keeps its invariants: a successor fails each handle whose
 // file had bytes its predecessor buffered, and a close that failed so promises close-to-open nothing.
 func TestTheMountsAdoptionRunKeepsItsInvariantsWritingBack(t *testing.T) {
-	seeds.Run(t, 1, 10, func(seed uint64) {
-		r := newFSRun(t, seed, plants{})
+	var full fullTally
+	run := func(seed uint64) {
+		r := newDrawnRun(t, seed, plants{})
 		r.adopting, r.writeBack = true, true
 		if err := r.run(); err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
-	})
+		full.add(r)
+	}
+	seeds.Run(t, 1, 10, run)
+	full.meet(t, 11, 1000, 1, 0, run)
 }
 
 // The write-back adoption run's found seeds, kept as regression runs.
@@ -431,19 +435,21 @@ func TestTheMountsAdoptionRunKeepsItsInvariantsOnTheirFoundSeeds(t *testing.T) {
 // crashes cut a state's flush and 20 calls fail as lost.
 func TestTheMountsAdoptionRunKeepsItsInvariants(t *testing.T) {
 	var adoptions, cuts, failed int
+	var full fullTally
 	run := func(seed uint64) {
-		r := newFSRun(t, seed, plants{})
+		r := newDrawnRun(t, seed, plants{})
 		r.adopting = true
 		if err := r.run(); err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
 		adoptions, cuts, failed = adoptions+r.adopt.adoptions, cuts+r.adopt.cuts, failed+r.adopt.failed
+		full.add(r)
 	}
 	seeds.Run(t, 1, 10, run)
 	if !seeds.Meet(t, 11, 40, func() bool {
-		return adoptions >= 200 && cuts >= 20 && failed >= 20
+		return full.met(1000, 1, 0) && adoptions >= 200 && cuts >= 20 && failed >= 20
 	}, run) {
-		t.Fatalf("%d adoptions, %d crashes cut a state's flush, %d calls failed as lost", adoptions, cuts, failed)
+		t.Fatalf("%d adoptions, %d crashes cut a state's flush, %d calls failed as lost, small disks: %+v", adoptions, cuts, failed, full)
 	}
 	t.Logf("%d adoptions, %d crashes cut a state's flush, %d calls failed as lost", adoptions, cuts, failed)
 }
