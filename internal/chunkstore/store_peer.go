@@ -412,6 +412,10 @@ func (s *Store) recoveredLog(ctx *core.Context) (*disklog.Log, error) {
 	if err := s.provenSlotHeads(); err != nil {
 		return nil, err
 	}
+	if err := s.takeDecisions(math.MaxUint64); err != nil {
+		return nil, err
+	}
+	s.doubt = s.keepDoubt(s.rec.Doubted())
 	s.lost.lsn, s.lost.overwritten, s.lost.givenUp = s.chunkLost(), s.rec.Overwritten(), s.rec.GivenUp()
 	log, err := s.rec.Log(ctx)
 	if err != nil {
@@ -597,7 +601,7 @@ type lostRecord struct {
 // in the index each replayed decision logged since an earlier restart found the disk lost.
 func (s *Store) noteLost(ev *disklog.Event) {
 	lost := s.chunkLost()
-	past := lost != 0 && ev.LSN > lost
+	past := lost != 0 && ev.LSN >= lost // A lost record is never replayed: at its LSN is a decision takeDecisions replays, logged after it.
 	for i := range ev.Entries {
 		switch e := &ev.Entries[i]; {
 		case e.Kind == disklog.EntryDecision:

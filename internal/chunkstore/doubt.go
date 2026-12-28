@@ -188,3 +188,18 @@ func (s *Store) keepDoubt(es []disklog.Entry) []item {
 	}
 	return d
 }
+
+// takeDecisions applies each decision that replay dropped at the log's end or finds marked by an earlier start (disklog's Taken) and that went out
+// before LSN lsn, where its record would have been replayed but for the damage. It comes at the LSN durable as it went out, as the log gives the
+// record's own out again, and ends no lostness an earlier start found by then. One from before the replay point is in the index.
+func (s *Store) takeDecisions(lsn uint64) error {
+	for _, t := range s.rec.Taken(lsn) {
+		if t.Durable < s.replayLSN {
+			continue
+		}
+		if err := s.replay(&disklog.Event{Kind: disklog.Replayed, LSN: t.Durable, Entries: t.Entries, Payloads: make([]uint64, len(t.Entries))}); err != nil {
+			return err
+		}
+	}
+	return nil
+}

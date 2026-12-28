@@ -82,7 +82,7 @@ func TestPlantedPeeringBugsBreakTheOracle(t *testing.T) {
 		{"refused as gone while up", 0, seeds.For(150, 150), peerPlant{invSameInterval, func(r *primaryRun) { r.c.replicaPlants.goneWhileUp = true }}},
 		{"merged on a dropped version", 92, seeds.For(8, 150), peerPlant{invKeptWritten, func(r *primaryRun) { r.c.replicaPlants.mergeOnDropped, r.c.replicaPlants.listerOrders = true, true }}},
 		{"old disk ID kept", 2, seeds.For(86, 150), peerPlant{invDiskIDs, func(r *primaryRun) { r.a.keepID = true }}},
-		{"a new disk answers for its old ID", 2, seeds.For(39, 150), peerPlant{invAckedKept, func(r *primaryRun) { r.c.replicaPlants.answerForOldDisk = true }}},
+		{"a new disk answers for its old ID", 2, seeds.For(39, 150), peerPlant{invAckedKept, func(r *primaryRun) { r.c.replicaPlants.answerForOldDisk, r.c.replicaPlants.gapVouches = true, true }}},
 		{"accepted only in the send epoch", 0, seeds.For(145, 150), peerPlant{invSameInterval, func(r *primaryRun) { r.c.replicaPlants.sendEpoch = true }}},
 		{"member lists compared", 1, seeds.For(100, 150), peerPlant{invLateLog, func(r *primaryRun) { r.c.replicaPlants.sameMembers = true }}},
 		{"removed before recovered", 3, seeds.For(52, 150), peerPlant{invRemoval, func(r *primaryRun) { r.a.plant.removeOnActivation = true }}},

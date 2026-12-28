@@ -1783,7 +1783,7 @@ func (s *Store) logEvent(ctx *core.Context, ev *disklog.Event, out *Output) {
 			ev.Entries = slices.DeleteFunc(ev.Entries, func(e disklog.Entry) bool { return e.Kind == disklog.EntryPunch })
 		}
 		if ev.LSN > s.replayLSN {
-			if err := s.replay(ev); err != nil {
+			if err := cmp.Or(s.takeDecisions(ev.LSN), s.replay(ev)); err != nil {
 				s.recoveryFailed(ctx, err)
 			}
 		}
@@ -1794,7 +1794,7 @@ func (s *Store) logEvent(ctx *core.Context, ev *disklog.Event, out *Output) {
 		if s.phase == failed {
 			return
 		}
-		s.erased, s.lost.headerless, s.doubt = s.rec.Erased(), max(s.lost.headerless, s.rec.Headerless()), s.keepDoubt(s.rec.Doubted())
+		s.erased, s.lost.headerless = s.rec.Erased(), max(s.lost.headerless, s.rec.Headerless())
 		log, err := s.recoveredLog(ctx)
 		if err == nil {
 			err = s.resume(log)

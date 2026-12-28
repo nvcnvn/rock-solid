@@ -45,6 +45,13 @@ type peerReply struct {
 // vouches reports whether a reply counts as evidence for the keep rule. One answering lost does not: its log passed a record of unknown content, so it vetoes nothing, raises no interval, offers no candidate and stands for no interval it was up in, as a member peering did not reach; it still gets its list.
 func vouches(r *peerReply, plant replicaPlants) bool { return !r.lost || plant.lostCounts }
 
+// missesDecision reports that r's disk lost its record of a decision: it was up in the last interval e records active, which took every up
+// member's record of its decision, and answers with an older one. Peering takes it for one answering lost: were it the only
+// disk to answer for that interval, no reply would say what the decision kept, and every older version would go.
+func missesDecision(e *PGEntry, r *peerReply) bool {
+	return r.decided < e.Activated && upIn(e, r.disk, e.Activated)
+}
+
 // keptChunk is peering's decision on a chunk: the version it keeps, whether every up member of the interval is listed for it, so none can serve it, and whether the primary's copy may differ from the kept version's, so a merge on it waits for recovery: its index maps another version once it settled the chunk, or the decision lists the primary.
 type keptChunk struct {
 	chunk   core.ChunkID

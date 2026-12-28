@@ -1634,7 +1634,7 @@ func (l *Log) Release(ctx *core.Context, out *Output) {
 func (l *Log) startRounds(ctx *core.Context, out *Output) {
 	for !l.held && l.err == nil && l.phase == formatDone && l.count < len(l.rounds) {
 		t, ok := l.target()
-		if !ok {
+		if !ok || l.count > 0 && l.decisionNext() {
 			return
 		}
 		l.startRound(ctx, t, out)
@@ -1662,7 +1662,7 @@ func (l *Log) startRound(ctx *core.Context, t target, out *Output) {
 	for n < ln.q.len() && n < maxRecordEntries && ln.q.at(n).order() < bound {
 		next := acc
 		e := &ln.q.at(n).entry
-		if err := next.add(e); err != nil {
+		if err := next.add(e); err != nil || l.count > 0 && e.Kind == EntryDecision && !l.cfg.Plants.DecisionUnlisted {
 			break
 		}
 		nl, err := next.layout()

@@ -340,12 +340,13 @@ func (r *Replica) peerReply(ctx *core.Context, i int, rp peerReply, out *Replica
 	l := &r.leads[i]
 	pr, pg := l.peer, l.pg
 	noteReply(pg, l.interval, rp.disk, rp.decided, rp.lost, rp.chunks, out)
+	pl, e := r.table.entry(pg)
+	rp.lost = rp.lost || missesDecision(e, &rp) && !r.plant.gapVouches
 	if j := slices.IndexFunc(pr.replies, func(p peerReply) bool { return p.disk == rp.disk }); j >= 0 {
 		pr.replies[j] = rp
 	} else {
 		pr.replies = append(pr.replies, rp)
 	}
-	pl, e := r.table.entry(pg)
 	answered := func(ms []Member, all bool) bool {
 		for _, m := range ms {
 			got := m.Mark == MarkUp && slices.ContainsFunc(pr.replies, func(p peerReply) bool { return p.disk == m.Disk && (all || vouches(&p, r.plant)) })

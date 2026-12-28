@@ -873,7 +873,7 @@ func droppedOnAFullDisk(t *testing.T, plant bool) (dropped, later byte) {
 	for _, r := range c.reps {
 		r.Store().plant = c.storePlants
 	}
-	plantAll(c, func(p *replicaPlants) { p.activateWithoutFull = plant })
+	plantAll(c, func(p *replicaPlants) { p.activateWithoutFull, p.gapVouches = plant, plant })
 	x := c.write(pg0, fullChunk(0), 0, fill(core.BlockSize, 1))
 	c.until(x)
 	c.settle()
