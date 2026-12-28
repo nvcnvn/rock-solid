@@ -282,6 +282,10 @@ done
 reset; echo '{"80": [["kills", 1]]}' >"$T/before"; run 80 posix gate/top "$top" in_progress:; sed -i.bak 's/^{/{"run_attempt":2,/' "$T/runs/80"
 echo '(($(cat "$T/clock") < C0 + 600)) || sed -i.bak "s/in_progress/completed/; s/\"conclusion\":\"\"/\"conclusion\":\"success\"/" "$T/runs/80"; rm -f "$T/runs/"*.bak' >"$T/onsleep"
 la; check "land-after, a rerun" "$? $(grep -c '^run 80: kills failed on attempt 1; waiting for attempt 2$' "$T/out")" "0 1"; rm "$T/before"
+# Its gate was landed by hand, and land.sh finds no branch of it any more: it ends.
+reset; run 78 gate gate/top "$top" completed:success; yes | head -500 >"$T/landfail"; echo "$top" >"$T/byhand"
+echo '[ ! -e "$T/byhand" ] || { git -C "$T/repo" push -qf origin "$(cat "$T/byhand")":main; rm "$T/byhand"; }; (($(cat "$T/clock") < C0 + 10800)) || kill $PPID' >"$T/onsleep"
+la; check "land-after, landed by another" "$? $(grep -c '^main holds gate/top already' "$T/out") $(($(cat "$T/clock") - C0 < 3600))" "0 1 1"
 git push -qf origin main
 for m in "" third0 third1 third2; do
 	reset; echo "$m" >"$T/mode"; run 77 gate gate/base "$base" completed:cancelled; run 78 gate gate/top "$(git rev-parse HEAD)" in_progress:

@@ -72,6 +72,7 @@ until ghrun_fresh && [ "$(dev_github --arg b gate/$b --arg t "$tip" '.jobs as $j
     | select((.status == "queued" and $jobs["\(.id)"] == [] and (.run_started_at | fromdate) < now - 1800 and ($others | max_by(.id).id) > .id
       and all($others[]; .conclusion == "success")) | not)] | length')" = 0 ]; do retried; sleep 60; done
 until out=$(scripts/land.sh $b 2>&1); rc=$?; echo "$out" | tail -3; [ $rc = 0 ]; do
+  git fetch -q origin main && git merge-base --is-ancestor "$tip" origin/main && { echo "main holds gate/$b already: landed by another"; break; }
   grep -q 'does not fast-forward' <<<"$out" && { echo "gate/$b does not fast-forward main: rebase and regate"; exit 2; }
   for id in $(dev_github -r --arg b gate/$b --arg t "$tip" '.runs[]|select(.head_branch==$b and .head_sha==$t and .status=="completed" and .conclusion!="success" and .conclusion!="skipped")|.id'); do
     n=$(gh run view $id --repo $dev_repo --json conclusion,jobs -q '[.conclusion=="failure" or any(.jobs[]; .conclusion=="failure")]|.[0]')

@@ -547,6 +547,8 @@ aged 14400; watch; has "a gate of 4 hours" '^gates\|stay\|gate/stay is running g
 sed -i.bak "s/\"gate\": \"stay\"/&, \"base\": \"$(tip stay)\"/" "$T/state/lanes.json"; watch; has "its base has not landed" '^gates\|stay\|cleared'
 lane set stay gate=stay # without the base
 runs 50 "$(tip stay)" completed success gate/stay; aged 3600; watch; [ -z "$out" ] || bad "a gate that passed an hour after it was sent"
+echo "land.sh: /x is not clean" >"$T/state/runs/land-stay.log"; watch; has "a lander that cannot land" '^gates\|stay\|gate/stay waits to land: land.sh: /x is not clean: commit'
+echo "main=1" >"$T/state/runs/land-stay.log"; watch; has "it can again" '^gates\|stay\|cleared'
 eval "$quiet"; rm "$T/state/lanes.json"
 [ ! -e "$T/launchctl" ] || bad "a job was started or stopped: $(cat "$T/launchctl")"
 # launchd ends a job some looks after bootout has returned; "off" returns once it is gone, and says so when it stays.

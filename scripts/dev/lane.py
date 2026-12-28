@@ -1343,6 +1343,13 @@ def quiet(lanes, procs):
 PATIENCE = {"running": 3, "passed": 2}
 
 
+def last_word(name):
+    """last_word returns the last line of the log of gate/<name>'s lander, or ''."""
+    with contextlib.suppress(OSError), open(f"{STATE}/runs/land-{name}.log") as f:
+        return (f.read().strip().splitlines() or [""])[-1]
+    return ""
+
+
 def gates(lanes, procs, keep=True):
     """A lane's gate failed (and why), nothing waits to land it, or it has not landed for hours though its lander lives, which asks again for ever."""
     rc, out = run("git", "fetch", "-q", "origin", "main", CLOUD)
@@ -1364,15 +1371,14 @@ def gates(lanes, procs, keep=True):
         elif state == "landed":
             continue
         elif landers(l["gate"], procs):
-            if runs is not None and time.time() - l["since"] > HOUR * (PATIENCE.get(state.split()[0], .5) + waits):
+            if last_word(l["gate"]).endswith(" is not clean"):
+                yield n, f"gate/{l['gate']} waits to land: {last_word(l['gate'])}: commit or take out what is there, and its lander goes on within 5 minutes"
+            elif runs is not None and time.time() - l["since"] > HOUR * (PATIENCE.get(state.split()[0], .5) + waits):
                 yield n, f"gate/{l['gate']} is {state}, not landed {ago(l['since'])} after it was sent: runs/land-{l['gate']}.log, and its runs on GitHub"
         elif state == "not pushed":
             yield n, f"gate/{l['gate']} never reached origin: ship it again"
         else:
-            said = ""
-            with contextlib.suppress(OSError):
-                with open(f"{STATE}/runs/land-{l['gate']}.log") as f:
-                    said = (f.read().strip().splitlines() or [""])[-1]
+            said = last_word(l["gate"])
             yield n, f"gate/{l['gate']} is {state} and has no lander{said and f', whose last word was: {said}'}: lane.py lander {n}"
 
 
