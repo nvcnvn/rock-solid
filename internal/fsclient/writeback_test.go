@@ -392,6 +392,9 @@ func (r *fsRun) lossReported(pr *runProc) {
 		return
 	}
 	pr.reportedBy = pr.op + 1
+	if pr.toldNothing(op) {
+		return
+	}
 	if pr.owed <= op.Complete {
 		pr.owed = 0
 	}
