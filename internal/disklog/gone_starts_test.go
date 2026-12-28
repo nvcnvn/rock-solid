@@ -5,6 +5,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"maps"
+	"os"
 	"slices"
 	"testing"
 
@@ -309,7 +310,7 @@ func runGone(t *testing.T, seed uint64, seen *goneSeen) error {
 		}
 		seen.cut++
 		d.sayf("a start cut at its write or flush %d: %v", stop, d.last[len(d.last)-1].wrote)
-		if d.beyond() {
+		if d.beyond() && os.Getenv("RV_NOFILTER") == "" {
 			seen.beyond++
 			return nil
 		}
