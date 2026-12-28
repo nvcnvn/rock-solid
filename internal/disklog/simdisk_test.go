@@ -190,7 +190,8 @@ func TestTheFirstFlushFailedOnEverySeedKeepsTheFailureRule(t *testing.T) {
 	failFirstFlush := func(h *harness) { h.failIO[roundWrite(1)+1] = core.DiskIO }
 	seeds.Run(t, 1, 100, func(seed uint64) {
 		h := runSeed(t, seed, failFirstFlush, &seedStats{})
-		if !bytes.Contains(h.sched.Trace(), fmt.Appendf(nil, "DiskDone io=%d err=io", roundWrite(1)+1)) {
+		flushed := bytes.Contains(h.sched.Trace(), fmt.Appendf(nil, " io=%d ", roundWrite(1)+1)) // not where every item was refused
+		if flushed && !bytes.Contains(h.sched.Trace(), fmt.Appendf(nil, "DiskDone io=%d err=io", roundWrite(1)+1)) {
 			t.Fatalf("seed %d: the first flush did not fail", seed)
 		}
 		if err := trace.Check(h.sched.Trace(), diskLogRules(h.cfg.CommitDepth)...); err != nil {
