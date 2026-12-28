@@ -709,6 +709,7 @@ func (r *Recovery) scanBlank(ctx *core.Context, s uint32, out *Output) bool {
 	// One whose read failed is a blank too: it comes before all it could pass, and still fails the start itself.
 	if !named && r.placeRot(img, place, r.sb.SegmentBlocks-r.scanEnd) == 0 {
 		r.blanks = append(r.blanks, r.sb.LBA(s, r.scanEnd))
+		r.halves = append(r.halves, foundHeader{segment: s, block: r.scanEnd, blank: true})
 	}
 	return true
 }
@@ -797,7 +798,7 @@ func (r *Recovery) dropPastBlanks() {
 		past := slices.ContainsFunc(r.blanks, func(b core.LBA) bool {
 			return b < l && b/n == l/n && !r.endsBetween(b, l)
 		})
-		if past && slices.Contains(r.scanBad, l) { // No hole stands for it.
+		if past { // One of a round in flight would read well at a later start.
 			r.halves = append(r.halves, foundHeader{segment: uint32(l / n), block: uint32(l % n)})
 		}
 		return past

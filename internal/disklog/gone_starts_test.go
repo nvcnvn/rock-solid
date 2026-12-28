@@ -2,7 +2,9 @@ package disklog_test
 
 import (
 	"bytes"
+	"encoding/binary"
 	"fmt"
+	"maps"
 	"slices"
 	"testing"
 
@@ -28,12 +30,13 @@ type goneDisk struct {
 // goneRec is a record of one chunk's write: its header's block, and those of its data.
 type goneRec struct {
 	idx         uint32
+	lsn         uint64 // 0 for a round in flight at the power cut
 	head        core.LBA
 	first, last core.LBA
 	inUse, torn bool
 }
 
-type goneSeen struct{ opened, refused, unread, zeros, cut int }
+type goneSeen struct{ opened, refused, unread, zeros, cut, later, beyond int }
 
 func (d *goneDisk) sayf(f string, a ...any) { d.said += fmt.Sprintf("\n"+f, a...) }
 
@@ -47,14 +50,16 @@ func (d *goneDisk) lane() disklog.Stream {
 	return []disklog.Stream{disklog.Hot, disklog.Cold}[d.r.Below(2)]
 }
 
-// note keeps the record a durable or replayed event names.
+// note keeps the record each durable event names.
 func (d *goneDisk) note() {
 	for _, ev := range d.eventsOf(disklog.Durable) {
-		if len(ev.Entries) != 1 || ev.Entries[0].Kind != disklog.EntryWrite || ev.Entries[0].Chunk.Index < 1000 || slices.ContainsFunc(d.recs, func(x goneRec) bool { return x.head == ev.LBA }) {
+		if len(ev.Entries) != 1 || ev.Entries[0].Kind != disklog.EntryWrite || ev.Entries[0].Chunk.Index < 1000 {
 			continue
 		}
 		first := ev.LBA + core.LBA(ev.HeaderBlocks)
-		d.recs = append(d.recs, goneRec{idx: ev.Entries[0].Chunk.Index, head: ev.LBA, first: first, last: first + core.LBA(ev.Entries[0].Count) - 1})
+		last := first + core.LBA(ev.Entries[0].Count) - 1
+		d.recs = slices.DeleteFunc(d.recs, func(x goneRec) bool { return x.head <= last && ev.LBA <= x.last }) // written over since
+		d.recs = append(d.recs, goneRec{idx: ev.Entries[0].Chunk.Index, lsn: ev.LSN, head: ev.LBA, first: first, last: last})
 	}
 }
 
@@ -154,29 +159,103 @@ func (d *goneDisk) hurt(seen *goneSeen) (heal func()) {
 			}
 		}
 	}
-	if zeroed {
+	for z, b := range d.wrong {
 		// A header the drive returns zeros for behind one that does not read in its segment is the end of what a start can know.
-		for z, b := range d.wrong {
-			seg := func(l core.LBA) core.LBA { return l / core.LBA(d.geo.SegmentBlocks) }
-			behind := func(l core.LBA) bool { return seg(l) == seg(z) && l < z }
-			if isZeroBlock(b) && (slices.ContainsFunc(fail, behind) || slices.ContainsFunc(d.recs, func(x goneRec) bool {
-				return behind(x.head) && (d.wrong[x.head] != nil || x.torn)
-			})) {
-				delete(d.wrong, z)
-			}
+		if isZeroBlock(b) && (slices.ContainsFunc(fail, func(l core.LBA) bool { return d.behind(l, z) }) || slices.ContainsFunc(d.recs, func(x goneRec) bool {
+			return d.behind(x.head, z) && (d.wrong[x.head] != nil || x.torn)
+		})) {
+			delete(d.wrong, z)
 		}
 	}
-	d.sayf("reads of %v fail, %d blocks read as other bytes", fail, len(d.wrong))
+	zeros, damaged := d.misread()
+	d.sayf("reads of %v fail, those of %v read as zeros and of %v as a damaged header", fail, zeros, damaged)
 	h := d.failReads(fail...)
 	return func() { h(); clear(d.wrong) }
 }
 
+// behind reports that l lies in front of z in its segment.
+func (d *goneDisk) behind(l, z core.LBA) bool {
+	n := core.LBA(d.geo.SegmentBlocks)
+	return l/n == z/n && l < z
+}
+
+// beyond reports a header that read as zeros at a start cut as it had erased a round in front of it in its segment, and the zeros it wrote over that
+// header's own place had not landed. The place in front is the end of the lane from then on, however well the header behind it reads.
+func (d *goneDisk) beyond() bool {
+	blank := func(l core.LBA) bool { b := d.disk.Durable(l); return b == nil || isZeroBlock(b) }
+	zeros, _ := d.misread()
+	return slices.ContainsFunc(zeros, func(z core.LBA) bool {
+		return !blank(z) && slices.ContainsFunc(d.recs, func(x goneRec) bool { return d.behind(x.head, z) && blank(x.head) })
+	})
+}
+
+// headerOf is what lies where record x of the log was written: its header, one marked in doubt among them, or nothing that reads.
+func (d *goneDisk) headerOf(x goneRec) (h disklog.RecordHeader, ok bool) {
+	if _, err := disklog.DecodeSegmentHeader(d.read(x.head-x.head%core.LBA(d.geo.SegmentBlocks), 1)); err != nil {
+		return h, false
+	}
+	h, err := d.headerAt(x.head)
+	return h, err == nil
+}
+
+// deadOf is the LSN that what lies where a record's header did, and does not read, still names: a dead header's. It is 0 for zeros.
+func deadOf(b []byte) uint64 {
+	if b == nil {
+		return 0
+	}
+	return binary.LittleEndian.Uint64(b[lsnByte:])
+}
+
+// hurtLater has the next start of a disk that served not read the header of one record, until heal. It reads as zeros only where no place in front of it in
+// its segment lacks a header that reads, or where what lies there is the dead header of the record that lay there, the one of a disk with no mark,
+// and a record acknowledged later shows that this one is missing too: that start has no place for it.
+func (d *goneDisk) hurtLater() (heal func()) {
+	x := d.recs[len(d.recs)-1-int(d.r.Below(uint64(min(len(d.recs), 6))))]
+	var bad []goneRec
+	marks := false
+	for _, y := range d.recs {
+		if h, ok := d.headerOf(y); !ok {
+			bad = append(bad, y)
+		} else if h.Doubt {
+			marks = true
+		}
+	}
+	inFront := slices.ContainsFunc(bad, func(y goneRec) bool { return d.behind(y.head, x.head) })
+	known := !marks && len(bad) == 1 && bad[0].lsn != 0 && deadOf(d.disk.Durable(bad[0].head)) == bad[0].lsn &&
+		slices.ContainsFunc(d.recs, func(y goneRec) bool { return x.lsn != 0 && y.lsn > x.lsn && y.head != bad[0].head })
+	switch k := d.r.Below(4); {
+	case k == 0 && d.disk.Durable(x.head) != nil:
+		d.wrong[x.head] = d.damaged(x.head)
+	case k < 3 && (!inFront || known):
+		d.wrong[x.head] = make([]byte, core.BlockSize)
+	default:
+		h := d.failReads(x.head)
+		d.sayf("reads of %d fail", x.head)
+		return h
+	}
+	zeros, damaged := d.misread()
+	d.sayf("%v reads as zeros, %v as a damaged header", zeros, damaged)
+	return func() { clear(d.wrong) }
+}
+
+// misread is the blocks that read as zeros, and those that read as other bytes.
+func (d *goneDisk) misread() (zeros, damaged []core.LBA) {
+	for _, l := range slices.Sorted(maps.Keys(d.wrong)) {
+		if isZeroBlock(d.wrong[l]) {
+			zeros = append(zeros, l)
+		} else {
+			damaged = append(damaged, l)
+		}
+	}
+	return zeros, damaged
+}
+
 // start opens the disk and holds it to what the starts before said.
-func (d *goneDisk) start(n int, opened bool) (*recovered, error) {
+func (d *goneDisk) start(n int, opened, hurt bool) (*recovered, error) {
 	res := d.recover(disklog.ModeOpen)
 	d.sayf("start %d: %v", n, res)
 	if res.err != nil {
-		if opened {
+		if opened && !hurt {
 			return res, fmt.Errorf("the disk that served is refused: %w", res.err)
 		}
 		return res, nil
@@ -192,7 +271,7 @@ func (d *goneDisk) start(n int, opened bool) (*recovered, error) {
 		}
 	}
 	for idx := range d.held {
-		if !res.holds(idx) {
+		if !res.holds(idx) && !hurt {
 			return res, fmt.Errorf("chunk %d is gone, which was acknowledged since or replayed before", idx)
 		}
 	}
@@ -229,39 +308,53 @@ func runGone(t *testing.T, seed uint64, seen *goneSeen) error {
 			break
 		}
 		seen.cut++
-		d.sayf("a start cut at its write or flush %d", stop)
+		d.sayf("a start cut at its write or flush %d: %v", stop, d.last[len(d.last)-1].wrote)
+		if d.beyond() {
+			seen.beyond++
+			return nil
+		}
 	}
-	opened := false
-	for n := 1; n <= 4; n++ {
-		res, err := d.start(n, opened)
+	opened, hurt := false, false
+	for n := 1; n <= 5; n++ {
+		res, err := d.start(n, opened, hurt)
 		if err != nil {
 			return fmt.Errorf("%w%s", err, d.said)
 		}
-		if res.err != nil {
+		if res.err != nil && !opened {
 			seen.refused++
 			return nil
 		}
-		if !opened {
-			seen.opened++
-			for _, x := range d.recs {
-				if res.holds(x.idx) {
-					d.held[x.idx] = true
-				} else if !x.inUse {
-					d.gone[x.idx] = true
+		if res.err == nil {
+			if !opened {
+				seen.opened++
+			}
+			if !opened || hurt {
+				for _, x := range d.recs {
+					if res.holds(x.idx) {
+						d.held[x.idx] = true
+					} else if !x.inUse {
+						d.gone[x.idx] = true
+						delete(d.held, x.idx)
+					}
 				}
 			}
+			opened = true
+			for range r.Below(4) {
+				idx, it := d.item()
+				lane := d.lane()
+				d.put(lane, it)
+				d.held[idx] = true
+				d.sayf("chunk %d acknowledged as LSN %d in lane %d", idx, d.log.DurableLSN(), lane)
+			}
+			d.note()
+			d.crashLanding()
 		}
-		opened = true
-		for range r.Below(4) {
-			idx, it := d.item()
-			lane := d.lane()
-			d.put(lane, it)
-			d.held[idx] = true
-			d.sayf("chunk %d acknowledged as LSN %d in lane %d", idx, d.log.DurableLSN(), lane)
-		}
-		d.crashLanding()
-		if n == 1 || r.Chance(1, 2) {
+		if n == 1 || hurt || r.Chance(1, 2) {
 			heal()
+			if hurt = !hurt && r.Chance(1, 2); hurt {
+				heal = d.hurtLater()
+				seen.later++
+			}
 		}
 	}
 	return nil
@@ -279,7 +372,7 @@ func TestNoStartBringsBackWhatOneOpenedWithout(t *testing.T) {
 	}
 	seeds.Run(t, 1, 100, run)
 	met := func() bool {
-		return seen.opened > 0 && seen.refused > 0 && seen.unread > 0 && seen.zeros > 0 && seen.cut > 0
+		return seen.opened > 0 && seen.refused > 0 && seen.unread > 0 && seen.zeros > 0 && seen.cut > 0 && seen.later > 0
 	}
 	if !seeds.Meet(t, 101, seeds.For(9, 100), met, run) {
 		t.Fatalf("the seeds missed a case: %+v", seen)

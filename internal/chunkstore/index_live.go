@@ -51,7 +51,7 @@ func (x *Index) Reads(from, at core.LBA) bool {
 	}
 	x.tree.Iter(&x.it)
 	for ok := x.it.SeekGE(nil); ok; ok = x.it.Next() {
-		if e, ok := decodeExtent(x.it.Key(), x.it.Value()); ok && e.Header == h && e.LBA > h && e.LBA < end && at < e.LBA+core.LBA(e.Count) {
+		if e, ok := decodeExtent(x.it.Key(), x.it.Value()); ok && e.Header == h && e.LBA < end && at < e.LBA+core.LBA(e.Count) {
 			return true
 		}
 	}

@@ -278,7 +278,7 @@ func (r *Recovery) PassLost(ctx *core.Context, after uint64, inUse func(from, at
 			return (l.LSN > after || h.ents != nil) && !l.OnlyBlobs() && h.lo <= l.LSN && l.LSN <= h.hi &&
 				(l.LSN == h.lost || !h.used && (!h.proven || h.rot == l.LSN))
 		})
-		if k < 0 && !h.read && h.hi > r.durable && r.segs[h.seg].state == segUsed {
+		if k < 0 && !h.read && h.hi > r.durable {
 			// It may hold a record of an LSN the log gives out again, also in front of a mark, and reads well at a later start. None
 			// that a reader needs is left here (keepInUse).
 			k = slices.IndexFunc(r.lost, func(l LostRecord) bool { return !l.OnlyBlobs() })

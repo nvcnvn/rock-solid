@@ -154,3 +154,34 @@ func TestTheManifestsRecordKeepsAHeaderThatFailsOnceTheLogReplays(t *testing.T) 
 		}
 	}
 }
+
+// Three manifests lie end to end, and the disk starts from the second, as no segment header names the third yet. The first is lost in turn with the third,
+// each past the replay point. No start needs a block of either, so the disk opens, and the record stays lost once its header reads well.
+func TestARecordBesideTheManifestsIsInUseByNone(t *testing.T) {
+	for _, lost := range []int{0, 2} {
+		h := slotHarness(t, 1024, 12, testConfig(0))
+		var lsns []uint64
+		for i := uint32(1); i <= 3; i++ {
+			h.put(disklog.Hot, h.chunkWrite(i, 0, 1, uint64(i)))
+			if i < 3 {
+				checkpointAt(t, h, 1)
+			} else if err := errors.Join(h.log.BeginCheckpoint([]disklog.CheckpointIndex{{Owner: indexOwner, ReplayLSN: 1}}), h.log.EndCheckpoint(&h.ctx, &h.out)); err != nil {
+				t.Fatal(err)
+			}
+			h.absorb()
+			h.run()
+			lsns = append(lsns, h.log.Manifest().LSN)
+		}
+		h.put(disklog.Hot, h.chunkWrite(4, 0, 1, 4))
+		at := placesOf(h)
+		h.crashLanding()
+		heal := h.failReads(at[lsns[lost]])
+		for start := 1; start <= 3; start++ {
+			if res := h.recover(disklog.ModeOpen); res.err != nil || res.manifest.LSN != lsns[1] || !slices.Equal(lostLSNs(res), []uint64{lsns[lost]}) {
+				t.Fatalf("manifests %v, start %d: %v; want LSN %d alone lost", lsns, start, res, lsns[lost])
+			}
+			h.crashLanding()
+			heal()
+		}
+	}
+}

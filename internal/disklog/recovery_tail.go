@@ -348,13 +348,14 @@ const openHole = math.MaxUint64
 
 // newestAt is the hi of a hole at block pos of lane s's segment seg. The manifest's table names the newest record a segment it lists held, set as that
 // record retired. While the scan has not met that one, the place right behind the last record found is of it or of an older one, so
-// of no LSN lost elsewhere since. Nothing bounds a place found by a search: a newer record may lie there, behind one that is gone.
+// of no LSN lost elsewhere since; behind a mark of a later LSN, it met or missed that one. Nothing bounds a place found by a search: a newer record may lie there, behind one that is gone.
 func (r *Recovery) newestAt(s int, seg, pos uint32) uint64 {
 	info, st, next := &r.segs[seg], &r.lanes[s], uint32(1)
 	if n := len(st.tail); n > 0 && st.tail[n-1].seg == seg {
 		next = st.tail[n-1].end
 	}
-	if !info.listed || info.newest <= st.lastLSN || pos != next {
+	past := slices.ContainsFunc(st.passed, func(m uint64) bool { return m > info.newest })
+	if !info.listed || info.newest <= st.lastLSN || past || pos != next {
 		return openHole
 	}
 	return info.newest
@@ -409,7 +410,7 @@ func (r *Recovery) fill(g uint64, own bool, asked []bool) bool {
 	if best < 0 {
 		// A start took g for lost at a place that, as more reads now show, did not hold it, and wrote over the place that did.
 		if best = slices.IndexFunc(r.holes, func(h hole) bool { return h.dead == g }); best < 0 || r.holes[best].used {
-			return best >= 0
+			return best >= 0 && !asked[best]
 		}
 	}
 	h := &r.holes[best]
@@ -570,14 +571,9 @@ func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
 		}
 	}
 	ends, unknown, kept := r.keptEnds(), r.lostUnknown(), map[core.LBA]bool{}
-	for i := range r.holes {
-		switch h := &r.holes[i]; {
-		case unknown:
-			// PassLost writes over it.
-			kept[r.sb.LBA(h.seg, h.block)] = true
-		case h.unread:
-			// Behind a blank (dropPastBlanks), so no acknowledged record: one of a round in flight would read well at a later start.
-			r.halves = append(r.halves, foundHeader{segment: h.seg, block: h.block})
+	for _, h := range r.holes {
+		if unknown {
+			kept[r.sb.LBA(h.seg, h.block)] = true // PassLost writes over it.
 		}
 	}
 	for _, s := range r.headless {
@@ -603,9 +599,7 @@ func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
 			hi = min(hi, f.hi)
 		}
 		if f.hi = hi; hi <= r.durable {
-			if f.blank && r.lostIn(f, 0) {
-				r.asks = append(r.asks, f)
-			}
+			r.asks = append(r.asks, f) // PassLost writes there only beside a record it may have held.
 			continue
 		}
 		// A header past the log's end that did not decode, as a power cut landing part of it or a
@@ -620,7 +614,7 @@ func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
 	}
 	// What a slot segment is, or a place in a segment whose newest record was not found, the caller's index says, which LostFound asks before the
 	// first write.
-	if len(r.lost) > 0 || len(r.asks) > 0 || len(r.unproven) > 0 && (len(r.erase) > 0 || len(r.healing) > 0) {
+	if len(r.lost) > 0 || len(r.asks) > 0 || len(r.unproven) > 0 {
 		r.phase = recLost
 		out.Events = append(out.Events, Event{Kind: LostFound, LSN: r.Lost()})
 		return
@@ -654,14 +648,12 @@ func (r *Recovery) appendable(seg uint32) (next uint32, ok bool) {
 
 // newestBefore is the newest LSN a record at a block of used segment seg may have, by those found behind it in its lane.
 func (r *Recovery) newestBefore(seg, block uint32) uint64 {
-	lane := r.scanLane(int(seg))
-	if lane < 0 {
-		return 0
-	}
 	hi := uint64(openHole)
-	for _, t := range r.lanes[lane].tail {
-		if t.lsn != 0 && (t.seg == seg && t.end > block || r.segs[t.seg].seq > r.segs[seg].seq) {
-			hi = min(hi, t.lsn-1)
+	for s := range r.lanes {
+		for _, t := range r.lanes[s].tail {
+			if s == r.scanLane(int(seg)) && t.lsn != 0 && (t.seg == seg && t.end > block || r.segs[t.seg].seq > r.segs[seg].seq) {
+				hi = min(hi, t.lsn-1)
+			}
 		}
 	}
 	return hi
