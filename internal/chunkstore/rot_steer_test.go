@@ -37,6 +37,7 @@ func (rr *rotRun) inject() {
 		return
 	}
 	rr.tearUnsent()
+	rr.rotDecision()
 	if len(rr.regions) >= maxRotRegions || rr.r.c.s.Time() < rr.calm || !rr.rng.Chance(1, 250) {
 		return
 	}
@@ -247,6 +248,7 @@ func (rr *rotRun) restart(ns []int) {
 // and restarts them, so the PG peers holding the version in doubt or lost on every copy, the one loss of an
 // acknowledged write the design accepts, or with the spared copy down and not reached.
 func (rr *rotRun) tail() {
+	rr.endCut()
 	if rr == nil || rr.slots || rr.answers || !rr.rng.Chance(1, 2) {
 		return
 	}

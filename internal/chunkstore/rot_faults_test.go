@@ -67,6 +67,8 @@ type rotRun struct {
 	// writes to a member, torn once it tore one.
 	tears         *core.Rand
 	tearing, torn bool
+	// decision is rotDecision's, nil where the run rots no decision's record.
+	decision *decisionRot
 	// calm is when the run may make the next region bad, so its regions spread over the clients' writes.
 	calm core.Tick
 }
@@ -366,14 +368,14 @@ func (rr *rotRun) lostListed() error {
 
 // runRot runs the primary-change run of seed with sticky bad regions, on disks with chunk slots if slots.
 func runRot(t *testing.T, seed uint64, slots bool) error {
-	_, err := runPrimaryRunOn(t, seed, nil, false, 2, false, false, true, &rotRun{rng: core.NewRand(seed ^ 0x707), slots: slots, tears: core.NewRand(seed ^ 0x576)})
+	_, err := runPrimaryRunOn(t, seed, nil, false, 2, false, false, true, &rotRun{rng: core.NewRand(seed ^ 0x707), slots: slots, tears: core.NewRand(seed ^ 0x576), decision: &decisionRot{rng: core.NewRand(seed ^ 0x583)}})
 	return err
 }
 
 // Sticky bad regions, failing reads or damaging them, land on live blocks of random disks, steered toward the newest
 // records, every copy, and restarts (inject, tail), during the primary-change run, its primary moved, members marked
 // down and up, restarted, formatted again and drained, with the scrub on every 2 s, a node crashed whether or
-// not its disk has a bad block left. Besides the run's own checks (every acknowledged write kept and read back, but
+// not its disk has a bad block left, and records of its newest decision rotted (rotDecision). Besides the run's own checks (every acknowledged write kept and read back, but
 // one its peering found in doubt on every copy and whole on none; no member holding other bytes under a version), no
 // member lists a block lost while another member it asked holds it whole, and once the scrub has passed every bad
 // block another member holds whole is repaired.
