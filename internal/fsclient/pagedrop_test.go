@@ -338,7 +338,11 @@ func TestAWriteOverAReadAfterTheFirstOpenSinceALookupKeepsTheMtime(t *testing.T)
 
 // pagedFile makes file "f" of pages pages another node wrote, and a sim kernel over the mount.
 func pagedFile(t *testing.T, pages int) (*mount, *sim.Mount, uint64) {
-	h := newMount(t, Config{})
+	return pagedFileOn(t, Config{}, pages)
+}
+
+func pagedFileOn(t *testing.T, cfg Config, pages int) (*mount, *sim.Mount, uint64) {
+	h := newMount(t, cfg)
 	ino, _ := h.create(meta.RootInode, "f")
 	h.data[ino] = words(1, 0, pages*sim.PageSize)
 	a := h.attr(ino)

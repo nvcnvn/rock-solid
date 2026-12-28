@@ -18,10 +18,14 @@ import (
 
 const invHandOn = "a read under the lock returns every write made under it before it was let go of"
 
+const invFree = "a read under the lock returns what the other node wrote under no lock and committed before, or a write that landed later"
+
 const (
 	handOnRounds = 10
 	handOnSteps  = 20_000
 	handOnRec    = 64
+	// handOnFree is where the word both nodes write under no lock starts, on the counter's page.
+	handOnFree = 40
 )
 
 // handOnRun is two nodes of two processes each, taking turns under the lock of one file, all by
@@ -30,8 +34,9 @@ const (
 // often lets go while another of its node takes the lock; a flock's holder may write once more
 // after its close, through a mapping, which keeps the flock. Every read, Txn and chunk write is
 // answered in random order, with no fault, but half the Txns are slow, landing after ones sent
-// later. In half the seeds a process of the first node also
-// writes the file under no lock, and in half the nodes buffer writes.
+// later, and so are half the chunk writes' answers. In half the seeds a process of the first node also
+// writes the file under no lock, and in half the nodes buffer writes. In half, too, a process of each
+// node writes one word of the counter's page under no lock, and the lock's holders read it.
 type handOnRun struct {
 	t     *testing.T
 	rng   *rand.Rand
@@ -47,6 +52,19 @@ type handOnRun struct {
 	err  error
 	// beside counts the locks granted while the node let go of another for a close.
 	beside int
+	// free are the values of the word written under no lock, by value, stored the one the disks hold,
+	// lands how many landed there, and freed the holders' reads that had to find one of the other node.
+	free          []freeWord
+	stored, lands uint64
+	freed         int
+}
+
+// freeWord is a value written under no lock: its node, when it landed among all of them, 0 before,
+// and whether a call that commits it returned.
+type freeWord struct {
+	by        *handOnNode
+	landed    uint64
+	committed bool
 }
 
 // handOnNode is a node, and what its kernel keeps of the file's first page, which it drops when
@@ -56,11 +74,18 @@ type handOnNode struct {
 	// closing is set while the node lets go of a lock for a close.
 	closing bool
 	// due is the step each slow Txn in flight waits for, by token.
-	due   map[uint64]core.Tick
-	page  bool
-	val   uint64
-	mtime int64
-	size  uint64
+	due map[uint64]core.Tick
+	// landed is the step each chunk write in flight that landed is answered at, by token.
+	landed map[uint64]core.Tick
+	page   bool
+	val    uint64
+	mtime  int64
+	size   uint64
+	// free is the page's word written under no lock, wrote and raised the last of it and of the counter
+	// that the node wrote, and drops counts the page's drops, one of which takes a page a READ in
+	// flight then fills.
+	free, wrote, raised uint64
+	drops               int
 }
 
 type handOnProc struct {
@@ -77,7 +102,7 @@ type handOnProc struct {
 var errHandOnStopped = errors.New("stopped")
 
 func newHandOnRun(t *testing.T, seed uint64, p plants) *handOnRun {
-	r := &handOnRun{t: t, rng: rand.New(rand.NewPCG(sim.Salted(seed), 0x4a0d)), flock: seed%2 == 0, ids: 100}
+	r := &handOnRun{t: t, rng: rand.New(rand.NewPCG(sim.Salted(seed), 0x4a0d)), flock: seed%2 == 0, ids: 100, free: make([]freeWord, 1)}
 	a := newMount(t, Config{})
 	ino, fh := a.create(meta.RootInode, "f")
 	a.ok(a.write(ino, fh, 0, make([]byte, handOnRec)))
@@ -91,7 +116,7 @@ func newHandOnRun(t *testing.T, seed uint64, p plants) *handOnRun {
 		if seed/2%2 == 0 {
 			h.m.cfg.Grants, h.m.cfg.WriteBack = granted(0, 16), 1<<20
 		}
-		n := &handOnNode{h: h, due: map[uint64]core.Tick{}}
+		n := &handOnNode{h: h, due: map[uint64]core.Tick{}, landed: map[uint64]core.Tick{}}
 		r.nodes = append(r.nodes, n)
 		for range 2 {
 			r.start(n, r.locked)
@@ -100,7 +125,32 @@ func newHandOnRun(t *testing.T, seed uint64, p plants) *handOnRun {
 	if seed/4%2 == 0 {
 		r.start(r.nodes[0], r.unlocked)
 	}
+	if seed/8%2 == 0 {
+		for _, n := range r.nodes {
+			r.start(n, r.freely)
+		}
+	}
 	return r
+}
+
+// chunk answers the i-th chunk call n holds, a write some time after it lands, so that another node's
+// may land over it before.
+func (r *handOnRun) chunk(n *handOnNode, i int, step core.Tick) {
+	h, c := n.h, n.h.chunks[i]
+	if !c.Read {
+		b, end := h.data[uint64(c.File.Inode)], int(c.Off)+len(c.Data)
+		if n.landed[c.Token] == 0 {
+			n.landed[c.Token] = step + core.Tick(r.rng.IntN(2)*r.rng.IntN(200))
+			b = append(b, make([]byte, max(end-len(b), 0))...)
+			copy(b[c.Off:], c.Data)
+			h.data[uint64(c.File.Inode)] = b
+			return
+		}
+		delete(n.landed, c.Token)
+		c.Data = bytes.Clone(b[c.Off:end])
+	}
+	h.chunks = slices.Delete(h.chunks, i, i+1)
+	h.answerChunk(c)
 }
 
 // start runs body as a process of n, each call of ask one request's.
@@ -151,6 +201,59 @@ func (r *handOnRun) unlocked(_ *handOnProc, ask func(fuseproto.Request) []byte) 
 	ask(fuseproto.Request{Opcode: fuseproto.OpRelease, Fh: fh})
 }
 
+// freely writes the word both nodes write, and syncs it, reads it back or goes on.
+func (r *handOnRun) freely(p *handOnProc, ask func(fuseproto.Request) []byte) {
+	n, fh := p.n, r.open(ask)
+	commit := func(q fuseproto.Request) {
+		id := n.wrote
+		ask(q)
+		r.free[id].committed = true
+	}
+	for range 3 * handOnRounds {
+		id := uint64(len(r.free))
+		r.free = append(r.free, freeWord{by: n})
+		n.free, n.wrote = id, id
+		ask(fuseproto.Request{Opcode: fuseproto.OpWrite, Fh: fh, Offset: handOnFree, Size: 8, Data: le.AppendUint64(nil, id)})
+		switch r.rng.IntN(4) {
+		case 0:
+			commit(fuseproto.Request{Opcode: fuseproto.OpFsync, Fh: fh})
+		case 1, 2:
+			r.look(n, fh, ask)
+		}
+	}
+	commit(fuseproto.Request{Opcode: fuseproto.OpFlush, Fh: fh, LockOwner: 1})
+	ask(fuseproto.Request{Opcode: fuseproto.OpRelease, Fh: fh})
+}
+
+// look has a process read the size and the first page, from its kernel's while the attributes leave
+// it, and returns the size, the counter and the word written under no lock.
+func (r *handOnRun) look(n *handOnNode, fh uint64, ask func(fuseproto.Request) []byte) (size, val, free uint64) {
+	_, _, a, err := fuseproto.DecodeAttrOut(ask(fuseproto.Request{Opcode: fuseproto.OpGetattr}))
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	if m := int64(a.Mtime)*1e9 + int64(a.MtimeNsec); m != n.mtime || a.Size != n.size {
+		n.page, n.mtime, n.size, n.drops = false, m, a.Size, n.drops+1
+	}
+	if n.page {
+		return a.Size, n.val, n.free
+	}
+	drops, wrote, raised := n.drops, n.wrote, n.raised
+	b := ask(fuseproto.Request{Opcode: fuseproto.OpRead, Fh: fh, Size: handOnRec})
+	val, free = le.Uint64(b), le.Uint64(b[handOnFree:])
+	// The kernel holds the page locked across the READ, so a write since came after it.
+	if n.wrote != wrote {
+		free = n.wrote
+	}
+	if n.raised != raised {
+		val = n.raised
+	}
+	if n.drops == drops {
+		n.page, n.val, n.free = true, val, free
+	}
+	return a.Size, val, free
+}
+
 func (r *handOnRun) locked(p *handOnProc, ask func(fuseproto.Request) []byte) {
 	var fh, owner uint64
 	lock := func(typ uint32, start, end uint64) {
@@ -180,8 +283,7 @@ func (r *handOnRun) locked(p *handOnProc, ask func(fuseproto.Request) []byte) {
 		if !shared || r.flock {
 			lock(fuseproto.LockWrite, 0, wholeFile)
 			size := r.check(p.n, fh, ask)
-			r.count(fh, ask)
-			p.n.val = r.val
+			r.count(p.n, fh, ask)
 			if r.rng.IntN(2) == 0 {
 				r.ids++
 				id := r.ids
@@ -204,22 +306,23 @@ func (r *handOnRun) locked(p *handOnProc, ask func(fuseproto.Request) []byte) {
 			lock(fuseproto.LockUnlock, 0, wholeFile)
 		default:
 			mapped := r.flock && !shared && r.rng.IntN(2) == 0
-			r.close(fh, owner, mapped, ask)
+			r.close(p.n, fh, owner, mapped, ask)
 			p.n.page, fh = p.n.page && !mapped, 0
 		}
 	}
 	if fh != 0 {
-		r.close(fh, owner, false, ask)
+		r.close(p.n, fh, owner, false, ask)
 	}
 }
 
 // count raises the counter.
-func (r *handOnRun) count(fh uint64, ask func(fuseproto.Request) []byte) {
+func (r *handOnRun) count(n *handOnNode, fh uint64, ask func(fuseproto.Request) []byte) {
+	n.val, n.raised = r.val+1, r.val+1
 	ask(fuseproto.Request{Opcode: fuseproto.OpWrite, Fh: fh, Size: 8, Data: le.AppendUint64(nil, r.val+1)})
 	r.val++
 }
 
-func (r *handOnRun) close(fh, owner uint64, mapped bool, ask func(fuseproto.Request) []byte) {
+func (r *handOnRun) close(n *handOnNode, fh, owner uint64, mapped bool, ask func(fuseproto.Request) []byte) {
 	if !r.flock {
 		ask(fuseproto.Request{Opcode: fuseproto.OpFlush, Fh: fh, LockOwner: owner})
 		ask(fuseproto.Request{Opcode: fuseproto.OpRelease, Fh: fh})
@@ -228,36 +331,40 @@ func (r *handOnRun) close(fh, owner uint64, mapped bool, ask func(fuseproto.Requ
 	ask(fuseproto.Request{Opcode: fuseproto.OpFlush, Fh: fh, LockOwner: 1})
 	if mapped {
 		// A mapping keeps the flock past the close, and its pages reach the daemon as it ends.
-		r.count(fh, ask)
+		r.count(n, fh, ask)
 	}
 	ask(fuseproto.Request{Opcode: fuseproto.OpRelease, Fh: fh, LockOwner: owner, OpFlags: fuseproto.ReleaseFlockUnlock})
 }
 
-// check has a holder of the lock read the size, the counter, from its kernel's page while the
-// attributes leave it, and the last record, and returns the size.
+// check has a holder of the lock read the size, the first page and the last record, and returns the
+// size. The word written under no lock is no older on the disks than one of the other node whose
+// commit returned before, or is one of its own node that has not landed.
 func (r *handOnRun) check(n *handOnNode, fh uint64, ask func(fuseproto.Request) []byte) uint64 {
-	_, _, a, err := fuseproto.DecodeAttrOut(ask(fuseproto.Request{Opcode: fuseproto.OpGetattr}))
-	if err != nil {
-		r.t.Fatal(err)
+	var floor uint64
+	for _, f := range r.free {
+		if f.committed && f.by != n {
+			floor = max(floor, f.landed)
+		}
 	}
-	if m := int64(a.Mtime)*1e9 + int64(a.MtimeNsec); m != n.mtime || a.Size != n.size {
-		n.page, n.mtime, n.size = false, m, a.Size
+	size, val, free := r.look(n, fh, ask)
+	if want := uint64(handOnRec * (1 + len(r.recs))); size != want {
+		r.fail("%s: a holder on session %d sees %d bytes, not the %d the last holders left", invHandOn, n.h.m.cfg.Session, size, want)
 	}
-	if want := uint64(handOnRec * (1 + len(r.recs))); a.Size != want {
-		r.fail("%s: a holder on session %d sees %d bytes, not the %d the last holders left", invHandOn, n.h.m.cfg.Session, a.Size, want)
+	if val != r.val {
+		r.fail("%s: a holder on session %d reads the counter %d, not the %d the last holder left", invHandOn, n.h.m.cfg.Session, val, r.val)
 	}
-	if !n.page {
-		n.val, n.page = le.Uint64(ask(fuseproto.Request{Opcode: fuseproto.OpRead, Fh: fh, Size: 8})), true
+	if f := r.free[free]; f.landed < floor && (f.by != n || f.landed != 0) {
+		r.fail("%s: a holder on session %d reads write %d, which landed as number %d, and the other node committed number %d before", invFree, n.h.m.cfg.Session, free, f.landed, floor)
 	}
-	if n.val != r.val {
-		r.fail("%s: a holder on session %d reads the counter %d, not the %d the last holder left", invHandOn, n.h.m.cfg.Session, n.val, r.val)
+	if floor > 0 {
+		r.freed++
 	}
 	if k := len(r.recs); k > 0 {
-		if got, want := ask(fuseproto.Request{Opcode: fuseproto.OpRead, Fh: fh, Offset: a.Size - handOnRec, Size: handOnRec}), words(r.recs[k-1], 0, handOnRec); !bytes.Equal(got, want) {
+		if got, want := ask(fuseproto.Request{Opcode: fuseproto.OpRead, Fh: fh, Offset: size - handOnRec, Size: handOnRec}), words(r.recs[k-1], 0, handOnRec); !bytes.Equal(got, want) {
 			r.fail("%s: a holder on session %d reads the last record %x, not %x", invHandOn, n.h.m.cfg.Session, got, want)
 		}
 	}
-	return a.Size
+	return size
 }
 
 // run runs every process to its end and returns the first break.
@@ -288,10 +395,13 @@ func (r *handOnRun) run() error {
 				acts = append(acts, func() { s := h.sent[i]; h.sent = slices.Delete(h.sent, i, i+1); h.answerTxn(s) })
 			}
 			for i := range h.chunks {
-				acts = append(acts, func() { c := h.chunks[i]; h.chunks = slices.Delete(h.chunks, i, i+1); h.answerChunk(c) })
+				if step < n.landed[h.chunks[i].Token] {
+					continue
+				}
+				acts = append(acts, func() { r.chunk(n, i, step) })
 			}
 		}
-		if len(acts) == 0 && slices.ContainsFunc(r.nodes, func(n *handOnNode) bool { return len(n.h.sent) > 0 }) {
+		if len(acts) == 0 && slices.ContainsFunc(r.nodes, func(n *handOnNode) bool { return len(n.h.sent)+len(n.h.chunks) > 0 }) {
 			continue
 		}
 		if len(acts) == 0 {
@@ -304,6 +414,10 @@ func (r *handOnRun) run() error {
 			n.closing = slices.ContainsFunc(n.h.m.ops, func(o *op) bool { return o.req.Unique == 0 && locking(o) && o.req.LockOwner != 0 })
 		}
 		acts[r.rng.IntN(len(acts))]()
+		if v := le.Uint64(r.nodes[0].h.data[r.ino][handOnFree:]); v != r.stored {
+			r.lands++
+			r.stored, r.free[v].landed = v, r.lands
+		}
 		for _, n := range r.nodes {
 			chunks, sent := len(n.h.chunks), len(n.h.sent)
 			n.h.serve()
@@ -369,29 +483,39 @@ func (r *handOnRun) left() error {
 // Processes of two nodes reading, raising and appending under one lock find every write made
 // under it before, whichever way each lets go and whatever its node does beside.
 func TestTheHandOnRunLosesNoWriteUnderTheLock(t *testing.T) {
-	var beside, writes int
+	var beside, writes, freed int
 	seeds.Run(t, 1, 200, func(seed uint64) {
 		r := newHandOnRun(t, seed, plants{})
 		if err := r.run(); err != nil {
 			t.Fatalf("seed %d: %v", seed, err)
 		}
-		beside, writes = beside+r.beside, writes+int(r.val)
+		beside, writes, freed = beside+r.beside, writes+int(r.val), freed+r.freed
 	})
-	t.Logf("%d writes under the lock, %d locks granted beside a close's release", writes, beside)
-	if seeds.Default() && (writes < 5000 || beside < 800) {
-		t.Fatal("the run granted locks beside a close's release too seldom")
+	t.Logf("%d writes under the lock, %d locks granted beside a close's release, %d reads of the other node's write under none", writes, beside, freed)
+	if seeds.Default() && (writes < 5000 || beside < 800 || freed < 1000) {
+		t.Fatal("the run granted locks beside a close's release, or read the other node's writes, too seldom")
 	}
 }
 
 // Planted, a release that commits once, however long that takes, frees the key without the
-// writes another process of its node let go of meanwhile: about one odd seed in ten finds it, by
+// writes another process of its node let go of meanwhile: about one odd seed in 25 finds it, by
 // fcntl. Few even ones do, by flock, whose close commits before it lets go: that is
 // TestAReleaseCarriesTheWritesUnlockedWhileItCommitted's.
 func TestAReleaseCommittingOnceFailsTheHandOnRun(t *testing.T) {
-	n := seeds.For(100, 1000)
+	n := seeds.For(62, 1500)
 	if !seeds.Catch(t, nil, 10, n, func(half uint64) (bool, error) {
 		return breaks(newHandOnRun(t, 2*half+1, plants{carriesOnce: true}).run(), invHandOn)
 	}) {
 		t.Error("no odd seed lost a write")
+	}
+}
+
+// Planted, a daemon that answers a READ from the bytes of its flush in flight leaves its kernel a word
+// the other node's has replaced on the disks, under the other's mtime, for the lock's next holder.
+func TestAReadServedFromAFlushInFlightFailsTheHandOnRun(t *testing.T) {
+	if !seeds.Catch(t, nil, 0, seeds.For(71, 1500), func(n uint64) (bool, error) {
+		return breaks(newHandOnRun(t, 16*(n/2)+n%2, plants{readFromBuffer: true}).run(), invFree)
+	}) {
+		t.Error("no seed read an old word under the lock")
 	}
 }

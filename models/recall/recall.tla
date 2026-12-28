@@ -204,6 +204,10 @@ Settling == TRUE
 Looks == Settles
 SettleAwaited == TRUE
 Not == FALSE
+\* A READ of bytes the daemon buffers waits for their flush and then reads storage, where another node's write
+\* may have replaced them by the flush's answer. A negative configuration replaces ServesBuffer with ServingBuffer.
+ServesBuffer == FALSE
+ServingBuffer == TRUE
 \* No purge pending.
 NoCut == -1
 \* by is the node whose settle put the entry, "none" for a truncate's, to the end of the regions it looked
@@ -337,8 +341,12 @@ DSize(n) == DSizeAt(n, size)
 CutDue == cut # NoCut /\ drain.by = "none"
 \* The end of what n wrote past the size, or looked at.
 Reach(n) == SetMax({size, dr[n].cl, dr[n].lk} \cup {r + 1 : r \in {x \in Regions : buf[n][x] # 0}})
-\* What the daemon reads for region r: its buffer, else storage clamped to the size it knows.
-DVAt(n, r, s) == IF buf[n][r] # 0 THEN buf[n][r] ELSE IF r < Max(s, dr[n].cl) THEN store[r] ELSE 0
+\* The bytes n buffers for region r are those a commit in flight has stored.
+LandedBuf(n, r) == buf[n][r] # 0 /\ cm[n].landed /\ cm[n].sn[r] = buf[n][r]
+\* What the daemon reads for region r: its buffer, which a READ flushes first, but storage once a commit in
+\* flight has stored it, else storage clamped to the size it knows.
+DVAt(n, r, s) == IF buf[n][r] # 0 /\ (ServesBuffer \/ ~LandedBuf(n, r)) THEN buf[n][r]
+                 ELSE IF buf[n][r] # 0 \/ r < Max(s, dr[n].cl) THEN store[r] ELSE 0
 \* The size it last read of storage: what storage holds, but under LateAttrs.
 Known(n) == IF LateAttrs THEN late[n].known.s ELSE size
 DV(n, r) == DVAt(n, r, Known(n))
@@ -1463,15 +1471,15 @@ LooksFirst == \A w \in hist'.acked \ hist.acked :
 LockFree == IF lk = "none" THEN TRUE ELSE fenced[lk]
 
 \* A process on n is granted the file's lock. What a read under it must return, per region
-\* the node buffers nothing of, is what other nodes last let go of there, at a release or a
-\* close, as an open's floor. A read in flight began before the grant, which asks nothing of it.
+\* the node buffers nothing of that is not stored, is what other nodes last let go of there, at a
+\* release or a close, as an open's floor. A read in flight began before the grant, which asks nothing of it.
 Grant(n) ==
     /\ budget.k > 0 /\ LockFree /\ Open(n) /\ Serving(n) /\ fetch[n].st = "none"
     /\ lk' = n /\ rel' = NoRel
     /\ budget' = [budget EXCEPT !.k = @ - 1]
     /\ attr' = IF GrantDropsAttrs THEN [attr EXCEPT ![n] = FALSE] ELSE attr
     /\ hist' = [hist EXCEPT !.lfl[n] = [r \in Regions |->
-                               IF buf[n][r] = 0 THEN SetMax({hist.closed[m][r] : m \in Nodes \ {n}})
+                               IF buf[n][r] = 0 \/ LandedBuf(n, r) THEN SetMax({hist.closed[m][r] : m \in Nodes \ {n}})
                                ELSE 0]]
     /\ UNCHANGED <<store, size, sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg,
                    hc, hd, pc, kvars, dflags, buf, iw, oq, wq, lease, paused, evicted, fenced,

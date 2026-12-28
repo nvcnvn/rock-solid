@@ -499,6 +499,7 @@ recall/ci-late-attrs.cfg	210
 recall/ci-late-lock.cfg	25
 recall/ci-lock-fence.cfg	330
 recall/ci-lock.cfg	24
+recall/ci-lock-landed.cfg	26
 recall/ci-lock-peers.cfg	336
 recall/ci-lock-peers-lost.cfg	60
 recall/ci-lock-peers-size.cfg	236
@@ -550,6 +551,7 @@ recall/neg-open-in-grace.cfg	1
 recall/neg-open-skips-holder.cfg	1
 recall/neg-raise-no-commit.cfg	2
 recall/neg-raise-no-recall.cfg	1
+recall/neg-read-from-buffer.cfg	5
 recall/neg-read-past-write.cfg	2
 recall/neg-recall-flush-over-purge.cfg	1
 recall/neg-recall-inval-again.cfg	1

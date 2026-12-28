@@ -226,3 +226,12 @@ func (m *Machine) unbuffer(n *node) {
 	m.buffers().Free(w.buf)
 	m.wbBytes -= w.size
 }
+
+// overlay is the plant readFromBuffer: it lays the bytes the file's buffer or its flush in flight holds over
+// what the chunks answered READ o.
+func (m *Machine) overlay(o *op) {
+	w, at := &m.node(o.req.NodeID).wb, o.req.Offset
+	if lo, hi := max(at, w.kept), min(at+uint64(o.req.Size), w.hi); w.buf != core.NoBuf && lo < hi {
+		copy(m.pool.Bytes(o.buf)[fuseproto.OutHeaderSize+int(lo-at):], m.buffers().Bytes(w.buf)[lo-w.at:hi-w.at])
+	}
+}
