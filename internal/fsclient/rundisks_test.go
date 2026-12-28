@@ -424,6 +424,12 @@ func (r *fsRun) refusedThrough(k int, op sim.Op) bool {
 	return false
 }
 
+// toldNothing reports whether op, pr's last call, a write a full disk refused, told of no loss: a mount tells one only
+// as a WRITE that landed goes on as its FSYNC (syncWrite), and none of the call's did. The next sync has to tell it.
+func (pr *runProc) toldNothing(op sim.Op) bool {
+	return pr.took == 0 && op.Output[0] == uint64(ENOSPC) && pr.d.r.refusedThrough(pr.d.k, op)
+}
+
 // takeBack takes the bytes of pr's last call, a write or copy a full disk refused, out of what its file
 // may reach, but for those of its WRITEs the devices took, which stay: each commits by itself. So do
 // the bytes it returned short of the refusal, which the mount may have buffered.
@@ -591,22 +597,27 @@ func TestAFullDiskExcusesOnlyTheWriteItRefused(t *testing.T) {
 	}
 }
 
-// A full disk that refused a write that syncs through a handle whose earlier writes a crash lost may have
-// kept the loss from being told, or another WRITE of the call told it: the call counts as its report, and
-// the handle's next fsync may fail with it still. With no loss, or an ENOSPC no disk of the run gave, that
+// A full disk that refused a WRITE of a call that syncs through a handle whose earlier writes a crash lost may have
+// kept the loss from being told, or another WRITE of the call, which landed, told it: the call counts as its report, and
+// the handle's next fsync may fail with it still. If none landed it is no report. With no loss, or an ENOSPC no disk of the run gave, that
 // fsync has nothing to fail for.
 func TestAFullDiskMayLeaveASyncedWritesLossToTheNextSync(t *testing.T) {
 	const ino = 0x1c2
-	for _, c := range []struct{ lost, full, told, again bool }{
-		{true, true, true, true},
-		{true, false, false, false},
-		{false, true, false, false},
+	for _, c := range []struct {
+		lost, full  bool
+		took        int64
+		told, again bool
+	}{
+		{true, true, 1024, true, true},
+		{true, true, 0, false, false},
+		{true, false, 1024, false, false},
+		{false, true, 1024, false, false},
 	} {
 		r := &fsRun{s: sim.New(1, sim.DefaultSettings()), clients: 1, nodeOf: []int{0}, reps: [3]*metaRep{{}, {}, {}}}
 		r.hist = sim.NewHistory(r.s, 1)
 		d := &daemon{r: r}
 		r.ds = []*daemon{d}
-		pr := &runProc{d: d, p: &sim.Process{}, open: true, ino: ino}
+		pr := &runProc{d: d, p: &sim.Process{}, open: true, ino: ino, took: c.took}
 		d.procs = []*runProc{pr}
 		r.s.Advance(20)
 		if c.lost {
@@ -627,6 +638,51 @@ func TestAFullDiskMayLeaveASyncedWritesLossToTheNextSync(t *testing.T) {
 		r.hist.Complete(pr.op, [sim.OpWords]uint64{uint64(EIO)})
 		if got := r.excused(pr, r.hist.Ops()[pr.op], int32(EIO)); got != c.again {
 			t.Errorf("%+v: the next fsync's EIO excused %v", c, got)
+		}
+	}
+}
+
+// A device refused a flush of a handle's acknowledged bytes, or a crash lost them, and then a full disk refused every WRITE
+// of a call that syncs through it, so none went on as the FSYNC that reports the loss. The handle's next fsync still has to:
+// one that returns 0 is a loss nobody heard of. A call of which a WRITE landed may have reported it.
+func TestARefusedSyncedWriteTellsNoEarlierLoss(t *testing.T) {
+	const ino = 0x1c2
+	for _, crash := range []bool{false, true} {
+		for _, took := range []int64{0, 1024} {
+			r := &fsRun{s: sim.New(1, sim.DefaultSettings()), clients: 1, nodeOf: []int{0}, reps: [3]*metaRep{{}, {}, {}}, writeBack: !crash}
+			r.hist = sim.NewHistory(r.s, 1)
+			d := &daemon{r: r}
+			r.ds = []*daemon{d}
+			pr := &runProc{d: d, p: &sim.Process{}, open: true, ino: ino, took: took}
+			d.procs = []*runProc{pr}
+			r.s.Advance(20)
+			if crash {
+				r.lose(pr, 0, false)
+			} else {
+				pr.owed = 10
+			}
+			check := func() {
+				if pr.lost {
+					r.lostCall(pr)
+				}
+				if r.writeBack {
+					r.lossReported(pr)
+				}
+			}
+			pr.op = r.hist.Invoke(0, [sim.OpWords]uint64{sim.FileWrite | ino<<8, 0, 4096})
+			r.throughs = []throughRefusal{{0, ino, 1024, 2048, 25}}
+			r.s.Advance(30)
+			pr.p.Errno = int32(ENOSPC)
+			r.hist.Complete(pr.op, [sim.OpWords]uint64{uint64(ENOSPC), 0, 0, 1})
+			check()
+			pr.op = r.hist.Invoke(0, [sim.OpWords]uint64{sim.FileFsync | ino<<8})
+			r.s.Advance(40)
+			pr.p.Errno = 0
+			r.hist.Complete(pr.op, [sim.OpWords]uint64{0})
+			check()
+			if caught := r.lossErr != nil || r.adopt.err != nil; caught != (took == 0) {
+				t.Errorf("lost by a crash %v, WRITEs taken up to %d: the fsync that returned 0 is caught %v", crash, took, caught)
+			}
 		}
 	}
 }
