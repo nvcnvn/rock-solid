@@ -196,16 +196,16 @@ func TestALockCarriesAWriteAfterASuccessorForgotTheShownMtime(t *testing.T) {
 func TestALockCarriesAWriteThatLandedOverOneWhoseAnswerIsOut(t *testing.T) {
 	for _, by := range []string{"write", "fsync", "close", "read"} {
 		for _, planted := range []bool{false, true} {
-			cfg := Config{Grants: granted(0, 64), WriteBack: 1 << 20}
-			if by == "write" {
-				if planted {
-					continue
-				}
-				cfg = Config{}
+			if by == "write" && planted {
+				continue
 			}
 			t.Run(fmt.Sprintf("%s/planted %v", by, planted), func(t *testing.T) {
 				theirs, stale := 0, 0
 				for at, met := 0, true; met; at++ {
+					cfg := Config{Grants: granted(0, 64), WriteBack: 1 << 20}
+					if by == "write" {
+						cfg = Config{}
+					}
 					h, k, ino := pagedFileOn(t, cfg, 2)
 					h.m.plant.readFromBuffer = planted
 					w, r := k.Process(1), k.Process(2)
