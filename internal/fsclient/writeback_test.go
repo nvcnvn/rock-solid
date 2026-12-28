@@ -361,7 +361,8 @@ func BenchmarkABufferedWrite(b *testing.B) {
 // refused flush of its file, which loses acknowledged writes, that returned without reporting a
 // loss since breaks invLossReported. The close of a handle opened read-only waits for no flush, so it
 // owes the report only of a refusal its daemon had the answer of, and one after a write that may have hidden the report
-// (dropsError) owes none.
+// (dropsError) owes none. A call that failed settles the refusals of before its return, once, though a process takes it
+// again while it idles, when a later refusal may have come.
 func (r *fsRun) lossReported(pr *runProc) {
 	if pr.op >= len(r.hist.Ops()) {
 		return
@@ -387,15 +388,16 @@ func (r *fsRun) lossReported(pr *runProc) {
 	if pr.p.Errno != int32(EIO) && pr.p.Errno != int32(ENOSPC) {
 		return
 	}
-	if kind == sim.FileWrite {
+	if pr.reportedBy == pr.op+1 {
+		return
+	}
+	pr.reportedBy = pr.op + 1
+	if pr.owed <= op.Complete {
 		pr.owed = 0
-		return
 	}
-	prior := pr.reported
-	if prior >= op.Invoke {
-		return
+	if kind != sim.FileWrite {
+		pr.reported = op.Complete
 	}
-	pr.reported, pr.owed = op.Complete, 0
 }
 
 // refuseOdds is the odds against a device refusing a flush for space in a run writing back.
