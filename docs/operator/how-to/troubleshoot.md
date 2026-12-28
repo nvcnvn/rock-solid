@@ -125,12 +125,25 @@ uses it.
   and if a disk is failing, replace it once the PG has its copies back.
 - **UNAVAILABLE:** some data can't be read or written. A PG below `min_live` stops its writes until a
   member returns or a rebuild adds one; its down members are refilled after `degraded_refill_after`
-  (1 minute) rather than 10. Writes to the pool's other PGs go on. The exception is a pool whose `pg_count`
-  was raised: a mount started since then, or whose node daemon restarted since, stops all its writes to that pool
-  once 4,096 chunk writes were sent after one that waits for the stopped PG. Bring that PG back, and the writes go
-  on by themselves. Don't remount: the new mount has the same limit, and the writes that wait may be lost.
-  A metadata group without a majority, or the control plane without a leader
-  for longer than a failover, pauses every mount's writes.
+  (1 minute) rather than 10. Its reads stop too.
+
+    - **What goes on:** files whose data is in other PGs. Their reads, writes, `fsync`, `close` and opens take
+      their usual time.
+    - **What waits, with no error, and ends by itself once the PG is back:** a read or write of data in the
+      stopped PG, and the `fsync` or `close` of a file with such a write not yet done. A file is spread over the
+      PGs in pieces of 4 MiB, so a large file has data in most of them.
+    - **When healthy files wait too:** the kernel keeps 64 places for each mount's background requests, such as readahead
+      and asynchronous direct I/O. Once the stopped PG holds all 64, as one program at a queue depth of 64 can make it, these wait for
+      every file of the mount: reads and writes with `O_DIRECT`, reads that miss the page cache, page faults that have to read the file, and the
+      `fsync` or `close` of a file with mapped changes not yet written. Reads from the page cache, `open`, `close`, a `write()` without
+      `O_DIRECT` and the `fsync` after it go on.
+    - **On a pool whose `pg_count` was raised,** a mount started since then, or whose node daemon restarted
+      since, stops all its writes to that pool, and so their `fsync` and `close`, once 4,096 chunk writes were
+      sent after one that waits for the stopped PG. Bring that PG back, and the writes go on by themselves. Don't
+      remount: the new mount has the same limit, and the writes that wait may be lost.
+
+  A metadata group without a majority, or the control plane without a leader for longer than a failover, pauses
+  every mount's writes.
 - **A metadata replica stopped** with "the log it saved on this disk can't be read back whole": it serves
   nothing, and its disk and the rest of the node keep working. While most of its group is up, the
   cluster replaces it by itself after `refill_after` (10 minutes); without a majority, bring the group's

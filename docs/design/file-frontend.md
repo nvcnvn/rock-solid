@@ -187,6 +187,7 @@ A flush can fail after its `write()` returned, and a daemon that dies takes its 
 | An unmount drops the `RELEASE` | The daemon releases every open handle once the connection ends | (no spec has an unmount; `TestAnEndedConnectionCommitsWhatItsOpenFilesAreOwed`) |
 | Writer fenced after an `fdatasync`, or after a store with no sync | An `fdatasync` commits an `mtime` before its answer; the first store after a Tier 2 open or recall commits one before it | `models/recall`: `CloseToOpen`, `LockCarriesWrites`, `NoStaleReadWriteShared` (`neg-sync-no-mtime`, `-open`, `-lock`; `neg-writer-no-mtime`) |
 | Wall clocks disagree or step back | `mtime` = max(clock, stored + 1 ns, largest reported) | (no spec checks this yet; `TestMtimeNeverGoesBackwards`) |
+| A placement group stops | Its calls wait; [the window of request IDs](chunkstore.md#every-write-applied-once) is counted for each group, so other files' go on, but for what shares the kernel's 64 [background requests](file-frontend-ops.md#what-a-fuse-successor-adopts) | `models/epoch`: `StaleOnlyHeard` (`neg-trim-counts-half`); `TestAStoppedPGHoldsUpNoOtherFile` |
 | Pool full | No grant; writes go through and `write()` answers `ENOSPC` | (no spec checks this yet; `TestNoRoomGrantsOnlyWhatIsBuffered`) |
 | Heartbeats lost while writes still reach storage | Reuse budget: at most (1 + k) × grant per window | (no spec checks this yet; `TestADaemonBuffersOnlyUnderItsGrantAndBudget`) |
 | A shrink's reply lost | Counted at the larger grant until echoed | (no spec checks this yet; `TestAShrinkCountsUntilEchoed`) |
