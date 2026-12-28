@@ -445,9 +445,10 @@ func TestAVersionALeftDiskDisprovesIsNotKeptForALostMember(t *testing.T) {
 		"disk 3 in doubt too":                          {[]peerReply{lost, doubts, {disk: 3, chunks: []ChunkPeer{{Chunk: c, Whole: x, Logged: x, Doubt: y}}}}, true},
 		"no member answered lost":                      {[]peerReply{doubts}, false},
 		"disk 2 only lists it, the lost one doubts it": {[]peerReply{{disk: 1, lost: true, chunks: []ChunkPeer{{Chunk: c, Doubt: y}}}, {disk: 2, chunks: []ChunkPeer{{Chunk: c, Listed: true, Kept: y}}}}, true},
-		"disk 2 lists it and holds it unproven, the lost one doubts it": {[]peerReply{{disk: 1, lost: true, chunks: []ChunkPeer{{Chunk: c, Doubt: y}}}, {disk: 2, chunks: []ChunkPeer{{Chunk: c, Whole: y, Logged: y, Listed: true, Kept: y}}}}, true},
-		"disk 2 holds it whole, the lost one doubts it":                 {[]peerReply{{disk: 1, lost: true, chunks: []ChunkPeer{{Chunk: c, Doubt: y}}}, {disk: 2, chunks: []ChunkPeer{{Chunk: c, Whole: y, Logged: y}}}}, false},
-		"disk 2 only lists it, the lost one says nothing of it":         {[]peerReply{lost, {disk: 2, chunks: []ChunkPeer{{Chunk: c, Listed: true, Kept: y}}}}, false},
+		"disk 2 lists it and holds it unproven, the lost one doubts it":                       {[]peerReply{{disk: 1, lost: true, chunks: []ChunkPeer{{Chunk: c, Doubt: y}}}, {disk: 2, chunks: []ChunkPeer{{Chunk: c, Whole: y, Logged: y, Listed: true, Kept: y}}}}, true},
+		"disk 2 holds it whole, the lost one doubts it":                                       {[]peerReply{{disk: 1, lost: true, chunks: []ChunkPeer{{Chunk: c, Doubt: y}}}, {disk: 2, chunks: []ChunkPeer{{Chunk: c, Whole: y, Logged: y}}}}, false},
+		"disk 2 lists it, the lost one doubts a later one, and disk 3 disproves it, too late": {[]peerReply{{disk: 1, lost: true, chunks: []ChunkPeer{{Chunk: c, Doubt: y + 1}}}, {disk: 2, chunks: []ChunkPeer{{Chunk: c, Listed: true, Kept: y}}}, {disk: 3}}, true},
+		"disk 2 only lists it, the lost one says nothing of it":                               {[]peerReply{lost, {disk: 2, chunks: []ChunkPeer{{Chunk: c, Listed: true, Kept: y}}}}, false},
 	} {
 		if got := (peerView{e: e, replies: tc.replies}).forLost(c, y); got != tc.want {
 			t.Errorf("%s: kept for a lost member %v, want %v", name, got, tc.want)

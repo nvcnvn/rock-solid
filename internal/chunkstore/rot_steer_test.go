@@ -337,17 +337,16 @@ func (p peerView) copyLeft(ch core.ChunkID, v uint64, k uint32, bad []rotRegion)
 // forLost reports whether the peering kept v of ch for a disk up in v's interval that answered lost: no other reply holds
 // v or a later version whole and one holds v in doubt, but the lost one, which can prove neither, may hold v acknowledged. Or
 // another reply only lists v, that disk's own copy gone, unproven since a lost record or never recovered, and the lost one,
-// which it was to be recovered from, holds v in doubt.
-// A reply of a disk up in v's interval that holds none of v proves no client heard OK for it, so nothing is kept for the lost one.
+// which it was to be recovered from, holds v or a later version in doubt.
+// A reply of a disk up in v's interval that holds none of v proves no client heard OK for it, so nothing is kept for the lost one,
+// unless a decision fixed v since, which a reply that lists it says: a client may have read it.
 func (p peerView) forLost(ch core.ChunkID, v uint64) bool {
-	doubt, listed, unproven, lost, lostDoubt := false, false, false, false, false
+	doubt, listed, unproven, disproved, lost, lostDoubt := false, false, false, false, false, false
 	for i := range p.replies {
 		r := &p.replies[i]
 		if r.lost {
-			if upIn(&p.e, r.disk, intervalOf(v)) {
-				lost = true
-				lostDoubt = lostDoubt || slices.ContainsFunc(r.chunks, func(c ChunkPeer) bool { return c.Chunk == ch && c.Doubt == v })
-			}
+			lost = lost || upIn(&p.e, r.disk, intervalOf(v))
+			lostDoubt = lostDoubt || slices.ContainsFunc(r.chunks, func(c ChunkPeer) bool { return c.Chunk == ch && c.Doubt >= v })
 			continue
 		}
 		holds := false
@@ -364,11 +363,9 @@ func (p peerView) forLost(ch core.ChunkID, v uint64) bool {
 			doubt, listed = doubt || c.Doubt == v, listed || c.Listed && c.Kept == v
 			holds = c.Doubt >= v || c.Listed && c.Kept >= v
 		}
-		if !holds && upIn(&p.e, r.disk, intervalOf(v)) {
-			return false
-		}
+		disproved = disproved || !holds && upIn(&p.e, r.disk, intervalOf(v))
 	}
-	return lost && (doubt && !unproven || listed && lostDoubt)
+	return lost && doubt && !unproven && !disproved || listed && lostDoubt
 }
 
 // claim is the acknowledged version of ch that property 19 claims a source of when interval k activates keeping kept
@@ -462,7 +459,7 @@ var errLostWitness = errors.New("held off #324")
 
 // stuck reports whether a PG's lead peers undecided for want of a witness of a past interval that could have taken
 // writes, every member up in it answering lost or formatted again: the lost member ends its lostness only at the next
-// decision, and a disk formatted again never answers, so peering never decides (#324). It then lets the run go on as a
+// decision, and a disk formatted again, as rot has the run do to one the design fails, never answers, so peering never decides (#324). It then lets the run go on as a
 // planted one whose only finding is errLostWitness.
 func (rr *rotRun) stuck() bool {
 	if rr == nil {
@@ -491,10 +488,34 @@ func lacksWitness(e *PGEntry, replies []peerReply, ids []uint32) bool {
 	return slices.ContainsFunc(e.Past, func(past PastInterval) bool {
 		x := PGEntry{Members: past.Members}
 		_, up := x.primary()
-		return up && x.live() >= int(past.MinLive) && slices.ContainsFunc(past.Members, lost) && !slices.ContainsFunc(past.Members, func(m Member) bool {
+		return up && x.live() >= int(past.MinLive) && !slices.ContainsFunc(past.Members, func(m Member) bool {
 			return m.Mark == MarkUp && slices.Contains(ids, m.Disk) && !lost(m)
 		})
 	})
+}
+
+// The last activated interval was live on disks 2 and 3: while one of them runs and answers, or may yet, the peering is not stuck.
+func TestAPeeringLacksAWitnessOnceNoDiskOfAnIntervalCanAnswer(t *testing.T) {
+	t.Parallel()
+	in := []Member{{Disk: 2}, {Disk: 3}, {Disk: 1, Mark: MarkDown}}
+	e := &PGEntry{Interval: 4, Activated: 3, Members: in, Past: []PastInterval{{Interval: 3, MinLive: 2, Members: in}}}
+	lost := func(d uint32) peerReply { return peerReply{disk: d, lost: true} }
+	for name, tc := range map[string]struct {
+		replies []peerReply
+		ids     []uint32
+		want    bool
+	}{
+		"both run":                                 {nil, []uint32{1, 2, 3}, false},
+		"one lost, the other yet to answer":        {[]peerReply{lost(2)}, []uint32{1, 2, 3}, false},
+		"both lost":                                {[]peerReply{lost(2), lost(3)}, []uint32{1, 2, 3}, true},
+		"one lost, the other formatted again":      {[]peerReply{lost(2)}, []uint32{1, 2, 5}, true},
+		"both formatted again":                     {nil, []uint32{1, 4, 5}, true},
+		"one formatted again, the other to answer": {nil, []uint32{1, 4, 3}, false},
+	} {
+		if got := lacksWitness(e, tc.replies, tc.ids); got != tc.want {
+			t.Errorf("%s: lacks a witness %v, want %v", name, got, tc.want)
+		}
+	}
 }
 
 // held is err, but none once stuck held the run off.
