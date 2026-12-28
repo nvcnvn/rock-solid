@@ -63,7 +63,7 @@ PREGATE_BASE=$(git rev-parse HEAD^) full; line 'nothing to run'
 [ "$(whole)" = 0 ] || { echo "pregate-plan-selftest: a full pass without the ledger, or from a base main lacks" >&2; exit 1; }
 full; line 'nothing to run'; [ "$(whole)" = 1 ] || { echo "pregate-plan-selftest: all of --full passed and is not recorded:" >&2; cat "$t/out" >&2; exit 1; }
 # The kernel tests run with --full when the change triggers posix, and a pass of them holds until a file of posix's paths changes.
-kernels() { grep -c '^  kernel .*BOXRUN_RUNNER=rs-test .*boxrun[.]sh CI=true scripts/fuse-review[.]sh kernel$' "$t/out"; }
+kernels() { grep -c '^  kernel .*BOXRUN_RUNNER='\''rs-test hosted'\'' BOXRUN_SPILL=600 .*boxrun[.]sh CI=true scripts/fuse-review[.]sh kernel$' "$t/out"; }
 [ "$(kernels)" = 0 ] || { echo "pregate-plan-selftest: kernel tests for a change that does not trigger posix" >&2; exit 1; }
 sed -i.bak 's/- none/- internal\/a\/**/' .github/workflows/posix.yml; rm .github/workflows/*.bak; git commit -qam 'posix reads package a'
 full --dry; [ "$(kernels)" = 1 ] || { echo "pregate-plan-selftest: no kernel tests:" >&2; cat "$t/out" >&2; exit 1; }; line 'left to the gate:.* posix workflow but for its kernel tests;'

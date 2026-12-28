@@ -26,8 +26,9 @@
 #            the rules it touches (touched()), quickest first up to TOUCHED_CAP (60) cpu-minutes
 #          + every other one of a model the change touches, unless they come to more than MODELS_CAP (240) cpu-minutes
 #   kernel + scripts/fuse-review.sh kernel, the first step of the posix workflow, when the change triggers that: in the VM rs-test, 4 cpu and 8 GB and nothing
-#            else started there meanwhile (on a cloud machine there), about 10 minutes. It passes only by its log, once each test program in it ended with PASS. With the
-#            VM stopped, or no room there for 30 minutes, it is "not run", also in the ledger (kernel-not-run, commit, time, why), and the run no full pass
+#            else started there meanwhile (on a cloud machine there), about 10 minutes; with the VM stopped, or no room there for KERNEL_WAIT (600) seconds, on a
+#            hosted runner, where that workflow runs it. It passes only by its log, once each test program in it ended with PASS; one that did not end is
+#            "not run", also in the ledger (kernel-not-run, commit, time, why), and the run no full pass
 # and names what only the gate runs: the posix, maelstrom and getting-started workflows the change triggers, a workflow
 # change. Everything starts at once; one table follows (pregate-run.sh): check, where it ran, seconds, and ok, FAIL with
 # a replay line, or "lost, not run" with its command when its runner was lost.
@@ -346,10 +347,7 @@ while read -r g; do
 		done ;;
 	conform\ *) add "${g/ /-}" "$est" "$boxrun TLC_SECONDS=1200 scripts/conform-part.sh gate $(case $g in (*[0-9]-* | *scripted) echo sweep ;; (*) echo plants ;; esac) ${g#* }" "$ids" ;;
 	kernel)
-		cmd="BOXRUN_CPU=4 BOXRUN_MEM=8 BOXRUN_WAIT=${KERNEL_WAIT:-1800} $boxrun CI=true scripts/fuse-review.sh kernel"
-		if [ -n "$dev_cloud" ]; then cmd="BOXRUN_RUNNER=local $cmd"
-		else cmd="case \$(limactl list --format '{{.Status}}' rs-test 2>/dev/null) in '' | Stopped) echo 'kernel: the VM rs-test is stopped: $H/rs-test.sh up'; exit 255 ;; esac; BOXRUN_RUNNER=rs-test $cmd"; fi
-		add kernel "$est" "$cmd" "$ids" ;;
+		add kernel "$est" "BOXRUN_RUNNER='$([ -n "$dev_cloud" ] && echo local || echo rs-test) hosted' BOXRUN_SPILL=${KERNEL_WAIT:-600} BOXRUN_CPU=4 BOXRUN_MEM=8 $boxrun CI=true scripts/fuse-review.sh kernel" "$ids" ;;
 	models) awk -F'\t' '$2 == "models" { print $3 / 4 "\t" $1 }' "$t/run" | model_runs ;;
 	esac
 done < <(cut -f2 "$t/run" | awk '!seen[$0]++')

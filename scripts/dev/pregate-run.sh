@@ -39,7 +39,7 @@ while IFS=$'\t' read -r name _ cmd ids; do
 		if grep -qE '^(--- FAIL|FAIL$|panic: |fuse-review: )' "$log"; then
 			[ "$rc" != 0 ] || rc=1
 		elif [ "$rc" != 0 ] || [ "$n" -lt "$of" ] || [ "$of" = 0 ]; then
-			fail=1 why=$(grep -E '^(boxrun|kernel): ' "$log" | tail -1)
+			fail=1 why=$(grep -E '^boxrun: ' "$log" | tail -1)
 			[ "$n" = 0 ] && [ "$rc" != 0 ] && [ -n "$why" ] || why="its log ends after $n of $of test programs (exit $rc)"
 			printf 'kernel-not-run\t%s\t%s\t%s\n' "$head" "$now" "$why" >>"$ledger"
 			printf '%-18s %-8s %6s  %s\n' "$name" "${where:-?}" "$secs" "NOT RUN: $why; $log"
