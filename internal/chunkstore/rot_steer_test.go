@@ -25,6 +25,10 @@ func (rr *rotRun) inject() {
 	if rr == nil {
 		return
 	}
+	if rr.header != nil {
+		rr.loseHeader()
+		return
+	}
 	if rr.crashes != nil && rr.r.c.s.Time() >= rr.crashAt {
 		rr.restart(rr.crashes)
 		rr.crashes = nil
@@ -37,6 +41,7 @@ func (rr *rotRun) inject() {
 		return
 	}
 	rr.tearUnsent()
+	rr.rotDecision()
 	if len(rr.regions) >= maxRotRegions || rr.r.c.s.Time() < rr.calm || !rr.rng.Chance(1, 250) {
 		return
 	}
@@ -247,6 +252,7 @@ func (rr *rotRun) restart(ns []int) {
 // and restarts them, so the PG peers holding the version in doubt or lost on every copy, the one loss of an
 // acknowledged write the design accepts, or with the spared copy down and not reached.
 func (rr *rotRun) tail() {
+	rr.endCut()
 	if rr == nil || rr.slots || rr.answers || !rr.rng.Chance(1, 2) {
 		return
 	}
@@ -400,7 +406,7 @@ func (rr *rotRun) claim(ch core.ChunkID, a, kept uint64, k uint32) uint64 {
 	for i := intervalOf(a) + 1; a != 0 && kept >= a && i <= k; i++ {
 		if p, ok := rr.peers[i]; ok && len(p.replies) > 0 && !slices.ContainsFunc(p.replies, func(rp peerReply) bool {
 			j := slices.IndexFunc(rp.chunks, func(c ChunkPeer) bool { return c.Chunk == ch })
-			return j >= 0 && rp.chunks[j].Whole >= a && (rp.chunks[j].Whole > a || !slices.ContainsFunc(rr.regions, func(g rotRegion) bool {
+			return j >= 0 && !rp.chunks[j].Listed && rp.chunks[j].Whole >= a && (rp.chunks[j].Whole > a || !slices.ContainsFunc(rr.regions, func(g rotRegion) bool {
 				return g.node == rr.r.c.node(rp.disk) && g.chunk == ch && g.version == a
 			}))
 		}) {

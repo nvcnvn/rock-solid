@@ -39,7 +39,7 @@ func (rr *rotRun) failsByDesign(n int, err error) bool {
 	seg := core.LBA(rr.geometry(rr.r.c.t).SegmentBlocks)
 	for _, g := range rr.regions {
 		for lba := g.first; g.node == n && lba <= g.last; lba++ {
-			if lba%seg == 0 && disk.StickyBadLeft(lba, lba+1) == 2 {
+			if lba%seg == 0 && lba/seg != u.LBA/seg && disk.StickyBadLeft(lba, lba+1) == 2 {
 				return false
 			}
 		}
