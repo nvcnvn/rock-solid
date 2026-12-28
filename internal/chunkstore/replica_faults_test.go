@@ -293,24 +293,27 @@ func cmpU64(a, b uint64) int {
 	return 0
 }
 
-// keptRefused reports whether peering kept a version a primary refused or never answered: the first peering after its interval kept it or a later version of its chunk.
+// keptRefused reports whether peering kept a version a primary refused or never answered: the first peering after its interval kept it or a later version of its chunk, and so did the next after each that kept it as never served.
 func (f *faultRun) keptRefused(id core.RequestID) (uint64, bool) {
 	v, ok := f.version[id]
 	if !ok {
 		return 0, false
 	}
-	k := uint32(v>>32) + 1
-	for ; f.kept[k] == nil; k++ {
-		if _, e := f.c.table.entry(f.pg()); k > e.Interval {
-			return 0, false
+	_, e := f.c.table.entry(f.pg())
+	kept := false
+	for k := intervalOf(v) + 1; k <= e.Interval; k++ {
+		if f.kept[k] == nil {
+			continue
+		}
+		j := slices.IndexFunc(f.kept[k], func(x keptChunk) bool { return x.chunk == f.ops[id].c })
+		if kept = j >= 0 && v <= f.kept[k][j].kept; !kept || !f.kept[k][j].unserved {
+			break
 		}
 	}
-	for _, x := range f.kept[k] {
-		if x.chunk == f.ops[id].c {
-			return v, v <= x.kept
-		}
+	if !kept {
+		return 0, false
 	}
-	return 0, false
+	return v, true
 }
 
 // want is each chunk's bytes as the writes and punches a primary answered OK, and those it refused or a lost primary never answered that peering kept, give them, applied in version order.

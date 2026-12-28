@@ -783,9 +783,6 @@ func runFuzzedReadRun(t *testing.T, seed uint64, fence, clients bool, fuzz func(
 			cn.tend()
 			if r.sweep != nil {
 				r.sweep.tend(r, cn)
-				if c.s.Time() >= max(end, r.until)+10_000_000 {
-					r.sweep.giveUp(r)
-				}
 			}
 		} else if second.reissue == nil && c.s.Time() >= second.start {
 			second.reissue = []faultOp{}

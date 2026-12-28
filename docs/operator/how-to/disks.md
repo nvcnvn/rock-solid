@@ -154,7 +154,8 @@ so the writes after it are gone, and a chunk no disk holds reads as zeros. Resto
 belong to from your own backups if those writes matter.
 
 1. `rock-solid explain pg 1.3` names the chunks and the disks that might still hold them. Bring any of
-   those disks back first if you can.
+   those disks back first if you can: the chunk is readable again once one brings the write it waits for, or
+   shows that no application was ever told it was saved.
 2. Give up what the lost disks alone held:
 
     ```console

@@ -553,19 +553,23 @@ func (r *primaryRun) keptVersion(id core.RequestID) (uint64, bool) {
 	return 0, false
 }
 
-// decision is the version of ch kept by the first activated interval after interval i.
+// decision is the version of ch kept by the first activated interval after interval i, or by the next while one keeps it as never served.
 func (r *primaryRun) decision(ch core.ChunkID, i uint32) (uint64, bool) {
 	_, e := r.c.table.entry(r.pg())
+	var v uint64
+	found := false
 	for k := i + 1; k <= e.Interval; k++ {
 		if ks, ok := r.kept[k]; ok {
 			j := slices.IndexFunc(ks, func(x keptChunk) bool { return x.chunk == ch })
 			if j < 0 {
 				return 0, true
 			}
-			return ks[j].kept, true
+			if v, found = ks[j].kept, true; !ks[j].unserved {
+				break
+			}
 		}
 	}
-	return 0, false
+	return v, found
 }
 
 // check checks the run's end: no acknowledged version dropped, and every member listing nothing maps the kept writes, holding no version unlike another's.

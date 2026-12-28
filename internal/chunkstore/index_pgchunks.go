@@ -36,6 +36,9 @@ func (x *Index) pgChunks(dst []ChunkPeer, pool core.PoolID, pg, pgs uint32, afte
 			}
 			dst = append(dst, ChunkPeer{Chunk: core.ChunkIDFromBytes([core.ChunkIDSize]byte(k[12:])), Whole: ch.Whole, Logged: ch.Version,
 				Listed: ch.ListedIn != 0, Kept: ch.Listed, Empty: ch.Whole != 0 && emptyAfter(&x.it, x.hi)})
+			if c := &dst[len(dst)-1]; x.Unserved(pool, c.Chunk, ch) {
+				c.Doubt = ch.Listed
+			}
 		}
 		if !increment(x.hi) {
 			break

@@ -55,6 +55,7 @@ func formerSourceRun(t *testing.T, heard, formerNoSource bool) (Status, byte) {
 		c.s.Heal(p, 3)
 		c.runFor(2 * RetryAfter)
 	}
+	grantAsked(c)
 	id = c.read(pg0, ch, 0, 1, c.primary(pg0))
 	c.until(id)
 	rp := c.reply(id)

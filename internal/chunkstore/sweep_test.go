@@ -29,8 +29,6 @@ type volSweep struct {
 	ws      []*clientWriter
 	punched map[core.RequestID]core.ChunkID
 	kill    *sweepKill
-	// gaveUp counts the chunks giveUp gave up.
-	gaveUp int
 }
 
 // punch is the chunk of sweeper punch id; a run without a sweep has none.
@@ -121,34 +119,6 @@ func (v *volSweep) tend(r *readRun, n *clientNode) {
 			k := open[r.rng.Below(uint64(len(open)))]
 			v.ws[k].stop = now
 			v.ws[k] = v.sweeper(n, k, 2)
-		}
-	}
-}
-
-// giveUp gives up, as an operator does, each chunk a primary counts unfound at a version no disk holds whole: a punch of
-// one waits for that, so its sweep ends no sooner. One that a disk does hold is left, for the run to fail on.
-func (v *volSweep) giveUp(r *readRun) {
-	c := r.d.rcluster
-	p := c.table.pool(testPool)
-	for i := range p.PGs {
-		pg, e := core.PGID{Pool: testPool, Index: uint32(i)}, &p.PGs[i]
-		d, ok := e.primary()
-		if !ok {
-			continue
-		}
-		rep := c.reps[c.node(d)]
-		lead, ok := rep.Lead(pg, e.Interval)
-		if !ok {
-			continue
-		}
-		for _, k := range rep.UnfoundKept(pg, nil) {
-			if !slices.ContainsFunc(c.ids, func(d uint32) bool { return c.listed(c.node(d), k.Chunk).Whole == k.Version }) {
-				lead.Chunks = append(lead.Chunks, k.Chunk)
-			}
-		}
-		if g, err := CheckGiveUp(pg, e, func(uint32) bool { return false }, &lead); err == nil {
-			r.d.a.giveUps = append(r.d.a.giveUps, g)
-			v.gaveUp += len(g.Chunks)
 		}
 	}
 }

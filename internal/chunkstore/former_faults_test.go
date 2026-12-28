@@ -58,6 +58,7 @@ func formerFaultRun(t *testing.T, heard bool, before, after func(c *rcluster, p 
 		c.s.Heal(p, 3)
 	}
 	c.runFor(2 * RetryAfter)
+	grantAsked(c)
 	id = c.read(pg0, ch, 0, 1, c.primary(pg0))
 	c.until(id)
 	rp := c.reply(id)
@@ -156,6 +157,7 @@ func TestAFormerServesTheVersionItMapsUnderAGatedOne(t *testing.T) {
 			c.s.Heal(uint32(old), m.Disk-1)
 		}
 		c.runFor(4 * RetryAfter)
+		grantAsked(c)
 		id = c.read(pg0, ch, 0, 1, c.primary(pg0))
 		c.until(id)
 		rp := c.reply(id)
@@ -226,6 +228,7 @@ func TestAFormerNeverServesWhatItMapsUnderAKeptWrite(t *testing.T) {
 				c.s.Heal(uint32(f), m.Disk-1)
 			}
 			c.runFor(4 * RetryAfter)
+			grantAsked(c)
 			status, data := readBlock(c, ch)
 			if ok := status == StatusOK && data[0] == 9; ok == plant {
 				t.Errorf("%s, planted %v: read status %v, bytes %v, want the second write only unplanted", former, plant, status, data[:min(1, len(data))])
@@ -273,9 +276,11 @@ func TestAnUnreachableFormerStillLetsTheChunkTurnUnfound(t *testing.T) {
 			e.Members = e.Members[:3]
 		}), true)
 		c.runFor(4 * RetryAfter)
+		grantAsked(c)
 		n, _ := c.reps[p].Unfound(pg0)
 		w := c.write(pg0, ch, 0, bytes.Repeat([]byte{9}, core.BlockSize))
 		c.runFor(4 * RetryAfter)
+		grantAsked(c)
 		rp, ok := c.cl.replies[w]
 		if n == 0 || !ok || rp.Status != StatusUnfound {
 			t.Errorf("formerNoSource %v: %d chunks unfound; a write to the chunk answered %v (%+v)", formerNoSource, n, ok, rp)
@@ -354,6 +359,7 @@ func TestAFormerPastManyOthersIsStillRead(t *testing.T) {
 	st, b := readBlock(c, ch)
 	for i := 0; i < 2*others && st != StatusOK; i++ {
 		c.runFor(RetryAfter)
+		grantAsked(c)
 		st, b = readBlock(c, ch)
 	}
 	if st != StatusOK || b[0] != 7 {

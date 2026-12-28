@@ -36,6 +36,7 @@ func (rr *rotRun) inject() {
 		rr.restartAnswered()
 		return
 	}
+	rr.tearUnsent()
 	if len(rr.regions) >= maxRotRegions || rr.r.c.s.Time() < rr.calm || !rr.rng.Chance(1, 250) {
 		return
 	}

@@ -17,6 +17,16 @@ func readBlock(c *rcluster, ch core.ChunkID) (Status, []byte) {
 	return rp.Status, c.cl.data[id]
 }
 
+// grantAsked publishes the next interval of PG 0, as the metastore would, if its primary asks for one, as it does once it has a copy
+// of a version its decision left unfound and never served.
+func grantAsked(c *rcluster) {
+	r := c.reps[c.primary(pg0)]
+	if l := r.lead(pg0); l >= 0 && r.leads[l].asking {
+		c.nextInterval()
+		c.runFor(2 * RetryAfter)
+	}
+}
+
 // gatedFormerRun writes each of writes (block offset, blocks, byte) to the chunk on all four disks, rots the last write's first block on
 // the three members, restarts them, removes the former (disk 4) while it is cut off from the primary, then restarts the
 // former, which gates every write, and calls rot with the LBA disk 4 stored block 0 at, before the cut heals.
@@ -77,6 +87,7 @@ func gatedFormerRunIDs(t *testing.T, writes [][3]int, rotted int, rot func(c *rc
 	}
 	c.s.Heal(p, 3)
 	c.runFor(2 * RetryAfter)
+	grantAsked(c)
 	return c, ch, ids
 }
 

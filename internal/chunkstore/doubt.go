@@ -63,7 +63,7 @@ func (x *Index) kept(under core.PoolID, dst []disklog.Entry) []disklog.Entry {
 }
 
 // decideDoubt applies decision marker e, which also ends the doubt and lostness of its PG's chunks:
-// the decision kept such a version and lists the chunk for it, or dropped it. One logged before the
+// the decision kept such a version and lists the chunk for it, or dropped it. One it lists as never served stays in doubt (Unserved). One logged before the
 // start that found the disk lost, and replayed again since, knew of no lost record and ends no lostness.
 // It may end the doubt of a torn tail: the mark that tail left on the disk brings it back when replay ends.
 func (x *Index) decideDoubt(e *disklog.Entry, lsn uint64) {
@@ -84,6 +84,19 @@ func (x *Index) decideDoubt(e *disklog.Entry, lsn uint64) {
 	for _, k := range gone {
 		x.must(x.tree.Delete(k))
 	}
+	for _, cv := range x.imaged {
+		if ch, _ := x.Chunk(e.Pool, cv.Chunk); ch.ListedIn == e.Interval {
+			x.KeepDoubt(e.Pool, cv.Chunk, cv.Version)
+		}
+	}
+}
+
+// Unserved reports whether chunk c, whose entry is ch, is listed for a version its decision left unfound and never served: the
+// index keeps that version in doubt until the next decision, where a replay leaves none of an interval already decided.
+func (x *Index) Unserved(pool core.PoolID, c core.ChunkID, ch Chunk) bool {
+	x.key = appendChunkPrefix(binary.BigEndian.AppendUint32(x.key[:0], uint32(DoubtPool)), pool, c)
+	v, ok := x.tree.Get(x.key)
+	return ok && binary.LittleEndian.Uint64(v) == ch.Listed
 }
 
 // lostAt is the newest LSN applied by the replay that last found the disk lost, false if none did.

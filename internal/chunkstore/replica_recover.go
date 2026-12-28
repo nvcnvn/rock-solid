@@ -856,11 +856,13 @@ func (r *Replica) endRecovery(k int, ok bool) {
 			l.listed[s]--
 		}
 	}
+	j, found := slices.BinarySearchFunc(l.kept, t.chunk, func(k keptChunk, c core.ChunkID) int { return compareChunk(k.chunk, c) })
+	l.asking = l.asking || found && l.kept[j].unserved && !r.plant.servesUnproved && !r.plant.servesRecopied
 	if t.targets &^= rc.targets; t.targets != 0 {
 		return
 	}
 	r.st.Uncover(l.pg.Pool, t.chunk)
-	if j, found := slices.BinarySearchFunc(l.kept, t.chunk, func(k keptChunk, c core.ChunkID) int { return compareChunk(k.chunk, c) }); found {
+	if found {
 		l.kept[j].lacking = false
 	}
 }

@@ -152,7 +152,7 @@ func (c *rcluster) stillAsking() error {
 }
 
 // epochInvariants are the checks epochChecks finds broken as replicas take events.
-var epochInvariants = []string{invLateLog, invSameInterval, invForward, invKeptAfterDrop, invAckCopies}
+var epochInvariants = []string{invLateLog, invSameInterval, invForward, invKeptAfterDrop, invAckCopies, invWaitsForADisk}
 
 // epochChecks holds a cluster to the epoch change model's properties 3, 5, 7, 9 and 17 and to the disk record's identities, after every step.
 type epochChecks struct {
@@ -186,6 +186,8 @@ type epochChecks struct {
 	mapped map[diskChunk]mappedAt
 	// listedSource is each version a decision kept while it listed an up member whose store could serve it, as the epoch model's lw.
 	listedSource map[keptAt]bool
+	// readable is each version a decision kept that its primary could serve.
+	readable map[keptAt]bool
 	// rcvs is the version and interval of each disk's last recovery of an acknowledged chunk, the epoch model's rcv.
 	rcvs map[diskChunk]rcvAt
 	// prims is the primary disk of each PG interval the cluster's table recorded.
@@ -257,7 +259,7 @@ func watchEpochs(c *rcluster, rec *DiskRecord) *epochChecks {
 	x := &epochChecks{c: c, rec: rec, seen: make([]memberSeen, len(c.reps)), epochs: make([]uint64, len(c.reps)),
 		intervals: map[nodePG]uint32{}, activated: map[core.PGID]uint32{}, logs: map[uint32]uint64{},
 		decisions: map[core.PGID]map[uint32][]keptChunk{}, members: map[pgInterval][]Member{}, errs: map[string]error{},
-		writes: map[core.RequestID]PoolChunk{}, updates: map[updateAt]PoolChunk{}, held: map[heldAt]bool{}, persisted: map[persistedAt]uint64{}, acked: map[PoolChunk]uint64{}, clean: map[diskChunk]uint64{}, unread: map[diskChunk]uint64{}, mapped: map[diskChunk]mappedAt{}, listedSource: map[keptAt]bool{}, rcvs: map[diskChunk]rcvAt{}, prims: map[pgInterval]uint32{}, ran: map[uint32]int{}, gone: map[uint32]core.Tick{}}
+		writes: map[core.RequestID]PoolChunk{}, updates: map[updateAt]PoolChunk{}, held: map[heldAt]bool{}, persisted: map[persistedAt]uint64{}, acked: map[PoolChunk]uint64{}, clean: map[diskChunk]uint64{}, unread: map[diskChunk]uint64{}, mapped: map[diskChunk]mappedAt{}, listedSource: map[keptAt]bool{}, readable: map[keptAt]bool{}, rcvs: map[diskChunk]rcvAt{}, prims: map[pgInterval]uint32{}, ran: map[uint32]int{}, gone: map[uint32]core.Tick{}}
 	for _, inv := range epochInvariants {
 		c.inv.Register(inv, func() error { return x.errs[inv] })
 	}
@@ -549,6 +551,7 @@ func (x *epochChecks) decided(r *Replica) {
 	for i := range r.leads {
 		l := &r.leads[i]
 		x.listed(l)
+		x.waitsForADisk(r, l)
 		if !l.active {
 			continue
 		}
@@ -661,6 +664,9 @@ func (x *epochChecks) sources() error {
 				continue
 			}
 			for _, k := range l.kept {
+				if !k.unfound && !k.unserved {
+					x.readable[keptAt{PoolChunk{l.pg.Pool, k.chunk}, k.kept}] = true
+				}
 				if k.kept != 0 && k.lacking && !k.unfound && !slices.ContainsFunc(e.Members, func(m Member) bool {
 					return x.canSource(m, l.pg, k.chunk, 0) || x.fullSource(n, l, slices.Index(e.Members, m), m, k.chunk, k.kept)
 				}) && !x.formerSource(l, k.chunk, k.kept) && !x.formerUnderGated(l, k.chunk, k.kept) {

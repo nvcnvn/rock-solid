@@ -39,3 +39,39 @@ func TestTheIndexKeepsAVersionInDoubtUntilItsPGDecides(t *testing.T) {
 		t.Fatalf("an older version replaced the newest in doubt: %+v", got)
 	}
 }
+
+// Decision 4 lists a for a version never served, and names b's as the disk's own image. Only the listing keeps its version in doubt,
+// and the next decision, an older build's with no such word, ends that though it lists a for the same version.
+func TestTheWordThatAVersionWasNeverServedLastsUntilTheNextDecision(t *testing.T) {
+	x := newIndex(t)
+	a, b := chunkIn(pg0, 2, 0), chunkIn(pg0, 2, 1)
+	lsn := uint64(0)
+	decides := func(k uint32, es ...disklog.Entry) {
+		t.Helper()
+		lsn++
+		for i := range es {
+			es[i].Pool, es[i].Interval = testPool, k
+		}
+		es = append(es, disklog.Entry{Kind: disklog.EntryDecision, Pool: testPool, Owner: pg0.Index, Length: 2, Interval: k})
+		if err := x.Apply(&disklog.Event{Kind: disklog.Durable, LSN: lsn, Entries: es}); err != nil {
+			t.Fatal(err)
+		}
+		x.Pass(lsn)
+	}
+	unserved := func() bool {
+		ch, _ := x.Chunk(testPool, a)
+		return x.Unserved(testPool, a, ch)
+	}
+	lists := disklog.Entry{Kind: disklog.EntryMissing, Chunk: a, Version: MakeVersion(2, 9)}
+	decides(4, lists, disklog.Entry{Kind: disklog.EntryImage, Chunk: a, Version: MakeVersion(2, 9)}, disklog.Entry{Kind: disklog.EntryImage, Chunk: b, Version: MakeVersion(2, 7)})
+	if got := x.Doubts(nil); !unserved() || len(got) != 1 || got[0].Chunk != a || got[0].Version != MakeVersion(2, 9) {
+		t.Fatalf("doubts %+v, never served %v: want a alone, at 2.9, listed as never served", got, unserved())
+	}
+	decides(5, lists)
+	if got := x.Doubts(nil); unserved() || len(got) != 0 {
+		t.Fatalf("after a decision without the word: doubts %+v, never served %v", got, unserved())
+	}
+	if x.KeepDoubt(testPool, a, MakeVersion(5, 1)); unserved() {
+		t.Fatal("a later write that a replay left in doubt says that the version listed was never served")
+	}
+}

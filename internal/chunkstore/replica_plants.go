@@ -62,6 +62,7 @@ type replicaPlants struct {
 	writeOnUnfound bool
 	neverUnfound   bool
 	giveUpPlants
+	unservedPlants
 	listPlants
 	// lateCopyListed leaves a primary's own recovery copy gated as its interval ends, for the next decision to list again.
 	lateCopyListed                                       bool

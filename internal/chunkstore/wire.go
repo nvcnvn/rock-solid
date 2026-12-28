@@ -288,7 +288,7 @@ type ChunkVersion struct {
 	Version uint64
 }
 
-// ChunkPeer is a chunk as a member reports it to peering: the newest version it holds whole, the newest it logged a record of, and, when Listed, the kept version its missing list names. Full says the member's log is full, so a member down for that alone can still serve the chunk's recovery read. Doubt is the newest version whose record its replay dropped as a torn tail with a bad chunk block, which may have been acknowledged and rotted since, 0 for none. Empty says the version it holds whole has no block, so a copy of it takes no room.
+// ChunkPeer is a chunk as a member reports it to peering: the newest version it holds whole, the newest it logged a record of, and, when Listed, the kept version its missing list names. Full says the member's log is full, so a member down for that alone can still serve the chunk's recovery read. Doubt is the newest version whose record its replay dropped as a torn tail with a bad chunk block, which may have been acknowledged and rotted since, or Kept where the decision that listed the chunk left that version unfound and never served, 0 for none. Empty says the version it holds whole has no block, so a copy of it takes no room.
 type ChunkPeer struct {
 	Chunk  core.ChunkID
 	Whole  uint64

@@ -63,6 +63,10 @@ type rotRun struct {
 	strikeAt core.Tick
 	struck   uint32
 	old      *Replica
+	// tears draws tearUnsent's moves, apart so the run's other draws keep their order; tearing is set while the run loses a primary's
+	// writes to a member, torn once it tore one.
+	tears         *core.Rand
+	tearing, torn bool
 	// calm is when the run may make the next region bad, so its regions spread over the clients' writes.
 	calm core.Tick
 }
@@ -362,7 +366,7 @@ func (rr *rotRun) lostListed() error {
 
 // runRot runs the primary-change run of seed with sticky bad regions, on disks with chunk slots if slots.
 func runRot(t *testing.T, seed uint64, slots bool) error {
-	_, err := runPrimaryRunOn(t, seed, nil, false, 2, false, false, true, &rotRun{rng: core.NewRand(seed ^ 0x707), slots: slots})
+	_, err := runPrimaryRunOn(t, seed, nil, false, 2, false, false, true, &rotRun{rng: core.NewRand(seed ^ 0x707), slots: slots, tears: core.NewRand(seed ^ 0x576)})
 	return err
 }
 

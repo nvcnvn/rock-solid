@@ -46,6 +46,7 @@ func TestADeadFormerDoesNotHideALiveOne(t *testing.T) {
 		st, b := readBlock(c, ch)
 		for i := 0; i < 40 && st != StatusOK; i++ {
 			c.runFor(RetryAfter)
+			grantAsked(c)
 			st, b = readBlock(c, ch)
 		}
 		_, e2 := c.table.entry(pg0)
@@ -94,6 +95,7 @@ func TestAFormerThatReturnsIsAskedAgain(t *testing.T) {
 			c.s.Heal(d, back-1)
 		}
 		c.runFor(20 * RetryAfter)
+		grantAsked(c)
 		if st, b := readBlock(c, ch); st != StatusOK || b[0] != 7 {
 			t.Errorf("disk %d back: X reads as %v", back, st)
 		}

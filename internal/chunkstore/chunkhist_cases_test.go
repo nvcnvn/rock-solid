@@ -25,7 +25,7 @@ type scripted struct {
 }
 
 func linearizable(ops []scripted) bool {
-	x := &chunkHist{chunks: []PoolChunk{{}}, activated: map[PGInterval]bool{}, decided: map[chunkInterval]uint64{}}
+	x := &chunkHist{chunks: []PoolChunk{{}}, activated: map[PGInterval]bool{}, decided: map[chunkInterval]keptChunk{}}
 	var recorded []sim.Op
 	var pops []porcupine.Operation
 	for i, o := range ops {

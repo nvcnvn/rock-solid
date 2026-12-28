@@ -64,11 +64,11 @@ type chunkHist struct {
 	chunks  []PoolChunk
 	clients uint32
 	// acked is the versions each chunk's writes and punches were answered OK with, in order;
-	// activated each interval of a PG a primary activated, and decided the version of each chunk its
-	// peering kept, 0 for a chunk no reached member held.
+	// activated each interval of a PG a primary activated, and decided what its peering kept of each
+	// chunk, nothing for a chunk no reached member held.
 	acked     [][]uint64
 	activated map[PGInterval]bool
-	decided   map[chunkInterval]uint64
+	decided   map[chunkInterval]keptChunk
 }
 
 type chunkInterval struct {
@@ -78,7 +78,7 @@ type chunkInterval struct {
 
 // record starts recording c's client operations.
 func (c *rcluster) record() *chunkHist {
-	x := &chunkHist{c: c, h: sim.NewHistory(c.s, 1024), byID: map[core.RequestID]int{}, activated: map[PGInterval]bool{}, decided: map[chunkInterval]uint64{}}
+	x := &chunkHist{c: c, h: sim.NewHistory(c.s, 1024), byID: map[core.RequestID]int{}, activated: map[PGInterval]bool{}, decided: map[chunkInterval]keptChunk{}}
 	x.h.Replies(x.reply)
 	c.hist = x
 	return x
@@ -191,7 +191,7 @@ func (x *chunkHist) ordered(r *Replica) {
 		if k := (PGInterval{l.pg, l.interval}); l.active && !x.activated[k] {
 			x.activated[k] = true
 			for _, kc := range l.kept {
-				x.decided[chunkInterval{PoolChunk{l.pg.Pool, kc.chunk}, l.interval}] = kc.kept
+				x.decided[chunkInterval{PoolChunk{l.pg.Pool, kc.chunk}, l.interval}] = kc
 			}
 		}
 	}
@@ -229,12 +229,14 @@ func (x *chunkHist) settle(ops []sim.Op) {
 }
 
 // fate is what the first peering after version v's interval decided for op's chunk: kept or
-// dropped, or neither while none has.
+// dropped, or neither while none has. One that kept it as never served leaves it to the next.
 func (x *chunkHist) fate(op *histOp, v uint64, top uint32) (kept, dropped bool) {
 	for k := uint32(v>>32) + 1; k <= top; k++ {
 		if x.activated[PGInterval{op.pg, k}] {
-			kept = v <= x.decided[chunkInterval{PoolChunk{op.pg.Pool, op.chunk}, k}]
-			return kept, !kept
+			d := x.decided[chunkInterval{PoolChunk{op.pg.Pool, op.chunk}, k}]
+			if kept = v <= d.kept; !kept || !d.unserved {
+				return kept, !kept
+			}
 		}
 	}
 	return false, false

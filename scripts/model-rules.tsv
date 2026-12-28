@@ -425,6 +425,13 @@ voldel/neg-write-after-deleting	chunkstore.writeAfterDeleting	TestPlantedListing
 epoch/neg-revert-non-whole	chunkstore.revertNonWhole	TestRevertNonWholeKeepsATornVersion
 epoch/neg-unfound-ahead	chunkstore.aheadStaysListed	TestAMemberListedForAWriteItDroppedServesTheKeptVersion
 epoch/neg-unfound-disproved	chunkstore.keepDoubted	TestAVersionInDoubtAFormerDiskProvesUnacknowledgedIsDropped
+epoch/neg-doubt-kept-for-good	chunkstore.keptInDoubtForGood	TestKeptInDoubtForGoodLeavesTheChunkUnfound
+epoch/neg-doubt-drops-unproved	chunkstore.dropsUnproved	TestAnAcknowledgedVersionInDoubtWaitsForTheDiskThatHoldsIt
+epoch/neg-doubt-lost-proves	chunkstore.lostCounts	TestADiskPastALostRecordProvesNoVersionInDoubtUnacknowledged
+epoch/neg-doubt-doubter-proves	chunkstore.doubterProves	TestADiskThatDoubtsAnOlderWriteProvesNoVersionUnacknowledged
+epoch/neg-doubt-drops-served	chunkstore.dropsServed	TestAVersionAClientReadIsNotDroppedThoughNeverAcknowledged
+epoch/neg-doubt-serves-unproved	chunkstore.servesUnproved	TestAVersionFoundAfterItWasInDoubtIsReadOnlyInTheNextInterval
+epoch/neg-doubt-serves-recopied	chunkstore.servesRecopied	TestAVersionServedFromACopyWhoseEndRottedIsNotDropped
 epoch/neg-unfound-former-dropped	open	A version whole on a former disk alone gives way to a member's later one
 connect/neg-keeps-older	driver/tcp.keepOlder	TestAConnectionThePeerReplacedDeliversNothing
 connect/neg-no-wait	driver/tcp.sendUnheard	TestAConnectionReadLateCarriesNoMessage

@@ -20,6 +20,10 @@ func TestAMemberRestartingPastALostRecordLosesNoWrite(t *testing.T) {
 }
 
 func runRotAnswered(t *testing.T, seed uint64, plant *peerPlant) error {
-	_, err := runPrimaryRunOn(t, seed, plant, false, 2, false, false, true, &rotRun{rng: core.NewRand(seed ^ 0x707), answers: true})
+	rr := &rotRun{rng: core.NewRand(seed ^ 0x707), answers: true}
+	if plant == nil {
+		rr.tears = core.NewRand(seed ^ 0x576)
+	}
+	_, err := runPrimaryRunOn(t, seed, plant, false, 2, false, false, true, rr)
 	return err
 }

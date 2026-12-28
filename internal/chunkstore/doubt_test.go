@@ -232,7 +232,7 @@ func TestAPrimaryLoggingItsListedVersionWholeIsNoSource(t *testing.T) {
 	t.Parallel()
 	r := newSoleRun(t, 3, 1, 3)
 	c := r.c
-	plantAll(c, func(p *replicaPlants) { p.listerOrders = true })
+	plantAll(c, func(p *replicaPlants) { p.listerOrders, p.keptInDoubtForGood = true, true })
 	watchEpochs(c, &r.a.rec)
 	c.planted = true
 	c.inv.Only(invHasSource)
