@@ -2,8 +2,6 @@ package fsclient
 
 import (
 	"testing"
-
-	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
 
 func TestZZProbe(t *testing.T) {
@@ -15,7 +13,7 @@ func TestZZProbe(t *testing.T) {
 		{"mixed", func(s uint64) *fsRun { return newMixRun(t, s, plants{readFromBuffer: true}) }},
 	} {
 		got := map[string][]uint64{}
-		for seed := range uint64(seeds.For(150, 150)) {
+		for seed := range uint64(150) {
 			r := c.make(seed)
 			r.writeBack = true
 			if err := r.run(); err != nil {
