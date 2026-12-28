@@ -6,6 +6,12 @@ unset WORKERS HEAP CI_LIMIT # boxrun.sh sets them, and gate-plan.sh --passes cou
 XDG_CACHE_HOME=$(mktemp -d)
 export XDG_CACHE_HOME HOSTED_JOBS=20 RS_DEV_CLOUD=
 trap 'rm -rf "$XDG_CACHE_HOME"' EXIT
+# aside NAME: a function of cases that run beside the rest, with a folder of their own but for the stubs; joined ends the test when one failed.
+aside() { (command mkdir "$XDG_CACHE_HOME/$1" && ln -s "$XDG_CACHE_HOME/bin" "$XDG_CACHE_HOME/$1/bin" && XDG_CACHE_HOME=$XDG_CACHE_HOME/$1 && "$1") & asides+=" $!"; }
+asides=
+joined() { local p; for p in $asides; do wait "$p" || { echo "gate-branch-test: cases run aside failed" >&2; exit 1; }; done; }
+export BASH_ENV=$PWD/scripts/gate-plan-memo.sh DEPS_MEMO=$XDG_CACHE_HOME/deps
+mkdir "$DEPS_MEMO"
 
 # expect COMMIT WHAT STEPS: the plan's run lines name exactly STEPS, and each grep -E pattern after them matches the plan.
 expect() {
@@ -200,6 +206,7 @@ reachplan() {
 		CHANGED_FILE="$XDG_CACHE_HOME/changed" scripts/gate-plan.sh --seeds | jq -r '[.[].units | split("\n")[] | split(" ")[0]] | unique | join(" ")')
 	[ "$got" = "$want" ] || { echo "gate-branch-test: --seeds, $what: packages \"$got\", want \"$want\"" >&2; exit 1; }
 }
+reach_cases() {
 reachplan "a change to the toy simulator" "internal/sim internal/sim/toy" internal/sim/toy/toy.go
 reachplan "a change no seeded test's binary holds" "" tools/specmut/main.go
 reachplan "a file cmd/rock-solid embeds" "cmd/rock-solid" cmd/rock-solid/ui/app.js
@@ -248,6 +255,8 @@ echo '+GOMEMLIMIT=${GOMEMLIMIT:-2GiB}' >>"$XDG_CACHE_HOME/seeds.diff"
 SEEDS_DIFF=$XDG_CACHE_HOME/seeds.diff reachplan "a line of seeds.sh off its list" all scripts/seeds.sh
 printf '%s\n' '@@ -3 +3 @@' '+internal/lease TestNotInTheList 5' >"$XDG_CACHE_HOME/seeds.diff"
 SEEDS_DIFF=$XDG_CACHE_HOME/seeds.diff reachplan "an added line that is not the list's" all scripts/seeds.sh
+}
+aside reach_cases
 # The gate runs no random seeds: each seeded test of the packages reached has each part of its own count once, with no first seed of its own, and
 # another commit with the same change gets the same units. scripts/dev/round.sh runs random ones before the gate.
 for sha in 000000000000ab ffffffffffff00; do
@@ -290,6 +299,7 @@ testplan() {
 	[ "$got" = "$want" ] || { echo "gate-branch-test: --tests, $what: jobs \"$got\", want \"$want\"" >&2; exit 1; }
 }
 alljobs="./internal/chunkstore, ./cmd/rock-solid, ./internal/lsm ./internal/fsclient, rest"
+test_cases() {
 testplan "a change to the toy simulator" rest internal/sim/toy/toy.go
 testplan "a file cmd/rock-solid embeds" ./cmd/rock-solid cmd/rock-solid/ui/app.js
 testplan "a blog, which cmd/rock-solid's tests read by filepath.Join" ./cmd/rock-solid blogs/x.md
@@ -303,6 +313,8 @@ testplan "go.mod" "$alljobs" go.mod
 testplan "an empty change list" "$alljobs" ""
 [ "$( (scripts/gate-plan.sh --rest; go list ./internal/chunkstore ./cmd/rock-solid ./internal/lsm ./internal/fsclient) | sort)" = "$(go list ./... | sort)" ] ||
 	{ echo "gate-branch-test: --rest and the named test jobs are not go list's packages once" >&2; exit 1; }
+}
+aside test_cases
 # --seed-times: from the run's seeds jobs that have ended, a test's seconds over its own count from its hosted parts,
 # rounded up: 107 s over two of three parts is 160.5 s for 10,000; a Mac part ignored; other rows kept, SEED_TIMES's.
 jq -n '{jobs: [{id: 11, name: "seeds (1)"}, {id: 12, name: "seeds (2 rs-mac)"}, {id: 13, name: "seeds (3)"},
@@ -628,4 +640,5 @@ done
 got=$(awk '/^  [a-z-]+:$/ { m = $1 == "models:" } m && /cancelled\(\) && hashFiles/ { c++ } m && /always\(\) && hashFiles\(.pass\// { a++ }
 	m && /^      - if: always\(\)$/ { p++ } END { print c + 0, a + 0, p + 0 }' .github/workflows/gate.yml)
 [ "$got" = "0 16 1" ] || { echo "gate-branch-test: models' passes not saved on a cancel (cancelled-only saves, always() saves, always() pass step): $got" >&2; exit 1; }
+joined
 echo "gate-branch-test: ok"

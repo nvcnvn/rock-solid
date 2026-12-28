@@ -35,7 +35,8 @@
 # Each pass (per package, seeded test and range, configuration) goes to runs/pregate/<branch>.tsv with its commit, and "full" once a --full
 # run ends with all of it passed, which lane.py ready and ship ask for: not with a PREGATE_BASE that main lacks, or without the ledger. A rerun skips
 # a check whose inputs are the same as at its pass: a package or seeded test that what changed since doesn't reach (reached()), no
-# conform path, no path of posix, no file of the configuration's key; lint reruns on any change. After a rebase, what main brought does not count, as round.sh's passes have it,
+# conform path, no path of posix, no file of the configuration's key; lint reruns on any change, but on the Mac without dev/selftest.sh
+# while no file that reads changed since its pass there (lint.sh's pass_key). After a rebase, what main brought does not count, as round.sh's passes have it,
 # but for a configuration's key; with new Go code of main in a package the change touches, no pass holds. Logs: runs/pregate/<branch>-logs/<time>/.
 # --left runs nothing and prints a line for each check but lint that a run would not skip: none means that the passes so far are a full pass of HEAD, which
 # lane.py takes for one, as ship runs lint. --passes prints the passes of this branch, round.sh's too, as the lines "PASS check commit [range scale]" that a cloud
@@ -334,7 +335,7 @@ while read -r g; do
 	ids=$(awk -F'\t' -v g="$g" '$2 == g { print $1 }' "$t/run" | paste -s -d'|' -)
 	est=$(awk -F'\t' -v g="$g" '$2 == g { if ($3 == "?") u = 1; else s += $3 } END { print s (u ? "+" : "") }' "$t/run")
 	case $g in
-	lint) add lint "$est" "$HOME/.claude/bin/res run --cpu 4 --mem 4 --minutes 5 --name 'rock-solid pregate $branch: lint' -- scripts/lint.sh" "$ids" ;;
+	lint) add lint "$est" "$HOME/.claude/bin/res run --cpu 4 --mem 4 --minutes 5 --name 'rock-solid pregate $branch: lint' -- env LINT_PASSES='$([ -n "$dev_cloud" ] || echo "$dev_state/runs/pregate/lint-passes")' scripts/lint.sh" "$ids" ;;
 	test\ *) add "${g/ /-}" "$est" "BOXRUN_RUNNER='$off_mac' $boxrun KEEP_GOING=1 scripts/gate-test.sh $(tr '|' '\n' <<<"$ids" | cut -d' ' -f2 | paste -s -d' ' -)" "$ids" ;;
 	new) add new-tests "$est" "BOXRUN_RUNNER=hosted $boxrun go test -count=1 -timeout 50m -run '^($(tr '|' '\n' <<<"$ids" | cut -d' ' -f3 | sort -u | paste -s -d'|' -))\$' $(tr '|' '\n' <<<"$ids" | cut -d' ' -f2 | sort -u | paste -s -d' ' -)" "$ids" ;;
 	seeds)

@@ -6,14 +6,15 @@ cd "$(dirname "$0")/.."
 tmp=$(mktemp -d)
 trap 'rm -rf "$tmp"' EXIT
 fail() { echo "gate-stages-test: $*" >&2; exit 1; }
-mkdir "$tmp/bin"
-# gh lists the cached passes in passed, and no run or job; with LONG set, a seed-times artifact by which every seeded test takes 40 hours.
+mkdir "$tmp/bin" "$tmp/deps"
+export BASH_ENV=$PWD/scripts/gate-plan-memo.sh DEPS_MEMO=$tmp/deps
+# gh lists the cached passes in passed, and no run or job; with LONG set, a seed-times artifact by which every seeded test takes 80 minutes.
 cat >"$tmp/bin/gh" <<GH
 #!/bin/bash
 case "\$1 \$2" in
 "cache "*) exec cat "$tmp/passed" ;;
 */artifacts*) [ -z "\${LONG:-}" ] || echo 1 ;;
-"run download") sed -n '/^tests="\$/,/^"\$/p' scripts/seeds.sh | awk -v OFS='\t' 'NF == 3 { print \$1, \$2, 144000 }' | { mkdir -p "\$7"; cat >"\$7/seed-times.tsv"; } ;;
+"run download") sed -n '/^tests="\$/,/^"\$/p' scripts/seeds.sh | awk -v OFS='\t' 'NF == 3 { print \$1, \$2, 4800 }' | { mkdir -p "\$7"; cat >"\$7/seed-times.tsv"; } ;;
 esac
 GH
 printf '#!/bin/sh\nexit 0\n' >"$tmp/bin/systemctl"

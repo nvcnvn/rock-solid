@@ -60,7 +60,7 @@ goes to a hosted runner once there was no room for 30 s.
 
 | Script | On the Mac | On a cloud machine |
 | --- | --- | --- |
-| `pregate.sh` | lint on the Mac, the rest where there is room | the same checks here and on hosted |
+| `pregate.sh` | lint on the Mac, where `selftest.sh`'s pass holds while nothing under `scripts/` or else it reads changed; the rest where there is room | the same checks here and on hosted, lint whole |
 | `boxrun.sh` | the first machine with room, hosted, the Mac last | `local` (Linux, so its pass counts in full), then `hosted`; other names are refused |
 | `tryrun.sh` | hosted, `rs-mac` or `sys2`; branch `try/<worktree>` | hosted alone; branch `try/<this branch>`, as every session's worktree has one name, or `try/cloud-<commit>-<this machine>` with no branch checked out |
 | `round.sh` | its groups side by side, or `--on mac` | one group after another, as each takes the 3 jobs; `--on mac` is this machine |

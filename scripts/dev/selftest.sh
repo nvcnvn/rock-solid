@@ -15,7 +15,7 @@ export GIT_CONFIG_COUNT=2 GIT_CONFIG_KEY_0=maintenance.auto GIT_CONFIG_VALUE_0=f
 skip=
 [ -n "${GITHUB_ACTIONS:-}" ] || [[ $(git cherry-pick -h 2>&1) == *--empty* ]] || skip=batch-selftest.sh
 { echo lane-selftest.sh; ls ./*-selftest.sh | sed 's|^\./||' | grep -vx -e lane-selftest.sh -e "${skip:-none}"; } |
-	xargs -P 2 -I{} bash -c 'mkdir "$2/$1.d"; RS_DEV_STATE=$2/$1.d/state bash "$1" </dev/null >"$2/$1.out" 2>&1 || touch "$2/$1.failed"' _ {} "$t"
+	xargs -P "${SELFTEST_JOBS:-2}" -I{} bash -c 'mkdir "$2/$1.d"; RS_DEV_STATE=$2/$1.d/state bash "$1" </dev/null >"$2/$1.out" 2>&1 || touch "$2/$1.failed"; echo "$SECONDS s $1"' _ {} "$t" | sort -rn | paste -s -d, -
 failed=
 for f in ./*-selftest.sh; do
 	f=${f#./}

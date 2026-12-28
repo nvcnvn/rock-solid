@@ -5,7 +5,8 @@
 # plants analyzer, gate-branch's plan, what a gate leaves out after a fix of test files alone, conform.sh's lease plant verdicts, the sweep's scripts, the daily tools (scripts/dev) and the SQLite helper, the ops test that reads the design, the operator pages' tests,
 # internal/ops's golden tests, the path costs of the models it touches (pathcost.sh), the schedules' floors (scripts/test-health.tsv) and the fixture the pages read (internal/node's TestOperatorFixture) run when the change
 # since MODEL_GATE_BASE (the merge base with origin/main by default) touches what they read, the script tests three at a time
-# (LINT_JOBS); --full, which lint-full.yml runs on main nightly, runs them all. --tools only builds the pinned tools, for a new machine.
+# (LINT_JOBS); --full, which lint-full.yml runs on main nightly, runs them all. With LINT_PASSES, a file that pregate.sh alone names, and only on the Mac, a
+# script test whose reads pass_key can tell is skipped while they are as at a pass noted there. --tools only builds the pinned tools, for a new machine.
 #   scripts/lint.sh [--full | --tools]
 set -euo pipefail
 cd "$(dirname "$0")/.."
@@ -114,7 +115,7 @@ script_test fault-cost-test.sh 'scripts/fault-cost*' docs/operator/reference/con
 script_test sizes-test.sh 'scripts/sizes*'
 script_test dep-paths-test.sh 'scripts/dep-paths*'
 script_test private-check-test.sh 'scripts/private-check*' scripts/pre-push.sh
-script_test dev/selftest.sh 'scripts/dev/*' scripts/mac-runners.sh scripts/gate-keep.sh
+script_test dev/selftest.sh 'scripts/dev/*' scripts/lint.sh scripts/mac-runners.sh scripts/gate-keep.sh
 script_test sqlite-test.sh 'scripts/sqlite*'
 script_test home-cluster-test.sh 'scripts/home-cluster*'
 script_test land-test.sh 'scripts/land*' scripts/tidy.sh scripts/rerun.sh '.github/workflows/*'
@@ -126,6 +127,32 @@ script_test workflow-scripts-test.sh 'scripts/workflow-s*' scripts/rerun.sh scri
 script_test conform-test.sh 'scripts/conform*' scripts/next-actions.py
 script_test sweep-test.sh 'scripts/sweep-*' scripts/retriage.sh scripts/test-health.sh 'tools/sweep/*'
 script_test seeds-full-due-test.sh 'scripts/seeds-full-due*' scripts/seeds.sh scripts/seeds-fresh.sh scripts/sweep-follow.sh scripts/sweep-part.sh .github/workflows/seeds-main.yml 'tools/sweep/*'
+# pass_key TEST: one line for all that TEST reads at HEAD, or nothing when that can't be told. The tests of gate-plan.sh read what every
+# source file names, so they have none.
+pass_key() {
+	local paths
+	case $1 in
+	dev/selftest.sh) paths='scripts .github tools/fleet go.mod go.sum' ;;
+	*) return 1 ;;
+	esac
+	# shellcheck disable=SC2086 # Words of the list above.
+	[ -z "$(git status --porcelain --untracked-files=all -- $paths)" ] || return 1
+	# shellcheck disable=SC2086
+	echo "$1 $({ git ls-tree HEAD $paths; bash --version; git --version; python3 --version; jq --version; go version; shellcheck --version; } 2>&1 | git hash-object --stdin)"
+}
+[ -z "$full${CI:-}" ] || LINT_PASSES=
+keys=
+if [ -n "${LINT_PASSES:-}" ] && [ ${#script_tests[@]} -gt 0 ]; then
+	queued=("${script_tests[@]}") script_tests=()
+	for t in "${queued[@]}"; do
+		if key=$(pass_key "$t") && grep -qxF "$key" "$LINT_PASSES" 2>/dev/null; then
+			echo "lint: scripts/$t passed before, and no file it reads changed since"
+		else
+			script_tests+=("$t")
+			keys+=$key$'\n'
+		fi
+	done
+fi
 # The queued tests, LINT_JOBS (3) at a time, each one's output shown whole after the last ends.
 if [ ${#script_tests[@]} -gt 0 ]; then
 	logs=$(mktemp -d)
@@ -141,6 +168,8 @@ if [ ${#script_tests[@]} -gt 0 ]; then
 		if [ "$rc" = 0 ]; then
 			cat "$l.log"
 			echo "lint: ok scripts/$t, ${secs}s"
+			# A file changed while the test ran leaves no pass.
+			[ -z "$keys" ] || ! key=$(pass_key "$t") || ! grep -qxF "$key" <<<"$keys" || echo "$key" >>"$LINT_PASSES"
 		else
 			cat "$l.log" >&2
 			echo "lint: FAIL scripts/$t, exit $rc, ${secs}s" >&2

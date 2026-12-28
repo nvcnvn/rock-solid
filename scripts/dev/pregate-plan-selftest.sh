@@ -50,6 +50,8 @@ full() {
 }
 line() { grep -qE -- "$1" "$t/out" || { echo "pregate-plan-selftest: nothing says $1:" >&2; cat "$t/out" >&2; exit 1; }; }
 full --dry; line 'SEEDS_RANGE=4294967328 scripts/seeds.sh TestX$'; line 'SEEDS_RANGE=800 scripts/seeds.sh TestOld$'; line "the seeds are the gate's, of range 900; held back by"
+line "^  lint .* LINT_PASSES='$t/state/runs/pregate/lint-passes' scripts/lint.sh$"
+RS_DEV_CLOUD=1 full --dry; line "^  lint .* LINT_PASSES='' scripts/lint.sh$"; full --dry # A cloud machine keeps no pass of a script test.
 [ "$(grep -c '^  seeds-' "$t/out")" = 2 ] || { echo "pregate-plan-selftest: not two seed runs:" >&2; cat "$t/out" >&2; exit 1; }
 p=$(git rev-parse HEAD); passed() { printf "$1\t$p\t1\n" >>"$t/state/runs/pregate/lane.tsv"; }
 passed 'seed ./internal/a TestX 0'; passed 'seed ./internal/b TestOld 800'; full --dry
