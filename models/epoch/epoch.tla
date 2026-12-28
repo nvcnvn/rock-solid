@@ -1024,8 +1024,13 @@ Heard(d, p, k) == rsIv[dnode[d]][p] # k
 \* answering lost. A lost record may have held any version, decision or list
 \* of any PG, so a lost member vetoes nothing, raises no interval and stands
 \* for none it was up in: peering waits for another member of each, as for
-\* one it did not reach. LostCounts counts a lost reply as any other.
-Vouching(p, J) == IF Bug("LostCounts") THEN J ELSE {d \in J : p \notin lost[AnsDisk(d)]}
+\* one it did not reach. LostCounts counts a lost reply as any other. So is one
+\* by which disk d misses a decision it persisted: table e records the interval
+\* active, which took every up member's. Counted, no reply may carry what that
+\* decision kept, and peering would drop every older version (GapVouches).
+MissesDecision(e, p, d) == d \in UpIn(p, tbl[e][p].la) /\ persIv[AnsDisk(d)][p] < tbl[e][p].la
+Vouching(e, p, J) ==
+    {d \in J : (p \notin lost[AnsDisk(d)] \/ Bug("LostCounts")) /\ (~MissesDecision(e, p, d) \/ Bug("GapVouches"))}
 
 \* Whether peering that reached J, of which V vouches, heard the disks a give-up
 \* left to hear (MustHear): each answered,
@@ -1556,7 +1561,7 @@ MayMix(e, c, v, S) == S # {} /\ TookByLoss(e, c, S) /\ \E g \in tbl[Len(tbl)][Ch
 PeerOn(n, p, J, P, U) ==
     LET k == IvAt(n, p)
         L == FixedBy(ep[n], p)
-        V == Vouching(p, J)
+        V == Vouching(ep[n], p, J)
         X == IF DecisionGivenUp(ep[n], p) /\ ~Bug("LostCopyWiped") THEN J \ V ELSE {}
     \* K, ims, lists and se are bound by \E rather than LET: TLC evaluates a LET
     \* here again at each use, and each of these uses the ones before many times.
@@ -1735,10 +1740,10 @@ FailFull(d) ==
 Candidates(p) == {d \in Mem(p, Cur(p)) : St(p, Cur(p), d) # "up" /\ dnode[d] # 0}
 
 \* A disk that can never say what p's intervals kept: gone, or past a lost
-\* record, which it answers as lost (Vouching) until p's next decision. With
+\* record, which it answers as lost, or without a decision it persisted (Vouching), until p's next decision. With
 \* LostNotStopped only a gone one counts, and a PG whose every member is past a
 \* lost record waits for good with nothing an operator may do.
-Mute(p, d) == dnode[d] = 0 \/ (p \in lost[d] /\ ~Bug("LostNotStopped"))
+Mute(p, d) == dnode[d] = 0 \/ ((p \in lost[d] \/ MissesDecision(Len(tbl), p, d)) /\ ~Bug("LostNotStopped"))
 
 \* A PG is stopped when its current interval has not activated and an interval
 \* its peering needs has no member left but mute ones, or a disk it must hear
@@ -3735,8 +3740,8 @@ Spec == Init /\ [][Next]_vars
 \* outstanding for Activated, so this is weaker than weak fairness of Peer.
 PeerReady(n, p) ==
     /\ PeerOpen(n, p)
-    /\ \A i \in NeedIv(p, IvAt(n, p), ep[n]) : Vouching(p, PeerElig(n, p)) \cap UpIn(p, i) # {}
-    /\ HeardLeft(ep[n], p, PeerElig(n, p), Vouching(p, PeerElig(n, p)))
+    /\ \A i \in NeedIv(p, IvAt(n, p), ep[n]) : Vouching(ep[n], p, PeerElig(n, p)) \cap UpIn(p, i) # {}
+    /\ HeardLeft(ep[n], p, PeerElig(n, p), Vouching(ep[n], p, PeerElig(n, p)))
     /\ ~\E r \in ownw : r.n = n /\ ChunkPG[r.c] = p
 PeerReadyEnabled == \A n \in Node, p \in PG : PeerReady(n, p) => ENABLED <<Peer(n, p)>>_vars
 
@@ -4055,7 +4060,7 @@ Decides == {x \in dec' : ~\E y \in dec : y.p = x.p /\ y.k = x.k /\ y.n = x.n /\ 
 \* and not dropped by an earlier decision (LS), a later one of its interval. One
 \* that answered lost cannot tell what it misses, so its copy does not count, nor
 \* does one of a version given up since, of which one copy is chosen (Unchosen).
-FoundWhereHeld == [][\A x \in Decides : \A c \in x.unf, d \in Vouching(x.p, UpIn(x.p, x.k)) :
+FoundWhereHeld == [][\A x \in Decides : \A c \in x.unf, d \in Vouching(ep[x.n], x.p, UpIn(x.p, x.k)) :
     LET LS == Max({persIv[e][x.p] : e \in Mem(x.p, x.k)} \cup {FixedBy(ep[x.n], x.p)})
         w == Newest(Held(d, c))
     IN \/ miss[d][c] # NoMiss
@@ -4066,7 +4071,7 @@ FoundWhereHeld == [][\A x \in Decides : \A c \in x.unf, d \in Vouching(x.p, UpIn
 \* listing nothing, is not listed for it by the decision, unless an operator
 \* gave that version up: a listed one serves nothing and is no source, so the
 \* version would be unfound with the disk it is refilled from.
-HolderStaysOff == [][\A x \in Decides : \A c \in ChunksOf(x.p), d \in Vouching(x.p, UpIn(x.p, x.k)) :
+HolderStaysOff == [][\A x \in Decides : \A c \in ChunksOf(x.p), d \in Vouching(ep[x.n], x.p, UpIn(x.p, x.k)) :
     (GivenUpAt(ep[x.n], c) < IvOfV(x.kept[c]) /\ miss[d][c] = NoMiss /\ Newest(Held(d, c)) = x.kept[c]) => d \notin x.unch[c]]_vars
 
 \* 35. Peering leaves no chunk unfound for a version no client ever saw, neither
@@ -4076,7 +4081,7 @@ HolderStaysOff == [][\A x \in Decides : \A c \in ChunksOf(x.p), d \in Vouching(x
 UnfoundIsWaitedFor == [][\A x \in Decides : \A c \in x.unf :
     \/ \E d \in Disk : Named(Len(tbl), x.p, d) /\ Reply(d, c).whole >= x.kept[c]
     \/ \E u \in EverCommitAt(c) : x.kept[c] \in Chain(c, u.v)
-    \/ ~\E d \in Vouching(x.p, UpIn(x.p, x.k)) : ProvesUnsaid(d, c, x.kept[c])]_vars
+    \/ ~\E d \in Vouching(ep[x.n], x.p, UpIn(x.p, x.k)) : ProvesUnsaid(d, c, x.kept[c])]_vars
 
 \* The versions of c a later activated decision does not rest on. A give-up of
 \* the stopped PG gives up that decision too: a write it dropped, which nobody
