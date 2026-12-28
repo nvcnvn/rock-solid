@@ -790,7 +790,7 @@ func TestAMountsHistoriesKeepTheirInvariantsAcrossCrashes(t *testing.T) {
 	if !seeds.Meet(t, 21, 15, func() bool {
 		return full.met(4000, 5, 0) && abandons >= 180 && lasting >= 200 && transient >= 200 && refused >= 110 && retried >= 15 && frees >= 40 && reopens >= 10 && late >= 30 && ownerFences >= 10 && lateTables >= 50 && readyDown >= 20
 	}, run) {
-		t.Fatalf("%d fences abandoned chunk I/O in flight, %d Reads failed and %d went again; devices refused a fenced session's live client %d writes, %d sent again; %d orphans freed; %d files re-registered, %d opens answered by an old owner after an ask; %d owners refused a session first; %d new sessions took with writes in flight before the devices held their table; %d daemons started while a replica's node was down were ready before it was back", abandons, lasting, transient, refused, retried, frees, reopens, late, ownerFences, lateTables, readyDown)
+		t.Fatalf("%d fences abandoned chunk I/O in flight, %d Reads failed and %d went again; devices refused a fenced session's live client %d writes, %d sent again; %d orphans freed; %d files re-registered, %d opens answered by an old owner after an ask; %d owners refused a session first; %d new sessions took with writes in flight before the devices held their table; %d daemons started while a replica's node was down were ready before it was back; small disks: %+v", abandons, lasting, transient, refused, retried, frees, reopens, late, ownerFences, lateTables, readyDown, full)
 	}
 }
 
