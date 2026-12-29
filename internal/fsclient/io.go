@@ -514,11 +514,13 @@ func (m *Machine) read(o *op, out *Output) {
 		o.step = writeReread
 		return
 	}
+	at := o.step
+	o.step = writePurge
 	size, wait := m.served(o, m.node(ino), ino, o.req.Offset+uint64(o.req.Size), out)
 	if wait {
-		o.step = writePurge
 		return
 	}
+	o.step = at
 	switch {
 	case (o.req.Offset >= size || o.req.Size == 0) && o.copy:
 		out.Replies = fuseproto.AppendWrite(out.Replies, o.req.Unique, 0)

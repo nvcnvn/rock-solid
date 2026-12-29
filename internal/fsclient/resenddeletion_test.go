@@ -24,7 +24,7 @@ func (h *mount) freeNow(ino uint64) {
 // node writes "abc" and hears it is done. Another node removes the file, the owner counts the node's session as
 // fenced, which the node has not heard, and frees the file between the two reads that follow the record's answer:
 // the attributes read are the file's, the purge entry its deletion's. No truncate came after "abc", so the open
-// takes the file for gone, not for cut: it ends no claim, and fails.
+// takes the file for gone, not for cut: it ends no claim, and fails. A read there gives "abc" or fails.
 func TestADeletionsPurgeHidesNoWriteMadeAfterAResentCut(t *testing.T) {
 	h, ino, open, cut := cutThenKilled(t)
 	h.apply(cut.Txn)
@@ -56,6 +56,10 @@ func TestADeletionsPurgeHidesNoWriteMadeAfterAResentCut(t *testing.T) {
 	h.errno(u, ESTALE)
 	if got := shown(h.m.node(ino)).Size; got != 3 {
 		t.Errorf("the node claims %d bytes of the 3 it wrote after the cut", got)
+	}
+	errno, got := h.reply(h.send(fuseproto.Request{Opcode: fuseproto.OpRead, NodeID: ino, Fh: fh, Size: 64}))
+	if errno != int32(EIO) && (errno != 0 || string(got) != "abc") {
+		t.Errorf("the node reads %q, errno %d, of the \"abc\" it wrote after the cut", got, errno)
 	}
 }
 

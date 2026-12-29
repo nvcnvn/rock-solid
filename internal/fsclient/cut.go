@@ -7,7 +7,8 @@ import "github.com/nvcnvn/rock-solid/internal/meta"
 // come ends their claim (drain), so the file ends at the size then. A settle cuts none. wait reports that o reads the
 // purge entry first, as an extension does: it need not once one read after n's attributes last changed was absent.
 // o reads it once, whatever n takes meanwhile: a cut since overlaps o, which may show the file before it or after, and
-// asking again would keep o waiting for as long as another node keeps changing the file.
+// asking again would keep o waiting for as long as another node keeps changing the file. wait also reports o failed
+// EIO, its file freed: the purge of a deletion may have punched n's writes already, and hides none in silence.
 func (m *Machine) served(o *op, n *node, ino, end uint64, out *Output) (size uint64, wait bool) {
 	size = shown(n).Size
 	if size == n.attr.Size || end <= n.attr.Size || !m.unpurged(n) || m.plant.readPastPurge {
@@ -20,8 +21,14 @@ func (m *Machine) served(o *op, n *node, ino, end uint64, out *Output) (size uin
 	if m.purged(o, n) {
 		return size, false
 	}
-	if p, err := meta.DecodePurge(o.got[3].v); err == nil && p.Settles && !m.plant.settleHides {
+	switch cut, wait := m.leftByCut(o, ino, out); {
+	case wait:
+		return 0, true
+	case !cut:
 		return size, false
+	case !o.got[0].ok:
+		m.fail(o, EIO, out)
+		return 0, true
 	}
 	return n.attr.Size, false
 }
