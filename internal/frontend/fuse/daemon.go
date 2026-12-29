@@ -4,6 +4,7 @@ package fuse
 
 import (
 	"bytes"
+	"cmp"
 	"errors"
 	"fmt"
 	"os"
@@ -92,12 +93,17 @@ type Daemon struct {
 	refused error
 	broken  error
 	// halted says that broken is a state no successor may miss (writeState).
-	halted  bool
+	halted bool
+	// punched is why the memory of a dropped area could not be given back (Refused).
+	punched error
 	creds   fsclient.Creds
 	callers string
 	// state is the mount's state memfd, -1 until State makes it or Adopt keeps its predecessor's;
 	// st and sbuf are its contents, last those of its other slot.
 	state int
+	// memfd is the state's before it holds one, and kept the kept area behind it, nil for none.
+	memfd int
+	kept  *Kept
 	st    State
 	sbuf  []byte
 	last  []byte
@@ -108,7 +114,7 @@ type Daemon struct {
 // New is a daemon of cfg's mount, with no session, shard map or device yet. The volume's one data
 // group spans every slot.
 func New(cfg Config) *Daemon {
-	return &Daemon{cfg: cfg, g: fsclient.NewMount(fsclient.Config{Volume: cfg.Volume, Pool: cfg.Pool, Mount: 1, SlotLimit: 1<<32 - 1}, cfg.Inc), state: -1, buf: core.NoBuf}
+	return &Daemon{cfg: cfg, g: fsclient.NewMount(fsclient.Config{Volume: cfg.Volume, Pool: cfg.Pool, Mount: 1, SlotLimit: 1<<32 - 1}, cfg.Inc), state: -1, memfd: -1, buf: core.NoBuf}
 }
 
 // Ready reports whether the daemon can serve: it holds a session and a shard map that places
@@ -138,8 +144,8 @@ func (d *Daemon) SetGrants(g *meta.GrantClient, writeBack int) { d.g.SetGrants(g
 // it a frame it cannot take, before it finds the request, which then never ends; only an encoder
 // bug writes one, so Serve returns it and the mount ends.
 func (d *Daemon) Refused() error {
-	err := d.refused
-	d.refused = nil
+	err := cmp.Or(d.refused, d.punched)
+	d.refused, d.punched = nil, nil
 	return err
 }
 
@@ -348,6 +354,9 @@ func (d *Daemon) flush(ctx *core.Context, acts []core.Action) []core.Action {
 	d.g.Flush(ctx, &d.out, d.opener, func() { _ = d.writeState() }, d.write)
 	if d.halted {
 		return acts
+	}
+	if d.kept != nil {
+		d.punched = cmp.Or(d.punched, d.kept.giveBack())
 	}
 	return append(acts, d.out.Actions...)
 }

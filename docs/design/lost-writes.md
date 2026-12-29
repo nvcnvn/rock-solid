@@ -1,8 +1,8 @@
 # Lost writes
 
-What the file frontend does with an acknowledged write it then loses: who is told, what reads return, and which size the file shows. Its write-back cache is in [Client design](file-frontend.md#client-design). [What a crash keeps](kept-buffers.md#what-a-crash-keeps) is the design in which a daemon's crash is no such loss any more, not built yet; the rules here stay for what it does not cover.
+What the file frontend does with an acknowledged write it then loses: who is told, what reads return, and which size the file shows. Its write-back cache is in [Client design](file-frontend.md#client-design). A daemon's crash alone is no such loss, as [its successor has the buffers](kept-buffers.md#what-a-crash-keeps); the rules here are for what that does not cover.
 
-A write is lost when its flush is refused for space, when the node's session is fenced, or when the daemon crashes with it in the buffer ([Daemon restart and upgrade](file-frontend-ops.md#daemon-restart-and-upgrade)). The program goes on running, where on a local filesystem it would have died with the kernel. The daemon drops the data, which a recall would otherwise wait on for ever, as CephFS's client does when a pool fills. A [block volume](block-and-snapshots.md#block-frontend) holds its writes instead.
+A write is lost when its flush is refused for space, when the node's session is fenced, or when the daemon crashes with it in the buffer and its successor can't take it over: the session ended meanwhile, the file was past the index's bound, or one of the two releases keeps no buffers ([Daemon restart and upgrade](file-frontend-ops.md#daemon-restart-and-upgrade)). The program goes on running, where on a local filesystem it would have died with the kernel. The daemon drops the data, which a recall would otherwise wait on for ever, as CephFS's client does when a pool fills. A [block volume](block-and-snapshots.md#block-frontend) holds its writes instead.
 
 The rules, for the node that lost the writes:
 

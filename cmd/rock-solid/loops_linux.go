@@ -13,9 +13,12 @@ import (
 	"golang.org/x/sys/unix"
 )
 
-// mountWriteBack is the bytes of its loop's pool a mount buffers WRITEs in; the loop's pool
-// grows by twice that, as the chunk client copies each flush into the pool again. Only a test sets it.
+// mountWriteBack is the bytes a mount buffers WRITEs in, in its loop's pool or, with a holder, in the state memfd's kept area. The
+// pool grows by it once more, as the chunk client copies each flush into the pool again. Only a test sets it.
 var mountWriteBack = 32 << 20
+
+// keepWrites has a held mount's buffers outlive the daemon. Only a test clears it, for a daemon as the release before was.
+var keepWrites = true
 
 const (
 	poolBytes = 64 << 20
