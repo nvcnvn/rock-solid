@@ -69,6 +69,7 @@ type segInfo struct {
 	state           segState
 	lane            int
 	seq             uint64
+	names           uint64 // the LSN of the manifest its header names
 	first           firstRecord
 	listed, foreign bool
 	live            uint32
@@ -85,6 +86,7 @@ type firstRecord struct {
 	// unread is set, and ok not, for one of sequence seq a later block of whose header failed its read.
 	unread            bool
 	seq, lsn, durable uint64
+	knows             uint64
 	mark              []byte
 }
 
@@ -193,6 +195,8 @@ type Recovery struct {
 	expected    uint64
 	gapped      bool
 	lost        []LostRecord
+	outranked   []LostRecord
+	outrankedIn []uint32 // the segment of each of outranked
 	holes       []hole
 	doubted     []Entry
 	marks       []uint64
@@ -206,6 +210,8 @@ type Recovery struct {
 	keptRot     uint64
 	slotted     []keptSlots
 	maxSeq      uint64
+	filled      uint64 // the newest LSN replay took that is not a start's first record
+	known       uint64 // the newest LSN the records taken so far prove durable (DecodedRecord.knows)
 	found       []foundHeader
 	halves      []foundHeader
 	asks        []foundHeader // beside a lost record, where only the owner's index says whether a live one lies
@@ -616,7 +622,7 @@ func (r *Recovery) Replay(ctx *core.Context, out *Output) error {
 	if r.mode != ModeRebuild && r.hasManifest {
 		r.minReplay = replayFloor(&r.manifest)
 	}
-	r.expected = r.minReplay + 1
+	r.expected, r.filled = r.minReplay+1, r.minReplay
 	r.baseLSN, r.replayFrom = r.manifestPos.LSN, r.manifestPos.LSN
 	if r.hasManifest {
 		r.baseLSN, r.replayFrom = r.manifest.BaseLSN, replayFloor(&r.manifest)
@@ -634,7 +640,8 @@ func (r *Recovery) Replay(ctx *core.Context, out *Output) error {
 	r.early = r.reopenedFirst()
 	r.lanes, r.landed = make([]laneScan, lanes), map[uint64]landing{}
 	for i := range r.lanes {
-		r.lanes[i] = laneScan{segs: r.replaySegments(i), pos: 1}
+		segs := r.replaySegments(i)
+		r.lanes[i] = laneScan{segs: segs, laterFirst: r.laterFirsts(segs), pos: 1}
 		if len(r.lanes[i].segs) > 0 && !r.window(ctx, i, r.maxHeader, out) {
 			return nil
 		}
@@ -702,8 +709,7 @@ func (r *Recovery) pumpReplay(ctx *core.Context, out *Output) {
 			if !st.hasHead && !st.done {
 				return
 			}
-			// Of two records of one LSN, one whose first sector was rebuilt is what a start dropped and did not see.
-			if st.hasHead && (x == nil || st.head.Record.LSN < x.head.Record.LSN || st.head.Record.LSN == x.head.Record.LSN && x.head.rebuilt) {
+			if st.hasHead && (x == nil || st.head.Record.LSN < x.head.Record.LSN || st.head.Record.LSN == x.head.Record.LSN && st.head.over(&x.head)) {
 				x, merge = st, i > laneMeta
 			}
 		}
@@ -873,17 +879,25 @@ func (r *Recovery) advance(ctx *core.Context, s int, out *Output) {
 		if err != nil {
 			r.badData(bad, lsn, blobLost(&d, err))
 		}
+		stale := err == nil && (d.Record.Durable < st.known || r.outrun(st, &d))
 		switch {
-		case err != nil || lsn <= st.lastLSN:
-			f := foundHeader{segment: seg, block: pos, lsn: lsn, repeat: err == nil, unread: d.unread, mark: r.blobDoubt(&d, err)}
+		case err != nil || stale || lsn <= st.lastLSN && d.knows() <= st.known:
+			if stale {
+				st.tail = st.tail[:len(st.tail)-1] // No lane goes on behind it.
+				if r.loseOutranked(&d, seg) {
+					break
+				}
+			}
+			f := foundHeader{segment: seg, block: pos, lsn: lsn, repeat: err == nil && !stale, unread: d.unread, mark: r.blobDoubt(&d, err)}
 			if errors.Is(err, ErrBadChecksum) {
 				f.proof = h.marked(doubtMagic)
 			}
 			r.found = append(r.found, f)
 		case lsn <= r.minReplay:
 			st.lastLSN = lsn
+			r.known = max(r.known, d.knows())
 		default:
-			st.lastLSN = lsn
+			st.lastLSN, st.known = lsn, d.knows()
 			st.head, st.headSeg, st.headBlock, st.hasHead, st.headImg = d, seg, pos, true, img[:n*core.BlockSize]
 		}
 	}
@@ -903,6 +917,10 @@ func (r *Recovery) Log(ctx *core.Context) (*Log, error) {
 	l.phase = formatDone
 	l.nextLSN, l.durableLSN = r.durable+1, r.durable
 	l.nextSeq, l.recoveredSeq = max(r.maxSeq+1, r.nextSeq), r.nextSeq
+	if l.unopened = !r.cfg.Plants.LSNsGivenAgain; l.unopened {
+		// Past each a round in flight may have opened a segment at, unseen: at most one an LSN, since the start before.
+		l.nextSeq = max(l.nextSeq, l.nextLSN*openSeqs)
+	}
 	l.durableSeq = l.nextSeq
 	l.manifest = r.manifestPos
 	l.replayBytes = r.replayBytes
@@ -914,6 +932,7 @@ func (r *Recovery) Log(ctx *core.Context) (*Log, error) {
 		l.chain, l.state = r.chain, r.manifest.Indexes
 		l.live = []liveChain{{pos: r.manifestPos, entries: r.chain, replay: replayFloor(&r.manifest)}}
 	}
+	l.unnamed = r.unnamed()
 	l.pieces, l.raft, l.namedLSN = r.pieces, r.raft, r.manifestPos.LSN
 	for s := uint32(1); s < r.sb.SegmentCount; s++ {
 		info := &r.segs[s]

@@ -143,6 +143,9 @@ func (l *Log) SlotsInUse(dst []core.LBA) []core.LBA {
 // item may open only while more than the reserve are free.
 func (l *Log) slotFor() (segment uint32, slot uint16, open bool, ok bool) {
 	t := &l.slots
+	if l.unnamed {
+		return 0, 0, false, false
+	}
 	for k := int(t.per) - 1; k > 0; k-- {
 		if t.fillN[k] == 0 {
 			continue
@@ -237,6 +240,10 @@ func (l *Log) releaseHeld(out *Output) {
 			return false
 		}
 		if t.setTaken(h.segment, t.taken[h.segment]&^(1<<h.slot)); t.taken[h.segment] == 0 && l.usage[h.segment].State != SegmentUsed {
+			if l.unnamed { // Its header may be the one that names the manifest.
+				l.free[h.segment/64] |= 1 << (h.segment % 64)
+				return true
+			}
 			l.trimSlotSegment(h.segment, out)
 		}
 		return true

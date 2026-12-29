@@ -213,7 +213,7 @@ func TestARebuiltHeaderOfAnLSNGivenOutAgainIsNotInDoubt(t *testing.T) {
 	h := slotHarness(t, 4096, 8, cfg)
 	h.put(disklog.Cold, h.write(1, 1, 1))
 	h.put(disklog.Hot, h.write(1, 1, 1))
-	dropped := h.longBehind(h.write(2, 1, 2))
+	dropped := h.longBehind(h.write(2, 2, 2))
 	h.disk.CrashSectors(func(_ int, lba core.LBA, s int) bool { return lba > dropped || lba == dropped && s != 0 })
 	before := h.reopen().durable
 	h.put(disklog.Hot, h.write(3, 1, 3))

@@ -127,7 +127,7 @@ func FreeSegments(l *Log) int {
 }
 
 // SegmentUsageOf is the log's segment usage table as of its durable LSN.
-func SegmentUsageOf(l *Log) []SegmentUsage { return l.usageRows() }
+func SegmentUsageOf(l *Log) []SegmentUsage { return l.usageRows(0) }
 
 // CheckMetaLive reports a metadata segment whose live blocks are not those its live pieces touch,
 // which holds at every step while every blob of the metadata stream is a run or manifest piece;
@@ -146,13 +146,21 @@ func CheckMetaLive(l *Log) error {
 	return nil
 }
 
+// LivePieces is how many blocks of segment s live metadata pieces touch.
+func LivePieces(l *Log, s uint32) uint32 {
+	if l.streams[s] != Meta {
+		return 0
+	}
+	return l.usage[s].Live
+}
+
 // HoldsLivePiece reports whether ref is among the pieces the log counts live.
 func HoldsLivePiece(l *Log, ref BlobRef) bool { return l.pieces.holds(ref) }
 
 // ChunkUsageOf is SegmentUsageOf with the live blocks of metadata segments left out: those count
 // the pieces still needed, which an open recounts from the ones its owner reads.
 func ChunkUsageOf(l *Log) []SegmentUsage {
-	rows := l.usageRows()
+	rows := l.usageRows(0)
 	for i := range rows {
 		if l.streams[rows[i].Segment] == Meta {
 			rows[i].Live = 0

@@ -24,6 +24,8 @@ type Plants struct {
 	NoRoom bool
 	// LostReturns has recovery leave a lost record's place as it is, so a later start that reads it well replays it.
 	LostReturns bool
+	// LSNsGivenAgain has a start write no record of its own, as releases before did: a round it did not see may come back, or pass for a later one.
+	LSNsGivenAgain bool
 }
 
 // SetNoRoom turns Plants.NoRoom on or off, for a run whose disk is full for a while.

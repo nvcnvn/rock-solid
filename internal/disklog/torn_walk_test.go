@@ -170,7 +170,7 @@ func (w *tornWalk) check(res *recovered, acked uint64, format string, args ...an
 	switch {
 	case res.err != nil:
 		fail("the log does not open")
-	case res.lost != 0:
+	case res.lost != 0 || len(res.outranked) > 0:
 		fail("an undamaged log reports a loss")
 	case res.durable < acked || !slices.Equal(res.lsns(), lsnRange(1, res.durable)):
 		fail("an acknowledged round is gone")
@@ -325,7 +325,7 @@ func (w *tornWalk) tearNext(cut int) {
 		}
 	}
 	sent, at, v := w.fly()
-	acked := w.log.DurableLSN()
+	acked := w.acked()
 	w.disk.Crash(func(int, core.LBA) bool { return false })
 	img := w.read(0, w.disk.Blocks())
 	if cut == 1 {

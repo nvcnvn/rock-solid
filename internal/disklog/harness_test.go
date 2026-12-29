@@ -27,6 +27,11 @@ type pendingIO struct {
 // harness drives a Log, or a Recovery, against a simulated disk: it executes their actions
 // when told to, feeds back the completions, and records the action trace and every event.
 type harness struct {
+	// firsts is the LSNs starts gave their own first records, which the LSNs tests name leave out but with byLog, for one that keys on the log's.
+	firsts map[uint64]bool
+	// unbegun ends each start before its first record, as a power cut there does.
+	unbegun bool
+	byLog   bool
 	t       testing.TB
 	pool    *sim.Pool
 	ctx     core.Context
@@ -208,6 +213,7 @@ func blankHarness(t testing.TB, diskBytes uint64, poolBytes int, cfg disklog.Con
 		writeAt:   map[core.LBA]core.IOID{},
 		opened:    map[uint32]uint64{},
 		noted:     map[uint64]notedRound{},
+		firsts:    map[uint64]bool{},
 	}
 	h.tickets = &ticketBook{t: t, submitted: map[disklog.Ticket]disklog.Entry{}, unanswered: map[disklog.Ticket]bool{}}
 	h.raw = func(now core.Tick) core.Tick { return now*1226/1000 + 7 }
@@ -243,6 +249,12 @@ func testConfig(maxRecordBlocks uint64) disklog.Config {
 	if maxRecordBlocks > 0 {
 		cfg.MaxRecordBytes = maxRecordBlocks * core.BlockSize
 	}
+	return cfg
+}
+
+// older is cfg for a disk of a release before #595, whose starts wrote no first record of their own.
+func older(cfg disklog.Config) disklog.Config {
+	cfg.Plants.LSNsGivenAgain = true
 	return cfg
 }
 

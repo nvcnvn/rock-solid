@@ -223,10 +223,29 @@ func (s *Store) passedLost() {
 	for _, t := range s.lost.passed {
 		es = append(es, t.Entries...)
 	}
+	s.nameLost(es)
+}
+
+// outrankedLost takes each chunk that an outranked record names, or the list of a decision it may have ended (unmarked), for named after a lost record.
+func (s *Store) outrankedLost() {
+	var es []disklog.Entry
+	for _, l := range s.rec.Outranked() {
+		if s.indexNeeds(&l) {
+			es = append(es, l.Entries...)
+		}
+	}
+	if len(es) > 0 {
+		s.nameLost(append(es, s.ix.unmarked...))
+	}
+}
+
+// nameLost takes each chunk es names for named after a lost record, whatever the versions the disk holds of it tell.
+func (s *Store) nameLost(es []disklog.Entry) {
 	for _, e := range es {
-		if e.Kind == disklog.EntryDecision {
+		if e.Kind == disklog.EntryDecision || e.Kind == disklog.EntryBlob {
 			continue
 		}
+		e.Kind = disklog.EntryMissing
 		ch, _ := s.ix.Chunk(e.Pool, e.Chunk)
 		e.Version = max(e.Version, ch.Version)
 		for _, i := range s.heldOf(PoolChunk{e.Pool, e.Chunk}) {

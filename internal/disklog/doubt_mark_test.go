@@ -79,7 +79,7 @@ func TestARecordAfterAMarkInDoubtIsInDoubt(t *testing.T) {
 func TestDoubtInMemoryForgetsTheVersionAtASecondCrash(t *testing.T) {
 	h := rotLog(t)
 	h.cfg.Plants.DoubtInMemory = true
-	h.disk.StickyBad(22, 22, sim.FailIO)
+	h.disk.StickyBad(22, 22, sim.DamageRead)
 	h.crashLanding()
 	if got := doubtedVersions(h.reopen()); !slices.Equal(got, []uint64{5}) {
 		t.Fatalf("first restart: doubted versions %v, want [5]", got)
@@ -161,6 +161,7 @@ func lastOfASegmentWith(t *testing.T, last func(*segLog) disklog.Event) (*segLog
 // is the oldest a restart may load: a restart before then must find the mark.
 func TestTheCleanerLeavesAMarksSegmentUntilACheckpointAfterTheRestart(t *testing.T) {
 	l, doomed := lastOfASegment(t)
+	l.h.cfg = older(l.h.cfg) // A start's first record would fit behind the mark, and keep the segment past the replay floor.
 	data := doomed.LBA + core.LBA(doomed.HeaderBlocks)
 	l.h.disk.StickyBad(data, data, sim.FailIO)
 	l.h.crashLanding()
@@ -190,6 +191,7 @@ func TestTheCleanerLeavesAMarksSegmentUntilACheckpointAfterTheRestart(t *testing
 // checkpoint since that restart, or a third crash finds no mark.
 func TestTheCleanerLeavesAMarksSegmentAfterASecondRestart(t *testing.T) {
 	l, doomed := lastOfASegment(t)
+	l.h.cfg = older(l.h.cfg) // A start's first record would fit behind the mark, and keep the segment past the replay floor.
 	data := doomed.LBA + core.LBA(doomed.HeaderBlocks)
 	l.h.disk.StickyBad(data, data, sim.FailIO)
 	want := []uint64{l.version}

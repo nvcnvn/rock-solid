@@ -33,8 +33,8 @@ func TestASlotFreedAtDepth2KeepsItsWriteRecoverable(t *testing.T) {
 		acked := h.s.Log().DurableLSN()
 		h.disk.Crash(func(int, core.LBA) bool { return true })
 		h.recoverStore(disklog.ModeOpen)
-		if got := h.s.Log().DurableLSN(); got != acked {
-			t.Fatalf("pipelined %v: acknowledged through LSN %d, recovered to %d", pipelined, acked, got)
+		if got := h.s.Log().DurableLSN(); got != acked+1 {
+			t.Fatalf("pipelined %v: acknowledged through LSN %d, recovered to %d, the start's own record included", pipelined, acked, got)
 		}
 		h.checkSlots()
 	}

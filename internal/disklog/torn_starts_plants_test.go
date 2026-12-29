@@ -62,7 +62,9 @@ func TestPlantedBugsBreakTheStartsOfATornDisk(t *testing.T) {
 		{"headers are erased before the marks are flushed", "gone without a word", raftRotted, func(h *harness) { h.plant = disklog.ErasesAtOnce }},
 		{"one LSN's word has all missing behind it lost", "a disk that could open is refused", twoMissing, func(h *harness) { h.plant = disklog.OneWordForAll }},
 		{"an unreadable block behind a lost Raft round is passed", "gone without a word", unreadBehindRaft, func(h *harness) { h.plant = disklog.PassUnread }},
-		{"the header that alone proves a kept record is erased", "a start said", provedPastEnd, func(h *harness) { h.plant = disklog.ForgetKept }},
+		{"the header that alone proves a kept record is erased", "a start said", provedPastEnd, func(h *harness) {
+			h.plant, h.cfg = disklog.ForgetKept, older(h.cfg) // A start's first record would prove it too.
+		}},
 	} {
 		disk := p.disk
 		if err := disk.startCut(t, nil); err != nil {

@@ -298,7 +298,7 @@ func (l *Log) settleOrphan(t Ticket) bool {
 // longer be loaded, so the pieces only they listed and the run pieces reported dead before it
 // was durable leave the live pieces.
 func (l *Log) namedDurable(named ManifestPos) {
-	l.namedLSN = max(l.namedLSN, named.LSN)
+	l.namedLSN, l.unnamed = max(l.namedLSN, named.LSN), false
 	l.trimNamed()
 	if l.pinnedLSN != 0 && l.namedLSN > l.pinnedLSN {
 		l.pinnedLSN = 0

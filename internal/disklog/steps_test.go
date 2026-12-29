@@ -56,7 +56,7 @@ func TestManifestBounds(t *testing.T) {
 // worker w's lane, the last a root, and returns the manifest and the pieces' Durable events.
 func (h *harness) mergeCheckpoint(w int, runs []disklog.BlobRef, bounds []disklog.MergeBound, sizes ...int) (disklog.Manifest, []disklog.Event) {
 	h.t.Helper()
-	if err := h.log.BeginCheckpoint([]disklog.CheckpointIndex{{Owner: runOwner, ReplayLSN: h.log.DurableLSN(), Runs: runs, Bounds: bounds}}); err != nil {
+	if err := h.log.BeginCheckpoint([]disklog.CheckpointIndex{{Owner: runOwner, ReplayLSN: h.acked(), Runs: runs, Bounds: bounds}}); err != nil {
 		h.t.Fatal(err)
 	}
 	var evs []disklog.Event
@@ -182,8 +182,8 @@ func TestAStepCheckpointKeepsTheReplayCount(t *testing.T) {
 	}
 	replay, held := h.log.ReplayBytes(), disklog.HeldBytes(h.log)
 	h.reopen()
-	if got, gotHeld := h.log.ReplayBytes(), disklog.HeldBytes(h.log); got != replay || gotHeld != held {
-		t.Fatalf("a reopen past the step manifest counts %d replay bytes of %d, %d held of %d", got, replay, gotHeld, held)
+	if got, gotHeld := h.log.ReplayBytes(), disklog.HeldBytes(h.log); got != replay+core.BlockSize || gotHeld != held {
+		t.Fatalf("a reopen past the step manifest counts %d replay bytes of %d and the start's own block, %d held of %d", got, replay, gotHeld, held)
 	}
 	checkpoint(h.log.BeginCheckpoint)
 	if got := h.log.ReplayBytes(); got >= replay {

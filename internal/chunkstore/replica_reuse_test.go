@@ -3,6 +3,7 @@ package chunkstore
 import (
 	"errors"
 	"fmt"
+	"strings"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -67,12 +68,20 @@ func storedBlockCRC(st *Store, d *sim.Disk, e Extent, b uint16) (uint32, error) 
 // A cleaner that frees a segment or chunk slot replay would map again, the floor rule planted off,
 // has a restarted store map a chunk to blocks another write reused, which the faults run's check of
 // a restarted store's maps against their records' checksums catches, on disks with chunk
-// slots: no other check of the run sees it. A freed segment, which one run in 30 or fewer shows, is
+// slots, or the store's own, which panics, as it frees such a slot twice: no other check of the run sees it. A freed segment, which one run in 30 or fewer shows, is
 // TestTheCleanerKeepsWhatAGatedWriteOverwroteUntilTheFloorPassesIt's.
 func TestAPlantedFreePastTheReplayFloorFailsTheFaultsRun(t *testing.T) {
 	t.Parallel()
-	if n := seeds.For(12, 200); !seeds.Catch(t, nil, 0, n, func(seed uint64) (bool, error) {
-		_, err := runFaultsWith(t, seed, 2, 24, &faultPlant{invReuse, func(c *rcluster) {
+	if n := seeds.For(12, 200); !seeds.Catch(t, nil, 0, n, func(seed uint64) (caught bool, err error) {
+		defer func() {
+			if p := recover(); p != nil {
+				if !strings.Contains(fmt.Sprint(p), "refused a chunk slot the index freed") {
+					panic(p)
+				}
+				caught = true
+			}
+		}()
+		_, err = runFaultsWith(t, seed, 2, 24, &faultPlant{invReuse, func(c *rcluster) {
 			c.storePlants.freePastFloor = true
 			for _, r := range c.reps {
 				r.Store().plant = c.storePlants

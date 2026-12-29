@@ -75,7 +75,7 @@ func (r *Recovery) classify(ctx *core.Context, s uint32, img []byte, out *Output
 	}
 	switch {
 	case err == nil && h.LogID == r.sb.LogID && h.Index == s:
-		*info = segInfo{state: segUsed, lane: laneOf(h.Stream, h.Lane), seq: h.Seq}
+		*info = segInfo{state: segUsed, lane: laneOf(h.Stream, h.Lane), seq: h.Seq, names: h.Manifest.LSN}
 		r.maxSeq = max(r.maxSeq, h.Seq)
 		if h.Manifest.LSN > r.manifestPos.LSN {
 			r.manifestPos = h.Manifest
@@ -132,7 +132,7 @@ func (r *Recovery) applyTable(ctx *core.Context, out *Output) bool {
 		there := f.ok || f.unread
 		stray := there && f.seq >= next && f.seq != info.seq
 		switch {
-		case info.state == segQuarantined, info.state == segUsed && info.seq >= next:
+		case info.state == segQuarantined, info.state == segUsed && info.seq >= next && !(stray && f.seq > info.seq):
 			continue
 		case info.state == segUsed && info.listed && there && f.seq > info.seq && f.seq < next:
 			info.state = segSuspect
@@ -210,7 +210,7 @@ func (r *Recovery) noteHeaderless(s uint32, rec Record) {
 // foundRecord is what recovery keeps of header h, with its mark when h may have to be dropped under no
 // header of its segment: a block of memory, which a start never takes for a segment under its own header.
 func foundRecord(h *RecordHeader, mark bool) firstRecord {
-	f := firstRecord{ok: true, doubt: h.Doubt, seq: h.Record.Seq, lsn: h.Record.LSN, durable: h.Record.Durable}
+	f := firstRecord{ok: true, doubt: h.Doubt, seq: h.Record.Seq, lsn: h.Record.LSN, durable: h.Record.Durable, knows: h.knows()}
 	if mark {
 		f.mark = h.marked(headerlessMagic)
 	}
@@ -291,13 +291,15 @@ func (r *Recovery) unjudge(seg, pos uint32) {
 	r.rebuilt, r.healing = slices.DeleteFunc(r.rebuilt, at), slices.DeleteFunc(r.healing, at)
 }
 
-// disown takes a record with a rebuilt first sector, whose LSN the log gave out again, for what lay there before it was rebuilt.
+// disown takes a record for one from before a start, or one with a rebuilt first sector, whose LSN the log gave out again, for what lay there before it was rebuilt.
 func (r *Recovery) disown(d *DecodedRecord, seg, block uint32) {
 	end := block + uint32(d.Layout.Blocks())
 	for i := range r.lanes {
 		r.lanes[i].tail = slices.DeleteFunc(r.lanes[i].tail, func(t tailRecord) bool { return t.seg == seg && t.end == end })
 	}
-	r.halves = append(r.halves, foundHeader{segment: seg, block: block})
+	if !r.loseOutranked(d, seg) {
+		r.halves = append(r.halves, foundHeader{segment: seg, block: block})
+	}
 }
 
 // healBlock has block b of the header at the start of img, sound now, written back to block pos of seg; head is pos when a lane's scan judged it.

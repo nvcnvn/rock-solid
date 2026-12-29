@@ -2,6 +2,7 @@ package disklog
 
 import (
 	"fmt"
+	"math/bits"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 )
@@ -129,4 +130,25 @@ func entryName(k EntryKind) string {
 		return names[k]
 	}
 	return fmt.Sprintf("kind %d", k)
+}
+
+func (l *Log) freeCount() uint32 {
+	n := 0
+	for _, w := range l.freeMap() {
+		n += bits.OnesCount64(w)
+	}
+	return uint32(n)
+}
+
+// firstFree is the lowest free segment no TRIM is discarding: a segment allocated again waits for
+// one issued, so a late discard cannot erase its new records.
+func (l *Log) firstFree() (uint32, bool) {
+	for w, bitsSet := range l.freeMap() {
+		for ; bitsSet != 0; bitsSet &= bitsSet - 1 {
+			if s := uint32(w*64 + bits.TrailingZeros64(bitsSet)); len(l.trims.issued) == 0 || !l.trimmed(s) {
+				return s, true
+			}
+		}
+	}
+	return 0, false
 }

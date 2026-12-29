@@ -143,13 +143,14 @@ func crashLanding(h *harness, landing string, seed uint64) {
 }
 
 // checkEveryAction recovers the crashed store, then rebuilds its index, checking the store's
-// invariants after each; it returns the recovered LSN, or the first violation.
+// invariants after each; it returns the recovered LSN, without the starts' own first records, or the first violation.
 func checkEveryAction(h *harness) (lsn uint64, err error) {
 	h.t.Helper()
 	h.catch = true
 	err = violated(func() {
 		h.recoverStore(disklog.ModeOpen)
-		lsn = h.acked
+		for lsn = h.recoveredLSN; lsn > 0 && len(h.records[h.recAt[lsn]].entries) == 0; lsn-- {
+		}
 		h.rebuild()
 	})
 	return lsn, err

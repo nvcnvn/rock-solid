@@ -64,9 +64,10 @@ type DeviceConfig struct {
 type DeviceOutput struct {
 	Actions []core.Action
 	Opened  *meta.OpenedDisk
-	// Headerless and Overwritten are, with Opened, the store's (chunkstore.Store).
+	// Headerless, Overwritten and Outranked are, with Opened, the store's (chunkstore.Store).
 	Headerless  uint64
 	Overwritten []disklog.LostAt
+	Outranked   []uint64
 	// Rereading is, once a start, the first log block the store waits to read again (chunkstore.Store.Rereading).
 	Rereading core.LBA
 	Failed    bool
@@ -392,7 +393,7 @@ func (d *Device) settle(ctx *core.Context, err error, out *DeviceOutput) {
 		blocks := d.st.Log().Superblock().DiskBlocks()
 		d.opened = meta.OpenedDisk{Device: d.cfg.Device, Log: d.log, Blocks: blocks,
 			Reserve: blocks - d.st.Room(), Class: d.cfg.Class, Loop: d.cfg.Loop}
-		out.Opened, out.Headerless, out.Overwritten = &d.opened, d.st.Headerless(), d.st.Overwritten()
+		out.Opened, out.Headerless, out.Overwritten, out.Outranked = &d.opened, d.st.Headerless(), d.st.Overwritten(), d.st.Outranked()
 		d.restarted = d.phase == recovering
 		d.phase = opened
 	case d.phase == recovering || d.phase == formatting:
