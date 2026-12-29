@@ -54,6 +54,7 @@ var noCalls = map[string]string{
 	"TestLoopsThatDialEachOtherAtAnyTimeKeepOrderAndHearEachOther":     "one-way messages, the last each way heard within a bound of the last break, which fails the run otherwise",
 	"TestTheFirstFlushFailedOnEverySeedKeepsTheFailureRule":            "each item's ticket awaited at the run's end, which fails it without an answer",
 	"TestEveryCallResentAfterARestartAnswersAsItsFirstSendDid":         "one mount's calls, each awaited at the run's end, which fails it without an answer",
+	"TestTheRestartRunReadsNoOldPageUnderTheLock":                      "two nodes' calls, each awaited within 5,000 steps before the next lock, which fails the run otherwise",
 	"TestUndoingADirectCallKeepsBothNodesBytesAndSizes":                "two mounts' calls, each awaited in turn, which fails the run without an answer",
 	"TestACallOnANameIsDoneOnceInEveryInterleaving":                    "one mount's call, run until it is answered, which fails it past 2,000 steps",
 	"TestACallOnANameIsDoneOnceWithACopyOfAnUnansweredTxn":             "one mount's call, run until it is answered, which fails it past 2,000 steps",
