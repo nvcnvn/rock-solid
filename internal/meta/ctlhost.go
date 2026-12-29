@@ -18,10 +18,13 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/raftshard"
 )
 
-// StepTimer is the timer a CtlHost steps its Control on, every StepInterval.
+// StepTimer is the timer a CtlHost steps its Control on, every StepInterval, and ActivationWait after a report of an activation no table
+// records, as the interval serves nobody until one does; what else is reported meanwhile goes into the same table.
 const (
 	StepTimer    core.TimerID = 0x63737470
 	StepInterval core.Tick    = 100_000
+
+	ActivationWait core.Tick = 10_000
 )
 
 // CtlHostOutput is what one call into a CtlHost hands its loop: actions, the sessions whose start
@@ -40,8 +43,8 @@ func (o *CtlHostOutput) Reset() {
 // CtlHost is one replica of the control-plane group and, while it leads with an entry of its term
 // applied, the Control beside it; one that cannot read the control record hands the lead on. It
 // takes the group's messages, the sharded API's Txns to the group, each storage node's report, session fetch and table fetch, its replicas' asks for new
-// intervals, and the chunkstore frames of replicas (reports, member timeouts, probe replies); it steps its Control every StepInterval and
-// after each answer, proposing what the Control asks, and sends the nodes that reported the
+// intervals, and the chunkstore frames of replicas (reports, member timeouts, probe replies); it steps its Control every StepInterval, soon
+// after a new activation (ActivationWait) and after each answer, proposing what the Control asks, and sends the nodes that reported the
 // placement tables and session tables the Control hands out, a session table pushed with token 0.
 // Without a Control it answers a node's report or fetch with the leader it knows. It renews its
 // loop's leases with the loop of every other replica of its configuration, as a storage replica
@@ -261,7 +264,7 @@ func (h *CtlHost) start(ctx *core.Context, out *CtlHostOutput) error {
 	h.leases.id = h.cfg.Raft.Seed << 32
 	h.cfg = Config{}
 	h.shard.Start(ctx, &h.sout)
-	h.arm(ctx, out)
+	h.arm(ctx, StepInterval, out)
 	h.armLeases(ctx, out)
 	return nil
 }
@@ -326,11 +329,14 @@ func (h *CtlHost) OnEvent(ctx *core.Context, ev *core.Event, out *CtlHostOutput)
 		h.leaseMsg(ctx, ev, out)
 	case ev.Kind == core.EvNetRecv && h.ctl != nil:
 		out.Actions = h.ctl.OnEvent(ctx, ev, out.Actions)
+		if h.stepAt > ctx.Now+ActivationWait && h.ctl.unrecorded() {
+			h.arm(ctx, ActivationWait, out)
+		}
 	case ev.Kind == core.EvNetRecv:
 		free(ctx, &ev.Msg)
 	case ev.Kind == core.EvTimer && ev.Timer == StepTimer:
 		if ctx.Now >= h.stepAt {
-			h.arm(ctx, out)
+			h.arm(ctx, StepInterval, out)
 			h.hearing(ctx)
 			h.fail(h.disk.Retry(ctx, &h.lout), out)
 			if h.cp.pieceWait {
@@ -363,8 +369,8 @@ func (h *CtlHost) OnEvent(ctx *core.Context, ev *core.Event, out *CtlHostOutput)
 	h.after(ctx, out)
 }
 
-func (h *CtlHost) arm(ctx *core.Context, out *CtlHostOutput) {
-	h.stepAt = ctx.Now + StepInterval
+func (h *CtlHost) arm(ctx *core.Context, in core.Tick, out *CtlHostOutput) {
+	h.stepAt = ctx.Now + in
 	out.Actions = append(out.Actions, core.Action{Kind: core.ActSetTimer, Timer: StepTimer, At: h.stepAt})
 }
 

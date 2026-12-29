@@ -246,7 +246,8 @@ func (c *Control) Heartbeat(now core.Tick, nr *NodeReport, out *ControlOutput) e
 // OnEvent hands the failure detector a disk's heartbeat, a primary's member_timeout report, a
 // probe's answer or its timer, and returns the probes and timers it asks for. The heartbeat of a
 // disk on a node not heard from within node_down_after, or whose release is below the format
-// level, is dropped, so the disk is never marked up.
+// level, is dropped, so the disk is never marked up. The activations in it count, unless the release is known to be below:
+// every up member persisted what they name, whoever carries them, and a new leader has heard no node yet.
 func (c *Control) OnEvent(ctx *core.Context, ev *core.Event, out []core.Action) []core.Action {
 	c.begin(ctx.Now)
 	t := lease.Time{Boot: ctx.Now, Raw: ctx.Raw}
@@ -258,6 +259,10 @@ func (c *Control) OnEvent(ctx *core.Context, ev *core.Event, out []core.Action) 
 		frame, data := chunkstore.Frame(ctx.Pool, &ev.Msg)
 		if k, err := chunkstore.Peek(frame); err == nil && k == chunkstore.KindReport {
 			if !c.reporting(ev.Peer.Node) {
+				below := func(n nodeState) bool { return n.id == ev.Peer.Node && n.release < c.format }
+				if !slices.ContainsFunc(c.nodes, below) && !slices.ContainsFunc(c.refused, below) && chunkstore.DecodeReport(frame, data, &c.rep) == nil {
+					c.acts = append(c.acts, c.rep.Activations...)
+				}
 				if ev.Msg.Buf != core.NoBuf {
 					ctx.Pool.Free(ev.Msg.Buf)
 				}
@@ -276,6 +281,14 @@ func (c *Control) OnEvent(ctx *core.Context, ev *core.Event, out []core.Action) 
 // reporting is whether node was heard from within node_down_after at a release at the format level.
 func (c *Control) reporting(node uint32) bool {
 	return slices.ContainsFunc(c.nodes, func(n nodeState) bool { return n.id == node && n.release >= c.format })
+}
+
+// unrecorded is whether a reported activation awaits a table and no commit is in flight, whose answer steps the Control anyway.
+func (c *Control) unrecorded() bool {
+	return c.pending == nil && slices.ContainsFunc(c.table.Reported(nil, c.acts), func(a chunkstore.PGInterval) bool {
+		e := c.table.Entry(a.PG)
+		return e != nil && e.Activated < a.Interval && a.Interval <= e.Interval
+	})
 }
 
 // Asked takes a replica's asks for new intervals from node, dropped unless node was heard from at the format level.
