@@ -476,7 +476,7 @@ keepbuf/neg-entry-no-ctime	fsclient.entryNoCtime	TestPlantedKeptBufferBugsBreakT
 keepbuf/neg-entry-no-end	fsclient.entryNoEnd	TestPlantedKeptBufferBugsFailTheAdoptionRun
 keepbuf/neg-flush-new-session	fsclient.endedKept	TestPlantedKeptBufferBugsBreakTheirScripts
 keepbuf/neg-flush-unsettled	fsclient.noIncFence	TestAMountFlushesKeptBytesOnlyOnceItsPredecessorIsFenced
-keepbuf/neg-giveup-keeps-generation	open	Write-back buffers that outlive the daemon
+keepbuf/neg-giveup-keeps-generation	open	A holder that restarts a daemon at once
 keepbuf/neg-late-ask-cuts	fsclient.lateAskCuts	TestPlantedTruncateBugsFailTheTruncateRun
 keepbuf/neg-leave-keeps-generation	fsclient.leftKeepsGeneration	TestAKeptBufferOfAnEndedSessionIsDroppedAndTold
 keepbuf/neg-no-generation	fsclient.anyGeneration	TestPlantedKeptBufferBugsFailTheAdoptionRun

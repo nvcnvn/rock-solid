@@ -3,9 +3,8 @@
 
   calls short|lapse OUT...   read fsstress -v outputs and fail on a call a restart must not fail. Each process works in
                              a directory of its own on names it never uses twice, so no create finds its name taken, no
-                             call on a file it holds finds it missing, and none loses its connection. EIO is owed only
-                             by a call on file data, whose writes a kill lost; past the lease (lapse) any call may take
-                             it, and what a process then holds is unknown to it, so a missing file is let pass after one.
+                             call on a file it holds finds it missing, and none loses its connection. No call may take EIO,
+                             as no kill loses a write, but past the lease (lapse) any may, and what a process then holds is unknown to it, so a missing file is let pass after one.
                              No call of root on a volume with room fails with ENOSPC, EROFS or EACCES, and some writes
                              must have worked
   commits CHECK DIR MIN [STALE]   read check.sql's output and pgbench's logs (seen.<run>.*, in DIR) and fail on a
@@ -18,8 +17,8 @@
   late FILE OTHER S PIDFILE STORAGEPID EXPLAIN LOG CASE...
                              the CASEs of what a file operation promised, looked at in OTHER, FILE on another node, after
                              a crash, each printed as pass or fail, or void when no crash met what the case is there
-                             for. It kills the daemon of PIDFILE, making S.killed<n> and waiting for
-                             S.go<n>; to have a call in flight at the kill it stops the storage node of STORAGEPID.
+                             for. It kills the daemon of PIDFILE, making S.killed<n>, not empty to ask that the
+                             successor come only past the session's lease, as then it keeps no write, and waiting for S.go<n>; to have a call in flight at the kill it stops the storage node of STORAGEPID.
       late-truncate, late-rename   one that returned 0 before a crash, and one in flight at a crash that did not take
                              effect before it and returned 0 after, are done on the other node
       late-twice             a mkdir, a link, a rename, an unlink and a rmdir that the store did before the crash, unanswered,
@@ -66,8 +65,9 @@ def calls(away, outs):
                 wrote += op in WRITES
                 continue
             seen[op, e] += 1
-            if e == errno.EIO and op in NAMES:
-                unsure.add(proc)
+            if e == errno.EIO:
+                if op in NAMES:
+                    unsure.add(proc)
                 if away == "lapse":
                     continue
             elif e == errno.ENOENT and proc not in unsure or e == errno.EEXIST and op in MAKES or e in GONE or e in NEVER:
@@ -188,11 +188,13 @@ def late(path, other, s, pidfile, storage, explain, log, *cases):
     def send(pidfile, sig):
         os.kill(int(open(pidfile).read()), sig)
 
-    def adopted():
+    def adopted(lapse=False):
         """Waits until the killed daemon's successor serves the mount, and returns how many requests the kernel resent."""
         nonlocal n
         n += 1
-        open(f"{s}.killed{n}", "w").close()
+        with open(f"{s}.new", "w") as f:
+            f.write("lapse" if lapse else "")
+        os.rename(f"{s}.new", f"{s}.killed{n}")
         while not os.path.exists(f"{s}.go{n}"):
             # The run was cut off, its directory removed.
             if not os.path.isdir(os.path.dirname(s)):
@@ -201,9 +203,9 @@ def late(path, other, s, pidfile, storage, explain, log, *cases):
         lines = [l for l in open(log, errors="replace") if " adopted at " in l]
         return int(re.search(r"resent requests: (\d+)", lines[-1])[1])
 
-    def kill():
+    def kill(lapse=False):
         send(pidfile, signal.SIGKILL)
-        return adopted()
+        return adopted(lapse)
 
     def stack(tid):
         try:
@@ -298,7 +300,7 @@ def late(path, other, s, pidfile, storage, explain, log, *cases):
             f = f".{case}{i}"
             fd = buffered(f)
             os.pwrite(fd, new, block * 8192)
-            kill()
+            kill(lapse=True)
             if not there(f, block):
                 return f, fd
             os.close(fd)
@@ -378,7 +380,7 @@ def late(path, other, s, pidfile, storage, explain, log, *cases):
                 os.pwrite(fd, new, 0)
                 if sync:
                     sync(fd)
-                kill()
+                kill(lapse=True)
                 kept, caught = there(f, 0), not there(beside, 0)
                 if caught or not kept:
                     break
@@ -454,11 +456,11 @@ def selftest():
             with open(f"{d}/out", "w") as f:
                 f.write("".join(l + "\n" for l in lines))
             return [f"{d}/out"]
-        good = ["0/1: creat f0 x:0 0 0", "0/1: creat add id=0,parent=-1", "0/2: unlink - no file", "1/4: rename(EXCHANGE) d1/f2 to f3 0", "0/3: fsync f0 5", "0/4: write f0 [1,2] 0"]
+        good = ["0/1: creat f0 x:0 0 0", "0/1: creat add id=0,parent=-1", "0/2: unlink - no file", "1/4: rename(EXCHANGE) d1/f2 to f3 0", "0/3: fsync f0 0", "0/4: write f0 [1,2] 0"]
         for away, lines, want in [
             ("short", good, 0), ("short", ["io_uring isn't supported by kernel"], 1),
             ("lapse", good + ["0/5: creat f1 x:0 17 0"], 1), ("short", good + ["0/5: mkdir d1 17"], 1), ("short", good + ["0/5: rename(NOREPLACE) f0 to d1/f2 2"], 1),
-            ("short", good + ["0/5: symlink d1/l2 2"], 1), ("short", good + ["0/5: unlink f0 5"], 1), ("lapse", good + ["0/5: unlink f0 5", "0/6: unlink f0 2"], 0),
+            ("short", good + ["0/5: symlink d1/l2 2"], 1), ("short", good + ["0/5: unlink f0 5"], 1), ("short", good + ["0/5: fsync f0 5"], 1), ("lapse", good + ["0/5: fsync f0 5"], 0), ("lapse", good + ["0/5: unlink f0 5", "0/6: unlink f0 2"], 0),
             ("lapse", good + ["1/5: unlink f0 5", "0/6: unlink f0 2"], 1), ("short", good + ["0/5: write f0 [1,2] 28"], 1), ("lapse", good + ["0/5: creat f1 x:0 13 0"], 1),
             ("short", good[:-1], 1), ("lapse", good[:-1] + ["0/3: write f0 [1,2] 5"], 1), ("lapse", good + ["0/5: write f0 [1,2] 107"], 1),
         ]:

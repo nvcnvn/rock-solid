@@ -136,7 +136,7 @@ A host that restarts the daemon at once would renew the session each time, and n
 - **It drops all files, not one,** as no start can tell which buffer killed the last one.
 - **It drops them as a session left does:** one state write tells of the losses and names a new generation, before it looks at a buffer (`ci-giveup`, `neg-giveup-keeps-generation`).
 
-It is built together with the first holder that restarts so fast, systemd's descriptor store, for which the daemon has no code.
+It is built together with the first holder that restarts so fast, systemd's descriptor store, for which the daemon has no code ([the item](../checklist/later.md#phase-6)).
 
 ## What it costs
 

@@ -3,10 +3,12 @@
 # Each uses volume 1 on two mounts of two client nodes whose descriptors a holder keeps. A daemon is killed with
 # kill -9 every few seconds and its successor must adopt the mount, which must then answer a create, an fsync and
 # a read within 90 s. A `short` kill's successor starts within a second, a `lapse` kill's after 25 s, past the
-# session's lease of 20 s, where calls may fail with EIO. A round runs both, KILLS_SECONDS (60) of each, and
-# KILLS_ROUNDS (1) rounds make a run; with 0 only the late-* cases run, in a minute. A phase none of whose kills met a
+# session's lease of 20 s, where calls may fail with EIO. A short kill loses no answered write, as the successor takes over
+# its predecessor's buffers (docs/design/kept-buffers.md): one that does fails its phase. A lapse kill loses them. A round runs both, KILLS_SECONDS (60) of each, and
+# KILLS_ROUNDS (1) rounds make a run; with 0 only the late-* cases run, in a minute, or six of pgbench-kills', whose losses each take a lapse. A phase none of whose kills met a
 # call in flight, by the count of requests the kernel resent to the successors, or with too few kills, proves nothing
-# and fails; one that is there for lost writes, with kills_lost set, fails instead when no kill lost one.
+# and fails; one that is there for lost writes, with kills_lost set, fails instead when no kill lost one, and one that
+# is there for kept ones, with kills_kept set, when no kill left any.
 # KILLS_STRACE=1 keeps, with a failed round of pgbench-kills, the time of each write and fsync of the server's
 # processes; a page's first 8 bytes are its LSN. What a page that posix-kills-stale.py proves to be a fault of PostgreSQL's
 # explains fails no round and is counted, everything else does. KILLS_KEEP=1 keeps the logs of the rounds that pass too.
@@ -40,7 +42,8 @@ kill_daemon() {
 	sudo kill -KILL "$(cat "$work/pids/$(tr / _ <<<"$1")")" 2>/dev/null || { echo "the daemon of $1 was gone before its kill" >>"$work/kills.bad"; return 1; }
 }
 
-# next_daemon starts the successor of mount $1's killed daemon and waits until it adopted the mount and that answers.
+# next_daemon starts the successor of mount $1's killed daemon and waits until it adopted the mount and that answers. After
+# a `lapse`, as $2 says, what the successor says it takes over is lost: it drops that once it learns that the session ended.
 next_daemon() {
 	local before p i met
 	before=$(adoptions "$1")
@@ -51,15 +54,17 @@ next_daemon() {
 	[ "$(adoptions "$1")" -gt "$before" ] || { echo "no successor adopted $1" >>"$work/kills.bad"; return 1; }
 	! running $p || { echo "$1 answers no call 90 s after its adoption" >>"$work/kills.bad"; return 1; }
 	wait $p || { echo "$1 failed a create, fsync or read after its adoption: $(tail -1 "$work/kills.probe")" >>"$work/kills.bad"; return 1; }
-	met=$(grep ' adopted at ' "$(daemon_log "$1")" | tail -1 | sed -n 's/.*, resent requests: \([0-9]*\), open files whose writes the crash lost: \([0-9]*\)$/\1 \2/p')
-	[ -n "$met" ] || { echo "the daemon's line of an adopted mount does not say what the kernel resent and the crash lost" >>"$work/kills.bad"; return 1; }
+	met=$(grep ' adopted at ' "$(daemon_log "$1")" | tail -1 | sed -n 's/.*, resent requests: \([0-9]*\), open files whose writes the crash lost: \([0-9]*\), files whose unsaved writes it takes over: \([0-9]*\)$/\1 \2 \3/p')
+	[ -n "$met" ] || { echo "the daemon's line of an adopted mount does not say what the kernel resent, the crash lost and the successor kept" >>"$work/kills.bad"; return 1; }
+	[ "${2:-}" != lapse ] || met=$(awk '{print $1, $2 + $3, 0}' <<<"$met")
 	echo "$met" >>"$work/kills.met"
 }
 
-# kills_that prints how many kills of the phase met a call in flight (1) or lost an open file's unsaved writes (2).
+# kills_that prints how many kills of the phase met a call in flight (1), lost an open file's unsaved writes (2) or left some
+# to the successor (3).
 kills_that() { awk -v c="$1" '$c > 0 {n++} END {print n + 0}' "$work/kills.met"; }
 # kills_short tells whether the phase has fewer than $1 kills yet, or none that did what the phase is there for.
-kills_short() { [ "$(wc -l <"$work/kills.met")" -lt "$1" ] || [ "$(kills_that $((${kills_lost:-0} + 1)))" = 0 ]; }
+kills_short() { [ "$(wc -l <"$work/kills.met")" -lt "$1" ] || [ "$(kills_that $((1 + ${kills_lost:-0} + 2 * ${kills_kept:-0})))" = 0 ]; }
 
 # kill_loop kills the daemon of mount $1 again and again for $3 s, `short` or `lapse` as $2 says. A phase whose load
 # goes on until its kills end names the kills it needs as $4 and goes on for as long again while it is kills_short; the
@@ -74,29 +79,31 @@ kill_loop() {
 		[ $# = 0 ] || "$@" $last || return 0
 		kill_daemon "$mnt" || return 0
 		if [ "$away" = lapse ]; then sleep $LAPSE; else sleep 0.$((RANDOM % 10)); fi
-		next_daemon "$mnt" || return 0
+		next_daemon "$mnt" "$away" || return 0
 	done
 }
 
 kills_begin() { rm -f "$work"/kills.{bad,met,probe} && touch "$work"/kills.{bad,met,probe}; }
-# kills_end records what the phase's kills did, as case $1:kills, which fails under $2 kills.
+# kills_end records what the phase's kills did, as case $1:kills, which fails under $2 kills, and with ${3:-} `short`, as $1:lost, a kill
+# that lost a write.
 kills_end() {
 	local all
 	all=$(wc -l <"$work/kills.met")
-	echo "   $1: $all kills adopted, $(kills_that 1) met a call in flight, $(awk '{n += $1} END {print n + 0}' "$work/kills.met") calls resent; $(kills_that 2) lost unsaved writes of an open file"
+	echo "   $1: $all kills adopted, $(kills_that 1) met a call in flight, $(awk '{n += $1} END {print n + 0}' "$work/kills.met") calls resent; $(kills_that 2) lost unsaved writes of an open file, $(kills_that 3) left some to the successor"
+	[ "${3:-}" != short ] || [ "$(kills_that 2)" = 0 ] || case_result "$1:lost" fail "$(kills_that 2) kills lost answered writes, though the successor came within the lease"
 	if [ -s "$work/kills.bad" ]; then
 		case_result "$1:kills" fail "$(paste -s -d';' "$work/kills.bad")"
 	elif [ "$all" -lt "$2" ]; then
 		case_result "$1:kills" fail "$all kills, too few to show anything: want $2"
 	elif kills_short 0; then
-		case_result "$1:kills" fail "no kill $([ -n "${kills_lost:-}" ] && echo "lost a write" || echo "met a call in flight")"
+		case_result "$1:kills" fail "no kill $([ -n "${kills_lost:-}" ] && echo "lost a write" || { [ -n "${kills_kept:-}" ] && echo "left a write to the successor"; } || echo "met a call in flight")"
 	else
 		case_result "$1:kills" pass
 	fi
 }
 
 # run_late runs posix-kills.py's cases $2... of suite $1, as $1:late-*: what a file operation promised, looked at from
-# the other node after one kill at the moment that would break it. They need no luck. One whose crash met nothing fails
+# the other node after one kill at the moment that would break it. They need no luck. A kill file that is not empty asks for a lapse. One whose crash met nothing fails
 # as $1:late-*:void, which is no loss.
 run_late() {
 	local suite=$1 p n=1 r k why key
@@ -109,6 +116,7 @@ run_late() {
 	p=$!
 	while running $p; do
 		if [ -e "$work/late.killed$n" ]; then
+			[ ! -s "$work/late.killed$n" ] || sleep $LAPSE
 			next_daemon "$work/kills-a" || true
 			sudo touch "$work/late.go$n"
 			n=$((n + 1))
@@ -148,7 +156,7 @@ run_fsstress-kills() {
 			kill_loop "$b" $away "$secs" &
 			wait $p $! || true
 			for ((i = 0; i < 180; i++)); do running "${pids[@]}" || break; sleep 1; done
-			kills_end $key $(($([ $away = short ] && echo "$secs / 12" || echo 0) + 1))
+			kills_kept=$([ $away = lapse ] || echo 1) kills_end $key $(($([ $away = short ] && echo "$secs / 12" || echo 0) + 1)) $away
 			for p in "${pids[@]}"; do
 				! running "$p" || { case_result "$key:end" fail "a call of fsstress never returned" && return; }
 				wait "$p" || case_result "$key:exit" fail "fsstress exited $?"
@@ -340,7 +348,7 @@ pg_stale() {
 
 # pg_round loads a new database while the command $3... does the round's harm, kills the server, starts it on the other
 # mount, whose node cached none of it, and checks there what pgbench saw commit, as case pgbench-kills:$1. The harm
-# must kill the daemon $2 times; with pg_rate set the load is that of pg_marks too. It fails only where the next round
+# must kill the daemon $2 times; with kills_kept set no fsync and no read of the server may fail; with pg_rate set the load is that of pg_marks too. It fails only where the next round
 # could not run either.
 pg_round() {
 	local key=pgbench-kills:$1 need=$2 load from counts rc=0
@@ -362,7 +370,7 @@ pg_round() {
 		sleep 0.5
 	done
 	pg_kill
-	[ "$need" = 0 ] || kills_end "$key" "$need"
+	[ "$need" = 0 ] || kills_end "$key" "$need" ${kills_kept:+short}
 	echo 3 | sudo tee /proc/sys/vm/drop_caches >/dev/null
 	pgmnt=$([ "$pgmnt" = "$work/kills-a" ] && echo "$work/kills-b" || echo "$work/kills-a")
 	counts="count: $key round $round, kills $(wc -l <"$work/kills.met"), that lost writes $(kills_that 2), rows gone before the server's kill $(awk '{print $NF}' "$work/pg-live.out")"
@@ -393,6 +401,7 @@ pg_round() {
 	fi
 	tail -n +"$((from + 1))" "$work/pg.log" >"$work/pg-round.log"
 	echo "$counts, after recovery $(pg_sql -c "$gone_sql"), panics $(grep -c 'PANIC: ' "$work/pg-round.log" || true), recoveries that ended the server $(grep -c 'shutting down due to startup process failure' "$work/pg-round.log" || true), pages PostgreSQL left stale $(grep -cs '^stale ' "$work/pg-stale.out" || true)"
+	[ -z "${kills_kept:-}" ] || ! grep -q 'PANIC: \|Input/output error' "$work/pg-round.log" || case_result "$key:errors" fail "$(grep -m1 'PANIC: \|Input/output error' "$work/pg-round.log" | cut -c1-200)"
 	[ -z "${pg_rate:-}" ] || python3 "$root/scripts/posix-kills.py" windows "$work/pg-round.log" "$work/seen"
 	echo "   $key: PostgreSQL panicked $(grep -c 'PANIC: ' "$work/pg-round.log" || true) times, failed $(grep -c 'could not read.*Input/output error' "$work/pg-round.log" || true) reads with EIO"
 	grep -E 'PANIC: |Input/output error|failed to add tuple|invalid max offset' "$work/pg-round.log" | cut -c1-200 | head -12 || true
@@ -484,11 +493,11 @@ SELECT 'history', replace(trim(filler), '/', ' ') FROM pgbench_history;
 END
 	run_late pgbench-kills late-synced late-fsync late-dsync late-size late-held late-read late-read-open
 	# A daemon phase can miss a bug that depends on the moment of the kill, so a round has three; the late cases miss none
-	# of the known ways. In daemon-apart commits go on while the loss of another file is told.
+	# of the known ways. In daemon-apart commits go on while the loss of another file is told, which takes a lapse.
 	for ((round = 1; round <= ${KILLS_ROUNDS:-1}; round++)); do
 		pg_kept update server 0 sleep $((secs / 4)) &&
-			pg_kept update daemon-update "$few" kill_pg short "$secs" "$few" && pg_kept insert daemon-insert "$few" kill_pg short "$secs" "$few" &&
-			pg_kept update daemon-update "$few" kill_pg short "$secs" "$few" && kills_lost=1 pg_rate=100 pg_kept update daemon-apart "$few" kill_told short "$secs" "$few" &&
+			kills_kept=1 pg_kept update daemon-update "$few" kill_pg short "$secs" "$few" && kills_kept=1 pg_kept insert daemon-insert "$few" kill_pg short "$secs" "$few" &&
+			kills_kept=1 pg_kept update daemon-update "$few" kill_pg short "$secs" "$few" && kills_lost=1 pg_rate=100 pg_kept update daemon-apart 1 kill_told lapse "$secs" 1 &&
 			pg_kept update lapse 1 kill_pg lapse "$secs" 1 && pg_kept update both 1 kill_both || break
 	done
 }
