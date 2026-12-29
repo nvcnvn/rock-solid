@@ -76,3 +76,110 @@ func TestAWriteOneStartDidNotSeeIsNotWrittenOver(t *testing.T) {
 		})
 	}
 }
+
+// Nothing is lost with what these segments hold, so the log opens them: a write goes there and is kept.
+func TestASecondLookThatFindsNothingLostLetsTheLogGoOn(t *testing.T) {
+	block := func(h *harness, seg, b uint32, seq uint64, entries []disklog.Entry) []byte {
+		img, err := disklog.AppendHeader(nil, disklog.Record{Place: disklog.Place{LogID: testLogID, Seq: seq, Offset: b}, LSN: 2, Durable: 1}, entries, make([]uint32, len(entries)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return img
+	}
+	write := func(h *harness) []disklog.Entry { return []disklog.Entry{h.chunkWrite(2, 0, 1, 2).Entry} }
+	for _, c := range []struct {
+		name string
+		hold func(h *harness, seg uint32) (block1, block2 []byte)
+	}{
+		{"another log's record", func(h *harness, seg uint32) ([]byte, []byte) {
+			img := block(h, seg, 1, 9, write(h))
+			other, err := disklog.AppendHeader(nil, disklog.Record{Place: disklog.Place{LogID: testLogID + 1, Seq: 9, Offset: 1}, LSN: 2, Durable: 1}, write(h), make([]uint32, 1))
+			if err != nil || len(other) != len(img) {
+				t.Fatal(err)
+			}
+			return other, nil
+		}},
+		{"a record of an earlier use", func(h *harness, seg uint32) ([]byte, []byte) { return block(h, seg, 1, 1, write(h)), nil }},
+		{"a record meant for another block", func(h *harness, seg uint32) ([]byte, []byte) { return block(h, seg, 2, 9, write(h)), nil }},
+		{"a header that landed in part", func(h *harness, seg uint32) ([]byte, []byte) {
+			img := block(h, seg, 1, 9, write(h))
+			for i := 40; i < 1200; i++ {
+				img[i] ^= 0x5a
+			}
+			return img, nil
+		}},
+		{"a start's empty record", func(h *harness, seg uint32) ([]byte, []byte) { return block(h, seg, 1, 9, nil), nil }},
+	} {
+		t.Run(c.name, func(t *testing.T) { h := secondLookAt(t, c.hold); h.goesOn() })
+	}
+	t.Run("blocks that fail their read", func(t *testing.T) {
+		h := secondLookAt(t, func(h *harness, seg uint32) ([]byte, []byte) { return block(h, seg, 1, 9, write(h)), nil })
+		h.failReads(h.geo.LBA(h.lowestFree(), 1))
+		h.goesOn()
+	})
+	t.Run("but a write behind a start's empty record stops it", func(t *testing.T) {
+		h := secondLookAt(t, func(h *harness, seg uint32) ([]byte, []byte) {
+			return block(h, seg, 1, 9, nil), block(h, seg, 2, 9, write(h))
+		})
+		h.submit(disklog.Cold, h.chunkWrite(3, 0, 1, 3))
+		h.run()
+		if h.log.Err() == nil {
+			t.Error("the log wrote over an acknowledged write")
+		}
+	})
+}
+
+// lowestFree is the segment the log opens next.
+func (h *harness) lowestFree() uint32 {
+	for s := uint32(1); ; s++ {
+		if u, _ := h.log.Usage(s); u.State == disklog.SegmentFree {
+			return s
+		}
+	}
+}
+
+// secondLookAt is a disk with a checkpoint and a start, and blocks 1 and 2 of the segment it opens next as hold gives them, read as zeros by the start.
+func secondLookAt(t *testing.T, hold func(h *harness, seg uint32) (block1, block2 []byte)) *harness {
+	t.Helper()
+	h := slotHarness(t, core.BlocksPerChunk, 24, testConfig(0))
+	for v := range uint32(3) {
+		h.put(disklog.Hot, h.chunkWrite(20+v, 0, 1, 1))
+		h.checkpointAll()
+	}
+	h.put(disklog.Hot, h.chunkWrite(1, 0, 1, 1))
+	seg := h.lowestFree()
+	h.crashLanding()
+	h.reopen()
+	one, two := hold(h, seg)
+	h.disk.Put(h.geo.LBA(seg, 1), one)
+	if two != nil {
+		h.disk.Put(h.geo.LBA(seg, 2), two)
+	}
+	return h
+}
+
+func (h *harness) goesOn() {
+	h.t.Helper()
+	seg := h.lowestFree()
+	h.put(disklog.Cold, h.chunkWrite(3, 0, 1, 3))
+	if h.log.Err() != nil || h.laneOpen("cold") != seg {
+		h.t.Fatalf("the cold lane is in segment %d, not %d: %v", h.laneOpen("cold"), seg, h.log.Err())
+	}
+	h.crashLanding()
+	if res := h.recover(disklog.ModeOpen); res.err != nil || !res.holds(3) {
+		h.t.Errorf("an acknowledged write is gone: %v", res)
+	}
+}
+
+// A log is not closed, nor its buffers given back, while a second look is in flight.
+func TestALogDoesNotCloseUnderASecondLook(t *testing.T) {
+	h, _ := unseenSegment(t)
+	h.submit(disklog.Cold, h.chunkWrite(3, 0, 1, 3))
+	if err := h.log.Close(&h.ctx, &h.out); !errors.Is(err, disklog.ErrBusy) {
+		t.Fatalf("closed with a read in flight: %v", err)
+	}
+	h.run()
+	if err := h.log.Close(&h.ctx, &h.out); err != nil {
+		t.Fatal(err)
+	}
+}
