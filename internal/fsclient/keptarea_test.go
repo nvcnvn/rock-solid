@@ -45,6 +45,8 @@ type area struct {
 	// each pass then writes before its replies, as Mount.Flush does.
 	point func()
 	state *keptState
+	// noted, fell and rose are called, if set, after each store, at a daemon's death and as its successor starts.
+	noted, fell, rose func()
 	// gen is the generation entries are set under, gens each one's, and last the highest ever drawn.
 	gen, last uint64
 	gens      map[uint32]uint64
@@ -132,6 +134,9 @@ func (a *area) current() {
 func (a *area) note(s string) {
 	if !a.quiet {
 		a.log = append(a.log, s)
+	}
+	if a.noted != nil {
+		a.noted()
 	}
 }
 
