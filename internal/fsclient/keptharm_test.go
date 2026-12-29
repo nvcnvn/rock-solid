@@ -365,3 +365,34 @@ func TestADrainWhoseReadFailsLeavesTheEntryAsTheMachinesClaim(t *testing.T) {
 		t.Errorf("the machine claims the size up to %d, its entry %+v", n.written, e)
 	}
 }
+
+// A close that returned leaves no byte to land, though it failed, as another node may write those bytes from then on: state in,
+// a buffered write and the successor of the daemon that took it; events, the metadata answers no read until its FLUSH has
+// returned, another node writes the same bytes, and the RELEASE follows; state out, the other node's bytes.
+func TestAFailedCloseAfterARestartLeavesNoWriteToLandOverAnotherNodes(t *testing.T) {
+	f := keptFile(t, 100)
+	h := f.c.h
+	f.write(0, 100)
+	h.takeOver(f.c.a.stateNow(), h.m.cfg.Session)
+	h.held = true
+	flush := h.sync(fuseproto.OpFlush, f.ino, f.fhs[0])
+	for !h.answered(flush) {
+		if len(h.reads)+len(h.chunks) == 0 {
+			t.Fatal("the close waits for nothing")
+		}
+		h.chunksLand()
+		for len(h.reads) > 0 {
+			rd := h.reads[0]
+			h.reads = h.reads[1:]
+			h.m.ReadFailed(&h.ctx, rd.Token, &h.out)
+		}
+		h.serve()
+	}
+	h.held = false
+	other := pattern(100)
+	copy(h.data[f.ino], other)
+	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: f.ino, Fh: f.fhs[0], Flags: rdwr}))
+	if got := h.data[f.ino][:100]; !bytes.Equal(got, other) {
+		t.Fatalf("the closed file's write landed over another node's: %q", got[:4])
+	}
+}

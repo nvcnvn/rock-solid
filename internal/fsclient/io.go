@@ -862,6 +862,8 @@ func (m *Machine) drain(o *op, out *Output) {
 // does, after the bytes landed: another node that cached the file finds them only by it, and the
 // writer may never send another commit. The FLUSH of a handle opened read-only commits nothing, as its
 // process wrote nothing through it: a reader's close waits for no writer's, whose commit may wait for a purge.
+// Buffered bytes land before the attributes are read: a close that this read fails has returned, and another node may write
+// over them from then on.
 func (m *Machine) commit(o *op, out *Output) {
 	ino := o.req.NodeID
 	n := m.nodes[ino]
@@ -891,6 +893,9 @@ func (m *Machine) commit(o *op, out *Output) {
 			n.lastWrite = o.now
 		}
 		if o.again || n.attr.Mode == 0 {
+			if o.step = 0; !m.flush(o, n, out) {
+				return
+			}
 			m.get(o, 0, ino, meta.InodeAttr, nil, out)
 			o.fetch = m.seq
 			m.purge(o, ino, false, out)
