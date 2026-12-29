@@ -3,7 +3,7 @@
 path	steps	durable_steps
 compare/pathcost-check	11	1
 compare/pathcost-flip	13	2
-epoch/pathcost-down	4	2
+epoch/pathcost-down	8	3
 epoch/pathcost-write	6	3
 purge/pathcost-unlink	7	4
 purge/pathcost-unlink-crash	9	4

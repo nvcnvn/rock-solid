@@ -220,6 +220,16 @@ PrimDisk(p, i) == IF NoneUp(p, i) THEN 0 ELSE FirstUp(p, i)
 PrimNode(p, i) == IF NoneUp(p, i) THEN 0 ELSE dnode[FirstUp(p, i)]
 IvAt(n, p) == tbl[ep[n]][p].iv
 LaAt(n, p) == tbl[ep[n]][p].la
+
+\* An interval serves nobody until its primary holds a table that records it active: what no table records served nothing, whatever a
+\* disk forgot since (#587). ServeBeforeTable has it activate once every up member persisted its decision. A configuration's bounds
+\* leave few tables, so where InPlace holds the leader may record the interval in its newest table, which the primary holds, as that one
+\* activates: no table is added, and the one thing left out is what comes between the two. Configurations with "fold" and a spare table
+\* have that too, by ReportActive, Fold and Adopt. A trace has only those.
+InPlace == TRUE
+Recorded(n, p) == LaAt(n, p) = IvAt(n, p)
+RecordsNow(n) == InPlace /\ ep[n] = Len(tbl) /\ n \notin stale
+MayServe(n, p) == Recorded(n, p) \/ RecordsNow(n) \/ Bug("ServeBeforeTable")
 \* Table e names disk d in p from the older of its last activated interval (la)
 \* and its last recovered one (rc) on: peering of a later interval reaches the
 \* members since la, and recovery reads those since rc until an interval has
@@ -1078,12 +1088,9 @@ NewestOf(p, V, L) == Max({persIv[AnsDisk(d)][p] : d \in V} \cup {L})
 \* Whether version v of c, which peering of p over V, the members that vouch,
 \* keeps in table e with no source, was never served: no interval activated
 \* since v's own, or the decision that fixed v says so of itself. Intervals an
-\* operator gave up may have served it (GivenUpSaysNever). A primary serves before a
-\* table records its interval active, so a table that does not proves nothing
-\* (UnrecordedIsNever). Nor is it taken from a member that was up in an interval and
-\* persisted no decision as new: that shows here that the interval never activated,
-\* but a disk may forget its newest decision without a word (#587), which this spec
-\* has no step for, and an acknowledged write would go.
+\* operator gave up may have served it (GivenUpSaysNever). UnrecordedIsNever takes
+\* it from a table that records no such interval active, too, which only
+\* a primary that waits for that table makes true (MayServe).
 NeverServed(e, p, V, L, c, v) ==
     LET LS == NewestOf(p, V, L)
     IN /\ ~Bug("KeptInDoubtForGood")
@@ -1282,7 +1289,7 @@ Degraded(p, k, c) == \E d \in UpIn(p, k) : Lacks(d, c)
 \* the members persisted their lists says nothing of what they hold. It activates
 \* and reports it on its next heartbeat. It activates only once its own records
 \* of p's kept versions are durable, so an OK it sends rests on one; the
-\* decision drops the rest, which no OK names.
+\* decision drops the rest, which no OK names. The table that records it is there by then, or changes with it (RecordsNow).
 Activated(n, p, k, K, ls) ==
     LET mine == {r \in pend : r.n = n /\ ChunkPG[r.c] = p}
         ok == {r \in mine : /\ r.v <= SettleTop(Gated(n, r.c), K[r.c])
@@ -1291,7 +1298,8 @@ Activated(n, p, k, K, ls) ==
     IN /\ ~\E r \in ownw' : r.n = n /\ ChunkPG[r.c] = p
        /\ pr' = [pr EXCEPT ![n][p] = [@ EXCEPT !.act = TRUE, !.srv = TRUE]]
        /\ act' = act \cup {[p |-> p, k |-> k, r |-> run[n]]}
-       /\ reports' = reports \cup {Rep(n, p, k)}
+       /\ tbl' = IF Recorded(n, p) \/ ~RecordsNow(n) \/ Bug("ServeBeforeTable") THEN tbl ELSE [tbl EXCEPT ![ep[n]][p].la = k]
+       /\ reports' = IF Bug("ServeBeforeTable") THEN reports \cup {Rep(n, p, k)} ELSE reports
        /\ pend' = pend \ mine
        /\ refd' = {r \in refd : ~(r.n = n /\ ChunkPG[r.c] = p)}
        /\ ackd' = ackd \cup {[c |-> r.c, v |-> r.v] : r \in ok}
@@ -1636,7 +1644,7 @@ PeerOn(n, p, J, P, U) ==
                                ELSE mrecv[d]]
                /\ Activated(n, p, k, K, lists)
                /\ UNCHANGED <<rot, fix, miss, persIv, drp, rdrp, ahd, ldrp, dbt, lost, gat>>
-          ELSE IF CanStall(n, p, k)
+          ELSE IF CanStall(n, p, k) \/ ~MayServe(n, p)
           THEN /\ PersistAll(P, p, k, lists, se, dk, FALSE)
                /\ reports' = IF Bug("ReportBeforeActivate") THEN reports \cup {Rep(n, p, k)}
                              ELSE reports
@@ -1644,11 +1652,11 @@ PeerOn(n, p, J, P, U) ==
                     mrecv' = [d \in Disk |-> IF d \in F
                                 THEN mrecv[d] \cup {[p |-> p, k |-> k, ent |-> lists[d], se |-> se[d], dk |-> dk, pin |-> LeftPinned(d, p)]}
                                 ELSE mrecv[d]]
-               /\ UNCHANGED <<pr, act, pend, refd, ackd, wst>>
+               /\ UNCHANGED <<tbl, pr, act, pend, refd, ackd, wst>>
           ELSE /\ PersistAll(P, p, k, lists, se, dk, TRUE)
                /\ Activated(n, p, k, K, lists)
                /\ UNCHANGED mrecv
-       /\ UNCHANGED <<rot, fix, ids, wm, tbl, ivs, plan, step, reqIv, recd, ep, dnode, ddisk, dhost, fmts, full, stale, run,
+       /\ UNCHANGED <<rot, fix, ids, wm, ivs, plan, step, reqIv, recd, ep, dnode, ddisk, dhost, fmts, full, stale, run,
                       dlog, rcv, failed, pin, known, sf, cf, rm, vers, sends, dmn, rw, clockVars, raftVars>>
 
 Peer(n, p) ==
@@ -1662,7 +1670,9 @@ Peer(n, p) ==
 \* that restarted since refuses the list, and the interval waits for the next,
 \* which it asked for as it restarted. With ListPastRestart it persists the list
 \* as decided. With ActivateWithoutFull, a member whose log is full is skipped.
-Activate(n, p) ==
+\* Once every up member has persisted the decision the primary reports it (serve FALSE), and activates when it holds the table that
+\* records the interval.
+Persisted(n, p, serve) ==
     LET k == IvAt(n, p)
         R == {d \in UpIn(p, k) : persIv[d][p] # k /\ ~(Bug("ActivateWithoutFull") /\ d \in full)}
         K == TheDec(n, p, k).kept
@@ -1679,13 +1689,23 @@ Activate(n, p) ==
        /\ "inflight" \in plan.f => \A d \in UpIn(p, k) : mrecv[d] = {}
        /\ \A d \in R : /\ dnode[d] # 0 /\ Running(dnode[d]) /\ IvAt(dnode[d], p) = k /\ d \notin full
                        /\ Heard(d, p, k) \/ Bug("ListPastRestart")
-       /\ PersistAll(R, p, k, lists, se, TheDec(n, p, k).dk, TRUE)
+       /\ PersistAll(R, p, k, lists, se, TheDec(n, p, k).dk, serve)
        /\ UNCHANGED ownw
-       /\ Activated(n, p, k, K, lists)
-       /\ dec' = (dec \ {TheDec(n, p, k)}) \cup {[TheDec(n, p, k) EXCEPT !.ol = OwnListed(PrimDisk(p, k), lists)]}
-       /\ UNCHANGED <<rot, fix, ids, wm, tbl, ivs, plan, step, reqIv, recd, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv,
+       /\ IF serve
+          THEN /\ MayServe(n, p)
+               /\ Activated(n, p, k, K, lists)
+               /\ dec' = (dec \ {TheDec(n, p, k)}) \cup {[TheDec(n, p, k) EXCEPT !.ol = OwnListed(PrimDisk(p, k), lists)]}
+          ELSE /\ "fold" \in Moves /\ TableRoom
+               /\ tbl[Len(tbl)][p].la < k
+               /\ Rep(n, p, k) \notin reports
+               /\ reports' = reports \cup {Rep(n, p, k)}
+               /\ UNCHANGED <<tbl, pr, act, pend, refd, ackd, wst, dec>>
+       /\ UNCHANGED <<rot, fix, ids, wm, ivs, plan, step, reqIv, recd, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv,
                       dlog, rcv, mrecv, failed, pv, pin, known, sf, cf, rm, vers, sends, dmn, bad, lsrc, leaseVars,
                       clockVars, raftVars>>
+
+Activate(n, p) == Persisted(n, p, TRUE)
+ReportActive(n, p) == Persisted(n, p, FALSE)
 
 \* A list a disk logs turns durable, or a restart loses it. With "inflight" the
 \* disk's node may hold a later table by then, even one that no longer names the
@@ -1755,11 +1775,14 @@ Candidates(p) == {d \in Mem(p, Cur(p)) : St(p, Cur(p), d) # "up" /\ dnode[d] # 0
 \* lost record waits for good with nothing an operator may do.
 Mute(p, d) == dnode[d] = 0 \/ ((p \in lost[d] \/ MissesDecision(Len(tbl), p, d)) /\ ~Bug("LostNotStopped"))
 
+\* Whether no table records p's current interval active: the leader has no other word of it.
+Unrecorded(p) == tbl[Len(tbl)][p].la # Cur(p) /\ ~\E a \in act : a.p = p /\ a.k = Cur(p)
+
 \* A PG is stopped when its current interval has not activated and an interval
 \* its peering needs has no member left but mute ones, or a disk it must hear
 \* (MustHear) is gone: only another give-up ends that wait.
 Stopped(p) ==
-    /\ ~\E a \in act : a.p = p /\ a.k = Cur(p)
+    /\ Unrecorded(p)
     /\ \/ \E i \in NeedIv(p, Cur(p), Len(tbl)) : \A d \in UpIn(p, i) : Mute(p, d)
        \/ \E d \in MustHear(Len(tbl), p) : dnode[d] = 0
 
@@ -1784,7 +1807,7 @@ Unfound(p) == UNION {x.unf : x \in {y \in ActDecs : y.p = p /\ y.k = Cur(p)}}
 GiveUpDrops(p) == IF Bug("GiveUpFound") THEN ChunksOf(p) ELSE Unfound(p)
 
 GiveUp(p, k) ==
-    LET open == ~\E a \in act : a.p = p /\ a.k = k
+    LET open == Unrecorded(p)
     IN /\ k = Cur(p)
        /\ Candidates(p) = {} \/ Bug("GiveUpWithCandidate")
        /\ \/ Stopped(p)
@@ -3659,7 +3682,7 @@ Repair ==
 Protocol ==
     \/ Reactive
     \/ \E n \in Node \ stale : \E e \in {ep[n] + 1, Len(tbl)} : Adopt(n, e)
-    \/ \E n \in Node, p \in PG : Peer(n, p) \/ Activate(n, p) \/ CounterOut(n, p) \/ AskNext(n, p) \/ RestartAsk(n, p)
+    \/ \E n \in Node, p \in PG : Peer(n, p) \/ ReportActive(n, p) \/ Activate(n, p) \/ CounterOut(n, p) \/ AskNext(n, p) \/ RestartAsk(n, p)
                                  \/ ReportRecovered(n, p)
     \/ \E d \in Disk : Persist(d) \/ FailFull(d)
     \/ \E n \in Node, p \in PG :
@@ -3855,11 +3878,14 @@ MergesOnKept ==
 
 \* 9. Table epochs, interval numbers and last activated intervals never go
 \* backwards (the node half is the action property Monotonic), and a table's
-\* last activated interval of a PG did activate.
+\* last activated interval of a PG did activate, or every up member persisted its decision, though one may have forgotten it since
+\* ("headergone").
 TablesForward ==
     \A e \in 1..Len(tbl), p \in PG :
        /\ e < Len(tbl) => tbl[e + 1][p].iv >= tbl[e][p].iv /\ tbl[e + 1][p].la >= tbl[e][p].la
-       /\ \E x \in act : x.p = p /\ x.k = tbl[e][p].la
+       /\ \/ \E x \in act : x.p = p /\ x.k = tbl[e][p].la
+          \/ /\ \E x \in reports : x.p = p /\ x.k = tbl[e][p].la
+             /\ "headergone" \in plan.f \/ \A d \in UpIn(p, tbl[e][p].la) : persIv[d][p] >= tbl[e][p].la
 Monotonic == [][\A n \in Node : ep'[n] >= ep[n]]_vars
 
 \* 10. A pair whose raw rates differ by up to 4%, with no pause, reboot,

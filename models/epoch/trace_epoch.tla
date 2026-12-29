@@ -23,6 +23,9 @@ VARIABLES line, healed, stayed, rdropped, reads
 \* [c, iv, m], as the disk was at the read line (Image), if it could serve it then
 \* (LeftServes).
 
+\* The code's primary reports an interval and serves it by a table that says so: no trace takes both in one step (InPlace).
+TInPlace == FALSE
+
 \* A version in a trace needs more than the 3 bits of epoch.tla's counter.
 TBase == 1048576
 TVer(k, n) == k * TBase + n
@@ -284,6 +287,12 @@ RotLine(l) ==
         S == IF Bad(MapOf(l.d, l.c)) # {} THEN MapOf(l.d, l.c) ELSE Held(l.d, l.c)
     IN IF l.need /\ dnode[l.d] # 0 /\ Bad(S) # {} THEN \E b \in Bad(S) : RotBlockOf(l.d, l.c, b, S) ELSE UNCHANGED vars
 
+\* l is the last up member's list of its interval to be durable, which its primary reports then: the trace has no line for the report.
+PersistsLast(l) ==
+    /\ \A d \in UpIn(l.p, l.iv) : persIv[d][l.p] = l.iv
+    /\ ~\E i \in line + 1..Len(Trace) : Trace[i].k = "persisted" /\ Trace[i].p = l.p /\ Trace[i].iv = l.iv /\ ~Trace[i].again
+    /\ \E n \in Node : IvAt(n, l.p) = l.iv /\ ENABLED ReportActive(n, l.p)
+
 Line(l) ==
     \/ /\ l.k = "table"
        /\ \A r \in Range(l.rows) : RowMatches(r)
@@ -454,7 +463,7 @@ Line(l) ==
        /\ \E x \in dec : x.p = l.p /\ x.k = l.iv
        /\ l.again \/ ~\E a \in act : a.p = l.p /\ a.k = l.iv
        /\ persIv[l.d][l.p] = l.iv
-       /\ UNCHANGED vars
+       /\ IF PersistsLast(l) THEN \E n \in Node : IvAt(n, l.p) = l.iv /\ ReportActive(n, l.p) ELSE UNCHANGED vars
     \/ /\ l.k = "activate"
        /\ pr[l.n][l.p].iv = l.iv
        /\ \A d \in UpIn(l.p, l.iv) : persIv[d][l.p] = l.iv
