@@ -82,6 +82,7 @@ func newDClusterOf(t *testing.T, pgs, seed uint64, set sim.Settings, real bool, 
 		a.attach(c)
 	} else {
 		d.det = c.detect(a)
+		c.unrecorded = true
 	}
 	c.inv.Register(invMarkedFaulty, func() error {
 		for _, r := range a.rec.Disks() {

@@ -93,7 +93,7 @@ func realControl(t *testing.T, a *authority, nodes int) Table {
 // network, as its node sends them.
 func (a *authority) attach(c *rcluster) {
 	var rp Report
-	a.c = c
+	a.c, c.unrecorded = c, true
 	c.s.AddNode(sim.DefaultClock, nil, func(n *sim.Node) {
 		c.auth = n.Start(sim.MachineFunc(func(ctx *core.Context, ev *core.Event, out []core.Action) []core.Action {
 			if ev.Kind == core.EvNetRecv {
@@ -127,6 +127,32 @@ func (a *authority) attach(c *rcluster) {
 			a.join(k)
 		}
 	}
+	// The cluster recorded its first intervals itself: the control plane records them too before it hands a table on, in as many
+	// tables, as a replica takes none older than its own.
+	left, t := slices.Clone(c.activations), a.table()
+	sent := t.Epoch - 1
+	end := c.s.Time() + 10_000_000
+	for ; t.Epoch < c.table.Epoch || t.Epoch == sent; t = a.table() {
+		if t.Epoch != sent && len(left) > 0 {
+			n := 1
+			if t.Epoch+1 >= c.table.Epoch {
+				n = len(left)
+			}
+			c.call(0, func(_ *core.Context, _ *Replica, out *ReplicaOutput) { out.Activations = slices.Clone(left[:n]) })
+			left, sent = left[n:], t.Epoch
+		}
+		if !c.step() || c.s.Time() > end {
+			c.t.Fatalf("the control plane never recorded the first intervals: at epoch %d %+v, the cluster at %d %+v", t.Epoch, t.Pools, c.table.Epoch, c.table.Pools)
+		}
+	}
+	if len(left) > 0 {
+		c.call(0, func(_ *core.Context, _ *Replica, out *ReplicaOutput) { out.Activations = slices.Clone(left) })
+	}
+}
+
+func (a *authority) table() *Table {
+	t, _ := a.cp.Table()
+	return t
 }
 
 // join has node k's replica heartbeat the control plane from now on, as a node added to the cluster does.
@@ -234,7 +260,7 @@ func (a *authority) due() bool {
 	}
 	t, rec := a.cp.Table()
 	a.rec = NewDiskRecord(rec)
-	return t.Epoch != a.c.table.Epoch
+	return t.Epoch > a.c.table.Epoch
 }
 
 // cutting reports whether a disk the run marked down is still up in the real control plane's

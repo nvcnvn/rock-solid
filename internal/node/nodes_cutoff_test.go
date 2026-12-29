@@ -3,6 +3,7 @@ package node
 import (
 	"testing"
 
+	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/meta"
 	"github.com/nvcnvn/rock-solid/internal/sim/clock"
@@ -73,7 +74,8 @@ func TestWritesThatOnlyLoseTheirPrimaryAsThreeOfFiveNodesDie(t *testing.T) {
 			c.run(40 * Interval)
 			longest := c.longestPause()
 			t.Logf("seed %d: longest pause %.1f s", seed, float64(longest)/1e6)
-			if longest > 17*Interval {
+			// DoubtMost, and one lost report of the interval that follows.
+			if longest > 17*Interval+chunkstore.RetryAfter {
 				t.Errorf("seed %d: writes waited %.1f s", seed, float64(longest)/1e6)
 			}
 		})

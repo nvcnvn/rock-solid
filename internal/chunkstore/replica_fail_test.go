@@ -186,7 +186,7 @@ func TestAFailedVersionEndsTheInterval(t *testing.T) {
 	if _, ok := c.reps[0].Store().Index().Chunk(testPool, ch); ok {
 		t.Fatal("the primary maps the absent chunk")
 	}
-	if len(c.asks) != 1 || c.asks[0] != (PGFields{Epoch: 1, PG: pg0, Interval: 1}) {
+	if len(c.asks) != 1 || c.asks[0] != (PGFields{Epoch: c.table.Epoch, PG: pg0, Interval: 1}) {
 		t.Fatalf("asks %+v", c.asks)
 	}
 	restore()
@@ -531,7 +531,7 @@ func TestAnIndexRebuildEndsTheIntervalsItsDiskLeads(t *testing.T) {
 	if rp := c.reply(w); rp.Status != StatusRefused {
 		t.Fatalf("1.1 answered %+v after the rebuild", rp)
 	}
-	if !slices.Contains(c.asks, PGFields{Epoch: 1, PG: pg0, Interval: 1}) {
+	if !slices.Contains(c.asks, PGFields{Epoch: c.table.Epoch, PG: pg0, Interval: 1}) {
 		t.Fatalf("asks %+v", c.asks)
 	}
 	rd := c.read(pg0, ch, 0, 1, 0)
@@ -663,7 +663,7 @@ func TestThePrimarysOwnDiskFailingAVersionEndsTheInterval(t *testing.T) {
 	if rp, ok := c.cl.replies[w2]; ok && rp.Status != StatusRefused || !ok && len(c.reps[0].leads[0].held) != 1 {
 		t.Fatalf("1.3 answered %+v, or neither answered nor held", rp)
 	}
-	if len(c.asks) != 1 || c.asks[0] != (PGFields{Epoch: 1, PG: pg0, Interval: 1}) {
+	if len(c.asks) != 1 || c.asks[0] != (PGFields{Epoch: c.table.Epoch, PG: pg0, Interval: 1}) {
 		t.Fatalf("asks %+v", c.asks)
 	}
 }

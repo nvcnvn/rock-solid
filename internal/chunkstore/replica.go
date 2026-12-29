@@ -556,8 +556,7 @@ func (r *Replica) adopt(ctx *core.Context, t Table, out *ReplicaOutput) {
 			r.refuseHeld(ctx, h, out)
 		}
 	}
-	old := r.leads
-	r.leads = kept
+	old := r.setLeads(kept)
 	r.dropWaiting(ctx, out)
 	r.dropRecoveries(ctx, old, gone)
 	r.noteGrantors()

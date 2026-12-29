@@ -8,7 +8,7 @@ import (
 )
 
 // The disk's newest record, sound, is a decision and the first of its segment, whose header block reads as zeros. The start forgets the decision without a word, as where a
-// power cut landed the record and not the header written with it. That is the limit #587 is open for: once a start names the decision or answers lost, turn this round.
+// power cut landed the record and not the header written with it. No write goes with it, as the interval serves nobody before a table records it active (#587).
 func TestADecisionFirstInItsSegmentGoesWithTheSegmentsHeader(t *testing.T) {
 	t.Parallel()
 	const seg = 256
@@ -35,7 +35,7 @@ func TestADecisionFirstInItsSegmentGoesWithTheSegmentsHeader(t *testing.T) {
 		h.zero(at - 1)
 		restart(h)
 		if d, lost := h.s.Decided(testPool, 0, 1), h.s.LostPG(testPool, 0, 1); d != 3 || lost {
-			t.Errorf("the disk names decision %d, lost %v: #587 is cured here, so say so", d, lost)
+			t.Errorf("the disk names decision %d, lost %v: want 3 and not lost, as after a power cut", d, lost)
 		}
 		return
 	}

@@ -18,6 +18,15 @@ func TestExplainPGNamesWhatPeeringWaitsOn(t *testing.T) {
 		t.Fatalf("explain pg once decided:\n%s", s)
 	}
 	m.PeerWaits = nil
+	if s, _ := c.status().Explain("pg", "1.0"); !strings.Contains(s, "\npeering  every member persisted its missing list; the primary serves once the leader's table records the interval active\n") {
+		t.Fatalf("explain pg waiting for the table:\n%s", s)
+	}
+	c.unread = []uint32{10}
+	if s, _ := c.status().Explain("pg", "1.0"); !strings.Contains(s, "records the interval active, and this read found no control-plane leader to record it: no voter answered\n") {
+		t.Fatalf("explain pg waiting for the table with no leader:\n%s", s)
+	}
+	c.unread = nil
+	m.PeerPersist = false
 	if s, _ := c.status().Explain("pg", "1.0"); !strings.Contains(s, "\npeering  every member asked has answered") {
 		t.Fatalf("explain pg with no wait:\n%s", s)
 	}
@@ -80,7 +89,7 @@ func TestAPGOfLostMembersNamesTheGiveUp(t *testing.T) {
 	m := &c.node(1).Members[0]
 	m.Active, m.State, m.PeerAsked, m.PeerLost = false, "peering", 40, []uint32{1, 2, 3}
 	st := c.status()
-	want := "node-1 (disk 1), node-2 (disk 2), node-3 (disk 3) passed a log record that could not be read, so none of them can say what the PG keeps, and no other disk is left that can: rock-solid pg give-up 1 0 goes on with what they hold, taken at their word"
+	want := "node-1 (disk 1), node-2 (disk 2), node-3 (disk 3) passed a log record that could not be read, or lacks a decision the table shows it made, so none of them can say what the PG keeps, and no other disk is left that can: rock-solid pg give-up 1 0 goes on with what they hold, taken at their word"
 	if !slices.ContainsFunc(st.Now, func(it Item) bool { return strings.Contains(it.Text, "PG 1.0: "+want) }) {
 		t.Errorf("status lacks %q: %+v", want, st.Now)
 	}
@@ -88,7 +97,7 @@ func TestAPGOfLostMembersNamesTheGiveUp(t *testing.T) {
 		t.Errorf("explain pg: %v\n%s", err, s)
 	}
 	m.PeerLost, m.PeerWaits = []uint32{1, 2}, []uint32{3}
-	if s, err := c.status().Explain("pg", "1.0"); err != nil || !strings.Contains(s, "waits on node-3 (disk 3) to answer (asked 40 times); node-1 (disk 1), node-2 (disk 2) passed a log record that could not be read, so none of them can say what the PG keeps: bring back the disks it waits on") {
+	if s, err := c.status().Explain("pg", "1.0"); err != nil || !strings.Contains(s, "waits on node-3 (disk 3) to answer (asked 40 times); node-1 (disk 1), node-2 (disk 2) passed a log record that could not be read, or lacks a decision the table shows it made, so none of them can say what the PG keeps: bring back the disks it waits on") {
 		t.Errorf("explain pg with disk 3 silent: %v\n%s", err, s)
 	}
 }

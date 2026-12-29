@@ -135,6 +135,19 @@ func listWaitsAtDiskTwo(c *rcluster) bool {
 	return slices.ContainsFunc(c.reps[1].parked, func(p parkedMsg) bool { return p.kind == KindPersist })
 }
 
+// activatesUnheard has disk 1 activate what it leads in a table after newer, which records it active and which no other disk has.
+func activatesUnheard(c *rcluster, newer Table) {
+	c.t.Helper()
+	for i := 0; !c.reported(); i++ {
+		if i > 1_000_000 || !c.step() {
+			c.t.Fatal("disk 1 never reports what it leads")
+		}
+	}
+	c.hand(c.next(func(t *Table) { t.Epoch = newer.Epoch + 1 }), 0)
+	c.untilActive()
+	c.unrecorded = false
+}
+
 // restartOnOlder restarts disk n+1's node with table old as its first, which then learns the table of now: only a first table has
 // it ask for a new interval, so it peers again in the interval it led.
 func restartOnOlder(c *rcluster, n int, old Table) {
@@ -177,6 +190,7 @@ func copyBehindWriteRun(t *testing.T, plant bool) bool {
 		}
 		return false
 	}
+	c.unrecorded = true
 	c.publish(c.next(ledBy(1)), false)
 	reach := func(what string, f func() bool) {
 		t.Helper()
@@ -192,7 +206,7 @@ func copyBehindWriteRun(t *testing.T, plant bool) bool {
 	newer := c.next(func(*Table) {})
 	c.call(0, func(ctx *core.Context, r *Replica, out *ReplicaOutput) { r.SetTable(ctx, newer, out) })
 	reach("a copy of the list that waits for its table at disk 2", func() bool { return listWaitsAtDiskTwo(c) })
-	c.untilActive()
+	activatesUnheard(c, newer)
 	w := c.write(pg0, ch, 0, bytes.Repeat([]byte{0x33}, core.BlockSize))
 	c.until(w)
 	if rp := c.reply(w); rp.Status != StatusOK || !listWaitsAtDiskTwo(c) {
@@ -221,6 +235,7 @@ func olderListRun(t *testing.T, plant bool) bool {
 	ch := loneWrite(c)
 	h := c.holdLists(1)
 	old := c.table
+	c.unrecorded = true
 	c.publish(c.next(ledBy(1)), false)
 	c.untilHeld(h, pg0)
 	c.drop = nil
@@ -232,9 +247,9 @@ func olderListRun(t *testing.T, plant bool) bool {
 		}
 	}
 	restartOnOlder(c, 0, old)
-	c.untilActive()
 	_, e := c.table.entry(pg0)
 	k := e.Interval
+	activatesUnheard(c, newer)
 	w := c.write(pg0, ch, 0, bytes.Repeat([]byte{0x33}, core.BlockSize))
 	c.until(w)
 	if rp := c.reply(w); rp.Status != StatusOK || intervalOf(c.newest(0, ch)) != k {

@@ -36,6 +36,9 @@ func (st *Status) peeringLine(p *PGStatus) string {
 		}
 		return "peering  no member asked yet\n"
 	}
+	if len(p.PeerWaits) == 0 && p.PeerPersist {
+		return "peering  every member persisted its missing list; the primary serves once the leader's table records the interval active" + st.unrecordable() + "\n"
+	}
 	if len(p.PeerWaits) == 0 {
 		return "peering  every member asked has answered; activation waits on the primary itself\n"
 	}
@@ -54,6 +57,14 @@ func (st *Status) peeringLine(p *PGStatus) string {
 	return fmt.Sprintf("peering  waits on %s %s (asked %d times)%s\n", st.waitedText(p), step, p.PeerAsked, next)
 }
 
+// unrecordable says that this read found no control-plane leader, which alone records an interval, "" when it found one.
+func (st *Status) unrecordable() string {
+	if i := slices.IndexFunc(st.Groups, func(g GroupStatus) bool { return g.Control && g.Leader == 0 }); i >= 0 {
+		return ", and this read found no control-plane leader to record it: " + st.Groups[i].Text
+	}
+	return ""
+}
+
 // waits reports whether p's primary was read and is not active yet, whatever the leader calls p.
 func (p *PGStatus) waits() bool { return p.From == "primary" && !p.Known }
 
@@ -65,7 +76,7 @@ func (p *PGStatus) givenUpNext() string {
 // lostNext is why PG p's peering waits though disks answered it, those past a lost record, and what an operator does about
 // it: the leader refuses a give-up while a member that is not up may still return.
 func (st *Status) lostNext(p *PGStatus) string {
-	why := fmt.Sprintf("%s passed a log record that could not be read, so none of them can say what the PG keeps", st.disksText(p.PeerLost))
+	why := fmt.Sprintf("%s passed a log record that could not be read, or lacks a decision the table shows it made, so none of them can say what the PG keeps", st.disksText(p.PeerLost))
 	give := fmt.Sprintf("rock-solid pg give-up %d %d", p.Pool, p.PG)
 	switch off := st.mayReturn(p); {
 	case len(off) > 0:

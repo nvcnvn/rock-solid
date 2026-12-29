@@ -79,9 +79,9 @@ func (r *Replica) takePage(ctx *core.Context, disk uint32, p *Peering, out *Repl
 	g.run, g.answer, g.page = p.Run, p.Answer, g.page+1
 	g.chunks, g.images = append(g.chunks, p.Chunks...), append(g.images, p.Images...)
 	if p.Last || r.plant.halfAnswers {
-		rp := peerReply{disk: disk, decided: p.Decided, run: g.run, answer: g.answer, lost: p.Lost, chunks: g.chunks, images: g.images}
+		rp := peerReply{disk: disk, decided: p.Decided, run: g.run, answer: g.answer, saidLost: p.Lost, chunks: g.chunks, images: g.images}
 		l.peer.gathers = slices.Delete(l.peer.gathers, j, j+1)
-		r.peerReply(ctx, i, rp, out)
+		r.peerReply(i, rp, out)
 	}
 }
 

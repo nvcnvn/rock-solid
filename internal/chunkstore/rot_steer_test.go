@@ -376,7 +376,7 @@ func (p peerView) forLost(ch core.ChunkID, v uint64) bool {
 
 // claim is the acknowledged version of ch that property 19 claims a source of when interval k activates keeping kept
 // of ch unfound, given a, the newest acknowledged, or 0 for none: none once a member maps a block of ch bad with no
-// good copy (gone), else the newest acknowledged version the run has not judged lost (lostAt). It claims none for
+// good copy (gone), else the newest acknowledged version the run does not judge lost (ackedKept). It claims none for
 // a version the decision keeps that no reply of a peering since its interval held whole on a copy the run left good: a
 // whole copy a crash left in doubt beside rotted ones leaves ch unfound, and unfound it stays, as does one whose whole
 // copies all went bad. Nor does it where a peering kept the version for a lost member (forLost)
@@ -388,13 +388,11 @@ func (rr *rotRun) claim(ch core.ChunkID, a, kept uint64, k uint32) uint64 {
 	if rr.gone(ch) {
 		return 0
 	}
-	if x := rr.r.c.hist; x != nil {
+	if rr.r.c.hist != nil {
 		a = 0
 		for id, op := range rr.r.ops {
-			if rp, ok := rr.r.c.cl.replies[id]; ok && rp.Status == StatusOK && op.c == ch && rp.Version > a {
-				if i, ok := x.byID[id]; !ok || x.ops[i].lostAt == 0 {
-					a = rp.Version
-				}
+			if rp, ok := rr.r.c.cl.replies[id]; ok && rp.Status == StatusOK && op.c == ch && rp.Version > a && rr.r.ackedKept(id, rp.Version) {
+				a = rp.Version
 			}
 		}
 	}

@@ -719,6 +719,7 @@ func (r *primaryRun) endless() bool { return r.c.planted && len(r.c.activations)
 // tend replaces a disk the rot run failed, and publishes a table for the asks and activations replicas reported, and for a disk formatted again.
 func (r *primaryRun) tend() {
 	c := r.c
+	c.unrecorded = true
 	r.rot.replaceFailed()
 	if r.failFull() || len(c.asks) > r.a.seen || len(c.activations) > r.a.acts || r.a.due() || r.a.heardAt != 0 && c.s.Time() >= r.a.heardAt {
 		r.publish()
@@ -799,7 +800,7 @@ func runPrimaryRunIn(t *testing.T, seed uint64, plant *peerPlant, crashLeaving b
 	geos, drawn := primaryDisks(seed, plant == nil && rot == nil && !real && !resend && others == 0, rot.geometry(t))
 	c := newRClusterOnDisks(t, tbl, s, func(cfg *Config) {
 		drawn(cfg)
-		cfg.Log.MaxRecordBytes, cfg.Log.Plants, cfg.ScrubPeriod = 3*core.BlockSize, rot.logPlants(), rot.scrubPeriod()
+		cfg.Log.MaxRecordBytes, cfg.ScrubPeriod = 3*core.BlockSize, rot.scrubPeriod()
 		// A quarter of the seeds keep two rounds in flight, so a crash can leave a gap in the log and a traced run reaches the gap half of the spec's LostAbove; none of them is a planted bug's seed.
 		if seed%8 == 4 || seed%8 == 7 {
 			cfg.Log.CommitDepth = 2

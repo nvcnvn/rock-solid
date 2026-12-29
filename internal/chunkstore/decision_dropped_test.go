@@ -90,35 +90,64 @@ func decisionRig(t *testing.T, p disklog.Plants) (c unfoundRig, v core.RequestID
 	return c, v
 }
 
-// V reaches disks 1 and 3 of three, not 2, which goes down. Interval 3, of disks 1 and 3, keeps V and answers its client OK. Before a table records
-// that interval 3 activated, one sector of the header of disk 1's record of the decision, its log's last, rots, disk 1 restarts and disk 3 goes down.
-// With disk 2 back, V is still there. With DecisionDropped (epoch's neg-decision-dropped) it reads as zeros or the 7s before it, status OK.
+// V reaches disks 1 and 3 of three, not 2, which goes down, and interval 3, of disks 1 and 3, keeps V. One sector of the header of disk 1's
+// record of that decision, its log's last, rots, and disk 1 restarts as disk 3 goes down and disk 2 comes back. With DecisionDropped disk 1 has then
+// forgotten the decision without a word (#587). Until a table records interval 3 active its client hears nothing, and once one does, that table tells peering
+// what disk 1 forgot, so V stays. With serveBeforeTable (epoch's neg-serve-before-table) V is answered OK before any table, and reads as zeros or the
+// 7s before it, status OK.
 func TestADecisionWhoseRecordRottedDropsNoAcknowledgedWrite(t *testing.T) {
 	t.Parallel()
-	for _, plant := range []bool{false, true} {
-		t.Run(fmt.Sprint("DecisionDropped=", plant), func(t *testing.T) {
+	for _, tc := range []struct {
+		name                      string
+		forgets, recorded, before bool
+	}{
+		{name: "rebuilt", recorded: true},
+		{name: "forgotten, recorded", forgets: true, recorded: true},
+		{name: "forgotten, not recorded", forgets: true},
+		{name: "forgotten, served before the table", forgets: true, before: true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
 			t.Parallel()
-			c, v := decisionRig(t, disklog.Plants{DecisionDropped: plant})
+			c, v := decisionRig(t, disklog.Plants{DecisionDropped: tc.forgets})
+			c.unrecorded = !tc.recorded
+			c.plant(func(p *replicaPlants) { p.serveBeforeTable = tc.before })
 			heldReplyTable(c.rcluster, 3, false, upAs(1), downAs(2), upAs(3))
-			c.untilActive()
-			c.until(v)
-			if rp := c.reply(v); rp.Status != StatusOK {
-				t.Fatalf("V is answered %+v", rp)
+			answered := tc.recorded || tc.before
+			if answered {
+				c.untilActive()
+				c.until(v)
+			} else {
+				c.runFor(20 * RetryAfter)
+			}
+			if rp, ok := c.cl.replies[v]; ok != answered || ok && rp.Status != StatusOK {
+				t.Fatalf("V is answered %v %+v, want an answer: %v", ok, rp, answered)
 			}
 			c.tearNewest(1, 1, disklog.EntryDecision)
 			c.drop = nil
 			c.restart(1)
 			c.s.Partition(0, 2, false)
 			c.s.Heal(0, 1)
-			c.activations = nil // No table records that interval 3 activated.
-			heldReplyTable(c.rcluster, 4, true, upAs(1), upAs(2), downAs(3))
-			c.runFor(3 * RetryAfter)
-			st, b := readBlock(c.rcluster, c.ch)
-			if lost := st == StatusOK && b[0] != 8; lost != plant {
-				t.Fatalf("V, acknowledged as 8s, reads %v %d; want it lost: %v", st, b[:min(1, len(b))], plant)
+			if !tc.recorded {
+				c.activations = nil
 			}
-			if !plant && st != StatusOK {
+			c.unrecorded = false
+			heldReplyTable(c.rcluster, 4, false, upAs(1), upAs(2), downAs(3))
+			c.runFor(20 * RetryAfter)
+			st, b := readBlock(c.rcluster, c.ch)
+			if lost := st == StatusOK && b[0] != 8; lost != tc.before && answered {
+				t.Fatalf("V, acknowledged as 8s, reads %v %d; want it lost: %v", st, b[:min(1, len(b))], tc.before)
+			}
+			if !tc.forgets && st != StatusOK {
 				t.Fatalf("V reads %v with a copy on disk 1", st)
+			}
+			if !answered && st != StatusOK {
+				t.Fatalf("the chunk reads %v: nobody waits for a version that no client was told of", st)
+			}
+			c.s.Heal(0, 2)
+			heldReplyTable(c.rcluster, 5, true, upAs(1), upAs(2), upAs(3))
+			c.runFor(20 * RetryAfter)
+			if answered && !tc.before {
+				c.reads("with disk 3 back", StatusOK, 8)
 			}
 		})
 	}
