@@ -70,7 +70,7 @@ func (l *Log) openTarget() (target, bool) {
 		return target{lane: laneHot, segment: seg, seq: l.nextSeq, offset: 1, roll: true}, ok
 	}
 	if l.unnamed {
-		if seg, ok := l.nextFree(); ok || l.looking() {
+		if seg, ok := l.nextFree(); ok {
 			return roll(ok, seg)
 		}
 	}

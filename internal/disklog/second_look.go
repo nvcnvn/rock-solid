@@ -91,11 +91,11 @@ func (l *Log) looked(ctx *core.Context, io core.IOID, derr core.DiskError, out *
 }
 
 // recordIn reports a record at the start of segment seg, read into img, from after the loaded manifest, and its LSN. A start's empty record alone
-// is none, as nothing is lost with it.
+// is none, as nothing is lost with it. A mark in doubt is one: the start did not say what is in doubt.
 func (l *Log) recordIn(seg uint32, img []byte) (lsn uint64, ok bool) {
 	for b := uint32(1); b < lookBlocks; b++ {
 		p, ok := peekRecord(img[b*core.BlockSize:])
-		if !ok || string(img[b*core.BlockSize:][:len(recordMagic)]) != recordMagic || p.logID != l.sb.LogID || p.offset != b || p.seq < l.look.from {
+		if !ok || p.logID != l.sb.LogID || p.offset != b || p.seq < l.look.from {
 			return 0, false
 		}
 		if p.headerBlocks > 1 {

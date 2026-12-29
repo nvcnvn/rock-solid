@@ -73,6 +73,73 @@ func TestAWriteOneStartDidNotSeeIsNotWrittenOver(t *testing.T) {
 	}
 }
 
+// A checkpoint looks at every segment it would pass, also one behind a free segment that a lane takes first.
+func TestACheckpointLooksAtEverySegmentItPasses(t *testing.T) {
+	h := slotHarness(t, core.BlocksPerChunk, 24, testConfig(0))
+	for v := range uint32(3) {
+		h.put(disklog.Hot, h.chunkWrite(20+v, 0, 1, 1))
+		h.checkpointAll()
+	}
+	h.put(disklog.Hot, h.chunkWrite(23, 0, 1, 1))
+	h.put(disklog.Cold, h.chunkWrite(2, 0, 1, 2))
+	seg := h.laneOpen("cold")
+	for h.freeBehind() != 0 {
+	}
+	if h.lowestFree() > seg {
+		t.Fatal("no free segment before the cold lane's")
+	}
+	h.crashLanding()
+	h.startUnseeing(seg)
+	h.checkpointAll()
+	var misread *disklog.MisreadError
+	if !errors.As(h.log.Err(), &misread) || misread.Segment != seg {
+		t.Errorf("a checkpoint passes segment %d: %v", seg, h.log.Err())
+	}
+	h.crashLanding()
+	if res := h.recover(disklog.ModeOpen); res.err != nil || !res.holds(2) && len(res.outranked) == 0 {
+		t.Errorf("an acknowledged write is gone with no word: %v", res)
+	}
+}
+
+// A segment asked for again while it is looked at is not looked at a second time, when the log may have written there.
+func TestASegmentIsNotLookedAtOnceTheLogWritesThere(t *testing.T) {
+	h := slotHarness(t, core.BlocksPerChunk, 24, testConfig(0))
+	h.put(disklog.Hot, h.chunkWrite(1, 0, 1, 1))
+	h.crashLanding()
+	h.reopen()
+	for range 2 {
+		h.log.SlotAvailable(h.pool, core.NoBuf)
+		h.log.OnEvent(&h.ctx, &core.Event{}, &h.out)
+		h.absorb()
+	}
+	h.put(disklog.Cold, h.chunkWrite(3, 0, 1, 3))
+	if h.log.Err() != nil {
+		t.Errorf("the log took its own record for one its start did not see: %v", h.log.Err())
+	}
+}
+
+// A log that failed while a second look was in flight keeps the error it failed with.
+func TestASecondLookAfterTheLogFailedChangesNothing(t *testing.T) {
+	h, _ := unseenSegment(t)
+	if _, err := h.log.Submit(&h.ctx, disklog.Hot, h.chunkWrite(5, 0, 1, 5), &h.out); err != nil {
+		t.Fatal(err)
+	}
+	h.absorb()
+	h.log.SlotAvailable(h.pool, core.NoBuf)
+	h.log.OnEvent(&h.ctx, &core.Event{}, &h.out)
+	h.absorb()
+	h.failWhen = func(a core.Action) core.DiskError {
+		if a.Kind == core.ActDiskWrite {
+			return core.DiskIO
+		}
+		return core.DiskOK
+	}
+	h.run()
+	if !errors.Is(h.log.Err(), core.DiskIO) {
+		t.Errorf("the log failed on a write, and says %v", h.log.Err())
+	}
+}
+
 // Nothing is lost with what these segments hold, so the log opens them: a write goes there and is kept.
 func TestASecondLookThatFindsNothingLostLetsTheLogGoOn(t *testing.T) {
 	block := func(h *harness, seg, b uint32, seq uint64, entries []disklog.Entry) []byte {
@@ -181,6 +248,15 @@ func (h *harness) goesOn() {
 	h.crashLanding()
 	if res := h.recover(disklog.ModeOpen); res.err != nil || !res.holds(3) {
 		h.t.Errorf("an acknowledged write is gone: %v", res)
+	}
+}
+
+// A start with no lane to go on in still writes a record of its own before anything else: it waits for the second look at the segment it opens.
+func TestAStartsOwnRecordWaitsForTheSecondLook(t *testing.T) {
+	h := slotHarness(t, core.BlocksPerChunk, 24, testConfig(0))
+	h.crashLanding()
+	if h.reopen(); h.log.DurableLSN() != 1 {
+		t.Errorf("the start wrote no record of its own: the log is at LSN %d", h.log.DurableLSN())
 	}
 }
 
