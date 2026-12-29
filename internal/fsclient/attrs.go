@@ -594,7 +594,7 @@ func (m *Machine) handOut(o *op, n *node, ino uint64, create bool, out *Output) 
 		m.note(o, trace.FileOpened, ino, 0)
 	}
 	if n.owed && flags&fuseproto.OpenKeepCache == 0 {
-		m.handles[fh].drops = n.reported
+		m.handles[fh].drops = n.hides
 	}
 	if direct := flags&fuseproto.OpenDirectIO != 0; m.handles[fh].direct != direct {
 		m.handles[fh].direct, m.changed = direct, true

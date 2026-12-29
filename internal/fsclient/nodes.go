@@ -97,6 +97,8 @@ type node struct {
 	reported int64
 	hidden   bool
 	owed     bool
+	// hides counts the changes that raised reported, as an mtime set back brings a value of it round again.
+	hides uint64
 	// unknown is set at an adoption until a reply shows the kernel an mtime: it holds one a predecessor
 	// showed it, perhaps past the stored one, which another node's commit or the node's own may store next.
 	unknown bool
@@ -162,8 +164,8 @@ type handle struct {
 	// a FLUSH of it reported (reported).
 	owes         fuseproto.Errno
 	open, failed uint64
-	// drops is the node's reported when its open had the kernel drop the file's pages while owed.
-	drops int64
+	// drops is the node's hides when its open had the kernel drop the file's pages while owed.
+	drops uint64
 	// count is the entries a directory handle returned, the last of its own names last, empty
 	// while it returned only "." and "..".
 	count uint64
@@ -238,14 +240,16 @@ func (m *Machine) passed(n *node, a *meta.Attr) bool {
 
 // stored takes a, which n's own Txn stored. Another node's commit that Txn landed on shows only in
 // a's mtime, so when the kernel was shown one as late while the Txn was in flight, by a WRITE or a
-// fetch, the next shown is 1 ns past that.
+// fetch, the next shown is 1 ns past that. One that n took later attributes than a ends nothing: what
+// the kernel is still to be shown is of a change since.
 func (m *Machine) stored(n *node, a *meta.Attr) {
-	if !m.passed(n, a) {
+	passed := m.passed(n, a)
+	if !passed {
 		m.bring(n, &n.attr, a)
 	}
 	if n.reported != 0 && n.reported >= a.Mtime {
 		n.reported++
-	} else {
+	} else if !passed {
 		n.reported, n.hidden, n.owed = 0, false, false
 	}
 }
@@ -292,6 +296,7 @@ func (n *node) unseen() {
 	n.hidden = n.hidden || n.reported == 0 || n.reported <= n.attr.Mtime
 	n.reported = max(n.attr.Mtime, n.reported, n.top) + 1
 	n.owed = n.hidden
+	n.hides++
 }
 
 // readersFlush reports the kernel's FLUSH of a handle opened read-only. A WRITE's handle does not tell who
@@ -303,7 +308,7 @@ func (m *Machine) readersFlush(r *fuseproto.Request) bool {
 
 // reached notes a request through h, which the kernel sends once h's open is done with the pages.
 func (n *node) reached(h *handle) {
-	n.owed = n.owed && (h == nil || h.drops != n.reported)
+	n.owed = n.owed && (h == nil || h.drops != n.hides)
 }
 
 // revalidated sets the mtime a, n's attributes shown to a read or lseek through h, is to have.
