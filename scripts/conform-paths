@@ -22,6 +22,8 @@ tools/votersdata/**
 go.mod
 go.sum
 models/epoch/epoch.tla
+models/epoch/epoch_answers.tla
+models/epoch/epoch_decision.tla
 models/purge/purge.tla
 models/recall/recall.tla
 models/voters/voters.tla
