@@ -97,6 +97,9 @@ type node struct {
 	reported int64
 	hidden   bool
 	owed     bool
+	// unknown is set at an adoption until a reply shows the kernel an mtime: it holds one a predecessor
+	// showed it, perhaps past the stored one, which another node's commit or the node's own may store next.
+	unknown bool
 	// busy is the request changing its attributes; queue waits for it. draining holds every
 	// WRITE behind busy while an owner's drain of the file runs.
 	busy     *op
@@ -200,6 +203,8 @@ func (n *node) transfer(r *fuseproto.Request, now int64, direct bool) {
 // what they started from: a itself for a read, what the Txn read for itself, or n's own, &n.attr. When
 // n holds others another node changed the file, and may have cut it with the purge still to come: the
 // drain of that cut finds n holding its size already, so it is marked here (lowered).
+// While the kernel's mtime of n is unknown, the one to show it goes past each a stores: by 2 ns to about
+// 1 ms, never the 1 ns that a daemon or a commit moves one by, and another shift for each incarnation.
 func (m *Machine) bring(n *node, from, a *meta.Attr) {
 	if n.attr != *from && (from == a || !m.plant.cutUnmarked) {
 		n.lowered = m.seq
@@ -208,6 +213,10 @@ func (m *Machine) bring(n *node, from, a *meta.Attr) {
 		n.others = from.Size
 	}
 	n.attr = *a
+	if n.unknown {
+		n.reported = max(n.reported, a.Mtime+2+int64(core.NewRand(m.inc).Below(1<<20)))
+		n.hidden, n.owed = false, false
+	}
 }
 
 // passed notes the answer of n's own Txn, which left attributes a, and reports whether n took later
@@ -237,15 +246,16 @@ func (m *Machine) stored(n *node, a *meta.Attr) {
 // it may hold. The mtime n held before does not tell, as a fetch for a getxattr or a commit shows the
 // kernel none; one that did not move hides a write only if a call set it back (meta.Attr.SetBacks), so
 // a chmod, chown, link, rename or setxattr, which moves the ctime alone, costs nothing.
-// The first a successor takes of a file with writes to show (adopt, transfer) moves its mtime at now
-// past the stored one: the kernel may hold that one, or any its predecessors showed past it. The mode
-// says that it is the first, as a stored one is never 0, where a file's mtime may be.
+// The clock's time is past any its predecessor showed for writes no commit carried, which bring does not know to pass.
 func (m *Machine) take(n *node, from, a *meta.Attr, now int64) {
 	old := n.attr
 	m.bring(n, from, a)
 	switch {
-	case old.Mode == 0 && n.reported != 0:
-		n.reported = max(n.reported, now, a.Mtime+1+now%1e6)
+	case n.unknown:
+		if n.wrote {
+			n.reported = max(n.reported, now)
+		}
+		n.unknown = !m.plant.readTakenAsShown
 	case old.Mode&meta.ModeType != meta.ModeFile:
 	case a.Mtime == old.Mtime && (a.SetBacks == old.SetBacks || m.plant.setBackUnseen):
 	case max(n.top, n.reported) >= a.Mtime:
@@ -351,7 +361,7 @@ func (s *span) overlaps(lo, hi uint64, pid uint32) bool {
 // it holds the inode, past held lookups, at another size or mtime (fuse_change_attributes).
 func dropping(n *node, a *meta.Attr, held uint64) {
 	n.dropped = n.dropped || n.lookups > held && (a.Size != n.size || a.Mtime != n.mtime)
-	n.size, n.told, n.mtime, n.top = a.Size, a.Size, a.Mtime, max(n.top, a.Mtime)
+	n.size, n.told, n.mtime, n.top, n.unknown = a.Size, a.Size, a.Mtime, max(n.top, a.Mtime), false
 }
 
 func (m *Machine) node(ino uint64) *node {

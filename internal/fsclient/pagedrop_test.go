@@ -868,10 +868,10 @@ func TestAReadAfterAWriteWhosePageLeftTheCacheReturnsItAcrossARestart(t *testing
 	}
 }
 
-// Each successor shows a file with writes no commit carried an mtime the kernel was not shown
-// before, whether the stored one is behind the node's clock or ahead of it, and leaves that of a
-// file whose writes are committed.
-func TestEachSuccessorShowsANewMtimeForUncommittedWritesOnly(t *testing.T) {
+// Each successor shows an mtime the kernel was not shown before, whether the stored one is behind the
+// node's clock or ahead of it, and that of a file whose writes are committed moves by about 1 ms at
+// most, so make and rsync see next to no change of a file nobody wrote.
+func TestEachSuccessorShowsANewMtime(t *testing.T) {
 	for _, ahead := range []int64{0, 1e12} {
 		h := newMount(t, Config{})
 		ino, fh := h.create(meta.RootInode, "f")
@@ -882,11 +882,13 @@ func TestEachSuccessorShowsANewMtimeForUncommittedWritesOnly(t *testing.T) {
 		h.setAttr(ino, a)
 		h.mtime(ino)
 		h.rw(ino, fh, 0, 64)
+		inc := uint64(1)
 		restart := func() int64 {
 			h.now += 1234567
 			handles := h.m.Handles(nil)
 			h.restart()
-			h.m.nextFh = 1 << 40
+			inc++
+			h.m.nextFh, h.m.inc = 1<<40, inc
 			h.m.adopt(handles, &h.out)
 			h.serve()
 			return h.mtime(ino)
@@ -900,8 +902,12 @@ func TestEachSuccessorShowsANewMtimeForUncommittedWritesOnly(t *testing.T) {
 			seen[m] = true
 		}
 		h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpFsync, NodeID: ino, Fh: fh}))
-		if m, stored := restart(), h.attr(ino).Mtime; m != stored {
-			t.Errorf("stored %d ahead: a successor shows mtime %d of a file with no uncommitted write, stored %d", ahead, m, stored)
+		for i := range 3 {
+			m, stored := restart(), h.attr(ino).Mtime
+			if seen[m] || m < stored+2 || m > stored+2+1<<20 {
+				t.Errorf("stored %d ahead: successor %d shows a file with no uncommitted write %d ns past the stored mtime", ahead, i+1, m-stored)
+			}
+			seen[m] = true
 		}
 	}
 }
