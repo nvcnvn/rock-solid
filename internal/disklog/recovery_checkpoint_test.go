@@ -49,7 +49,7 @@ type owners struct {
 
 func newOwners(h *harness) *owners {
 	o := &owners{h: h, live: facts{}, refs: map[disklog.Ticket]disklog.BlobRef{}}
-	o.oracle = sim.NewOracle[disklog.Event](h.log.DurableLSN(), facts{})
+	o.oracle = sim.NewOracle[disklog.Event](h.acked(), facts{})
 	h.feedOracle(o.oracle)
 	h.onEvent = func(ev disklog.Event) {
 		if ev.Kind != disklog.Durable {
@@ -215,7 +215,7 @@ func TestOneCheckpointOverTwoIndexesAndAShardReplica(t *testing.T) {
 		for range 3 {
 			o.put(all...)
 		}
-		first := h.log.DurableLSN()
+		first := h.acked()
 		runs := o.checkpoint([]disklog.CheckpointIndex{
 			{Owner: ownerIndexA, ReplayLSN: first},
 			{Owner: ownerIndexB, ReplayLSN: first},
@@ -226,7 +226,7 @@ func TestOneCheckpointOverTwoIndexesAndAShardReplica(t *testing.T) {
 			o.put(ownerIndexA, ownerReplica)
 		}
 		oldestA := o.live[ownerIndexA][slices.IndexFunc(o.live[ownerIndexA], func(f fact) bool { return f.lsn > first })].lsn
-		second := h.log.DurableLSN()
+		second := h.acked()
 		o.checkpoint([]disklog.CheckpointIndex{
 			{Owner: ownerIndexA, ReplayLSN: first, Runs: []disklog.BlobRef{runs[ownerIndexA]}},
 			{Owner: ownerIndexB, ReplayLSN: second, Runs: []disklog.BlobRef{runs[ownerIndexB]}},
@@ -261,7 +261,7 @@ func TestOneCheckpointOverTwoIndexesAndAShardReplica(t *testing.T) {
 		}
 		h.round()
 		h.step(0)
-		acked := h.log.DurableLSN()
+		acked := h.acked()
 		h.disk.Crash(func(int, core.LBA) bool { return landed })
 		durable, got := o.recover()
 		wantLSN := acked

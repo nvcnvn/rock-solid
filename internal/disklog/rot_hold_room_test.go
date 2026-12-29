@@ -50,7 +50,7 @@ func (h *harness) endHold(seg uint32) {
 func TestPowerCutsInTheCheckpointLeaveItASegmentToEndAMarksHold(t *testing.T) {
 	h := markVouchedStart(t, reserveConfig(3))
 	for cut := range 2 * h.geo.SegmentCount {
-		if err := h.log.BeginCheckpoint([]disklog.CheckpointIndex{{Owner: runOwner, ReplayLSN: h.log.DurableLSN()}}); err != nil {
+		if err := h.log.BeginCheckpoint([]disklog.CheckpointIndex{{Owner: runOwner, ReplayLSN: h.acked()}}); err != nil {
 			t.Fatal(err)
 		}
 		if err := h.log.EndCheckpoint(&h.ctx, &h.out); err != nil {
@@ -105,8 +105,9 @@ func TestADiskFullToItsReserveEndsAMarksHold(t *testing.T) {
 
 // After the start a round of 200 blocks, whose header spans sectors, is torn where it opens its segment: of its header
 // only the first sector lands. 1365 is still kept.
+// The start is an older release's: the first record of one now opens that segment, and vouches for 1365 itself.
 func TestATornHeaderAfterTheStartLeavesTheMarkThatVouchesForARottedRecord(t *testing.T) {
-	h := markVouchedStart(t, testConfig(0))
+	h := markVouchedStart(t, older(testConfig(0)))
 	h.submit(disklog.Hot, h.chunkWrite(40, 0, 200, 50))
 	at := h.geo.LBA(h.stepOpening(), 1)
 	h.disk.CrashSectors(func(_ int, lba core.LBA, s int) bool { return lba == at && s == 0 })
@@ -123,7 +124,7 @@ func TestTheMarkHeldIsOneThatVouchesForTheRottedRecord(t *testing.T) {
 	h.twoBlockWrites(1364)
 	h.submit(disklog.Hot, h.chunkWrite(1364, 0, 2, 1365))
 	h.submit(disklog.Cold, h.chunkWrite(1365, 0, 2, 1366))
-	for h.log.DurableLSN() < 1365 {
+	for h.acked() < 1365 {
 		h.step(slices.IndexFunc(h.pending, func(p pendingIO) bool { return p.act.LBA != h.geo.LBA(2, 0) }))
 	}
 	h.submit(disklog.Hot, h.chunkWrite(1366, 0, 2, 1367))
@@ -154,7 +155,7 @@ func TestTheMarkHeldNamesTheNewestRecordAnyMarkVouchesFor(t *testing.T) {
 	h.submit(disklog.Hot, h.chunkWrite(1363, 0, 2, 1364))
 	h.submit(disklog.Hot, h.chunkWrite(1364, 0, 2, 1365))
 	durable := func(lsn uint64, but core.LBA) {
-		for h.log.DurableLSN() < lsn {
+		for h.acked() < lsn {
 			h.step(slices.IndexFunc(h.pending, func(p pendingIO) bool { return p.act.LBA != but }))
 		}
 	}

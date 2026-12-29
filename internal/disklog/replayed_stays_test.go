@@ -73,7 +73,7 @@ func TestAWriteProvedByTheHeaderOfARoundInFlightAloneIsTheSameAtEveryStart(t *te
 	h.poolBytes = 12 << 20
 	h.put(disklog.Hot, h.chunkWrite(0, 0, 1, 1))
 	h.put(disklog.Cold, h.chunkWrite(0, 1, 1, 1))
-	first := h.log.DurableLSN() + 1
+	first := h.acked() + 1
 	h.submit(disklog.Hot, h.chunkWrite(1, 0, 200, 2))
 	h.submit(disklog.Hot, h.chunkWrite(2, 0, 200, 3))
 	h.run()

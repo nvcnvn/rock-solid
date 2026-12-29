@@ -33,8 +33,9 @@ func (h *harness) wantPrefix(res *recovered, want []uint64) {
 
 // The hold stays across starts with nothing written, costs one segment, and ends once a checkpoint
 // since the restart is named; the next start holds nothing and asks for no checkpoint.
+// The starts are an older release's: the first record of one now vouches for 1365, and the next start lets the mark's segment go.
 func TestAHeaderlessMarksHoldEndsAfterACheckpointAndLeaksNothing(t *testing.T) {
-	h := markVouchedStart(t, testConfig(0))
+	h := markVouchedStart(t, older(testConfig(0)))
 	free := h.log.FreeSegments()
 	if !h.log.Held(2) || !h.log.CheckpointDue() {
 		t.Fatalf("after start 1: held %v, checkpoint due %v", h.log.Held(2), h.log.CheckpointDue())

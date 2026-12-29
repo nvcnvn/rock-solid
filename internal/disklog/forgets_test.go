@@ -34,7 +34,7 @@ func TestABadBlockAtTheEndBesideALostRoundOpensUnlessAnotherShardsRoundMayLieThe
 			default:
 				h.put(disklog.Hot, h.whole(8, 8, chunkData(8, 8)))
 			}
-			acked, at := h.log.DurableLSN(), placesOf(h)
+			acked, at := h.acked(), placesOf(h)
 			lost, bad := acked-2, at[acked]
 			h.crashLanding()
 			h.disk.FlipBit(at[lost]+2, 7, 1)
@@ -76,7 +76,7 @@ func TestABadBlockOfTheNewestRoundBesideALostOneIsNamed(t *testing.T) {
 			h.submit(disklog.Hot, h.chunkWrite(2, 0, 1, 3))
 			h.submit(disklog.Hot, h.blob(disklog.BlobRaftEntries, 9, 100, 4))
 			h.run()
-			lost := h.log.DurableLSN()
+			lost := h.acked()
 			for i := range uint32(3) {
 				h.put(disklog.Hot, h.chunkWrite(10+i, 0, 12, 5))
 			}
@@ -84,7 +84,7 @@ func TestABadBlockOfTheNewestRoundBesideALostOneIsNamed(t *testing.T) {
 				h.put(disklog.Hot, h.chunkWrite(14, 0, 12, 5))
 			}
 			h.put(disklog.Hot, h.blob(disklog.BlobRaftEntries, 10, 8*core.BlockSize, 6))
-			acked, at := h.log.DurableLSN(), placesOf(h)
+			acked, at := h.acked(), placesOf(h)
 			seg := core.LBA(h.geo.SegmentBlocks)
 			if first := at[acked]%seg == 1; first != opens {
 				t.Fatalf("LSN %d at block %d", acked, at[acked]%seg)
@@ -121,7 +121,7 @@ func TestABadBlockAtTheEndBesideAPinnedLostRoundIsNotSilent(t *testing.T) {
 		h.submit(disklog.Hot, h.chunkWrite(2, 0, 1, 4))
 		h.submit(disklog.Hot, h.blob(disklog.BlobRaftEntries, 9, 100, 5))
 		h.run()
-		lost := h.log.DurableLSN()
+		lost := h.acked()
 		h.put(disklog.Hot, h.chunkWrite(3, 0, 1, 6))
 		round := placesOf(h)[lost] + 2
 		h.crashLanding()
@@ -155,7 +155,7 @@ func TestABadBlockAtTheEndBesideAPinnedLostRoundIsNotSilent(t *testing.T) {
 			h.crashLanding()
 		}
 		if h.failReads(); newest != "cold" {
-			if res := h.recover(disklog.ModeOpen); res.err != nil || res.durable != acked {
+			if res := h.recover(disklog.ModeOpen); res.err != nil || res.opened != acked {
 				t.Errorf("newest a %s, it reads well again: %v; want LSN %d", newest, res, acked)
 			}
 		}

@@ -95,7 +95,7 @@ func TestAHeaderInUseWhoseSecondBlockFailsItsReadsIsLeftAlone(t *testing.T) {
 		h.run()
 		h.put(disklog.Cold, h.chunkWrite(4, 0, 1, 4))
 		at := placesOf(h)
-		if hdr, err := h.headerAt(at[3]); err != nil || hdr.Layout.HeaderBlocks != 2 || len(hdr.Entries) != 180 || h.log.DurableLSN() != 4 {
+		if hdr, err := h.headerAt(at[3]); err != nil || hdr.Layout.HeaderBlocks != 2 || len(hdr.Entries) != 180 || h.acked() != 4 {
 			t.Fatalf("LSN 3's header: %d blocks, %d entries, %v; want 2 and 180", hdr.Layout.HeaderBlocks, len(hdr.Entries), err)
 		}
 		checkpointAt(t, h, 3)

@@ -143,7 +143,7 @@ func runSeed(t testing.TB, seed uint64, setup func(*harness), stats *seedStats) 
 		from := len(h.events)
 		switch {
 		case !running && h.log.CheckpointDue() && nextLSN > retryFrom:
-			cpBase, cpNextSeq, cpRows = h.log.DurableLSN(), disklog.NextSeqOf(h.log), disklog.SegmentUsageOf(h.log)
+			cpBase, cpNextSeq, cpRows = h.acked(), disklog.NextSeqOf(h.log), disklog.SegmentUsageOf(h.log)
 			if err := h.log.BeginCheckpoint([]disklog.CheckpointIndex{{Owner: 1, ReplayLSN: cpBase}, {Owner: 2, ReplayLSN: cpBase}}); err != nil {
 				t.Fatalf("seed %d: begin: %v", seed, err)
 			}

@@ -155,7 +155,7 @@ func TestAFailedWriteOrFlushIsFinalForTheOpenLog(t *testing.T) {
 					t.Fatalf("seed %d: %s after io%d failed", seed, what, io)
 				}
 			}
-			if h.log.DurableLSN() >= failing && !bytes.Contains(text[:failed], fmt.Appendf(nil, "Durable round=%d ", failing)) {
+			if h.acked() >= failing && !bytes.Contains(text[:failed], fmt.Appendf(nil, "Durable round=%d ", failing)) {
 				t.Fatalf("seed %d: round %d acknowledged though its io%d failed", seed, failing, io)
 			}
 			failures++
@@ -165,14 +165,14 @@ func TestAFailedWriteOrFlushIsFinalForTheOpenLog(t *testing.T) {
 			if _, err := h.log.Submit(&h.ctx, disklog.Hot, punch(1), &h.out); !errors.Is(err, core.DiskIO) {
 				t.Fatalf("seed %d: submit after the failure: %v", seed, err)
 			}
-			acked := h.log.DurableLSN()
+			acked := h.acked()
 			h.disk.ClearFaults()
 			res := h.reopen()
 			if res.durable < acked || res.durable > acked+uint64(cfg.CommitDepth) {
 				t.Fatalf("seed %d: recovered LSN %d, %d acknowledged", seed, res.durable, acked)
 			}
 			h.put(disklog.Hot, punch(2))
-			if d := h.eventsOf(disklog.Durable); len(d) != 1 || d[0].LSN != res.durable+1 {
+			if d := h.eventsOf(disklog.Durable); len(d) != 1 || h.view(d[0].LSN) != res.durable+1 {
 				t.Fatalf("seed %d: the recovered log's next record: %+v", seed, d)
 			}
 		})
@@ -369,9 +369,9 @@ func TestTheAcknowledgedWriteInvariantExcusesOnlyAnUnnamedMisdirectedRecord(t *t
 		}
 		var acked []ackedRecord
 		for i := uint32(1); i <= 5; i++ {
-			named := h.log.DurableLSN()
+			named := h.acked()
 			h.put(disklog.Hot, punch(i))
-			acked = append(acked, ackedRecord{lsn: h.log.DurableLSN(), named: named})
+			acked = append(acked, ackedRecord{lsn: h.acked(), named: named})
 		}
 		h.disk.ClearFaults()
 		return h, acked

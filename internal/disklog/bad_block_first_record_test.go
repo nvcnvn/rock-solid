@@ -48,7 +48,7 @@ func TestAReopenedSegmentBehindABadBlockIsNotForgotten(t *testing.T) {
 					seg := uint32(uint64(h.pending[0].act.LBA) / uint64(h.geo.SegmentBlocks))
 					h.run()
 					h.coldRounds(rounds)
-					acked := h.log.DurableLSN()
+					acked := h.acked()
 					h.crashLanding()
 					b := make([]byte, core.BlockSize)
 					if first != "zeros" {
@@ -85,7 +85,7 @@ func TestAListedSegmentBehindABadBlockIsNotForgotten(t *testing.T) {
 	h.checkpointRuns(nil, 0)
 	h.nameManifest()
 	h.coldRounds(40)
-	acked := h.log.DurableLSN()
+	acked := h.acked()
 	h.crashLanding()
 	h.disk.Put(h.geo.LBA(2, 0), h.earlierHeader(2))
 	h.failTimes(h.geo.LBA(2, 2), -1)
@@ -118,7 +118,7 @@ func TestASlotSegmentOpenedAgainBehindABadBlockIsNotForgotten(t *testing.T) {
 				h.run()
 				opened = h.durableOf(k).Segment
 			}
-			acked := h.log.DurableLSN()
+			acked := h.acked()
 			h.crashLanding()
 			if opened != 2 {
 				t.Fatalf("the last write went to segment %d; want 2, which held the slot", opened)
@@ -347,7 +347,7 @@ func TestSegmentsWithoutTheirHeaderBesideABadBlockForgetNothing(t *testing.T) {
 		before := used()
 		rounds()
 		after := used()
-		acked := h.log.DurableLSN()
+		acked := h.acked()
 		h.crashRandom(r)
 		for s := range h.geo.SegmentCount {
 			if !after[s] || before[s] || r.Chance(1, 4) {

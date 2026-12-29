@@ -69,7 +69,7 @@ func TestAFarDurableLSNInARottedHeaderProvesNothing(t *testing.T) {
 				checkpointAt(t, h, 6)
 				h.put(disklog.Hot, h.chunkWrite(200, 0, 1, 7))
 			}
-			durable := h.log.DurableLSN()
+			durable := h.acked()
 			h.crashLanding()
 			disklogtest.RotHeader(h.disk, at, 60, 1)
 			disklogtest.RotHeader(h.disk, at, lsnByte+16+high, 5)

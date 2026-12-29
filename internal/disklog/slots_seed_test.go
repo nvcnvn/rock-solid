@@ -142,7 +142,7 @@ func TestRandomCrashesOverChunkSlotsOpen(t *testing.T) {
 					h.step(ready[r.Below(uint64(len(ready)))])
 				}
 			}
-			durable, inFlight := h.log.DurableLSN(), h.log.InFlight()
+			durable, inFlight := h.acked(), h.log.InFlight()
 			h.crashRandom(r)
 			res := h.recover(disklog.ModeOpen)
 			switch {
