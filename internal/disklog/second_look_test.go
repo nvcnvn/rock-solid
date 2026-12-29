@@ -112,7 +112,11 @@ func TestASegmentIsNotLookedAtOnceTheLogWritesThere(t *testing.T) {
 		h.log.OnEvent(&h.ctx, &core.Event{}, &h.out)
 		h.absorb()
 	}
-	h.put(disklog.Cold, h.chunkWrite(3, 0, 1, 3))
+	if _, err := h.log.Submit(&h.ctx, disklog.Cold, h.chunkWrite(3, 0, 1, 3), &h.out); err != nil {
+		t.Fatal(err)
+	}
+	h.absorb()
+	h.run()
 	if h.log.Err() != nil {
 		t.Errorf("the log took its own record for one its start did not see: %v", h.log.Err())
 	}
@@ -142,54 +146,70 @@ func TestASecondLookAfterTheLogFailedChangesNothing(t *testing.T) {
 
 // Nothing is lost with what these segments hold, so the log opens them: a write goes there and is kept.
 func TestASecondLookThatFindsNothingLostLetsTheLogGoOn(t *testing.T) {
-	block := func(h *harness, seg, b uint32, seq uint64, entries []disklog.Entry) []byte {
-		img, err := disklog.AppendHeader(nil, disklog.Record{Place: disklog.Place{LogID: testLogID, Seq: seq, Offset: b}, LSN: 2, Durable: 1}, entries, make([]uint32, len(entries)))
+	record := func(logID uint64, b uint32, seq uint64, entries []disklog.Entry) []byte {
+		crcs := 0
+		for _, e := range entries {
+			crcs += int(e.Count)
+		}
+		img, err := disklog.AppendHeader(nil, disklog.Record{Place: disklog.Place{LogID: logID, Seq: seq, Offset: b}, LSN: 2, Durable: 1}, entries, make([]uint32, crcs))
 		if err != nil {
 			t.Fatal(err)
 		}
 		return img
 	}
 	write := func(h *harness) []disklog.Entry { return []disklog.Entry{h.chunkWrite(2, 0, 1, 2).Entry} }
+	long := func(h *harness) []disklog.Entry { return []disklog.Entry{h.chunkWrite(2, 0, 1023, 2).Entry} } // its header takes two blocks
 	for _, c := range []struct {
 		name string
-		hold func(h *harness, seg uint32) (block1, block2 []byte)
+		hold func(h *harness) (block1, block2 []byte)
 	}{
-		{"another log's record", func(h *harness, seg uint32) ([]byte, []byte) {
-			img := block(h, seg, 1, 9, write(h))
-			other, err := disklog.AppendHeader(nil, disklog.Record{Place: disklog.Place{LogID: testLogID + 1, Seq: 9, Offset: 1}, LSN: 2, Durable: 1}, write(h), make([]uint32, 1))
-			if err != nil || len(other) != len(img) {
-				t.Fatal(err)
-			}
-			return other, nil
-		}},
-		{"a record of an earlier use", func(h *harness, seg uint32) ([]byte, []byte) { return block(h, seg, 1, 1, write(h)), nil }},
-		{"a record meant for another block", func(h *harness, seg uint32) ([]byte, []byte) { return block(h, seg, 2, 9, write(h)), nil }},
-		{"a header that landed in part", func(h *harness, seg uint32) ([]byte, []byte) {
-			img := block(h, seg, 1, 9, write(h))
+		{"another log's record", func(h *harness) ([]byte, []byte) { return record(testLogID+1, 1, 9, write(h)), nil }},
+		{"another log's record with a long header", func(h *harness) ([]byte, []byte) { return record(testLogID+1, 1, 9, long(h)), nil }},
+		{"a record of an earlier use", func(h *harness) ([]byte, []byte) { return record(testLogID, 1, 1, write(h)), nil }},
+		{"a record meant for another block", func(h *harness) ([]byte, []byte) { return record(testLogID, 2, 9, write(h)), nil }},
+		{"a record with a long header meant for another block", func(h *harness) ([]byte, []byte) { return record(testLogID, 2, 9, long(h)), nil }},
+		{"a header that landed in part", func(h *harness) ([]byte, []byte) {
+			img := record(testLogID, 1, 9, write(h))
 			for i := 40; i < 1200; i++ {
 				img[i] ^= 0x5a
 			}
 			return img, nil
 		}},
-		{"a start's empty record", func(h *harness, seg uint32) ([]byte, []byte) { return block(h, seg, 1, 9, nil), nil }},
+		{"a start's empty record", func(h *harness) ([]byte, []byte) { return record(testLogID, 1, 9, nil), nil }},
 	} {
 		t.Run(c.name, func(t *testing.T) { h := secondLookAt(t, c.hold); h.goesOn() })
 	}
-	t.Run("blocks that fail their read", func(t *testing.T) {
-		h := secondLookAt(t, func(h *harness, seg uint32) ([]byte, []byte) { return block(h, seg, 1, 9, write(h)), nil })
-		h.failReads(h.geo.LBA(h.lowestFree(), 1))
-		h.goesOn()
-	})
-	t.Run("but a write behind a start's empty record stops it", func(t *testing.T) {
-		h := secondLookAt(t, func(h *harness, seg uint32) ([]byte, []byte) {
-			return block(h, seg, 1, 9, nil), block(h, seg, 2, 9, write(h))
-		})
-		h.submit(disklog.Cold, h.chunkWrite(3, 0, 1, 3))
-		h.run()
-		if h.log.Err() == nil {
-			t.Error("the log wrote over an acknowledged write")
+	t.Run("blocks that fail their read, with an old record in the buffer", func(t *testing.T) {
+		h := secondLookAt(t, func(h *harness) ([]byte, []byte) { return nil, nil })
+		stale := record(testLogID, 1, 9, write(h))
+		h.failWhen = func(a core.Action) core.DiskError {
+			if a.Kind != core.ActDiskRead {
+				return core.DiskOK
+			}
+			copy(h.pool.Bytes(a.Buf)[core.BlockSize:], stale)
+			return core.DiskIO
+		}
+		seg := h.lowestFree()
+		h.put(disklog.Cold, h.chunkWrite(3, 0, 1, 3))
+		if h.log.Err() != nil || h.laneOpen("cold") != seg {
+			t.Errorf("the cold lane is in segment %d, not %d: %v", h.laneOpen("cold"), seg, h.log.Err())
 		}
 	})
+	for name, hold := range map[string]func(h *harness) (block1, block2 []byte){
+		"a write behind a start's empty record": func(h *harness) ([]byte, []byte) {
+			return record(testLogID, 1, 9, nil), record(testLogID, 2, 9, write(h))
+		},
+		"a write with a long header": func(h *harness) ([]byte, []byte) { return record(testLogID, 1, 9, long(h)), nil },
+	} {
+		t.Run("but not "+name, func(t *testing.T) {
+			h := secondLookAt(t, hold)
+			h.submit(disklog.Cold, h.chunkWrite(3, 0, 1, 3))
+			h.run()
+			if h.log.Err() == nil {
+				t.Error("the log wrote over an acknowledged write")
+			}
+		})
+	}
 }
 
 // lookNow completes the second look a round waits for, if any, before a test tells the round's writes apart.
@@ -219,7 +239,7 @@ func (h *harness) lowestFree() uint32 {
 }
 
 // secondLookAt is a disk with a checkpoint and a start, and blocks 1 and 2 of the segment it opens next as hold gives them, read as zeros by the start.
-func secondLookAt(t *testing.T, hold func(h *harness, seg uint32) (block1, block2 []byte)) *harness {
+func secondLookAt(t *testing.T, hold func(h *harness) (block1, block2 []byte)) *harness {
 	t.Helper()
 	h := slotHarness(t, core.BlocksPerChunk, 24, testConfig(0))
 	for v := range uint32(3) {
@@ -230,10 +250,11 @@ func secondLookAt(t *testing.T, hold func(h *harness, seg uint32) (block1, block
 	seg := h.lowestFree()
 	h.crashLanding()
 	h.reopen()
-	one, two := hold(h, seg)
-	h.disk.Put(h.geo.LBA(seg, 1), one)
-	if two != nil {
-		h.disk.Put(h.geo.LBA(seg, 2), two)
+	one, two := hold(h)
+	for i, img := range [][]byte{1: one, 2: two} {
+		if img != nil {
+			h.disk.Put(h.geo.LBA(seg, uint32(i)), img)
+		}
 	}
 	return h
 }
