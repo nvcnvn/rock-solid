@@ -16,6 +16,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/disklog"
 	"github.com/nvcnvn/rock-solid/internal/driver/tcp"
 	"github.com/nvcnvn/rock-solid/internal/driver/uring"
+	"github.com/nvcnvn/rock-solid/internal/frontend/fuse"
 	"github.com/nvcnvn/rock-solid/internal/loop"
 	"github.com/nvcnvn/rock-solid/internal/meta"
 	"github.com/nvcnvn/rock-solid/internal/node"
@@ -161,6 +162,10 @@ func (p *storageNode) add(dm *deviceMachine, path string) error {
 		reserve, cleaning = chunkstore.RecoveryReserve(dm.dl.Cfg.Store), chunkstore.CleaningReserve(dm.dl.Cfg.Store)
 	case p.cfg.Mount != 0:
 		size += 2 * mountWriteBack
+		if p.cfg.Holder != "" && keepWrites {
+			size -= mountWriteBack // Its buffers lie in the kept area.
+			p.limit.add(fuse.KeptSize(mountWriteBack))
+		}
 	}
 	if nl.pool, err = loop.NewPool(size+reserve+cleaning, 0); err != nil {
 		return err

@@ -3,6 +3,7 @@ package fuse
 import (
 	"encoding/binary"
 	"fmt"
+	"slices"
 	"sync/atomic"
 	"unsafe"
 
@@ -53,6 +54,9 @@ type Kept struct {
 	free       []uint32
 	generation uint64
 	state      func() error
+	// punch gives the area's memory back, nil where nobody can, once it is dropped and empty (flushed).
+	punch   func() error
+	dropped bool
 	// scratch is the copy put makes, here as the checksum would move one of its own to the heap.
 	scratch [copyLen]byte
 }
@@ -100,7 +104,43 @@ func (k *Kept) WriteState() error { return k.state() }
 
 // NewGeneration is fsclient.Kept's: one more than the last. A daemon that makes the area draws its start time in
 // microseconds, and none leaves a session once a microsecond, so that stays below every later start's.
-func (k *Kept) NewGeneration() { k.generation++ }
+func (k *Kept) NewGeneration() { k.generation, k.dropped = k.generation+1, true }
+
+// giveBack punches the area once what its session left is out of it, at the end of a pass: its entries are void and no
+// buffer is in use. An entry's next copy goes on from its last number, beside a copy never written.
+func (k *Kept) giveBack() error {
+	if !k.dropped || k.punch == nil || k.Live() != 0 || len(k.free) != KeptFiles {
+		return nil
+	}
+	k.dropped = false
+	return k.punch()
+}
+
+// take is the entries of the area that count under its generation, their buffers taken at their places, one with neither
+// bytes nor an end where another has its place already, and whether one can't be read: k is new, over the area as a
+// predecessor left it. A place whose only copy was cut in its first write holds no entry: its number, stored last, is 0.
+func (k *Kept) take() (es []fsclient.Entry, unread bool) {
+	k.free = k.free[:0]
+	for i := uint32(KeptFiles); i > 0; i-- {
+		b := k.index[int(i-1)*2*keptCopy:][:2*keptCopy]
+		e, generation, number, ok := decodeEntry(b, uint32(k.Size()/core.BlockSize))
+		k.numbers[i-1] = max(binary.LittleEndian.Uint64(b), binary.LittleEndian.Uint64(b[keptCopy:]))
+		unread = unread || !ok && k.numbers[i-1] != 0
+		if !ok || e.Ino == 0 || generation != k.generation {
+			k.free = append(k.free, i)
+			continue
+		}
+		k.numbers[i-1], e.Index = number, i
+		if e.Size == 0 {
+			e.Buf = core.NoBuf
+		} else if e.Buf, ok = k.AllocAt(e.Buf.Slot, int(e.Size)); !ok {
+			e = fsclient.Entry{Index: i, Ino: e.Ino, Buf: core.NoBuf}
+		}
+		es = append(es, e)
+	}
+	slices.Reverse(es)
+	return es, unread
+}
 
 // Generation is the one the next state is to name.
 func (k *Kept) Generation() uint64 { return k.generation }

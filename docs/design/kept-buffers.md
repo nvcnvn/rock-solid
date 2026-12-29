@@ -1,6 +1,6 @@
 # What a crash keeps
 
-A mount's daemon answers a `write()` from its buffer, before any disk has the bytes. This page is how those bytes outlive the daemon: a crash loses no acknowledged write, and the next daemon sends them on as if nothing had happened. Not built yet: **Write-back buffers that outlive the daemon** in the [build checklist](../checklist/phase-6-restarts.md) builds it, and until then a crash loses the buffer and [says so](lost-writes.md#lost-writes). The protocol is `models/keepbuf/keepbuf.tla` ([Map](#map)).
+A mount's daemon answers a `write()` from its buffer, before any disk has the bytes. This page is how those bytes outlive the daemon: a crash loses no acknowledged write, and the next daemon sends them on as if nothing had happened. A mount that no [holder](file-frontend-ops.md#the-holder) keeps ends with its daemon, so it keeps nothing. The protocol is `models/keepbuf/keepbuf.tla` ([Map](#map)).
 
 It exists because telling of a loss is not enough. PostgreSQL on a mount lost committed rows after its daemon was killed (issue #494): a backend read the old page, changed it and logged it whole. The rules of [Lost writes](lost-writes.md#lost-writes) stop that, but at the price of a database that fails and recovers after each crash, and with [gaps](lost-writes.md#what-the-rules-leave-open): a program that takes a file's size from `fstat`, or one on another node, still builds on the loss.
 
@@ -68,7 +68,7 @@ Two things a running daemon knows are not in it, as a successor does without. Th
 
 **The bytes have no checksum.** A later write changes buffered bytes in place, so a crash in that copy leaves some of each. Those bytes belong to a write nobody was answered, which the kernel sends again, and a write in flight may show in part; a checksum would make the successor refuse the earlier, answered bytes around it. It would also double the cost of a 128 KiB write.
 
-**The daemon alone writes the area, and only one daemon.** One loop serves a mount, so an entry has one writer. A successor first takes a POSIX lock on the memfd (`F_SETLK`), which the kernel ties to a process and frees only once the process has let go of its memory; if it is refused, a predecessor still runs, and the successor waits as for a holder that does not answer. A process loses its POSIX lock when it closes any descriptor of the file, so the daemon keeps every one it has.
+**The daemon alone writes the area, and only one daemon.** One loop serves a mount, so an entry has one writer. A successor first takes a POSIX lock on the memfd (`F_SETLK`), which the kernel ties to a process and frees only once the process has let go of its memory; if it is refused, a predecessor still runs, and the successor waits up to `session_lease` for it, after which it stops and leaves the mount to the holder. A process loses its POSIX lock when it closes any descriptor of the file, so the daemon keeps every one it has.
 
 ### The order of writes
 
@@ -142,7 +142,7 @@ It is built together with the first holder that restarts so fast, systemd's desc
 
 - **23 ns per write** for the entry on a cloud Xeon and 12 ns on an arm64 VM, against 187 and 105 ns to copy 4 KiB and about 5 µs for the FUSE request around it ([kept buffers spike](spikes.md#appendix-kept-buffers-spike)). The bytes cost what they cost in private memory.
 - **No more memory on the node:** the buffers move out of the loop's pool. The index takes 2 MiB if every entry was ever used. Pages once touched stay, as the pool's do.
-- **More on the pod's bill.** The kernel charges a page of the area to the container that first touched it, and keeps charging the pod once that container has crashed and gone. The new container pays nothing for them, even as it writes them again, but the pod's limit counts them beside the new daemon's own memory. So a limit on the mounter's pod, where the chart sets none, needs 34 MiB for each busy mount on top of what its daemons use, or a restart ends in an out-of-memory kill (tried with memory control groups of version 1). A successor that drops the area, for a session's end or an unknown layout, punches it (`fallocate`), which gives the memory back.
+- **More on the pod's bill.** The kernel charges a page of the area to the container that first touched it, and keeps charging the pod once that container has crashed and gone. The new container pays nothing for them, even as it writes them again, but the pod's limit counts them beside the new daemon's own memory. So a limit on the mounter's pod, where the chart sets none, needs 34 MiB for each busy mount on top of what its daemons use, or a restart ends in an out-of-memory kill. The charge was measured with control groups of versions 1 and 2, the kill with version 1. A successor that drops the area, for a session's end or an unknown layout, punches it (`fallocate`), which gives the memory back.
 - **The first check of the volume's size after a restart reads more:** the attributes of each file with kept writes past its committed size, once, as only what they add is growth, not the whole file.
 - **A restart does more:** up to 32 MiB to flush, each file's at its next read, sync, close or write that does not join. The successor counts those blocks as buffered from its first heartbeat, so the [space grants](file-frontend.md#space-grants) of other nodes leave room for them.
 - **One more thing that must be right.** An entry forgotten after its flush is worse than a lost one: it writes old bytes over new ones after some later crash. The order above is therefore checked by the seeded runs, which end daemons at random points of it, and by a test for each rule that plants it out, not by review.
@@ -185,5 +185,5 @@ It is built together with the first holder that restarts so fast, systemd's desc
 | --- | --- |
 | Spec | `models/keepbuf/keepbuf.tla`; what a loss still does, `models/loss/loss.tla` |
 | Buffers, entries, adoption | `internal/fsclient`: `writeback.go`, `kept.go`, `adopt.go` |
-| The area, state, memfd, holder | `internal/frontend/fuse`: `kept.go`, `state.go`, `statelosses.go`, `statekept.go`, `holder_linux.go` |
+| The area, state, memfd, holder | `internal/frontend/fuse`: `kept.go`, `keptarea_linux.go`, `state.go`, `statelosses.go`, `statekept.go`, `holder_linux.go` |
 | Settings | the mount's write-back share ([tech debt](../tech-debts.md#workaround-a-mount-buffers-at-most-32-mib)), `session_lease` |
