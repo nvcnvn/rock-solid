@@ -562,6 +562,19 @@ func (d *Disk) Read(lba core.LBA, n uint64) []byte {
 	return b
 }
 
+// Versions is each content of block lba that a crash now could leave whole: the durable one, nil for none, and each unflushed one.
+func (d *Disk) Versions(lba core.LBA) [][]byte {
+	out := [][]byte{d.Durable(lba)}
+	for _, w := range d.unflushed {
+		if w.lba == lba {
+			b := make([]byte, core.BlockSize)
+			copy(b, w.data)
+			out = append(out, b)
+		}
+	}
+	return out
+}
+
 // Durable returns the block at lba as a crash that lands nothing unflushed would leave it, or nil if it was never written.
 func (d *Disk) Durable(lba core.LBA) []byte {
 	b, ok := d.durable[lba]

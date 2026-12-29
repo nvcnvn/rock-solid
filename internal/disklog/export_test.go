@@ -234,6 +234,9 @@ func ZeroesASegment(l *Log, io core.IOID) bool {
 // HeldRecords is how many records replay holds to read past them.
 func HeldRecords(r *Recovery) int { return len(r.held) }
 
+// Unnamed reports that no segment in use names the manifest the log loaded.
+func Unnamed(l *Log) bool { return l.unnamed }
+
 // IsOpen reports whether the log has written its first record, from which on it looks a second time at segments nothing waits for.
 func (l *Log) IsOpen() bool { return l.opened }
 
