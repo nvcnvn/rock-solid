@@ -17,6 +17,7 @@ import (
 func TestAChangeIsExcusedOnlyWhileAnUnansweredGrantMayBeLeft(t *testing.T) {
 	const ino = 0x1c2
 	held := Lock{Ino: ino, Owner: 1}
+	const waits = -1 // The lock call has not returned.
 	for _, c := range []struct {
 		name          string
 		lock          Lock
@@ -25,6 +26,9 @@ func TestAChangeIsExcusedOnlyWhileAnUnansweredGrantMayBeLeft(t *testing.T) {
 		closed, wants bool
 	}{
 		{"an adoption, then a session", held, 12, 15, int32(EIO), false, true},
+		{"an adoption, then a session, the call still out", held, 12, 15, waits, false, true},
+		{"no new session, the call still out", held, 12, 0, waits, false, false},
+		{"not granted before the adoption, the call still out", Lock{}, 12, 15, waits, false, false},
 		{"no adoption", held, 0, 15, int32(EIO), false, false},
 		{"no new session", held, 12, 0, int32(EIO), false, false},
 		{"the session before the adoption", held, 15, 12, int32(EIO), false, false},
@@ -43,7 +47,9 @@ func TestAChangeIsExcusedOnlyWhileAnUnansweredGrantMayBeLeft(t *testing.T) {
 			r.s.Advance(r.s.Time() + 10)
 			i := r.hist.Invoke(client, in)
 			r.s.Advance(r.s.Time() + 10)
-			r.hist.Complete(i, [sim.OpWords]uint64{uint64(errno)})
+			if errno != waits {
+				r.hist.Complete(i, [sim.OpWords]uint64{uint64(errno)})
+			}
 			return r.hist.Ops()[i]
 		}
 		locker := &runProc{d: d, p: &sim.Process{}, client: 0, open: true, ino: ino, op: 1 << 30}

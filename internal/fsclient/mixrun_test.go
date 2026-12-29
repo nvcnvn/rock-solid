@@ -664,7 +664,7 @@ func (r *fsRun) lockMoved(ino uint64) core.Tick {
 // a new session after, and had not let go of it, while call op ran: the mount fails every change
 // then, as the process relies on its lock. A lock call returned that its process has not yet taken
 // in, as it lingers, counts from its return. So does one that failed EIO at a new session after an
-// adoption it ran across, whose state listed the lock, until its process's close: the predecessor
+// adoption it ran across, whose state listed the lock, until its process's close, or has yet to return: the predecessor
 // granted it, its answer cut by the crash, and the mount keeps it, as the process may have held it
 // before the call.
 func (r *fsRun) leftLocked(k int, op sim.Op) bool {
@@ -684,7 +684,7 @@ func (r *fsRun) leftLocked(k int, op sim.Op) bool {
 	}) || slices.ContainsFunc(r.ds[k].procs, func(pr *runProc) bool { return r.unansweredGrant(pr, op) })
 }
 
-// unansweredGrant reports whether process pr's last lock call before op returned failed EIO at a new
+// unansweredGrant reports whether process pr's last lock call before op returned failed EIO, or had not returned, at a new
 // session its daemon took after an adoption, both while the call ran, the adoption's state listing
 // the lock, and the close after it had not returned when op started.
 func (r *fsRun) unansweredGrant(pr *runProc, op sim.Op) bool {
@@ -695,9 +695,13 @@ func (r *fsRun) unansweredGrant(pr *runProc, op sim.Op) bool {
 		}
 		switch l.Input[0] & 0xff {
 		case sim.FileLock:
-			failed = l.Done && l.Input[1] == 1 && l.Output[0] == uint64(EIO) && l.Complete <= op.Complete &&
+			until := op.Complete
+			if l.Done {
+				until = min(until, l.Complete)
+			}
+			failed = l.Input[1] == 1 && (!l.Done || l.Complete > op.Complete || l.Output[0] == uint64(EIO)) &&
 				slices.ContainsFunc(r.adopt.all[k], func(a adoption) bool {
-					return a.at >= l.Invoke && within(r.takes[k], a.at, l.Complete) && slices.ContainsFunc(a.locks, func(h Lock) bool {
+					return a.at >= l.Invoke && within(r.takes[k], a.at, until) && slices.ContainsFunc(a.locks, func(h Lock) bool {
 						return h.Ino == l.Input[0]>>8 && h.Owner == uint64(pr.client)+1
 					})
 				})
