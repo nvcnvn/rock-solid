@@ -34,6 +34,7 @@ sequenceDiagram
 - **A daemon's crash loses no acknowledged write** and shows no older size or bytes, however many crash one after another, a crash in the successor's own flush included (`CrashLosesNothing`). The exceptions are the losses below.
 - **A loss that does happen is told**, by the rules of [Lost writes](lost-writes.md#lost-writes) (`NoSilentLoss`).
 - **A kept write does no harm later.** It never lands over a newer write, of this node or of the next holder of the file's lock (`NoOldOverNew`); it brings back no byte a truncate cut and no size (`CutStaysCut`), and no chunk of a deleted file (`NoChunkOfDeletedInode`).
+- **A `close` or `fsync` that returned leaves nothing to land**, one that failed included: the bytes go before anything that may fail the call without them, as another node may write over them from then on.
 - **No file ever takes another's bytes** (`NoStrangeBytes`).
 - **An append is in the file once** (`AppendOnce`), though the kernel sends it again after a crash.
 - **No commit takes back a size another node's write reached** (`NoSizeLowered`).
