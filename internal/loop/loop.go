@@ -487,6 +487,13 @@ func (l *Loop) Pause(c ConnID, until core.Tick) {
 	}
 }
 
+// Unpause ends c's pause, if it has one, in the next pass.
+func (l *Loop) Unpause(c ConnID) {
+	if cn := l.conn(c); cn != nil {
+		cn.until = l.ctx.Now
+	}
+}
+
 // resume watches again each paused connection whose pause is over, and reads a paused peer.
 func (l *Loop) resume() {
 	k := 0

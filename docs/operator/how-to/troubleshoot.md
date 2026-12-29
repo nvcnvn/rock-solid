@@ -462,6 +462,20 @@ node](nodes.md#add-or-replace-a-storage-node), can leave them hung. Abort the mo
 node (`echo 1 > /sys/fs/fuse/connections/<n>/abort`) and restart its pods. Restart mounters while no I/O is
 stuck on their mounts.
 
+### Writes are slow and links close for want of a buffer
+
+`rock-solid explain node node-<id>` shows lines such as `link to node-7: closed 12 times for want of a buffer, the last
+3s ago`, and mounts take many seconds to write. The clients send more than one of the node's disks can take, and
+wait in line for it. Every mount gets its turn and no data is at risk. A mount that waits longer than 8 s
+reconnects and keeps its place, which is what the count shows. Its reads from that disk can wait as long as the overload lasts.
+
+Don't restart the node or the mounts: that frees no disk time. Look for what keeps the disk busy with
+`rock-solid explain disk <id>`, such as a rebuild, which ends by itself, or a drive slower than the others,
+which you can [replace](disks.md). If neither is the cause, write from fewer clients at a time or add disks.
+
+If `status` also raises `buffer_pool_full`, follow what that line says instead: the node may be short of memory
+that it does not get back.
+
 ### The control plane's leader was cut off itself
 
 `status` shows `leader_cut_off`: the leader lost touch with most of the other voters or storage nodes at once, as when
