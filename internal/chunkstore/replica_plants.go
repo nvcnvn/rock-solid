@@ -67,6 +67,8 @@ type replicaPlants struct {
 	heldForEver bool
 	// standsSilent lets an answer given before the disk heard of a metadata restore its node stood still through count.
 	standsSilent bool
+	// standForgotten takes a refused record of such a restore for one logged.
+	standForgotten bool
 	giveUpPlants
 	unservedPlants
 	listPlants

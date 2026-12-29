@@ -168,3 +168,21 @@ func TestADiskPastALostRecordNamesThePGsNoOtherDiskCanSpeakFor(t *testing.T) {
 		t.Errorf("with disk 3 yet to answer: %q; want %q", got, want)
 	}
 }
+
+// A PG held after a metadata restore: status and explain pg name the disk that can say whether a purge was carried out, before any
+// disk past a lost record, and the steps that end the wait without it.
+func TestAPGHeldAfterARestoreNamesTheDiskThatCanSay(t *testing.T) {
+	c := newCluster(1)
+	m := &c.node(1).Members[0]
+	m.Active, m.State, m.PeerAsked, m.PeerWaits, m.PeerHeld, m.PeerLost = false, "peering", 40, []uint32{3}, []uint32{3}, []uint32{2}
+	st := c.status()
+	want := "only node-3 (disk 3) can say whether it was carried out: bring it back, and the data stays if it was not. If the disk is lost for good run rock-solid disk lost with its number, then rock-solid pg give-up 1 0"
+	if !slices.ContainsFunc(st.Now, func(it Item) bool {
+		return strings.Contains(it.Text, "PG 1.0: a storage machine was paused") && strings.Contains(it.Text, want)
+	}) {
+		t.Errorf("status lacks %q: %+v", want, st.Now)
+	}
+	if s, err := st.Explain("pg", "1.0"); err != nil || !strings.Contains(s, "\npeering  waits on node-3 (disk 3) to answer (asked 40 times); a storage machine was paused") || !strings.Contains(s, want) {
+		t.Errorf("explain pg: %v\n%s", err, s)
+	}
+}

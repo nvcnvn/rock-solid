@@ -28,9 +28,15 @@ func (s *Store) standsThrough(t *SessionTable) bool {
 }
 
 // Stand logs that the disk's node stood still through a metadata restore. The store answers no peering before the record is
-// durable. A store that does not serve holds no table, so it has nothing to log.
+// durable, and answers id once it is or its log refused it.
 func (s *Store) Stand(ctx *core.Context, id uint64, out *Output) {
-	if s.unavailable() != nil {
+	err := s.unavailable()
+	if s.plant.standsRefused > 0 {
+		s.plant.standsRefused--
+		err = disklog.ErrNoSpace
+	}
+	if err != nil {
+		out.Replies = append(out.Replies, Reply{ID: id, Err: err})
 		return
 	}
 	oi := s.newOp(opPersist, Request{ID: id})
@@ -56,11 +62,45 @@ func (r *Replica) stands(ctx *core.Context, t *SessionTable) {
 			r.led = append(r.led, pgInterval{l.pg, l.interval})
 		}
 	}
-	r.peerID++
-	r.st.Stand(ctx, persistBit|r.peerID, &r.sout)
+	r.stand(ctx)
 	if !r.plant.standsSilent {
 		r.answerAnew()
 	}
+}
+
+// standing is the record that this disk's node stood still through a metadata restore, until the store logged it: the store's request, 0 for
+// none, the run it was made in, and when, after a refusal.
+type standing struct {
+	id, run uint64
+	refused core.Tick
+}
+
+func (r *Replica) stand(ctx *core.Context) {
+	r.peerID++
+	r.standing = standing{id: persistBit | r.peerID, run: r.run}
+	r.st.Stand(ctx, r.standing.id, &r.sout)
+}
+
+// standLogged takes the store's answer to the record.
+func (r *Replica) standLogged(ctx *core.Context, err error) {
+	if err == nil || r.plant.standForgotten {
+		r.standing = standing{}
+		return
+	}
+	r.standing.refused = ctx.Now
+}
+
+// standsLogged reports whether the store holds the record, if there is one to hold, before which this disk answers no peering. One the log
+// refused, as a full one does, or a run of the store took with it, goes again.
+func (r *Replica) standsLogged(ctx *core.Context, out *ReplicaOutput) bool {
+	s := &r.standing
+	if s.id != 0 && (s.run != r.run || s.refused != 0 && ctx.Now-s.refused >= RetryAfter) {
+		r.stand(ctx)
+	}
+	if s.id != 0 {
+		r.armPeer(ctx, ctx.Now+RetryAfter, out)
+	}
+	return s.id == 0
 }
 
 // answerAnew takes back what this disk answered its own undecided peerings before it heard of the restore, and has it answer again. A list another

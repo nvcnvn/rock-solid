@@ -35,6 +35,12 @@ func goldenPeeringRecord(t testing.TB) testRecord {
 	return encodeRecord(t, Record{Place: testPlace, LSN: 12, Durable: 11}, entries, [][]byte{bytes.Repeat([]byte{0xAB}, core.BlockSize), nil, nil})
 }
 
+// goldenStoodRecord is a record that the disk's node stood still through a metadata restore, as the store logs it, alone.
+func goldenStoodRecord(t testing.TB) testRecord {
+	t.Helper()
+	return encodeRecord(t, Record{Place: testPlace, LSN: 13, Durable: 12}, []Entry{StoodEntry()}, [][]byte{nil})
+}
+
 // recoveryRecord is a recovery write's record: a block written, a range punched and the entry that
 // ends the version.
 func recoveryRecord(t testing.TB) testRecord {

@@ -50,4 +50,44 @@ func TestAnOrdinaryRestoreWithANodeMissingHoldsNoPlacementGroup(t *testing.T) {
 	if got := c.readNow(pg0, ch, 0, core.BlockSize); got[0] != 0 {
 		t.Errorf("the freed chunk reads %#x", got[0])
 	}
+	for d := range replicas - 1 {
+		if c.reps[d].Store().Stood(testPool, 0, 1) {
+			t.Errorf("disk %d says its node stood still through the restore, which it was stopped for", d+1)
+		}
+	}
+}
+
+// A purge in a healthy placement group, a newer session table that ends nobody, and the peering after them send and write what they would without the rule for
+// a restore: as many messages and disk writes, up to the same log record.
+func TestAPurgeInAHealthyPlacementGroupPaysNothingForARestore(t *testing.T) {
+	t.Parallel()
+	var costs [2][]int
+	for i, without := range []bool{false, true} {
+		c := clusterOf(t, 3, 2)
+		for _, r := range c.reps[:3] {
+			r.plant.stoodUnheld, r.Store().plant.stoodForgotten = without, without
+		}
+		ch := chunkIn(pg0, 1, 0)
+		c.handUp(func(t *Table) { setInterval(t, pg0, 2) })
+		var marks [3]int
+		for d := range marks {
+			marks[d] = len(c.passes[d])
+		}
+		c.writeWhole(pg0, ch, 0, 1, 0x11)
+		c.setSessions(SessionTable{Version: 5, Next: 2, Live: []uint64{1}, Purgers: 3}, 0, 1, 2)
+		c.until(c.update(c.pgFields(pg0), ch, 0, nil, core.ChunkSize, func(u *Update) { u.Session, u.Shard, u.Term = PurgerSession(3), 3, u.Incarnation }))
+		c.setSessions(SessionTable{Version: 6, Next: 3, Live: []uint64{1, 2}, Purgers: 3}, 0, 1, 2)
+		c.handUp(func(t *Table) { setInterval(t, pg0, 3) })
+		for d := range marks {
+			sends := c.sinceMark(d, marks[d], func(a *core.Action) bool { return a.Kind == core.ActNetSend })
+			writes := c.sinceMark(d, marks[d], func(a *core.Action) bool { return a.Kind == core.ActDiskWrite })
+			if sends == 0 || writes == 0 {
+				t.Fatalf("disk %d sent %d messages and wrote %d times: nothing was counted", d+1, sends, writes)
+			}
+			costs[i] = append(costs[i], sends, writes, int(c.reps[d].Store().Log().DurableLSN()))
+		}
+	}
+	if !slices.Equal(costs[0], costs[1]) {
+		t.Errorf("messages, writes and last record of each disk: %v, and %v without the rule", costs[0], costs[1])
+	}
 }

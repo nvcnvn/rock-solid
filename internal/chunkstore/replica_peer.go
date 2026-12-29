@@ -206,6 +206,9 @@ func (r *Replica) peerAsked(ctx *core.Context, ev *core.Event, p *Peering, out *
 
 // answerPeers answers the first peering request it may, if the pass's step is left (step): in the PG's current interval, once the restart wait is over and every chunk of the PG a give-up drops is dropped, no grant to a primary the interval moves away from runs, and the store has resolved every write of the PG and every list it persists.
 func (r *Replica) answerPeers(ctx *core.Context, out *ReplicaOutput) {
+	if !r.standsLogged(ctx, out) {
+		return
+	}
 	for i := 0; i < len(r.pager.asks); {
 		if r.pager.stepAt == ctx.Now {
 			r.armPeer(ctx, ctx.Now+1, out)
@@ -581,6 +584,10 @@ func (r *Replica) persistAsked(ctx *core.Context, ev *core.Event, p *Peering, ou
 
 // persisted takes the store's answer to a missing list it persisted: acknowledged to the primary that sent it, or counted toward this disk's own lead's activation. A member maps the gated versions of the PG the store kept, which a restart's replay or a lost lead left it.
 func (r *Replica) persisted(ctx *core.Context, rp Reply, out *ReplicaOutput) {
+	if rp.ID == r.standing.id {
+		r.standLogged(ctx, rp.Err)
+		return
+	}
 	j := slices.IndexFunc(r.persists, func(q persistReq) bool { return q.id == rp.ID })
 	if j < 0 {
 		return
