@@ -8,9 +8,9 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
 
-// keptPlain, keptMixed and keptTrunc are the mounts' run, the mixed clients' and the truncate run whose daemons keep their
-// buffers, each daemon's crash adopted.
-func keptPlain(t testing.TB, seed uint64, p plants) *fsRun { return keeping(newFSRun(t, seed, p)) }
+// keptPlain, keptMixed and keptTrunc are the mounts' run, its disks small on the seeds that draw so, the mixed clients' and the
+// truncate run whose daemons keep their buffers, each daemon's crash adopted.
+func keptPlain(t testing.TB, seed uint64, p plants) *fsRun { return keeping(newDrawnRun(t, seed, p)) }
 
 func keptMixed(t testing.TB, seed uint64, p plants) *fsRun {
 	r := keeping(newMixRun(t, seed, p))
@@ -26,17 +26,21 @@ func keeping(r *fsRun) *fsRun {
 }
 
 // keptSeen adds up what kept runs reached.
-type keptSeen struct{ bytes, sizes, unkept, olders, burnt, stores int }
+type keptSeen struct{ bytes, sizes, unkept, olders, burnt, stores, small int }
 
 func (k *keptSeen) add(r *fsRun) {
 	k.bytes, k.sizes, k.unkept = k.bytes+r.tookBytes, k.sizes+r.tookSizes, k.unkept+r.unkeptLost
 	k.olders, k.burnt, k.stores = k.olders+r.olders, k.burnt+r.burnt, k.stores+r.burntStores
+	if r.fillRng != nil {
+		k.small++
+	}
 }
 
 // The mounts' adoption run whose daemons keep their buffers keeps its invariants, though an adoption that takes them excuses nothing: no
 // call fails for it, and every read finds what was written before. Crashes fall in the middle of a pass, before or after a
 // store to the area, a state write, a reply or a send; a second one often comes as the successor starts; and one adoption in
-// ten is by a daemon of the release before. Over its seeds successors take entries with bytes and with a size alone.
+// ten is by a daemon of the release before. Over its seeds successors take entries with bytes and with a size alone, and some
+// seeds' disks are small and fill.
 func TestTheMountsAdoptionRunKeepsItsInvariantsWithKeptBuffers(t *testing.T) {
 	var seen keptSeen
 	run := func(seed uint64) {
@@ -48,7 +52,7 @@ func TestTheMountsAdoptionRunKeepsItsInvariantsWithKeptBuffers(t *testing.T) {
 	}
 	seeds.Run(t, 1, 5, run)
 	met := seeds.Meet(t, 6, 10, func() bool {
-		return seen.bytes >= 10 && seen.sizes >= 5 && seen.olders >= 5 && seen.stores >= 20 && seen.burnt >= seen.stores+10
+		return seen.bytes >= 10 && seen.sizes >= 5 && seen.olders >= 5 && seen.small >= 1 && seen.stores >= 20 && seen.burnt >= seen.stores+10
 	}, run)
 	t.Logf("%+v", seen)
 	if !met {
