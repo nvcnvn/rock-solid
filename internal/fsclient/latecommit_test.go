@@ -475,3 +475,35 @@ func TestALateCommitIsRefusedOverACutAndASettle(t *testing.T) {
 		})
 	}
 }
+
+// A fenced node held no lock, and its commit is on its way. Another node takes the file's lock, looks at the
+// file, and only then does the commit reach the leader. It lands if the leader has not heard of the fence: the key names
+// no fenced holder, so the lock's holder brings the leader no newer table. A lock promises nothing against a writer outside it.
+func TestAFencedWritersLateCommitUnderAnotherNodesLock(t *testing.T) {
+	still := gone
+	still.Version, still.Acked, still.Live, still.Incs = 1, 1, []uint64{7, 8, 9}, []uint64{1, 1, 1}
+	for _, c := range []struct {
+		name  string
+		table chunkstore.SessionTable
+		lands bool
+	}{{"the leader has not heard of the fence", still, true}, {"it has", gone, false}} {
+		t.Run(c.name, func(t *testing.T) {
+			h, ino, _, commit := lateCommit(t, false, false)
+			b := sessionNode(h, 8, c.table)
+			fh := b.open(ino).Fh
+			b.ok(b.send(lk(fuseproto.OpSetlkw, ino, fh, 3, 0, wholeFile, fuseproto.LockWrite, false)))
+			if got := b.getattrSize(ino); got != 4 {
+				t.Fatalf("the holder sees %d bytes, want 4", got)
+			}
+			if err := h.lateTo(commit, 7, 1, c.table, false); (err == nil) != c.lands {
+				t.Errorf("the leader answers %v", err)
+			}
+			if got := h.attr(ino).Size; (got == 8) != c.lands {
+				t.Errorf("under the other node's lock the file holds %d bytes", got)
+			}
+			if b.m.floor > c.table.Acked {
+				t.Errorf("the lock names table %d, newer than the leader's", b.m.floor)
+			}
+		})
+	}
+}

@@ -153,9 +153,9 @@ CONSTANTS
     CommitInOrder,          \* nor do those a commit's answer brings
     HeldWhole,              \* a daemon holds a state the owner had: a rename's answer, which tells
                             \* the new ctime alone, moves nothing it holds
-    FencedRefused,          \* no commit of a fenced node lands once another node holds the lock: the
-                            \* owner refuses it (models/sessions/sessions_txn.tla has how). Under no
-                            \* lock one may land at any time, if the file is as it compares
+    FencedRefused,          \* no commit of a node fenced as it held the lock lands once another holds it:
+                            \* the owner refuses it (models/sessions/sessions_txn.tla has how). One of a
+                            \* node that held none may land at any time, if the file is as it compares
     CallMarksCut            \* the answer of a setxattr or link that landed on another node's change
                             \* marks it as a read's does, so an extension waits for its purge
 
@@ -1491,6 +1491,9 @@ LockFree == IF lk = "none" THEN TRUE ELSE fenced[lk]
 \* A process on n is granted the file's lock. What a read under it must return, per region
 \* the node buffers nothing of that is not stored, is what other nodes last let go of there, at a
 \* release or a close, as an open's floor. A read in flight began before the grant, which asks nothing of it.
+\* The key names a fenced node that held it, and so has the owner refuse that node's commit from then on. A lock
+\* promises nothing against a node that held none, whose commit may still land (fsclient's
+\* TestAFencedWritersLateCommitUnderAnotherNodesLock).
 Grant(n) ==
     /\ budget.k > 0 /\ LockFree /\ Open(n) /\ Serving(n) /\ fetch[n].st = "none"
     /\ lk' = n /\ rel' = NoRel
@@ -1500,7 +1503,7 @@ Grant(n) ==
                                IF buf[n][r] = 0 \/ LandedBuf(n, r) THEN SetMax({hist.closed[m][r] : m \in Nodes \ {n}})
                                ELSE 0],
                             !.mlk[n] = FALSE]
-    /\ cm' = [m \in Nodes |-> IF ~fenced[m] \/ ~cm[m].on THEN cm[m]
+    /\ cm' = [m \in Nodes |-> IF lk # m \/ ~cm[m].on THEN cm[m]
                               ELSE IF FencedRefused THEN NoCommit ELSE [cm[m] EXCEPT !.over = TRUE]]
     /\ UNCHANGED <<store, size, sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg,
                    hc, hd, pc, kvars, dflags, buf, iw, oq, wq, lease, paused, evicted, fenced,
@@ -1580,9 +1583,9 @@ CommitSend(n, w, mt) ==
 \* whatever its node does, so it lands beside a node that stands still, whose lease ran out or whose
 \* session is fenced, where a later write of another node has replaced the bytes it covers. The handles
 \* of a fenced node were told EIO, which does not say that the write never happened: until another node
-\* was granted the lock (over) it may, and is then none that was lost, unless a purge zeroed it. A truncate whose purge ended since
-\* moved the ctime, which one that moves the size compares: a live node's drain has seen to that, a fenced
-\* one's was waited for no more.
+\* was granted the lock it held (over) it may, and is then none that was lost, unless a purge zeroed it. A
+\* truncate whose purge ended since moved the ctime, which one that moves the size compares: a live node's
+\* drain has seen to that, a fenced one's was waited for no more.
 Compares(n) == size = cm[n].was /\ (LateAttrs /\ cm[n].to # cm[n].was => late[n].cc = Stored.c)
 CutSince(n) == {r \in Regions : fenced[n] /\ cm[n].sn[r] # 0 /\ cm[n].sn[r] <= tf.pz[r]}
 \* The writes of n that a drain's flush stored past the size, which the size of its commit shows: a commit
