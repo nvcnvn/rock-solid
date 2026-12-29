@@ -209,7 +209,11 @@ func DecodeState(b []byte) (State, error) {
 		t += stateSleep
 	}
 	st.Unreported = decodeLosses(b, t)
-	generation, pool, marks := decodeKept(b, end, lossesEnd(b, t))
+	off := lossesEnd(b, t)
+	if !tied(b, end, off) { // The release before's, or left behind it.
+		st.Unreported = fsclient.Doubtful(st.Unreported)
+	}
+	generation, pool, marks := decodeKept(b, end, off)
 	st.Generation, st.Pool = generation, pool
 	for h := b[stateHead : locks-4]; len(h) > 0; h = h[stateHandle:] {
 		mark := h[stateHandle-1]
@@ -417,10 +421,10 @@ func (d *Daemon) writeState() error {
 func (d *Daemon) writeSlot(st *State) error {
 	st.Seq++
 	d.sbuf = AppendState(d.sbuf[:0], st)
-	if len(d.sbuf) > stateSlot {
+	if len(d.sbuf)+slotEnd > stateSlot {
 		return fmt.Errorf("fuse: the mount's state of %d handles and %d locks outgrows its slot", len(st.Handles), len(st.Locks))
 	}
-	return pwriteState(d.state, d.sbuf, int64(st.Seq%2)*stateSlot, tailFirst(st))
+	return pwriteState(d.state, d.sbuf, int64(st.Seq%2)*stateSlot)
 }
 
 // hidesLocks reports whether a release that reads the state last, empty for none, and not the later

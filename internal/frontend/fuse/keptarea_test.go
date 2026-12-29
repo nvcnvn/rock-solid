@@ -226,12 +226,12 @@ func TestACutStateWriteVoidsNoBuffer(t *testing.T) {
 		fd := tempState(t)
 		for cut := range len(b) + 1 {
 			for _, st := range []*State{&oldest, &older} {
-				if err := pwriteState(fd, AppendState(nil, st), int64(st.Seq%2)*stateSlot, true); err != nil {
+				if err := pwriteState(fd, AppendState(nil, st), int64(st.Seq%2)*stateSlot); err != nil {
 					t.Fatal(err)
 				}
 			}
 			left := cut
-			for _, w := range stateWrites(b, tailFirst(&newer)) {
+			for _, w := range stateWrites(b) {
 				n := min(left, w.to-w.from)
 				if _, err := unix.Pwrite(fd, b[w.from:w.from+n], stateSlot+int64(w.from)); err != nil {
 					t.Fatal(err)
@@ -256,7 +256,7 @@ func TestAStateWithoutAGenerationTakesNoneFromItsSlot(t *testing.T) {
 	kept, plain := keptState(4, 5, true), keptState(6, 5, true)
 	plain.Generation = 0
 	for _, st := range []*State{&kept, &plain} {
-		if err := pwriteState(fd, AppendState(nil, st), 0, true); err != nil {
+		if err := pwriteState(fd, AppendState(nil, st), 0); err != nil {
 			t.Fatal(err)
 		}
 	}

@@ -23,7 +23,7 @@ func TestAGenerationBehindTheLossesIsReadPast(t *testing.T) {
 				t.Fatalf("the release before takes something of its own for what follows byte %d of %d", plain, len(b))
 			}
 			fd := tempState(t)
-			if err := pwriteState(fd, b, slot*stateSlot, true); err != nil {
+			if err := pwriteState(fd, b, slot*stateSlot); err != nil {
 				t.Fatal(err)
 			}
 			got, err := ReadState(fd)

@@ -234,10 +234,20 @@ func FuzzDecodeState(f *testing.F) {
 	f.Add(AppendState(nil, &State{Session: 7, Floor: 4, FirstSent: []fsclient.FirstSent{{Session: 5, Last: 6}, {Session: 6, Last: 8}}}))
 	f.Add(AppendState(nil, &State{Session: 7, Locks: []fsclient.Lock{{Ino: 9}}, Floor: 4, FirstSent: []fsclient.FirstSent{{Session: 5, Last: 6}}, Appends: []fsclient.Append{{Unique: 12, Offset: 4096}}}))
 	f.Add(AppendState(nil, &State{Session: 7, Locks: []fsclient.Lock{{Ino: 9}}, Floor: 4, Appends: []fsclient.Append{{Unique: 12, Offset: 4096}}}))
+	told := AppendState(nil, &State{Session: 7, Unreported: []fsclient.Unreported{{Ino: 3}, {Ino: 3, Fh: fsclient.Told}}})
+	f.Add(told)
+	f.Add(inSlot(slices.Clone(told)))
 	f.Fuzz(func(t *testing.T, b []byte) {
 		st, err := DecodeState(b)
 		if err != nil {
 			return
+		}
+		at := stateEnd(b) + 4
+		if st.Sleep.Known {
+			at += stateSleep
+		}
+		if ls := decodeLosses(b, at); !tied(b, stateEnd(b), lossesEnd(b, at)) && slices.Equal(st.Unreported, fsclient.Doubtful(slices.Clone(ls))) {
+			st.Unreported = ls
 		}
 		if again := AppendState(nil, &st); !bytes.HasPrefix(b[4:], again[4:]) {
 			t.Fatalf("%x decoded to %+v, which encodes to %x", b, st, again)
