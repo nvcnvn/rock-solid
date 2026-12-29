@@ -151,17 +151,18 @@ line is linked; this page says what to expect.
   that created it here still waits for that call. An open here by the new name, begun in that same moment, can
   show the file shorter than the other node left it, for up to 1 s, and an append without a lock then writes over
   the end of it.
-- **`sendfile`, `splice` and `mmap` can give old bytes of a file another node changed,** even under the
-  file's lock, when the program opened the file before that change. The Linux kernel hands them the pages
-  the node has in memory, and does not check first whether the file changed, as it does before a `read`. If
-  the file grew, `sendfile` also stops at its old end. It matters to programs that keep files open and send
-  or map them, such as nginx with both `sendfile` and `open_file_cache` on; one that opens the file by path
-  each time gets the current bytes. To avoid it, take the lock and then read one byte with `pread`: a
-  `sendfile` after that, and a mapping of the file, new or old, show the current bytes. Opening the file
-  again after taking the lock works too, for what is sent or mapped through the new open. But when another
-  process on the node runs `chmod`, `chown`, `touch` or `truncate` on the file at the moment of that open,
-  the new open can show the old size as well, until the one-byte `pread`. Or turn `sendfile` off, so the
-  program copies with plain reads.
+- **`sendfile`, `splice` and `mmap` can give old bytes of a file another node changed,** even under the file's
+  lock, when the program opened the file before that change. The Linux kernel hands them the pages the node
+  has in memory, and does not check first whether the file changed, as it does before a `read`. If the file
+  grew, `sendfile` also stops at its old end. It matters to programs that keep files open and send or map
+  them, such as nginx with both `sendfile` and `open_file_cache` on; one that opens the file by path each time
+  gets the current bytes. To avoid it, take the lock and then read one byte with `pread`, or ask for the
+  file's size with `fstat`, as Python's `mmap` does: a `sendfile` after that, and a mapping of the file, new
+  or old, show the current bytes. While a process on the node holds the file's lock, `stat` and `fstat` there can
+  show a modification time up to about 1 ms late. Opening the file again after taking the lock works too, for
+  what is sent or mapped through the new open. But when another process on the node runs `chmod`, `chown`,
+  `touch` or `truncate` on the file at the moment of that open, the new open can show the old size as well,
+  until the one-byte `pread`. Or turn `sendfile` off, so the program copies with plain reads.
   ([`sendfile` and `splice`](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/fill-window.md#sendfile-and-splice))
 - **A `read` in progress while its node sleeps can fail with `EIO`:** a laptop's suspend or a VM paused for a
   second or more, when another program on that node opens or looks at the same file at that moment. Nothing is

@@ -169,7 +169,7 @@ func underLock(h *mount, k *sim.Mount, r *sim.Process) []byte {
 }
 
 // Another node writes the counter and sets the mtime back, as rsync -t --inplace or touch -r does,
-// again and again: each read under the lock returns the last, a stat between them sees the time the
+// again and again: each read under the lock returns the last, a stat between the locks sees the time the
 // tool set, and a handle opened since costs no fetch a read.
 func TestALockCarriesAWriteWhoseMtimeWasSetBack(t *testing.T) {
 	h, k, _, r := markedFile(t, 2)
@@ -190,6 +190,8 @@ func TestALockCarriesAWriteWhoseMtimeWasSetBack(t *testing.T) {
 		if got, want := underLock(h, k, r), words(8+v, 0, 8); !bytes.Equal(got, want) {
 			t.Fatalf("the read under the lock returned %x, not %x", got, want)
 		}
+		r.Lock(false)
+		h.kernel(k, -1)
 		stat()
 	}
 	for i, closes := range []bool{false, true} {

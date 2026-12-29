@@ -28,12 +28,15 @@ const (
 	handOnFree = 40
 )
 
-// handOnRun is two nodes of two processes each, taking turns under the lock of one file, all by
-// fcntl or all by flock: each reads the counter at the file's start and writes it one higher, and
-// appends a record, then lets go by an unlock, whole or in parts, a downgrade or a close, so one
-// often lets go while another of its node takes the lock; a flock's holder may write once more
-// after its close, through a mapping, which keeps the flock. Every read, Txn and chunk write is
-// answered in random order, with no fault, but half the Txns are slow, landing after ones sent
+// handOnRun is two nodes of two processes each, taking turns under the lock of one file, all by fcntl or
+// all by flock: each reads the counter at the file's start and writes it one higher, and appends a
+// record, then lets go by an unlock, whole or in parts, a downgrade or a close, so one often lets go
+// while another of its node takes the lock; a flock's holder may write once more after its close,
+// through a mapping, which keeps the flock. One look in four under the lock is an fstat's and a
+// mapping's, the others a read()'s, and a holder that wrote may set the mtime back. In half the flock
+// seeds most looks are a mapping's, the first node mostly reads, and the second sets dates a few ns apart,
+// ahead of every clock and long before one the first node's kernel was shown. Every read, Txn and chunk
+// write is answered in random order, with no fault, but half the Txns are slow, landing after ones sent
 // later, and so are half the chunk writes' answers. In half the seeds a process of the first node also
 // writes the file under no lock, and in half the nodes buffer writes. In half, too, a process of each
 // node writes one word of the counter's page under no lock, and the lock's holders read it.
@@ -41,6 +44,8 @@ type handOnRun struct {
 	t     *testing.T
 	rng   *rand.Rand
 	flock bool
+	// date is the first of the dates the second node sets, 0 when a holder sets the mtime it found.
+	date  int64
 	nodes []*handOnNode
 	procs []*handOnProc
 	ino   uint64
@@ -111,6 +116,11 @@ func newHandOnRun(t *testing.T, seed uint64, p plants) *handOnRun {
 	b := otherNode(a)
 	b.lookup(meta.RootInode, "f")
 	r.ino = ino
+	if r.flock && seed/16%2 == 0 {
+		r.date = a.now + 3600e9
+		b.ok(b.send(touchTo(ino, r.date+60e9)))
+		a.mtime(ino)
+	}
 	for _, h := range []*mount{a, b} {
 		h.held, h.m.plant = true, p
 		if seed/2%2 == 0 {
@@ -218,7 +228,7 @@ func (r *handOnRun) freely(p *handOnProc, ask func(fuseproto.Request) []byte) {
 		case 0:
 			commit(fuseproto.Request{Opcode: fuseproto.OpFsync, Fh: fh})
 		case 1, 2:
-			r.look(n, fh, ask)
+			r.look(n, fh, false, ask)
 		}
 	}
 	commit(fuseproto.Request{Opcode: fuseproto.OpFlush, Fh: fh, LockOwner: 1})
@@ -226,10 +236,15 @@ func (r *handOnRun) freely(p *handOnProc, ask func(fuseproto.Request) []byte) {
 }
 
 // look has a process read the size and the first page, from its kernel's while the attributes leave
-// it, and returns the size, the counter and the word written under no lock. The request for the attributes
-// names the handle, as a read()'s does and a stat's does not (fuse_cache_read_iter, Linux 6.12).
-func (r *handOnRun) look(n *handOnNode, fh uint64, ask func(fuseproto.Request) []byte) (size, val, free uint64) {
-	_, _, a, err := fuseproto.DecodeAttrOut(ask(fuseproto.Request{Opcode: fuseproto.OpGetattr, Fh: fh, OpFlags: fuseproto.GetattrFh}))
+// it, and returns the size, the counter and the word written under no lock. A read()'s request for the
+// attributes names its handle (fuse_cache_read_iter, Linux 6.12); an fstat's before a mapping, which asks for none
+// of its own, does not.
+func (r *handOnRun) look(n *handOnNode, fh uint64, mapped bool, ask func(fuseproto.Request) []byte) (size, val, free uint64) {
+	q := fuseproto.Request{Opcode: fuseproto.OpGetattr, Fh: fh, OpFlags: fuseproto.GetattrFh}
+	if mapped {
+		q.Fh, q.OpFlags = 0, 0
+	}
+	_, _, a, err := fuseproto.DecodeAttrOut(ask(q))
 	if err != nil {
 		r.t.Fatal(err)
 	}
@@ -276,14 +291,15 @@ func (r *handOnRun) locked(p *handOnProc, ask func(fuseproto.Request) []byte) {
 				owner = r.ids
 			}
 		}
-		shared := r.rng.IntN(4) == 0
+		reads := r.date != 0 && p.n == r.nodes[0]
+		shared := r.rng.IntN(4) == 0 != reads
 		if shared {
 			lock(fuseproto.LockRead, 0, wholeFile)
 			r.check(p.n, fh, ask)
 		}
-		if !shared || r.flock {
+		if !shared || r.flock && !reads {
 			lock(fuseproto.LockWrite, 0, wholeFile)
-			size := r.check(p.n, fh, ask)
+			size, was := r.check(p.n, fh, ask), p.n.mtime
 			r.count(p.n, fh, ask)
 			if r.rng.IntN(2) == 0 {
 				r.ids++
@@ -293,6 +309,11 @@ func (r *handOnRun) locked(p *handOnProc, ask func(fuseproto.Request) []byte) {
 			}
 			if r.rng.IntN(4) == 0 {
 				ask(fuseproto.Request{Opcode: fuseproto.OpFsync, Fh: fh})
+			} else if r.date != 0 && p.n == r.nodes[1] && r.rng.IntN(4) != 0 {
+				r.touch(p.n, r.date+int64(r.rng.IntN(4)), ask)
+			} else if r.date == 0 && r.rng.IntN(3) == 0 && (r.flock || r.rng.IntN(16) == 0) {
+				// Seldom by fcntl: it commits the write, which hides carriesOnce.
+				r.touch(p.n, was, ask)
 			}
 		}
 		switch r.rng.IntN(4) {
@@ -314,6 +335,16 @@ func (r *handOnRun) locked(p *handOnProc, ask func(fuseproto.Request) []byte) {
 	if fh != 0 {
 		r.close(p.n, fh, owner, false, ask)
 	}
+}
+
+// touch sets the mtime to was, as touch -r does after a write, which hides the write from a kernel
+// that holds was. The node's own keeps its pages as it takes the answer (fuse_do_setattr).
+func (r *handOnRun) touch(n *handOnNode, was int64, ask func(fuseproto.Request) []byte) {
+	_, _, a, err := fuseproto.DecodeAttrOut(ask(touchTo(r.ino, was)))
+	if err != nil {
+		r.t.Fatal(err)
+	}
+	n.mtime, n.size = int64(a.Mtime)*1e9+int64(a.MtimeNsec), a.Size
 }
 
 // count raises the counter.
@@ -347,7 +378,7 @@ func (r *handOnRun) check(n *handOnNode, fh uint64, ask func(fuseproto.Request) 
 			floor = max(floor, f.landed)
 		}
 	}
-	size, val, free := r.look(n, fh, ask)
+	size, val, free := r.look(n, fh, r.rng.IntN(4) == 0 || r.date != 0 && r.rng.IntN(8) != 0, ask)
 	if want := uint64(handOnRec * (1 + len(r.recs))); size != want {
 		r.fail("%s: a holder on session %d sees %d bytes, not the %d the last holders left", invHandOn, n.h.m.cfg.Session, size, want)
 	}

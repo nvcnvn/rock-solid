@@ -244,7 +244,8 @@ VARIABLES
     pc, attr,           \* per node, the kernel's pages and whether it trusts its attributes
     ksize, kmt,         \* per node, the kernel's size, and whether its mtime is the stored one
     kpo,                \* per node, what carries the stored mtime: the attributes its previous
-                        \* cached open took ("open"), the answer in flight to its kernel ("ans")
+                        \* cached open took ("open"), the answer in flight to its kernel ("ans");
+                        \* or that it hides a write from its kernel ("owed", SetTimes)
     fetch,              \* per node, the kernel's attribute request in flight, or NoFetch
     dflags,             \* per node, what the daemon learned: buffer, direct, reval
     buf,                \* per node and region, the daemon's newest buffered write, or 0
@@ -327,7 +328,8 @@ Init ==
                on |-> Tier2AtStart, t1 |-> 0, zero |-> FALSE,
                mfl |-> [n \in Nodes |-> [r \in Regions |-> 0]], staleMap |-> FALSE,
                staleOwn |-> FALSE, lfl |-> [n \in Nodes |-> [r \in Regions |-> 0]],
-               staleLock |-> FALSE]
+               staleLock |-> FALSE,
+               mlk |-> [n \in Nodes |-> FALSE]]
 
 \* The node's kernel holds a handle; a fenced node's applications still do.
 Open(n) == hc[n] + hd[n] > 0
@@ -399,7 +401,11 @@ Kept(n, reval, s, same) ==
 TakeAttrs(n, reval, s, cur) ==
     /\ ksize' = [ksize EXCEPT ![n] = ASize(n, reval, s)]
     /\ kmt' = [kmt EXCEPT ![n] = cur /\ ~ACounter(reval)]
-    /\ attr' = [attr EXCEPT ![n] = ~reval]
+    /\ attr' = [attr EXCEPT ![n] = ~reval /\ (fetch[n].rd \/ "owed" \notin kpo[n])]
+\* The daemon answers fetch f with an mtime the kernel never held, for a write whose mtime a utimes set
+\* back: a read's always, a stat's only under the lock, as a stat is to see the time the utimes set.
+LockedStatSeen == TRUE
+ShowsOwed(n, f) == "owed" \in kpo[n] /\ (f.rd \/ (LockedStatSeen /\ lk = n))
 \* An event on the node that moves its attribute version, for the reason why.
 Moved(n, why) == [fetch EXCEPT ![n] = IF @.st = "ok" THEN [@ EXCEPT !.st = why] ELSE @]
 \* A stored mtime commit: no kernel holds the new mtime.
@@ -485,7 +491,8 @@ AttrReply(n) ==
     /\ LateAttrs => late[n].ans # NoAttrs
     /\ LET f == fetch[n]
            s == IF LateAttrs THEN Taken(n, late[n].ans).s ELSE size
-           same == IF LateAttrs THEN late[n].same ELSE kmt[n]
+           owed == ShowsOwed(n, f)
+           same == ~owed /\ IF LateAttrs THEN late[n].same ELSE kmt[n]
            cur == LateAttrs => "ans" \in kpo[n]
            reval == dflags[n].reval
            take == f.st = "ok"
@@ -494,14 +501,15 @@ AttrReply(n) ==
            v == ReadValAt(n, f.r, row, ks, s)
        IN /\ pc' = [pc EXCEPT ![n] = IF f.rd THEN FilledAt(n, f.r, row, ks, s) ELSE row]
           /\ IF take THEN TakeAttrs(n, reval, s, cur) ELSE UNCHANGED <<attr, ksize, kmt>>
-          /\ kpo' = [kpo EXCEPT ![n] = @ \ {"ans"}]
+          /\ kpo' = [kpo EXCEPT ![n] = @ \ (IF take /\ owed THEN {"ans", "owed"} ELSE {"ans"})]
           /\ hist' = [hist EXCEPT
                  !.staleWS = @ \/ (f.rd /\ f.st # "local" /\ v < f.fl /\ v < Newest(f.r)),
                  !.staleCTO = @ \/ (f.rd /\ v < hist.floor[n][f.r]),
                  !.zero = @ \/ (f.rd /\ v = 0 /\ f.r \in Unstored),
                  !.staleOwn = @ \/ (f.rd /\ OwnNewer(n, f.r, v) /\ ~(~take /\ OwnAppend(n, f.r))),
                  !.staleLock = @ \/ (f.rd /\ f.st \in {"ok", "open", "settle"} /\ StaleLock(n, f.r, v)),
-                 !.mfl[n] = IF take /\ mp[n] THEN Floors ELSE @]
+                 !.mfl[n] = IF take /\ mp[n] THEN Floors ELSE @,
+                 !.mlk[n] = @ \/ (take /\ mp[n] /\ lk = n)]
     /\ fetch' = [fetch EXCEPT ![n] = NoFetch]
     /\ UNCHANGED <<store, size, sizeq, members, wrote, mode, pend, epoch, grace, rmsg,
                    amsg, hc, hd, dflags, buf, iw, oq, wq, lease, paused, evicted, fenced, rereg,
@@ -752,8 +760,9 @@ Owes(n, cl) ==
 \* time it is given, here the mtime from before the writes, which the other kernels may still
 \* hold, and counts the writes committed, so no later close moves the mtime for them. The ctime
 \* moves all the same, which an open compares (kpo), and so does the count of the mtimes set
-\* back: with SetBackSeen a node that finds it moved gives its reads an mtime its kernel does not hold,
-\* as if the stored one had moved. A chmod, a rename or an xattr's change, which moves neither the mtime
+\* back: with SetBackSeen a node that finds it moved owes its kernel an mtime it does not hold (kpo's
+\* "owed"), as if the stored one had moved, and gives it to its next read, or stat under the lock
+\* (ShowsOwed); until then no answer has a timeout. A chmod, a rename or an xattr's change, which moves neither the mtime
 \* nor the count, is left out: it asks nothing of the kernel's pages.
 \* kmt is the kernel's own mtime against the stored one, so a rule comparing with what the
 \* daemon last fetched, which a getxattr or a commit does with no word to the kernel, passes here
@@ -766,7 +775,8 @@ SetTimes(n) ==
     /\ store' = Flushed(n) /\ size' = DSize(n)
     /\ buf' = [buf EXCEPT ![n] = [r \in Regions |-> 0]]
     /\ iw' = [iw EXCEPT ![n] = FALSE]
-    /\ kmt' = [m \in Nodes |-> ~SetBackSeen /\ m # n /\ kmt[m]] /\ kpo' = [m \in Nodes |-> {}]
+    /\ kmt' = [m \in Nodes |-> m # n /\ kmt[m]]
+    /\ kpo' = [m \in Nodes |-> IF SetBackSeen /\ m # n /\ kmt[m] THEN {"owed"} ELSE {}]
     /\ hist' = [hist EXCEPT !.bufd[n] = {}, !.closed = Owes(n, Superseded(@, Buffered(n)))]
     /\ UNCHANGED <<sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg, hc, hd, pc, attr,
                    ksize, fetch, dflags, oq, wq, lease, paused, evicted, fenced, rereg>>
@@ -806,7 +816,8 @@ MapRead(n, r) ==
     /\ LET v == ReadVal(n, r, pc[n], ksize[n])
        IN hist' = [hist EXCEPT !.staleMap = @ \/ (v < hist.mfl[n][r] /\ v < Newest(r)),
                                !.staleCTO = @ \/ v < hist.floor[n][r],
-                               !.zero = @ \/ (v = 0 /\ r \in Unstored)]
+                               !.zero = @ \/ (v = 0 /\ r \in Unstored),
+                               !.staleLock = @ \/ (hist.mlk[n] /\ StaleLock(n, r, v))]
     /\ pc' = [pc EXCEPT ![n] = Filled(n, r, pc[n], ksize[n])]
     /\ UNCHANGED <<store, size, sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg,
                    hc, hd, attr, kvars, dflags, buf, iw, oq, wq, lease, paused, evicted,
@@ -1480,7 +1491,8 @@ Grant(n) ==
     /\ attr' = IF GrantDropsAttrs THEN [attr EXCEPT ![n] = FALSE] ELSE attr
     /\ hist' = [hist EXCEPT !.lfl[n] = [r \in Regions |->
                                IF buf[n][r] = 0 \/ LandedBuf(n, r) THEN SetMax({hist.closed[m][r] : m \in Nodes \ {n}})
-                               ELSE 0]]
+                               ELSE 0],
+                            !.mlk[n] = FALSE]
     /\ UNCHANGED <<store, size, sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg,
                    hc, hd, pc, kvars, dflags, buf, iw, oq, wq, lease, paused, evicted, fenced,
                    rereg, tier2, held, avars, mp, tvars, cm, mark>>

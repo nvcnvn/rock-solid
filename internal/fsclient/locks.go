@@ -349,6 +349,11 @@ func (m *Machine) fileLocks(ino uint64, kind byte, add bool) *fileLocks {
 	return fl
 }
 
+// lockHeld reports a lock of ino, of either kind, granted to a process of the node.
+func (m *Machine) lockHeld(ino uint64) bool {
+	return slices.ContainsFunc(m.locks, func(fl *fileLocks) bool { return fl.ino == ino && len(fl.owners) > 0 })
+}
+
 // scanLocks reads the file's lock keys of o's kind into o.scan, after PurgePoll or o.lpoll when
 // poll.
 func (m *Machine) scanLocks(o *op, poll bool, out *Output) {

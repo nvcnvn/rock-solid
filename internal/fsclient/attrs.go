@@ -482,6 +482,8 @@ func (m *Machine) getattr(o *op, out *Output) {
 		a = shown(n)
 		if revalidation(&o.req, ino) {
 			n.revalidated(m.handles[o.req.Fh], &a)
+		} else if n.owed && m.lockHeld(ino) && !m.plant.statUnderLockStored {
+			m.statted(n, &a)
 		}
 		dropping(n, &a, 0)
 		_, valid = m.timeouts(ino, a.Mode)

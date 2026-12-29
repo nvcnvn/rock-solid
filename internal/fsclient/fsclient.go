@@ -149,6 +149,8 @@ type plants struct {
 	// lastShownOnly keeps a change under an mtime set back off the last mtime shown alone, not off an earlier one
 	// the kernel kept when it discarded an answer.
 	lastShownOnly bool
+	// statUnderLockStored shows a stat under a lock the stored mtime though reads are owed another (neg-set-times-stat).
+	statUnderLockStored bool
 	// noRegister registers no open at the owner, openUnheld holds an open's or CREATE's inode only
 	// behind a release in flight, not until its registration is answered, fencedServed serves a
 	// handle of a session the mount has left, and handOutStale hands out a handle for an open

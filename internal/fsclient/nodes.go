@@ -320,6 +320,19 @@ func (n *node) revalidated(h *handle, a *meta.Attr) {
 	}
 }
 
+// statted sets the mtime a, n's attributes shown to a stat while a process of the node holds a lock of the
+// file, is to have while its reads are owed one: a mapping its caller makes next asks for no attributes of
+// its own (fuse_file_mmap), so the stat's answer is what drops the old pages. It is the one reads are shown, so
+// that a stat and a read in turn keep the pages, or, where the kernel was shown a far later one, within about
+// a millisecond of the stored one: by another shift for each change and incarnation, drawn, as the stored one can
+// go back by what a counted shift went on.
+func (m *Machine) statted(n *node, a *meta.Attr) {
+	if a.Mtime = n.reported; n.reported-n.attr.Mtime > 1<<20 {
+		a.Mtime = n.attr.Mtime + 2 + int64(core.NewRand(m.inc<<32^n.hides).Below(1<<20))
+	}
+	a.Ctime = max(a.Ctime, a.Mtime)
+}
+
 // span is up to four disjoint byte ranges, sorted, each with the thread that read it, 0 once
 // joined with another's; a fifth joins the two closest.
 type span struct {

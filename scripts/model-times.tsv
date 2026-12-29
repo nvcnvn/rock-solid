@@ -513,6 +513,7 @@ recall/ci-raise-lapse.cfg	304
 recall/ci-raise.cfg	275
 recall/ci-resend.cfg	31
 recall/ci-set-times.cfg	133
+recall/ci-set-times-mapped.cfg	468
 recall/ci-truncate-answer.cfg	177
 recall/ci-truncate-own.cfg	389
 recall/ci-truncate-same.cfg	400
@@ -566,6 +567,7 @@ recall/neg-release-no-commit.cfg	2
 recall/neg-rereg-no-mode.cfg	2
 recall/neg-rereg-no-wrote.cfg	24
 recall/neg-reval-same-mtime.cfg	2
+recall/neg-set-times-stat.cfg	6
 recall/neg-set-times-unseen.cfg	3
 recall/neg-settle-drops-asked.cfg	2
 recall/neg-sync-no-mtime-lock.cfg	5
