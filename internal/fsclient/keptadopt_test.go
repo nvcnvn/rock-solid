@@ -25,6 +25,9 @@ func (a *area) kept(st *keptState) []Entry {
 func (h *mount) takeOver(st *keptState, session uint64) {
 	h.t.Helper()
 	a := h.m.cfg.Kept.(*area)
+	if a.rose != nil {
+		a.rose()
+	}
 	h.reads, h.sent, h.chunks, h.openers, h.out, a.late = nil, nil, nil, nil, Output{}, nil
 	inc := h.m.inc + 2
 	es := a.kept(st)
@@ -100,6 +103,9 @@ func (c *crashes) lives(f func()) (lives bool) {
 		if r := recover(); r != nil {
 			if _, ok := r.(crash); !ok {
 				panic(r)
+			}
+			if c.a.fell != nil {
+				c.a.fell()
 			}
 		}
 	}()
