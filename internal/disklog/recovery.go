@@ -73,9 +73,9 @@ type segInfo struct {
 	first           firstRecord
 	listed, foreign bool
 	// aside is set for a segment that a checkpoint newer than the loaded one, by a record replayed, lists as quarantined.
-	aside bool
-	live            uint32
-	newest          uint64
+	aside  bool
+	live   uint32
+	newest uint64
 	// slots is a slot segment's slots in use; marks those the records replayed past the manifest's base name.
 	slots      uint16
 	marks      uint16
