@@ -362,6 +362,9 @@ func (h *harness) readsOf(res *recovered) func(from, at core.LBA) bool {
 
 // recovered is what one recovery delivered.
 type recovered struct {
+	// raw and opened are what replayed and durable are, by the log's own LSNs and with the first record of each start (harness.view).
+	raw       []disklog.Event
+	opened    uint64
 	err       error
 	index     model
 	replayLSN uint64
@@ -381,6 +384,7 @@ type recovered struct {
 	doubted       []disklog.Entry
 	lost          uint64
 	lostRecords   []disklog.LostRecord
+	outranked     []disklog.LostRecord
 	loaded        disklog.Manifest
 	replayReads   uint64
 	// expect is what the harness's crash oracle holds at the recovered LSN, or why it holds nothing.
@@ -581,7 +585,7 @@ func (h *harness) recoverOnce(mode disklog.Mode, crash func(core.Action) bool) (
 			}
 			h.absorb()
 		case disklog.Recovered:
-			res.durable = ev.LSN
+			res.durable, res.opened = ev.LSN, ev.LSN
 		case disklog.RecoveryFailed:
 			res.err = ev.Err
 		}
@@ -597,24 +601,30 @@ func (h *harness) recoverOnce(mode disklog.Mode, crash func(core.Action) bool) (
 	h.readBytes = 0
 	h.timerAt = 0
 	h.absorb()
-	for len(h.pending) > 0 || h.reread() {
-		i := 0
-		if h.ioRand != nil {
-			var ready []int
-			for j := range h.pending {
-				if h.eligible(j) {
-					ready = append(ready, j)
+	cut := func() bool {
+		for len(h.pending) > 0 || h.reread() {
+			i := 0
+			if h.ioRand != nil {
+				var ready []int
+				for j := range h.pending {
+					if h.eligible(j) {
+						ready = append(ready, j)
+					}
 				}
+				i = ready[h.ioRand.Below(uint64(len(ready)))]
 			}
-			i = ready[h.ioRand.Below(uint64(len(ready)))]
+			if crash != nil && crash(h.pending[i].act) {
+				return true
+			}
+			h.step(i)
 		}
-		if crash != nil && crash(h.pending[i].act) {
-			h.onEvent = saved
-			res.cut = true
-			h.noteLast(res)
-			return nil, true
-		}
-		h.step(i)
+		return false
+	}
+	if cut() {
+		h.onEvent = saved
+		res.cut = true
+		h.noteLast(res)
+		return nil, true
 	}
 	h.onEvent = saved
 	res.replayReads = h.readBytes - res.replayReads
@@ -636,25 +646,115 @@ func (h *harness) recoverOnce(mode disklog.Mode, crash func(core.Action) bool) (
 	res.doubted = h.rec.Doubted()
 	h.takeDecisions(res, math.MaxUint64)
 	res.lost = h.rec.Lost()
-	res.lostRecords = h.rec.LostRecords()
-	if res.durable != h.rec.DurableLSN() {
-		h.t.Fatalf("recovered LSN %d, recovery says %d", res.durable, h.rec.DurableLSN())
+	res.lostRecords, res.outranked = h.rec.LostRecords(), h.rec.Outranked()
+	if res.opened != h.rec.DurableLSN() {
+		h.t.Fatalf("recovered LSN %d, recovery says %d", res.opened, h.rec.DurableLSN())
 	}
 	if o, ok := h.oracle.(*diskOracle); ok {
-		res.expect, res.oracleErr = o.Recovered(res.durable)
+		res.expect, res.oracleErr = o.Recovered(res.opened)
 		if res.oracleErr != nil {
-			h.oracle = sim.NewOracle[disklog.Event](res.durable, res.index.Clone())
+			h.oracle = sim.NewOracle[disklog.Event](res.opened, res.index.Clone())
 		}
 	}
-	h.settle(res.durable)
+	h.settle(res.opened)
 	h.log, err = h.rec.Log(&h.ctx)
 	if err != nil {
 		h.t.Fatalf("resume: %v", err)
 	}
 	h.rec = nil
+	h.viewed(res)
+	if !h.unbegun {
+		h.log.Begin(&h.ctx, &h.out)
+		h.absorb()
+	}
+	if cut() {
+		return nil, true
+	}
+	if d := h.log.DurableLSN(); d > res.opened {
+		h.firsts[d] = true
+	}
 	h.own = h.pool.Live()
 	h.trace = nil
 	return res, false
+}
+
+// view is lsn as tests count LSNs: without those before it that a start gave its own first record, so that what was written has the LSN it would
+// have had without any restart.
+func (h *harness) view(lsn uint64) uint64 {
+	n := lsn
+	if h.byLog {
+		return n
+	}
+	for f := range h.firsts {
+		if f < lsn {
+			n--
+		}
+	}
+	return n
+}
+
+// acked is the newest LSN the log has made durable, by view, but for the first record of a start.
+func (h *harness) acked() uint64 {
+	d := h.log.DurableLSN()
+	for h.firsts[d] && !h.byLog {
+		d--
+	}
+	return h.view(d)
+}
+
+// viewed has res name LSNs by view, and leaves the first record of each start out of what it replayed.
+func (h *harness) viewed(res *recovered) {
+	res.raw = res.replayed
+	maps.DeleteFunc(h.firsts, func(l uint64, _ bool) bool { return l > res.opened })
+	for _, ev := range res.raw {
+		if delete(h.firsts, ev.LSN); len(ev.Entries) == 0 {
+			h.firsts[ev.LSN] = true
+		}
+	}
+	if h.byLog {
+		return
+	}
+	res.replayed = nil
+	for _, ev := range res.raw {
+		if !h.firsts[ev.LSN] {
+			ev.LSN = h.view(ev.LSN)
+			res.replayed = append(res.replayed, ev)
+		}
+	}
+	for h.firsts[res.durable] && !slices.ContainsFunc(res.lostRecords, func(l disklog.LostRecord) bool { return l.LSN == res.durable }) {
+		res.durable--
+	}
+	res.durable, res.lost, res.headerless = h.view(res.durable), h.view(res.lost), h.view(res.headerless)
+	res.lostRecords = slices.Clone(res.lostRecords)
+	for i := range res.lostRecords {
+		res.lostRecords[i].LSN = h.view(res.lostRecords[i].LSN)
+	}
+}
+
+// sameUsage reports whether a and b are the same usage rows, but for a segment's newest LSN that a start took for its first record, and for one
+// that holds no more than such records.
+func (h *harness) sameUsage(a, b []disklog.SegmentUsage) bool {
+	rows := map[uint32][2]*disklog.SegmentUsage{}
+	for side, l := range [][]disklog.SegmentUsage{a, b} {
+		for _, u := range l {
+			r := rows[u.Segment]
+			r[side] = &u
+			rows[u.Segment] = r
+		}
+	}
+	for _, r := range rows {
+		x, y := r[0], r[1]
+		if x == nil {
+			x, y = y, x
+		}
+		switch {
+		case y == nil && (x.Live != 0 || x.Newest != 0 && !h.firsts[x.Newest]):
+			return false
+		case y != nil && (x.State != y.State || x.Live != y.Live || x.Newest != y.Newest && !h.firsts[x.Newest] && !h.firsts[y.Newest]):
+			return false
+		}
+	}
+	return true
 }
 
 // refuses is why the owner of a recovery that passed lost records, the first of LSN first, opens no log past them, as chunkstore's Store.passLost.

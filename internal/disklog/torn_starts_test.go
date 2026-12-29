@@ -3,6 +3,7 @@ package disklog_test
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strings"
 	"testing"
@@ -108,10 +109,11 @@ type diskImage struct {
 	at     []core.LBA
 	blocks [][]byte
 	bad    []core.LBA
+	firsts map[uint64]bool
 }
 
 func (h *harness) image(bad []core.LBA) diskImage {
-	im := diskImage{bad: bad}
+	im := diskImage{bad: bad, firsts: maps.Clone(h.firsts)}
 	for l := range core.LBA(h.geo.DiskBlocks()) {
 		if b := h.disk.Durable(l); b != nil && !isZeroBlock(b) {
 			im.at, im.blocks = append(im.at, l), append(im.blocks, b)
@@ -121,7 +123,7 @@ func (h *harness) image(bad []core.LBA) diskImage {
 }
 
 func (h *harness) load(im diskImage) {
-	h.disk = sim.NewDiskWith(h.geo.DiskBlocks(), tearing())
+	h.disk, h.firsts = sim.NewDiskWith(h.geo.DiskBlocks(), tearing()), maps.Clone(im.firsts)
 	for i, l := range im.at {
 		h.disk.Put(l, im.blocks[i])
 	}

@@ -417,6 +417,10 @@ func (s *Store) recoveredLog(ctx *core.Context) (*disklog.Log, error) {
 	}
 	s.doubt = s.keepDoubt(s.rec.Doubted())
 	s.lost.lsn, s.lost.overwritten, s.lost.givenUp = s.chunkLost(), s.rec.Overwritten(), s.rec.GivenUp()
+	s.lost.outranked = nil
+	for _, l := range s.rec.Outranked() {
+		s.lost.outranked = append(s.lost.outranked, l.LSN)
+	}
 	log, err := s.rec.Log(ctx)
 	if err != nil {
 		return nil, err
@@ -438,6 +442,7 @@ func (s *Store) keepLost() {
 	if s.lost.lsn != 0 {
 		s.noteGaps(nil)
 		s.passedLost()
+		s.outrankedLost()
 	}
 	// doubted is whether each chunk named after the record may rest on it, as one with an entry there that is no write or
 	// punch, whose versions tell nothing.
@@ -551,7 +556,12 @@ func ofPG(e *disklog.Entry, pool core.PoolID, pg, pgs uint32) bool {
 // which the index never replays, or else the record of a decision found too late to take (passed).
 func (s *Store) chunkLost() uint64 {
 	for _, l := range s.rec.LostRecords() {
-		if l.LSN > s.replayLSN && !l.OnlyBlobs() {
+		if s.indexNeeds(&l) {
+			return l.LSN
+		}
+	}
+	for _, l := range s.rec.Outranked() {
+		if s.indexNeeds(&l) {
 			return l.LSN
 		}
 	}
@@ -561,16 +571,21 @@ func (s *Store) chunkLost() uint64 {
 	return 0
 }
 
+func (s *Store) indexNeeds(l *disklog.LostRecord) bool {
+	return l.LSN > s.replayLSN && !l.OnlyBlobs()
+}
+
 // loseRounds tells the Raft host of each record replay passed as lost since the last call, before
 // the events past it, and returns the LSN of the first the store cannot open past, 0 for none:
 // one whose header no read found, which may hold a round any replica acknowledged, or one holding
-// a round of a hosted shard that needs it.
+// a round of a hosted shard that needs it. It may tell of an outranked one (Recovery.Outranked) after rounds past it: those the
+// replica took since the start that did not see it, and it halts all the same.
 func (s *Store) loseRounds() uint64 {
 	if s.raft == nil {
 		return 0
 	}
-	ls := s.rec.LostRecords()
-	for _, l := range ls[s.lost.told:] {
+	ls, out := s.rec.LostRecords(), s.rec.Outranked()
+	for _, l := range slices.Concat(ls[s.lost.told:], out) {
 		ok := l.Entries != nil
 		for _, e := range l.Entries {
 			ok = (!e.IsRaft() || s.raft.Lose(e.Owner, l.LSN)) && ok
@@ -588,8 +603,7 @@ func (s *Store) loseRounds() uint64 {
 // (a recovery logs its blocks and its RecoveredEntry in separate records), with those the index kept
 // from earlier restarts; the decision markers replayed after it (marks), which lostReplayClears takes for the end of the
 // PG's lostness (decided). The
-// index keeps which PGs are lost (Index.LostPG). told counts the lost records the Raft host was
-// told of, and fail is the first the store cannot open past.
+// index keeps which PGs are lost (Index.LostPG). told counts the lost records the Raft host was told of, and fail is the first the store cannot open past.
 type lostRecord struct {
 	lsn, fail uint64
 	told      int
@@ -601,6 +615,8 @@ type lostRecord struct {
 	// headerless is Headerless's LSN, overwritten Overwritten's blocks, and givenUp GivenUp's.
 	headerless           uint64
 	overwritten, givenUp []disklog.LostAt
+	// outranked is the LSNs of Recovery.Outranked.
+	outranked []uint64
 }
 
 // noteLost keeps the entries naming a chunk of a replayed record logged after the lost record, and
@@ -687,6 +703,9 @@ func (s *Store) Overwritten() []disklog.LostAt { return s.lost.overwritten }
 
 // GivenUp is Overwritten and what earlier starts gave up that the log still shows (disklog.Recovery.GivenUp).
 func (s *Store) GivenUp() []disklog.LostAt { return s.lost.givenUp }
+
+// Outranked is the LSN of each record the store's recovery found whole that an earlier start did not see, and so counts as lost (disklog.Recovery.Outranked).
+func (s *Store) Outranked() []uint64 { return s.lost.outranked }
 
 // Headerless is the LSN of the first record the store's recovery erased as a round in flight with no
 // header of its segment before it, 0 for none (disklog.Recovery.Headerless).

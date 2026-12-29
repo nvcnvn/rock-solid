@@ -75,8 +75,8 @@ func TestPartlyDurableWrite(t *testing.T) {
 	durable := h.s.Log().DurableLSN()
 	h.disk.Crash(func(int, core.LBA) bool { return false })
 	h.recoverStore(disklog.ModeOpen)
-	if h.s.Log().DurableLSN() != durable {
-		t.Fatalf("recovered to %d, durable %d", h.s.Log().DurableLSN(), durable)
+	if h.s.Log().DurableLSN() != durable+1 {
+		t.Fatalf("recovered to %d, durable %d and the start's first record", h.s.Log().DurableLSN(), durable)
 	}
 	ch, ok := h.s.Index().Chunk(testPool, chunkC)
 	if !ok || ch.Version != 1<<32|1 {

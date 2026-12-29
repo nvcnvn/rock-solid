@@ -195,8 +195,8 @@ func TestSuperblockCopyAfterAReformatThatCrashed(t *testing.T) {
 	}
 	h.wantSuperblockAt(0, newSB)
 	h.wantSuperblockAt(63, newSB)
-	if free := disklog.FreeSegments(h.log); free != int(h.geo.SegmentCount)-1 {
-		t.Fatalf("%d segments free, want every one of the old log's", free)
+	if free := disklog.FreeSegments(h.log); free != int(h.geo.SegmentCount)-2 {
+		t.Fatalf("%d segments free, want every one of the old log's but that of the start's first record", free)
 	}
 }
 

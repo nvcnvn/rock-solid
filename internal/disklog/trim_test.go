@@ -81,7 +81,7 @@ func TestASegmentReusedBeforeItsTrimDropsIt(t *testing.T) {
 	for _, during := range []bool{false, true} {
 		h, n, _ := freeSegments(t, 1, nil)
 		if during {
-			if err := h.log.BeginCheckpoint([]disklog.CheckpointIndex{{Owner: indexOwner, ReplayLSN: h.log.DurableLSN()}}); err != nil {
+			if err := h.log.BeginCheckpoint([]disklog.CheckpointIndex{{Owner: indexOwner, ReplayLSN: h.acked()}}); err != nil {
 				t.Fatal(err)
 			}
 		}
@@ -111,8 +111,8 @@ func TestAnIssuedTrimHoldsItsSegment(t *testing.T) {
 	h.holdTrims = true
 	h.drive(n, func() bool { return len(h.trims) > 0 })
 	held := h.trimmedSegments()
-	mark, from := len(h.trace), h.log.DurableLSN()
-	h.drive(n, func() bool { return h.log.DurableLSN() > from+60 })
+	mark, from := len(h.trace), h.acked()
+	h.drive(n, func() bool { return h.acked() > from+60 })
 	for _, line := range h.trace[mark:] {
 		var lba, blocks, io uint64
 		if _, err := fmt.Sscanf(line, "write %d+%d io%d", &lba, &blocks, &io); err == nil && slices.Contains(held, uint32(lba/uint64(h.geo.SegmentBlocks))) {
@@ -128,8 +128,8 @@ func TestAFileNeverTrims(t *testing.T) {
 	h, n, _ := freeSegments(t, 8, func(c *disklog.Config) { c.NoTrim = true })
 	before := h.log.Manifest()
 	h.drive(n, func() bool { return h.log.Manifest() != before && h.named() == h.log.Manifest() })
-	from := h.log.DurableLSN()
-	h.drive(n, func() bool { return h.log.DurableLSN() > from+60 })
+	from := h.acked()
+	h.drive(n, func() bool { return h.acked() > from+60 })
 	if len(h.trims) != 0 {
 		t.Fatalf("trimmed %v with NoTrim", h.trimmedSegments())
 	}
@@ -160,7 +160,7 @@ func TestFormatLeavesNoSegmentReadInFull(t *testing.T) {
 		res := h.reopen()
 		var full []uint32
 		for s := uint32(1); s < h.geo.SegmentCount; s++ {
-			if h.readsInside(res.trace, s) {
+			if _, used := usageRow(h, s); !used && h.readsInside(res.trace, s) {
 				full = append(full, s)
 			}
 		}

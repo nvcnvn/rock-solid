@@ -152,7 +152,7 @@ uses it.
   `explain pg` names them and which disks could still hold them. Bring a disk back if you can. If none
   will return, [give them up](disks.md#give-up-chunks-no-disk-holds).
 - **A disk past a lost record** (`disk_lost_record`): a restart found a log record it could not read
-  on that disk, and its PGs don't trust what the disk says until each decides again. The disk
+  on that disk, or one that an earlier restart had misread and gone on without, and its PGs don't trust what the disk says until each decides again. The disk
   gives the record up for good: the node's log and, with the node stopped, `rock-solid inspect` name it and each
   block that may have held it or a newer one, counted in 4 KiB blocks from the start of the device, not of the log. A
   later restart does not bring the record back. If another disk holds what the record held, the PGs take it from

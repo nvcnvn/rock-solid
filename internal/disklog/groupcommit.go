@@ -490,6 +490,7 @@ type Log struct {
 	nextTicket Ticket
 	nextLSN    uint64
 	nextSeq    uint64
+	unopened   bool // whether the log still owes the first record of a start (opening.go)
 	durableSeq uint64
 	durableLSN uint64
 	free       []uint64
@@ -974,7 +975,8 @@ func (l *Log) beginCheckpoint(indexes []CheckpointIndex, steps bool) error {
 			return ErrMalformed
 		}
 	}
-	m.Segments = l.usageRows()
+	floor := replayFloor(&m)
+	m.Segments = l.usageRows(floor)
 	cp := &checkpoint{manifest: m, changed: slices.Clone(l.changed), trims: l.trims.waiting, wantSnap: l.wantSnap}
 	if !steps {
 		cp.replayAtBegin, cp.heldAtBegin = l.replayBytes, l.heldBytes
@@ -982,10 +984,7 @@ func (l *Log) beginCheckpoint(indexes []CheckpointIndex, steps bool) error {
 	l.trims.waiting = nil
 	for w, set := range l.changed {
 		for ; set != 0; set &= set - 1 {
-			s := w*64 + bits.TrailingZeros64(set)
-			u := l.usage[s]
-			u.Segment = uint32(s)
-			cp.editRows = append(cp.editRows, u)
+			cp.editRows = append(cp.editRows, l.usageRow(uint32(w*64+bits.TrailingZeros64(set)), floor))
 		}
 	}
 	clear(l.changed)
@@ -1349,18 +1348,6 @@ func (l *Log) earlierWritten() bool {
 	return true
 }
 
-// usageRows is the segment usage table as of the durable LSN: every segment that is not free.
-func (l *Log) usageRows() []SegmentUsage {
-	var rows []SegmentUsage
-	for s := range l.usage {
-		if u := l.usage[s]; u.State != SegmentFree {
-			u.Segment = uint32(s)
-			rows = append(rows, u)
-		}
-	}
-	return rows
-}
-
 func (l *Log) retire(out *Output) {
 	r := l.round(0)
 	l.durableLSN = r.lsn
@@ -1380,6 +1367,11 @@ func (l *Log) retire(out *Output) {
 	}
 	l.useSlots(r)
 	l.releaseHeld(out)
+	if l.unopened {
+		l.unopened, l.count = false, 0
+		out.Events = append(out.Events, Event{Kind: Opened, LSN: r.lsn})
+		return
+	}
 	out.emitDurable(Event{
 		Kind:         Durable,
 		LSN:          r.lsn,
@@ -1441,6 +1433,9 @@ func (l *Log) checkpointProgress(r *round, out *Output) {
 
 func (l *Log) fail(ctx *core.Context, err error, out *Output) {
 	l.err = err
+	if l.unopened {
+		out.Events = append(out.Events, Event{Kind: RecoveryFailed, Err: err})
+	}
 	ts := len(out.tickets)
 	for i := range l.count {
 		r := l.round(i)
@@ -1583,27 +1578,6 @@ func (l *Log) place(i int) (target, placement) {
 	return target{lane: i, segment: seg, seq: l.nextSeq, offset: 1, roll: true}, placeReady
 }
 
-func (l *Log) freeCount() uint32 {
-	n := 0
-	for _, w := range l.freeMap() {
-		n += bits.OnesCount64(w)
-	}
-	return uint32(n)
-}
-
-// firstFree is the lowest free segment no TRIM is discarding: a segment allocated again waits for
-// one issued, so a late discard cannot erase its new records.
-func (l *Log) firstFree() (uint32, bool) {
-	for w, bitsSet := range l.freeMap() {
-		for ; bitsSet != 0; bitsSet &= bitsSet - 1 {
-			if s := uint32(w*64 + bits.TrailingZeros64(bitsSet)); len(l.trims.issued) == 0 || !l.trimmed(s) {
-				return s, true
-			}
-		}
-	}
-	return 0, false
-}
-
 // NameNewest has an ordinary round open a segment of its lane, rather than append, while its
 // open segment's header and every durable one name a manifest older than the newest now, so an
 // ordinary round started after the call is durable only once a durable segment header names that
@@ -1632,6 +1606,9 @@ func (l *Log) Release(ctx *core.Context, out *Output) {
 }
 
 func (l *Log) startRounds(ctx *core.Context, out *Output) {
+	if l.unopened && !l.open(ctx, out) {
+		return
+	}
 	for !l.held && l.err == nil && l.phase == formatDone && l.count < len(l.rounds) {
 		t, ok := l.target()
 		if !ok || l.count > 0 && l.decisionNext() {
@@ -1659,7 +1636,7 @@ func (l *Log) startRound(ctx *core.Context, t target, out *Output) {
 	var acc layoutAcc
 	var lay Layout
 	n, writeBlocks, slotted, bound := 0, uint32(0), false, l.hotBound(t.lane)
-	for n < ln.q.len() && n < maxRecordEntries && ln.q.at(n).order() < bound {
+	for !l.unopened && n < ln.q.len() && n < maxRecordEntries && ln.q.at(n).order() < bound {
 		next := acc
 		e := &ln.q.at(n).entry
 		if err := next.add(e); err != nil || l.count > 0 && e.Kind == EntryDecision && !l.cfg.Plants.DecisionUnlisted {
@@ -1683,7 +1660,10 @@ func (l *Log) startRound(ctx *core.Context, t target, out *Output) {
 		n++
 	}
 	if n == 0 {
-		panic("disklog: a round built a record with no entries")
+		if !l.unopened {
+			panic("disklog: a round built a record with no entries")
+		}
+		lay, _ = acc.layout()
 	}
 	items := ln.q.window(n)
 	slot := (l.first + l.count) % len(l.rounds)

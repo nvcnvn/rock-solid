@@ -250,3 +250,25 @@ func (s *Store) rereadHeader(ctx *core.Context, fi int32, blocks uint32) error {
 	s.lout.Actions = append(s.lout.Actions, core.Action{Kind: core.ActDiskRead, IO: fetchIO(fi, 1), LBA: f.header, Buf: hdr, Len: uint64(blocks) * core.BlockSize})
 	return nil
 }
+
+// reading reports whether a read in flight reads from the chunk slot starting at slot.
+func (s *Store) reading(slot core.LBA) bool {
+	for i := range s.fetches {
+		f := &s.fetches[i]
+		if at, ok := s.ix.slotOf(Extent{First: f.first, LBA: f.lba, Header: f.header}); f.lba != 0 && ok && at == slot {
+			return true
+		}
+	}
+	return false
+}
+
+// readsFrom reports whether a read in flight reads data or a record header from segment seg.
+func (s *Store) readsFrom(seg uint32) bool {
+	n := core.LBA(s.sb.SegmentBlocks)
+	for i := range s.fetches {
+		if f := &s.fetches[i]; f.lba != 0 && (uint32(f.lba/n) == seg || uint32(f.header/n) == seg) {
+			return true
+		}
+	}
+	return false
+}

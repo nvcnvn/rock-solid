@@ -123,8 +123,10 @@ func (r *simReplica) flushDisk(ctx *core.Context, acts []core.Action) []core.Act
 					r.cfg.Storage.hs.Vote = 0
 				}
 				r.c.recovered(r)
-				r.start(ctx)
+				log.Begin(ctx, &r.lout)
 			}
+		case disklog.Opened:
+			r.start(ctx)
 		case disklog.Failed, disklog.InDoubt, disklog.RecoveryFailed:
 			err = ev.Err
 		}

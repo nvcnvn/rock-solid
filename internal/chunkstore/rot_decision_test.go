@@ -27,10 +27,13 @@ type decisionRot struct {
 const maxDecisionRots = 3
 
 func (rr *rotRun) logPlants() disklog.Plants {
-	if rr == nil || rr.decision == nil {
-		return disklog.Plants{}
+	switch {
+	case rr != nil && rr.decision != nil:
+		return rr.decision.log
+	case rr != nil && rr.header != nil:
+		return rr.header.log
 	}
-	return rr.decision.log
+	return disklog.Plants{}
 }
 
 // rotDecision rots the header of a disk's newest record while it is the decision that kept an acknowledged write one member of three lacks, and

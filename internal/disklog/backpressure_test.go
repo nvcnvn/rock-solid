@@ -328,8 +328,8 @@ func TestCheckpointLargerThanTheHoldReleasesIt(t *testing.T) {
 	}
 	h.close()
 	h.reopen()
-	if h.log.ReplayBytes() != 24*core.BlockSize || disklog.HeldBytes(h.log) != 10*core.BlockSize {
-		t.Fatalf("after a restart replaying from the start: %d bytes to replay, %d held; want 24 blocks and the 10 of the three writes",
+	if h.log.ReplayBytes() != 25*core.BlockSize || disklog.HeldBytes(h.log) != 10*core.BlockSize {
+		t.Fatalf("after a restart replaying from the start: %d bytes to replay, %d held; want 25 blocks, one the start's own, and the 10 of the three writes",
 			h.log.ReplayBytes(), disklog.HeldBytes(h.log))
 	}
 	h.close()

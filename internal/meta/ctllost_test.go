@@ -199,3 +199,39 @@ func TestAVoterOpensPastABadSegmentBehindItsCheckpoint(t *testing.T) {
 	}
 	t.Logf("%d segments tried", tried)
 }
+
+// A voter's log holds, behind its newest record, a whole one that knows less to be durable than that one, as a round does that an earlier start did not
+// see. The voter may have acknowledged it, so it stops at every restart, as past a lost record, and names it. One with no round in it is a start's own.
+func TestAVoterThatFindsARoundAStartDidNotSeeStopsAtEveryRestart(t *testing.T) {
+	r := newHostRun(t)
+	r.lead()
+	r.run(20 * raftshard.TickInterval)
+	lbas, lsns, _ := ctlRoundHeaders(r.disks[0], r.geo)
+	last := len(lbas) - 1
+	header := func(at core.LBA) (disklog.RecordHeader, []byte) {
+		img := r.disks[0].Read(at, 16)
+		off := binary.LittleEndian.Uint32(img[12:])
+		h, err := disklog.DecodeHeader(img, disklog.Place{Offset: off, LogID: binary.LittleEndian.Uint64(img[16:]), Seq: binary.LittleEndian.Uint64(img[24:])}, uint32(r.geo.SegmentBlocks)-off, nil)
+		if err != nil {
+			t.Fatal(err)
+		}
+		return h, img[:h.Layout.Blocks()*core.BlockSize]
+	}
+	newest, _ := header(lbas[last])
+	_, old := header(lbas[last-1])
+	at := lbas[last] + core.LBA(newest.Layout.Blocks())
+	if at/core.LBA(r.geo.SegmentBlocks) != lbas[last-1]/core.LBA(r.geo.SegmentBlocks) {
+		t.Fatalf("the two newest rounds lie at %d and %d, in two segments", lbas[last-1], lbas[last])
+	}
+	binary.LittleEndian.PutUint32(old[12:], newest.Record.Place.Offset+uint32(newest.Layout.Blocks()))
+	disklogtest.Seal(old[:int(binary.LittleEndian.Uint16(old[6:]))*core.BlockSize])
+	r.disks[0].Put(at, old)
+	r.failing = true
+	for restart := range 2 {
+		r.restart(0)
+		var corrupt *disklog.CorruptError
+		if err := r.h.Err(); !errors.As(err, &corrupt) || corrupt.LSN != lsns[last-1] {
+			t.Fatalf("restart %d: the host stopped on %v, want the round of LSN %d lost", restart, err, lsns[last-1])
+		}
+	}
+}

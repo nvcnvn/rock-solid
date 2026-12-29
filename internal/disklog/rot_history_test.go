@@ -36,6 +36,8 @@ func TestRotAndPowerCutsAreToldApart(t *testing.T) {
 			cfg.CommitDepth = int(r.Range(1, 4))
 		}
 		h := slotHarness(t, 1024, 32, cfg)
+
+		h.byLog = true
 		defer h.sayStarts()
 		recs := map[uint64]*written{}
 		h.onWrite = func(a core.Action) {
@@ -82,14 +84,14 @@ func TestRotAndPowerCutsAreToldApart(t *testing.T) {
 			}
 			if r.Chance(1, 3) {
 				h.run()
-				base = h.log.DurableLSN()
+				base = h.acked()
 				h.checkpointRuns(nil, 0)
 			}
 			for range r.Below(uint64(cfg.CommitDepth) + 2) {
 				put()
 			}
 			steps(r.Below(uint64(2*cfg.CommitDepth + 1)))
-			acked := h.log.DurableLSN()
+			acked := h.acked()
 			land := r.Range(0, 2)
 			h.disk.CrashSectors(func(int, core.LBA, int) bool { return r.Below(2) < land })
 			var landed []uint64

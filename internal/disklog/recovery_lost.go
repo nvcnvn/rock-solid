@@ -17,7 +17,7 @@ const (
 	rereadEvery = core.Tick(700 * 1000)
 )
 
-// LostFound reports, after every Replayed event, that replay passed LostRecords as lost, the first of LSN LSN, or with LSN 0 that
+// LostFound reports, after every Replayed event, that replay passed LostRecords or Outranked as lost, the first of LSN LSN, or with LSN 0 that
 // recovery has blocks to write over and SlotHeads to prove, and that it wrote nothing to the log yet: PassLost goes on to Recovered,
 // and Close refuses the log.
 const LostFound = RecoveryFailed + 1

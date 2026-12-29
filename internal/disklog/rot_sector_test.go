@@ -59,9 +59,10 @@ func TestARottedSectorOfTheNewestHeaderCostsNothingUnseen(t *testing.T) {
 				durable++
 			}
 			h.crashLanding()
-			sound := h.read(last.LBA, uint64(last.HeaderBlocks))
+			sound, im := h.read(last.LBA, uint64(last.HeaderBlocks)), h.image(nil)
 			for s := range sectors {
 				for name, damage := range sectorDamage {
+					h.load(im)
 					h.damageSector(r, last.LBA, s, damage)
 					kept := true
 					for start := range 2 {
