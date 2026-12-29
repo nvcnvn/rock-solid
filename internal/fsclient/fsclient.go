@@ -171,6 +171,10 @@ type plants struct {
 	// (neg-read-past-purge), and settleHides ends a read at the size beside a settle's entry too
 	// (neg-read-settle-hides).
 	noCut, extendOverPurge, lateAskCuts, replyCuts, clockCtime, readPastPurge, settleHides bool
+	// replayCuts takes a cut answered from a predecessor's record for one made just now, which ends
+	// the claim of the writes since (neg-replayed-cut), and replayShowsCut leaves the claims made
+	// before a cut its record answers to the purge's drain (neg-replayed-cut-shown).
+	replayCuts, replayShowsCut bool
 	// unsettled goes on over a gap that holds bytes (neg-extend-unsettled); lookOnce looks at what the
 	// node held alone (neg-look-held); lookUnread trusts its hole (neg-look-unread); markHeld answers
 	// a drain with the size it holds (neg-mark-held-size); settleCuts drops the claims
@@ -425,6 +429,8 @@ type op struct {
 	rides, woken bool
 	// purgeAt is the sequence at which its read of the file's purge entry was sent.
 	purgeAt uint64
+	// cleared is its file's as readLeft read the purge entry.
+	cleared uint64
 	// resolved is a LOOKUP that has read its entry; again a request retried after a check failed;
 	// lost a FLUSH or FSYNC that commits and then answers its handle's lost writes' EIO. writes is the
 	// node's count of writes the commit was built with, and wctime the ctime of the attributes a

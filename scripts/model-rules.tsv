@@ -207,6 +207,8 @@ sessions/neg-bye-handoff	node.byeHandedOver	TestAMountASuccessorMayTakeKeepsItsS
 sessions/neg-bye-late	meta.byeAnyInc	TestALateGoodbyeFencesNoSuccessor
 sessions/neg-bye-old-lease	meta.byeAnyLease	TestALateGoodbyeFencesNoSuccessor
 purge/neg-close-late	meta.anyInc	TestALateRegistrationOfAnEarlierStartCountsForNothing
+purge/neg-replayed-cut	fsclient.replayCuts	TestAReplayedCutKeepsWhatAnotherProcessWroteSince
+purge/neg-replayed-cut-shown	fsclient.replayShowsCut	TestACutAnsweredByItsRecordIsSeenOnceItReturns
 purge/neg-extend-over-purge	fsclient.extendOverPurge	TestPlantedTruncateBugsFailTheTruncateRun
 purge/neg-extend-unsettled	fsclient.unsettled	TestARaiseOverADeadClientsUncommittedBytesReadsZeros
 purge/neg-forget-first-only	meta.forgetFirstOnly	TestATruncateEqualToAnOldProgressIsDrained

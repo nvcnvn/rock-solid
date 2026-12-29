@@ -583,7 +583,8 @@ func (m *Machine) setattr(o *op, out *Output) {
 			return
 		}
 		// By what was sent: the end of the node's session may have dropped the writes it cut since, and its purge is pending all the same.
-		cut := o.cuts && o.attr.Size == s.Size && (!m.plant.cutAsShown || s.Size < shown(n).Size)
+		// A cut another process sent came before every write this one acknowledged (byAnother).
+		cut := (!o.foreign() || m.plant.replayCuts) && o.cuts && o.attr.Size == s.Size && (!m.plant.cutAsShown || s.Size < shown(n).Size)
 		m.stored(n, &o.attr)
 		if s.Valid&(fuseproto.AttrMtime|fuseproto.AttrMtimeNow) != 0 && o.req.Opcode != fuseproto.OpFallocate {
 			n.reported, n.hidden, n.owed, n.unknown = 0, false, false, false
