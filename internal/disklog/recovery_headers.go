@@ -149,6 +149,48 @@ func (r *Recovery) applyTable(ctx *core.Context, out *Output) bool {
 	return true
 }
 
+// noteAside notes the segments that record d, the next of the log, lists as quarantined where it ends a checkpoint newer than the loaded one. Only a
+// header that this start did not read names that one, if any does. A start that reads it passes over what lies in such a segment, so this start
+// opens none of them either, nor goes on in one.
+func (r *Recovery) noteAside(d *DecodedRecord, seg, block uint32) {
+	if d.Record.LSN <= r.manifestPos.LSN {
+		return
+	}
+	for i, e := range d.Entries {
+		if e.Kind != EntryBlob || e.BlobKind != BlobManifestPiece && e.BlobKind != BlobManifest {
+			continue
+		}
+		if e.BlobKind == BlobManifestPiece {
+			if r.newerPieces == nil {
+				r.newerPieces = map[BlobRef][]byte{}
+			}
+			r.newerPieces[BlobRef{Segment: seg, Block: block, LSN: d.Record.LSN, Entry: uint16(i)}] = slices.Clone(d.Payload(i))
+			continue
+		}
+		pieces, rest, err := DecodeManifestPiece(d.Payload(i))
+		if err != nil {
+			continue // A start that begins from it is refused.
+		}
+		var body []byte
+		for _, ref := range pieces[len(pieces)-1] {
+			body = append(body, r.newerPieces[ref]...)
+		}
+		r.newerPieces = nil
+		body = append(body, rest...)
+		var rows []SegmentUsage
+		if m, err := DecodeManifest(body); err == nil {
+			rows = m.Segments
+		} else if edit, err := DecodeManifestEdit(body); err == nil {
+			rows = edit.Segments
+		}
+		for _, u := range rows {
+			if u.State == SegmentQuarantined && u.Segment < r.sb.SegmentCount {
+				r.segs[u.Segment].aside = true
+			}
+		}
+	}
+}
+
 // checkFirst leaves a record header longer than a block to the follow pass, which runs once
 // NextSeq says whether it matters. The sequence even half a header names is never given out again, as a
 // later round of that sequence could land the other half; nothing checks it, so one past any real
