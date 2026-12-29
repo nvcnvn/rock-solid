@@ -146,6 +146,9 @@ type plants struct {
 	adoptedTrusted bool
 	// readTakenAsShown counts the first mtime a successor reads of a file as one its kernel was shown.
 	readTakenAsShown bool
+	// lastShownOnly keeps a change under an mtime set back off the last mtime shown alone, not off an earlier one
+	// the kernel kept when it discarded an answer.
+	lastShownOnly bool
 	// noRegister registers no open at the owner, openUnheld holds an open's or CREATE's inode only
 	// behind a release in flight, not until its registration is answered, fencedServed serves a
 	// handle of a session the mount has left, and handOutStale hands out a handle for an open
