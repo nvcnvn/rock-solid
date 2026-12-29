@@ -575,6 +575,9 @@ func (m *Machine) handOut(o *op, n *node, ino uint64, create bool, out *Output) 
 	if m.unreported.of(ino) != nil || m.untold(n, ino) {
 		flags |= fuseproto.OpenDirectIO
 	}
+	if n.lookups == 0 && n.mtime == 0 && !create {
+		n.unknown = true // The kernel holds an mtime of a predecessor's, which looked the file up.
+	}
 	n.dropped = n.dropped || flags&fuseproto.OpenKeepCache == 0 && n.lookups > 0 && n.opened != meta.Attr{}
 	n.opened = n.attr
 	fh := m.resent(&o.req)

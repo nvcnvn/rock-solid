@@ -940,7 +940,7 @@ func (m *Machine) commit(o *op, out *Output) {
 		if m.plant.sizeOwn {
 			b.Size = n.written
 		}
-		b.Mtime = meta.Mtime(a.Mtime, n.lastWrite, n.reported)
+		b.Mtime = meta.Mtime(a.Mtime, n.lastWrite, n.kept())
 		b.Ctime = max(a.Ctime, b.Mtime)
 		o.attr, o.writes, o.step = b, n.writes, 3
 		n.carries(b.Size)
@@ -950,7 +950,7 @@ func (m *Machine) commit(o *op, out *Output) {
 			if m.plant.coveredKept {
 				n.entry = Entry{Ino: ino}
 			}
-			m.build(o, o.fs.Touch(ino, a.Size, meta.Mtime(0, n.lastWrite, n.reported)), out)
+			m.build(o, o.fs.Touch(ino, a.Size, meta.Mtime(0, n.lastWrite, n.kept())), out)
 			return
 		}
 		m.build(o, m.extend(o, ino, &a, &b), out)

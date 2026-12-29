@@ -142,6 +142,10 @@ type plants struct {
 	// readFromBuffer answers a READ with the bytes the write-back buffer or its flush in flight holds,
 	// not from the chunks once the flush is answered (neg-read-from-buffer).
 	readFromBuffer bool
+	// adoptedTrusted has a successor show the stored mtime of a file it adopts with no writes owed.
+	adoptedTrusted bool
+	// readTakenAsShown counts the first mtime a successor reads of a file as one its kernel was shown.
+	readTakenAsShown bool
 	// noRegister registers no open at the owner, openUnheld holds an open's or CREATE's inode only
 	// behind a release in flight, not until its registration is answered, fencedServed serves a
 	// handle of a session the mount has left, and handOutStale hands out a handle for an open

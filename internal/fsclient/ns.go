@@ -537,7 +537,7 @@ func (m *Machine) setattr(o *op, out *Output) {
 			f = append(f, meta.Field{Off: meta.AttrMtime, V: meta.TimeField(b.Mtime)})
 		}
 		if resize && s.Valid&(fuseproto.AttrMtime|fuseproto.AttrMtimeNow) == 0 {
-			b.Mtime = meta.Mtime(a.Mtime, o.now, n.reported)
+			b.Mtime = meta.Mtime(a.Mtime, o.now, n.kept())
 		}
 		o.cuts = resize && b.Size < shown(n).Size
 		// Past every ctime the file had, whatever the clock says, as a truncate's drain cuts by it.
@@ -586,7 +586,7 @@ func (m *Machine) setattr(o *op, out *Output) {
 		cut := o.cuts && o.attr.Size == s.Size && (!m.plant.cutAsShown || s.Size < shown(n).Size)
 		m.stored(n, &o.attr)
 		if s.Valid&(fuseproto.AttrMtime|fuseproto.AttrMtimeNow) != 0 && o.req.Opcode != fuseproto.OpFallocate {
-			n.reported, n.hidden, n.owed = 0, false, false
+			n.reported, n.hidden, n.owed, n.unknown = 0, false, false, false
 		}
 		if cut {
 			if n.since.written > s.Size {
@@ -643,7 +643,7 @@ func (m *Machine) attrSet(o *op, n *node, ino uint64, out *Output) {
 		// another node's commit: shown 1 ns short with no timeout, the next fetch's mtime differs
 		// and drops them, so the lock's next holder reads that commit.
 		a.Mtime--
-		n.size, n.told, n.mtime, n.top = a.Size, a.Size, a.Mtime, a.Mtime
+		n.size, n.told, n.mtime, n.top, n.unknown = a.Size, a.Size, a.Mtime, a.Mtime, false
 	} else {
 		_, valid = m.timeouts(ino, a.Mode)
 	}
