@@ -281,23 +281,30 @@ func NewState(st *State) (int, error) {
 	if err != nil {
 		return -1, fmt.Errorf("fuse: memfd: %w", err)
 	}
-	b := AppendState(nil, st)
-	n, err := unix.Pwrite(fd, b, int64(st.Seq%2)*stateSlot)
-	if err == nil && n != len(b) {
-		err = fmt.Errorf("wrote %d of %d bytes", n, len(b))
-	}
-	if err != nil {
+	if err := firstState(fd, st); err != nil {
 		_ = unix.Close(fd)
-		return -1, fmt.Errorf("fuse: memfd: %w", err)
+		return -1, err
 	}
 	return fd, nil
+}
+
+func firstState(fd int, st *State) error {
+	if err := pwriteState(fd, AppendState(nil, st), int64(st.Seq%2)*stateSlot); err != nil {
+		return fmt.Errorf("fuse: memfd: %w", err)
+	}
+	return nil
 }
 
 // State is the mount's state memfd, made on the first call after the kernel's INIT, which the
 // daemon keeps open and rewrites before each reply that changes it.
 func (d *Daemon) State() (int, error) {
 	if d.state < 0 {
-		fd, err := NewState(d.current())
+		fd, err := d.memfd, error(nil)
+		if fd >= 0 {
+			err = firstState(fd, d.current())
+		} else {
+			fd, err = NewState(d.current())
+		}
 		if err != nil {
 			return -1, err
 		}

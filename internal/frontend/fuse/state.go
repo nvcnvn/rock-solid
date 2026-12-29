@@ -455,6 +455,10 @@ func (d *Daemon) current() *State {
 	d.st.FirstSent = d.g.FirstSent(d.st.FirstSent[:0])
 	d.st.Appends = d.g.Appends(d.st.Appends[:0])
 	d.st.Unreported = d.g.Unreported(d.st.Unreported[:0])
+	d.st.Generation, d.st.Pool = 0, 0
+	if d.kept != nil {
+		d.st.Generation, d.st.Pool = d.kept.Generation(), d.g.Pool()
+	}
 	d.st.Floor = 0
 	if len(d.st.Locks) > 0 {
 		d.st.Floor = d.g.LockFloor()

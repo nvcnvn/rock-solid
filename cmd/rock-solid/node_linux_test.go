@@ -32,6 +32,7 @@ import (
 // again with its flags in RS_NODE_ARGS.
 func TestNodeProcess(t *testing.T) {
 	args := os.Getenv("RS_NODE_ARGS")
+	keepWrites = os.Getenv("RS_NODE_KEEPS") != "nothing"
 	if args == "" {
 		t.Skip("run by the node reviews as the storage node process")
 	}

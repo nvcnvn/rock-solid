@@ -88,7 +88,7 @@ func TestAMountNotAdoptedLeavesTheNodeAFreshSession(t *testing.T) {
 	pr := &node.Process{Holder: true}
 	m := newMount(nodeConfig{Mount: 1, MountPath: "/mnt/a"}, nil, pr)
 	ctx := core.Context{Now: 5, Pool: core.NewPool([][]byte{make([]byte, 4<<20)}, 0)}
-	if _, err := m.adoptFds(&ctx, pr, []int{fds[1], sfd}); !errors.Is(err, fsclient.ErrParams) {
+	if _, _, err := m.adoptFds(&ctx, pr, []int{fds[1], sfd}); !errors.Is(err, fsclient.ErrParams) {
 		t.Fatalf("adopted another daemon's parameters: %v", err)
 	}
 	if pr.Cfg.Resume != 0 || pr.Cfg.Incarnation != 0 || pr.Mounted() {
@@ -99,18 +99,20 @@ func TestAMountNotAdoptedLeavesTheNodeAFreshSession(t *testing.T) {
 // The adoption's log line counts each file with lost writes once, however many handles it has open, and not
 // again at the next restart, whose predecessor lost nothing: its handles stay Lost until their own fsync.
 func TestAdoptedLossesCountsAFileOnce(t *testing.T) {
-	handles := []fsclient.Handle{{Fh: 1, Ino: 5, Lost: true}, {Fh: 2, Ino: 5, Lost: true}, {Fh: 3, Ino: 6, Lost: true}, {Fh: 4, Ino: 7, Wrote: true}}
+	handles := []fsclient.Handle{{Fh: 1, Ino: 5, Lost: true}, {Fh: 2, Ino: 5, Lost: true}, {Fh: 3, Ino: 6, Lost: true, Unkept: true}, {Fh: 4, Ino: 7, Wrote: true}}
 	for _, c := range []struct {
 		what       string
 		unreported []fsclient.Unreported
+		kept       bool
 		want       int
 	}{
-		{"the crash that lost them", nil, 2},
-		{"a later one, no fsync yet", []fsclient.Unreported{{Ino: 5}, {Ino: 6}}, 0},
-		{"a later one, an fsync through another handle told of file 5's", []fsclient.Unreported{{Ino: 5, Fh: fsclient.Told}}, 1},
-		{"file 5's old loss is one handle's to report, and it lost writes again", []fsclient.Unreported{{Ino: 5, Fh: 2}}, 2},
+		{"the crash that lost them", nil, false, 2},
+		{"a later one, no fsync yet", []fsclient.Unreported{{Ino: 5}, {Ino: 6}}, false, 0},
+		{"a later one, an fsync through another handle told of file 5's", []fsclient.Unreported{{Ino: 5, Fh: fsclient.Told}}, false, 1},
+		{"file 5's old loss is one handle's to report, and it lost writes again", []fsclient.Unreported{{Ino: 5, Fh: 2}}, false, 2},
+		{"a crash that kept all writes but those of file 6, which had no entry", nil, true, 1},
 	} {
-		if n := adoptedLosses(handles, c.unreported); n != c.want {
+		if n := adoptedLosses(handles, c.unreported, c.kept); n != c.want {
 			t.Errorf("%s: %d files lost writes, want %d", c.what, n, c.want)
 		}
 	}

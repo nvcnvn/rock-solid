@@ -206,6 +206,12 @@ func NewMount(cfg Config, inc uint64) *Mount {
 	return &Mount{cfg: cfg, inc: inc, mc: meta.NewClient(r, inc), txns: map[uint64]sentTxn{}, reads: map[uint64]*sentRead{}}
 }
 
+// SetKept has the mount buffer WRITEs in k, before its first session.
+func (g *Mount) SetKept(k Kept) { g.cfg.Kept = k }
+
+// Pool is the pool of the mount's volume, 0 while it is not known.
+func (g *Mount) Pool() core.PoolID { return cmp.Or(g.cfg.Pool, g.keptPool) }
+
 // SetGrants makes the mount buffer WRITEs under the node's space grants g, in up to writeBack bytes
 // of its loop's pool.
 func (g *Mount) SetGrants(gc *meta.GrantClient, writeBack int) {

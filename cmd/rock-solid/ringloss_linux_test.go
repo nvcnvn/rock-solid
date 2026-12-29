@@ -1,6 +1,7 @@
 package main
 
 import (
+	"bufio"
 	"bytes"
 	"fmt"
 	"os"
@@ -13,10 +14,10 @@ import (
 )
 
 // heldMounts is twoMounts whose second mount a holder keeps, and a call that kills the daemon of that mount and starts
-// one that adopts it.
-func heldMounts(t *testing.T) (mnts [2]string, restart func()) {
+// one that adopts it, which keeps its write buffers for the next unless told "nothing", as the first is by first.
+func heldMounts(t *testing.T, first string) (mnts [2]string, restart func(keeps string) (pid int), sock string) {
 	t.Helper()
-	sock := filepath.Join(t.TempDir(), "holder.sock")
+	sock = filepath.Join(t.TempDir(), "holder.sock")
 	return twoMountsBy(t, func(args string, out *output) {
 		go runHolder([]string{"-socket", sock}, out)
 		if !within(10*time.Second, func() bool { _, err := os.Stat(sock); return err == nil }) {
@@ -24,7 +25,7 @@ func heldMounts(t *testing.T) (mnts [2]string, restart func()) {
 		}
 		// A shell started before any file of the mount is open starts the daemons: a child of the test process closes the
 		// files it inherits, and the FLUSH of each waits for the daemon that this child is to become.
-		sh := exec.Command("bash", "-c", `p=; while read -r _; do [ -z "$p" ] || { kill -9 $p; wait $p; }; "$0" -test.run='^TestNodeProcess$' -test.v </dev/null & p=$!; echo up >&3; done; kill -9 $p; wait $p`, os.Args[0])
+		sh := exec.Command("bash", "-c", `p=; while read -r keeps; do [ -z "$p" ] || { kill -9 $p; wait $p; }; RS_NODE_KEEPS=$keeps "$0" -test.run='^TestNodeProcess$' -test.v </dev/null & p=$!; echo $p >&3; done; kill -9 $p; wait $p`, os.Args[0])
 		sh.Env = append(os.Environ(), "RS_NODE_ARGS=-recorder= "+args+" -holder "+sock)
 		sh.Stdout, sh.Stderr = out, out
 		up, upW, err := os.Pipe()
@@ -39,24 +40,34 @@ func heldMounts(t *testing.T) (mnts [2]string, restart func()) {
 		if err := sh.Start(); err != nil {
 			t.Fatal(err)
 		}
-		t.Cleanup(func() { _ = in.Close(); _ = sh.Wait(); _ = up.Close(); _ = upW.Close() })
-		restart = func() {
-			if _, err := fmt.Fprintln(in); err != nil {
+		t.Cleanup(func() {
+			_ = in.Close()
+			_ = sh.Wait()
+			_ = up.Close()
+			_ = upW.Close()
+			if t.Failed() {
+				t.Logf("the daemons on %s said:\n%s", args, out.String())
+			}
+		})
+		said := bufio.NewReader(up)
+		restart = func(keeps string) (pid int) {
+			if _, err := fmt.Fprintln(in, keeps); err != nil {
 				t.Fatal(err)
 			}
-			if _, err := up.Read(make([]byte, 3)); err != nil {
+			if _, err := fmt.Fscanln(said, &pid); err != nil {
 				t.Fatal(err)
 			}
+			return pid
 		}
-		restart()
-	}), restart
+		restart(first)
+	}), restart, sock
 }
 
 // A synced write by io_uring past the end is the first call to report what its daemon's crash lost. Linux truncates the
 // file to the size it knew after it (since 6.13 also without O_DIRECT, through the direct handle that an open beside
 // a loss gives), which takes no byte that another node wrote past that size and fsynced, nor the write's own.
 func TestALossReportedToARingCutsNoOtherNodesBytes(t *testing.T) {
-	mnts, restart := heldMounts(t)
+	mnts, restart, _ := heldMounts(t, "nothing")
 	r := newDeepRing(t)
 	open := func(m int, name string, flags int) int {
 		fd, err := unix.Open(filepath.Join(mnts[m], name), unix.O_CLOEXEC|unix.O_RDWR|flags, 0o644)
@@ -91,7 +102,7 @@ func TestALossReportedToARingCutsNoOtherNodesBytes(t *testing.T) {
 		defer func() { _ = unix.Close(fd) }()
 		write(fd, 2, 0, false)
 	}
-	restart()
+	restart("nothing")
 	for name, flag := range flags {
 		fd := open(1, name, unix.O_DSYNC|flag)
 		other := open(0, name, 0)
