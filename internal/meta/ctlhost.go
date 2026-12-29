@@ -681,7 +681,10 @@ func (h *CtlHost) after(ctx *core.Context, out *CtlHostOutput) {
 		for i := range h.answers {
 			if h.answers[i].Token&ServerToken == 0 && h.ctl != nil {
 				h.answer(ctx, &h.answers[i], out)
-				h.step(ctx, out)
+				// Raft drops every proposal while a hand-off is under way, so the step timer tries again, not this event.
+				if h.answers[i].Err == nil {
+					h.step(ctx, out)
+				}
 			}
 		}
 	}
