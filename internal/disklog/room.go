@@ -125,7 +125,7 @@ func laneName(i int) string {
 func entryName(k EntryKind) string {
 	names := [...]string{EntryWrite: "write", EntryPunch: "punch", EntryFreeze: "freeze", EntryBlob: "blob",
 		EntrySlot: "slot", EntryCopy: "copy", EntryMissing: "missing", EntryDecision: "decision",
-		EntryRecovered: "recovered", EntryImage: "image", EntryDropped: "dropped", EntryWriter: "writer", EntryResend: "resend", EntryAhead: "ahead"}
+		EntryRecovered: "recovered", EntryImage: "image", EntryDropped: "dropped", EntryWriter: "writer", EntryResend: "resend", EntryAhead: "ahead", EntryStood: "stood"}
 	if int(k) < len(names) && names[k] != "" {
 		return names[k]
 	}

@@ -89,9 +89,9 @@ func (c *Config) reserve(sb *Superblock) (uint32, error) {
 	return n, nil
 }
 
-// isDecisionKind reports an entry of a PG's decision: its missing list, its marker, or a chunk dropped.
+// isDecisionKind reports an entry of a PG's decision: its missing list, its marker, a chunk dropped, or what its next decisions must heed.
 func isDecisionKind(e *Entry) bool {
-	return e.Kind == EntryMissing || e.Kind == EntryAhead || e.Kind == EntryImage || e.Kind == EntryDecision || e.Kind == EntryDropped
+	return e.Kind == EntryMissing || e.Kind == EntryAhead || e.Kind == EntryImage || e.Kind == EntryDecision || e.Kind == EntryDropped || e.Kind == EntryStood
 }
 
 // DecisionRoom reports whether a PG's decision may open a segment: one is free outside the
