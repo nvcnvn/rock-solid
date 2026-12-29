@@ -86,6 +86,11 @@ type handOnNode struct {
 	val    uint64
 	mtime  int64
 	size   uint64
+	// version is the kernel's fi->attr_version, moved by each attribute answer it takes: it discards one
+	// to a request sent before the last it took (fuse_change_attributes, fs/fuse/inode.c:228 in Linux 5.15,
+	// 327 in 6.12), but takes a SETATTR's always (fuse_do_setattr). A write moves it too, not here: a
+	// write under no lock may then hide the last holder's from a read (docs/design/cache-coherence.md).
+	version int
 	// free is the page's word written under no lock, wrote and raised the last of it and of the counter
 	// that the node wrote, and drops counts the page's drops, one of which takes a page a READ in
 	// flight then fills.
@@ -244,12 +249,16 @@ func (r *handOnRun) look(n *handOnNode, fh uint64, mapped bool, ask func(fusepro
 	if mapped {
 		q.Fh, q.OpFlags = 0, 0
 	}
+	version := n.version
 	_, _, a, err := fuseproto.DecodeAttrOut(ask(q))
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	if m := int64(a.Mtime)*1e9 + int64(a.MtimeNsec); m != n.mtime || a.Size != n.size {
-		n.page, n.mtime, n.size, n.drops = false, m, a.Size, n.drops+1
+	if n.version == version {
+		n.version++
+		if m := int64(a.Mtime)*1e9 + int64(a.MtimeNsec); m != n.mtime || a.Size != n.size {
+			n.page, n.mtime, n.size, n.drops = false, m, a.Size, n.drops+1
+		}
 	}
 	if n.page {
 		return a.Size, n.val, n.free
@@ -344,7 +353,7 @@ func (r *handOnRun) touch(n *handOnNode, was int64, ask func(fuseproto.Request) 
 	if err != nil {
 		r.t.Fatal(err)
 	}
-	n.mtime, n.size = int64(a.Mtime)*1e9+int64(a.MtimeNsec), a.Size
+	n.mtime, n.size, n.version = int64(a.Mtime)*1e9+int64(a.MtimeNsec), a.Size, n.version+1
 }
 
 // count raises the counter.
