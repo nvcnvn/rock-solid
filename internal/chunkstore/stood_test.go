@@ -140,6 +140,12 @@ func TestOnlyTheRunThatLedAnIntervalVouchesForItsPunches(t *testing.T) {
 			t.Errorf("%s says %d, want %d", x.name, got, x.want)
 		}
 	}
+	made := lead.peerID
+	c.setSessions(SessionTable{Version: 4, Next: 2, Live: []uint64{1}, Purgers: 9}, 0)
+	if lead.peerID != made {
+		t.Error("an older session table, which the store does not take, has the disk log a restore")
+	}
+	c.sessions = SessionTable{Version: 6, Next: 2, Live: []uint64{1}, Purgers: 4}
 	lead.run++
 	if got := lead.stood(pg0, 1, 2); got != stoodDoubt {
 		t.Errorf("a later run says %d, want %d", got, stoodDoubt)

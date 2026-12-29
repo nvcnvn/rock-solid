@@ -109,6 +109,7 @@ deleted, until the last storage node stops.
 
    If a storage node's machine was resumed from a pause after all, stop or restart no storage node until `status` shows
    every one up and reads as before the failure: a restart before that can lose data that the resumed node was about to free.
+   If `status` says that a PG waits since a machine was paused through the restore, bring back the disk it names.
    Data it already freed is gone, and step 4 listed the lost files before that. So in step 7 compare every file of the
    volumes and directories deleted since the export, not only the listed ones.
 

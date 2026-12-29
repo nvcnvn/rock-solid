@@ -159,6 +159,10 @@ birth time or lock floor as `key … does not decode`, so its walk refuses (exit
 its `meta restore` refuses them. The metadata is fine. Run the walk, and a restore, with the newer
 `rock-solid` binary, whose check skips keys of a kind it never writes.
 
+Going back to a build from before 2026-12-30 on a node whose machine was paused through a metadata restore and resumed after it:
+the newer build notes the pause in the log of the node's disks, and the older one can refuse to open them. If it does, put that node back on the newer build,
+which opens them as they were.
+
 If `status` lists `voter_cannot_read` once the first voter is back on the older build, that build can't
 read the control plane's record. The walk stops at the next voter, as `safe-to-stop` refuses every voter
 that reads the record while another can't. Put the first voter on the newer build again.
