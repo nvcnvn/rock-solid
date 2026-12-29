@@ -801,32 +801,6 @@ func locking(o *op) bool {
 	return false
 }
 
-// interrupt fails the SETLK or SETLKW unique names with EINTR: at once while it waits on the file, or
-// once its read or Txn in flight answers and it holds no lock. One already answered is gone. One
-// that, when it would fail, unlocks, asks for no more than its owner holds or lowers the session's
-// key runs to its end (uninterruptible), as Linux never blocks one: its process relies on no more
-// than it asked for, so failing it would keep a lock nobody lets go of, or one meta no longer
-// backs. That is judged then, not as the interrupt comes, since a request of the owner's ahead of
-// it, an unlock or a flock upgrade, can make it an acquire meanwhile. A call on a name ends with
-// EINTR in place of its next try (run).
-func (m *Machine) interrupt(unique uint64, out *Output) {
-	i := slices.IndexFunc(m.ops, func(o *op) bool {
-		return o.req.Unique&^fuseproto.UniqueResend == unique&^fuseproto.UniqueResend
-	})
-	if i < 0 {
-		return
-	}
-	o := m.ops[i]
-	o.intr = true
-	if o.req.Opcode != fuseproto.OpSetlkw && o.req.Opcode != fuseproto.OpSetlk {
-		return
-	}
-	fl := m.fileLocks(o.req.NodeID, lockKind(&o.req), false)
-	if o.pending == 0 && fl != nil && slices.Contains(fl.waiting, o) && !fl.uninterruptible(&o.req) {
-		m.fail(o, EINTR, out)
-	}
-}
-
 // unlockOwner lets go of owner's locks of ino of kind, as a close does: every close of a process's
 // file its fcntl locks, the last close of an open file its flock.
 func (m *Machine) unlockOwner(ino, owner uint64, kind byte, out *Output) {

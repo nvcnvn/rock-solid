@@ -172,9 +172,10 @@ type plants struct {
 	// (neg-read-settle-hides).
 	noCut, extendOverPurge, lateAskCuts, replyCuts, clockCtime, readPastPurge, settleHides bool
 	// replayCuts takes a cut answered from a predecessor's record for one made just now, which ends
-	// the claim of the writes since (neg-replayed-cut), and replayShowsCut leaves the claims made
-	// before a cut its record answers to the purge's drain (neg-replayed-cut-shown).
-	replayCuts, replayShowsCut bool
+	// the claim of the writes since (neg-replayed-cut), and interruptsCalls answers EINTR to any
+	// interrupted call, though its Txn is on its way (neg-unlock-over-txn). replayShowsCut leaves the
+	// claims made before a cut its record answers to the purge's drain (neg-replayed-cut-shown).
+	replayCuts, interruptsCalls, replayShowsCut bool
 	// unsettled goes on over a gap that holds bytes (neg-extend-unsettled); lookOnce looks at what the
 	// node held alone (neg-look-held); lookUnread trusts its hole (neg-look-unread); markHeld answers
 	// a drain with the size it holds (neg-mark-held-size); settleCuts drops the claims
@@ -635,6 +636,45 @@ func (m *Machine) fail(o *op, errno fuseproto.Errno, out *Output) {
 	m.end(o, out)
 	if fh != 0 && !m.plant.failedOpenKept {
 		m.unheld(fh, out)
+	}
+}
+
+// interrupt fails the SETLK or SETLKW unique names with EINTR: at once while it waits on the file, or
+// once its read or Txn in flight answers and it holds no lock. One already answered is gone. One
+// that, when it would fail, unlocks, asks for no more than its owner holds or lowers the session's
+// key runs to its end (uninterruptible), as Linux never blocks one: its process relies on no more
+// than it asked for, so failing it would keep a lock nobody lets go of, or one meta no longer
+// backs. That is judged then, not as the interrupt comes, since a request of the owner's ahead of
+// it, an unlock or a flock upgrade, can make it an acquire meanwhile. A call on a name ends with
+// EINTR in place of its next try (run).
+func (m *Machine) interrupt(unique uint64, out *Output) {
+	if m.plant.interruptsCalls {
+		m.interruptAny(unique, out)
+	}
+	i := slices.IndexFunc(m.ops, func(o *op) bool {
+		return o.req.Unique&^fuseproto.UniqueResend == unique&^fuseproto.UniqueResend
+	})
+	if i < 0 {
+		return
+	}
+	o := m.ops[i]
+	o.intr = true
+	if o.req.Opcode != fuseproto.OpSetlkw && o.req.Opcode != fuseproto.OpSetlk {
+		return
+	}
+	fl := m.fileLocks(o.req.NodeID, lockKind(&o.req), false)
+	if o.pending == 0 && fl != nil && slices.Contains(fl.waiting, o) && !fl.uninterruptible(&o.req) {
+		m.fail(o, EINTR, out)
+	}
+}
+
+// interruptAny is the plant interruptsCalls.
+func (m *Machine) interruptAny(unique uint64, out *Output) {
+	for _, o := range m.ops {
+		if o.req.Unique == unique && !locking(o) {
+			out.Replies = fuseproto.AppendError(out.Replies, unique, EINTR)
+			o.req.Unique = 0
+		}
 	}
 }
 

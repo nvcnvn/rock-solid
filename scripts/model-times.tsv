@@ -712,6 +712,7 @@ sessions/neg-bye-old-lease.cfg	3
 sessions/ci-bye-lock.cfg	15
 sessions/ci-bye-txn.cfg	33
 sessions/ci-lease-restart.cfg	187
+sessions/neg-unlock-over-txn.cfg	5
 connect/ci.cfg	2
 connect/neg-keeps-older.cfg	1
 connect/neg-no-wait.cfg	1
