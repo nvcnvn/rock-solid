@@ -505,10 +505,14 @@ func (r *fsRun) diedWrites(d *daemon) {
 	}
 }
 
-// lostBuffers is died for the answered writes of daemon k to the files lost names, which its successor did not take.
+// lostBuffers is died for the answered writes of daemon k to the files lost names, which its successor did not take; of one the
+// kernel split and still sends, a part may be lost.
 func (g *truncGhost) lostBuffers(r *fsRun, k int, lost func(ino uint64) bool) {
 	for _, w := range g.writes {
-		if w.daemon == k && w.died == 0 && lost(w.ino) && r.hist.Ops()[w.op].Done {
+		if w.daemon != k || w.died != 0 || !lost(w.ino) {
+			continue
+		}
+		if w.torn = !r.hist.Ops()[w.op].Done; !w.torn {
 			w.died = r.s.Time()
 			w.lost = w.lost || w.synced == 0
 		}
