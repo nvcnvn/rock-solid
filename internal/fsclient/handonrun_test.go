@@ -226,9 +226,10 @@ func (r *handOnRun) freely(p *handOnProc, ask func(fuseproto.Request) []byte) {
 }
 
 // look has a process read the size and the first page, from its kernel's while the attributes leave
-// it, and returns the size, the counter and the word written under no lock.
+// it, and returns the size, the counter and the word written under no lock. The request for the attributes
+// names the handle, as a read()'s does and a stat's does not (fuse_cache_read_iter, Linux 6.12).
 func (r *handOnRun) look(n *handOnNode, fh uint64, ask func(fuseproto.Request) []byte) (size, val, free uint64) {
-	_, _, a, err := fuseproto.DecodeAttrOut(ask(fuseproto.Request{Opcode: fuseproto.OpGetattr}))
+	_, _, a, err := fuseproto.DecodeAttrOut(ask(fuseproto.Request{Opcode: fuseproto.OpGetattr, Fh: fh, OpFlags: fuseproto.GetattrFh}))
 	if err != nil {
 		r.t.Fatal(err)
 	}
