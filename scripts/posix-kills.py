@@ -8,10 +8,12 @@
                              it, and what a process then holds is unknown to it, so a missing file is let pass after one.
                              No call of root on a volume with room fails with ENOSPC, EROFS or EACCES, and some writes
                              must have worked
-  commits CHECK DIR MIN      read check.sql's output and pgbench's logs (seen.<run>.*, in DIR) and fail on a
+  commits CHECK DIR MIN [STALE]   read check.sql's output and pgbench's logs (seen.<run>.*, in DIR) and fail on a
                              transaction pgbench saw commit that the table lacks or holds twice, on one no client can
                              have sent, on one whose history row is gone or there twice, on a history row of none, on
-                             balances that do not add up; exit 3 on fewer than MIN transactions, which show little
+                             balances that do not add up; exit 3 on fewer than MIN transactions, which show little.
+                             STALE is posix-kills-stale.py's output, whose stray rows no client sent and are not counted
+  amcheck OUT STALE          fail on a line of pg_amcheck's output that is of no page of STALE
   windows LOG DIR            print how many panics of PostgreSQL's LOG at a data file's loss had a commit beside them
   late FILE OTHER S PIDFILE STORAGEPID EXPLAIN LOG CASE...
                              the CASEs of what a file operation promised, looked at in OTHER, FILE on another node, after
@@ -83,7 +85,7 @@ def calls(away, outs):
     return len(bad)
 
 
-def commits(check, logs, floor):
+def commits(check, logs, floor, stale=None):
     rows, history, sums, marks = collections.Counter(), collections.Counter(), None, {}
     for line in open(check):
         f = line.split()
@@ -101,6 +103,11 @@ def commits(check, logs, floor):
         for line in open(p):
             f = line.split()
             acked[run, int(f[0])] += 1
+    if stale:
+        strays = [k for k in {tuple(map(int, f[1:])) for f in map(str.split, open(stale)) if f[:1] == ["stray"]} if rows[k] == 1 and k not in history and k[2] not in range(1, acked[k[:2]] + 1)]
+        for k in strays:
+            del rows[k]
+        print(f"   excused: {len(strays)} rows of another table, on a page PostgreSQL took from its memory")
     # Each client of the marks load has one row, of its last transaction.
     told, back, marked = {}, [], 0
     for p in glob.glob(os.path.join(logs, "marks.*")):
@@ -136,6 +143,27 @@ def commits(check, logs, floor):
         bad = -1
         print(f"   pgbench saw {n + marked} transactions commit, fewer than {floor}, which shows little")
     return bad
+
+
+def amcheck(out, stale):
+    """Counts the lines of no stale page; pg_amcheck names the object, then indented what it found there."""
+    pages, bad, there, explained = {f[2] for f in map(str.split, open(stale)) if f[:2] == ["stale", "seen"]}, 0, False, 0
+    for line in open(out):
+        if m := re.match(r'heap table "postgres\.public\.seen", block (\d+), offset \d+:$', line):
+            there = m[1] in pages
+        elif re.match(r'btree index "postgres\.public\.seen_pkey":$', line):
+            there = None
+        elif there is None and (m := re.match(r'\s+ERROR:  heap tuple \((\d+),\d+\) from table "seen" lacks matching index tuple within index "seen_pkey"$', line)) and m[1] in pages:
+            explained += 1
+        elif there and line[:1].isspace():
+            explained += 1
+        elif there is None and re.match(r"\s+(HINT|DETAIL):", line):
+            pass
+        else:
+            bad += 1
+            print("   not of a page PostgreSQL took from its memory:", line.rstrip())
+    print(f"   excused: {explained} faults pg_amcheck found on a page PostgreSQL took from its memory")
+    return bad or not explained
 
 
 def windows(log, logs):
@@ -463,5 +491,5 @@ if __name__ == "__main__":
     if cmd == "--selftest":
         selftest()
     else:
-        bad = {"calls": lambda: calls(args[0], args[1:]), "commits": lambda: commits(args[0], args[1], int(args[2])), "windows": lambda: windows(*args) and None, "late": lambda: late(*args)}[cmd]()
+        bad = {"calls": lambda: calls(args[0], args[1:]), "commits": lambda: commits(args[0], args[1], int(args[2]), *args[3:]), "amcheck": lambda: amcheck(*args), "windows": lambda: windows(*args) and None, "late": lambda: late(*args)}[cmd]()
         sys.exit(3 if bad == -1 else bool(bad))

@@ -98,6 +98,7 @@ scripts/tla-lists.py --selftest
 scripts/rwx-bench.py --selftest
 scripts/posix-kills.py --selftest >/dev/null
 scripts/posix-kills-trace.py --selftest
+scripts/posix-kills-stale.py --selftest
 if [ -n "$full" ] || [ -z "$base" ]; then
 	scripts/tla-lists.py
 else

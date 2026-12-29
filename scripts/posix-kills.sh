@@ -8,7 +8,8 @@
 # call in flight, by the count of requests the kernel resent to the successors, or with too few kills, proves nothing
 # and fails; one that is there for lost writes, with kills_lost set, fails instead when no kill lost one.
 # KILLS_STRACE=1 keeps, with a failed round of pgbench-kills, the time of each write and fsync of the server's
-# processes; a page's first 8 bytes are its LSN. KILLS_KEEP=1 keeps the logs of the rounds that pass too.
+# processes; a page's first 8 bytes are its LSN. What a page that posix-kills-stale.py proves to be a fault of PostgreSQL's
+# explains fails no round and is counted, everything else does. KILLS_KEEP=1 keeps the logs of the rounds that pass too.
 
 LAPSE=25
 
@@ -315,13 +316,26 @@ pg_keep() {
 	local to f
 	to=$(mktemp -d "$base/kept.pg-$round-$1.XXXXXX")
 	echo "   the round's files are kept in $to"
-	cp -r "$work"/kills.{log,met} "$work"/pg*.{log,out} "$work"/node-*.log "$work/seen" "$to/" || true
+	cp -r "$work"/kills.{log,met} "$work"/pg*.{log,out} "$work/amcheck.out" "$work"/node-*.log "$work/seen" "$to/" || true
 	[ "${2:-}" = fail ] || return 0
 	pg_kill || true
 	cp -r "$work/wal" "$pgmnt/pg/data" "$to/"
 	for f in "$to"/data/pg_wal/0*; do [ -e "$to/wal/${f##*/}" ] || cp "$f" "$to/wal/"; done
 	[ ! -e "$work/pg.strace" ] || mv "$work/pg.strace" "$to/"
 	python3 "$root/scripts/posix-kills-trace.py" "$to" "$pgbin" || true
+}
+
+# pg_stale tells whether PostgreSQL filled a page of `seen` from its own memory in this round, and prints which.
+pg_stale() {
+	local f
+	[ ! -e "$work/pg-stale.out" ] || { grep -q '^stale ' "$work/pg-stale.out"; return; }
+	tail -n +"$(($1 + 1))" "$work/pg.log" >"$work/pg-round.log"
+	rm -rf "$work/pg-wal"
+	cp -r "$work/wal" "$work/pg-wal"
+	for f in "$pgmnt"/pg/data/pg_wal/0*; do [ -e "$work/pg-wal/${f##*/}" ] || cp "$f" "$work/pg-wal/"; done
+	python3 "$root/scripts/posix-kills-stale.py" "$work" "$work/pg-wal" "$pgbin" >"$work/pg-stale.out" || rm -f "$work/pg-stale.out"
+	rm -rf "$work/pg-wal"
+	sed -n 's/^stale seen \(.*\)/   page \1 of seen: PostgreSQL took it from its own memory after a failed read, holding rows of another table/p' "$work/pg-stale.out" | grep .
 }
 
 # pg_round loads a new database while the command $3... does the round's harm, kills the server, starts it on the other
@@ -333,7 +347,7 @@ pg_round() {
 	shift 2
 	echo "== pgbench, $key"
 	kills_begin
-	rm -f "$work"/pg.stop "$work"/pg-*.out
+	rm -f "$work"/pg.stop "$work"/pg-*.out "$work/amcheck.out"
 	pg_kill || { case_result "$key:start" fail "the last round's server never went"; return 1; }
 	pg_new || { tail -30 "$work/pg.log"; case_result "$key:start" fail; return 1; }
 	from=$(wc -l <"$work/pg.log")
@@ -355,6 +369,10 @@ pg_round() {
 	pg_up || { echo "$counts, the recovery failed"; grep -v " DEBUG: " "$work/pg.log" | tail -40; case_result "$key:recovery" fail "PostgreSQL did not recover"; return 0; }
 	"$pgbin/psql" -h "$work/pg" -U rs -XAtq -F ' ' -v ON_ERROR_STOP=1 -f "$work/check.sql" postgres >"$work/pg-check.out" 2>"$work/pg-check.err" &&
 		python3 "$root/scripts/posix-kills.py" commits "$work/pg-check.out" "$work/seen" $((${KILLS_SECONDS:-60} * 15)) | tee "$work/pg-commits.out" || rc=$?
+	if [ $rc = 1 ] && pg_stale "$from"; then
+		rc=0
+		python3 "$root/scripts/posix-kills.py" commits "$work/pg-check.out" "$work/seen" $((${KILLS_SECONDS:-60} * 15)) "$work/pg-stale.out" | tee "$work/pg-commits.out" || rc=$?
+	fi
 	case $rc in
 	0) case_result "$key:commits" pass ;;
 	3) case_result "$key:few" fail "too few transactions to show anything" ;;
@@ -367,10 +385,14 @@ pg_round() {
 		case_result "$key:amcheck" pass
 	else
 		head -20 "$work/amcheck.out"
-		case_result "$key:amcheck" fail
+		if pg_stale "$from" && python3 "$root/scripts/posix-kills.py" amcheck "$work/amcheck.out" "$work/pg-stale.out"; then
+			case_result "$key:amcheck" pass
+		else
+			case_result "$key:amcheck" fail
+		fi
 	fi
 	tail -n +"$((from + 1))" "$work/pg.log" >"$work/pg-round.log"
-	echo "$counts, after recovery $(pg_sql -c "$gone_sql"), panics $(grep -c 'PANIC: ' "$work/pg-round.log" || true), recoveries that ended the server $(grep -c 'shutting down due to startup process failure' "$work/pg-round.log" || true)"
+	echo "$counts, after recovery $(pg_sql -c "$gone_sql"), panics $(grep -c 'PANIC: ' "$work/pg-round.log" || true), recoveries that ended the server $(grep -c 'shutting down due to startup process failure' "$work/pg-round.log" || true), pages PostgreSQL left stale $(grep -cs '^stale ' "$work/pg-stale.out" || true)"
 	[ -z "${pg_rate:-}" ] || python3 "$root/scripts/posix-kills.py" windows "$work/pg-round.log" "$work/seen"
 	echo "   $key: PostgreSQL panicked $(grep -c 'PANIC: ' "$work/pg-round.log" || true) times, failed $(grep -c 'could not read.*Input/output error' "$work/pg-round.log" || true) reads with EIO"
 	grep -E 'PANIC: |Input/output error|failed to add tuple|invalid max offset' "$work/pg-round.log" | cut -c1-200 | head -12 || true

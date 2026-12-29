@@ -215,6 +215,11 @@
 - **Why:** DeleteVolume marks the record deleting and removes the volume's `fs/{volume}/` range (`FS.DeleteVolume`), but no storage node runs a `chunkstore.Sweeper` or drops the record yet, so a deleted volume's chunks keep their space and its record stays, deleting, for good.
 - **Remove when:** the **Volume record dropped** item lands: every disk of the pool sweeps the volume and `FS.DropVolume` removes the record.
 
+## Workaround: the kill suite excuses a page PostgreSQL fills from its own memory (#624)
+- **Where:** `scripts/posix-kills-stale.py`; `pg_stale` in `scripts/posix-kills.sh`; the `STALE` arguments of `scripts/posix-kills.py`
+- **Why:** PostgreSQL 16 to 19 keep the buffer of a block whose read failed, with the page it held before. When a daemon's crash lost a table's last blocks, the next extension takes that buffer for the new block without clearing it (`ExtendBufferedRelShared` in `bufmgr.c`), so rows of another table appear in this one. A plain file system that fails the read and then has the file shorter gives the same. The script proves each such page from the log: its bytes carry the checksum of an older version of the page they came from, which no write puts on a disk. Rows no client sent and `pg_amcheck` faults on such a page of `seen` are excused and counted; a lost transaction never is. A page that was unchanged in memory carries its own checksum, as one our client misplaced would, so it still fails the run.
+- **Remove when:** the suite's PostgreSQL clears such a buffer, or a killed daemon loses no write (#497).
+
 ## Version pin: MkDocs, Material for MkDocs and Markdown extensions
 - **Where:** `pins` in `scripts/docs-site.sh`
 - **Why:** the docs site is built with `mkdocs build --strict`, and a new release of the theme, Python-Markdown or an extension can change rendering or add warnings that fail the build on a push to main. Material for MkDocs reaches end of life in May 2027, with Zensical as its successor.
