@@ -558,6 +558,11 @@ func (r *Replica) adopt(ctx *core.Context, t Table, out *ReplicaOutput) {
 	}
 	old := r.leads
 	r.leads = kept
+	for i := range r.leads {
+		if l := &r.leads[i]; l.peer != nil && !l.peer.decided {
+			r.judge(l)
+		}
+	}
 	r.dropWaiting(ctx, out)
 	r.dropRecoveries(ctx, old, gone)
 	r.noteGrantors()

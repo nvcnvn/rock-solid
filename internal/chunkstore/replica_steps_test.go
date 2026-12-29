@@ -36,7 +36,7 @@ func (c *rcluster) stepComes() error {
 			case l.peer.heard && !l.peer.decided:
 				what = fmt.Sprintf("PG %v's decision", l.pg)
 			case l.peer.decided && len(r.Unsettled(l.pg, nil)) == 0:
-				all := true
+				all := !l.peer.told || e.Activated >= l.interval
 				for _, m := range e.Members {
 					all = all && (m.Mark != MarkUp || slices.Contains(l.peer.acked, m.Disk))
 				}

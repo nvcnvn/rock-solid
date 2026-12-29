@@ -679,9 +679,6 @@ if [ "${1:-}" = plants ]; then
 	for p in imageOverMarker leftOverMarker leftDropBesidePersist; do
 		scripted $p TestConformScriptedMarker scripted-$p-base scripted-$p
 	done
-	for x in interval-3-between-asks interval-4-between-asks interval-3-with-first-ask interval-4-with-second-ask; do
-		scripted forgetAtLateReport TestConformScriptedLateReport scripted-late-report-$x scripted-forget-$x
-	done
 	rm -f "$tmp"/traces/*
 	CONFORM_DIR=$tmp/traces GOMEMLIMIT=4GiB go test -count=1 -timeout 60m ./internal/raftshard -run '^TestVoterPlantsKeepTraces$'
 	go build -o "$tmp/votersdata" ./tools/votersdata

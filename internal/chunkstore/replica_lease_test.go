@@ -344,7 +344,7 @@ func restartsOnAnOlderTable(t *testing.T, pgs uint32) {
 		e.Members[1], e.Members[2] = e.Members[2], e.Members[1]
 	})
 	c.table = t2
-	t3 := c.next(func(t *Table) { mark(t, pg0, 1, MarkDown) })
+	t3 := c.next(func(t *Table) { t.Epoch += 2; mark(t, pg0, 1, MarkDown) }) // After the one that records t2's interval.
 	c.hand(t3, 0)
 	c.runFor(lease.DefaultConfig.Heartbeat + 200_000)
 	c.table = t1

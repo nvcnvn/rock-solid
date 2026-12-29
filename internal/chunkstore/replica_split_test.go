@@ -66,7 +66,7 @@ func TestAClientOneTableBehindIsRefusedAtAHalf(t *testing.T) {
 	c.runFor(10_000_000)
 	w := c.update(old, ch, 0, bytes.Repeat([]byte{0xAA}, core.BlockSize), 0, nil)
 	c.until(w)
-	if rp := c.reply(w); rp.Status != StatusRefused || rp.Epoch != s.Epoch {
+	if rp := c.reply(w); rp.Status != StatusRefused || rp.Epoch != c.table.Epoch {
 		t.Fatalf("a write from before the split answered %+v", rp)
 	}
 }
@@ -81,11 +81,12 @@ func TestAReadOneTableBehindIsRefusedAtAHalf(t *testing.T) {
 	c.publish(s, true)
 	c.runFor(10_000_000)
 	c.until(c.write(pg2, ch, 0, bytes.Repeat([]byte{0xAA}, core.BlockSize)))
+	now := c.table
 	c.table = before
 	id := c.read(pg1, ch, 0, core.BlockSize, c.primary(pg1))
-	c.table = s
+	c.table = now
 	c.until(id)
-	if rp := c.reply(id); rp.Status != StatusRefused || rp.Epoch != s.Epoch {
+	if rp := c.reply(id); rp.Status != StatusRefused || rp.Epoch != now.Epoch {
 		t.Fatalf("a read from before the split answered %+v, %x", rp, c.cl.data[id][:4])
 	}
 }
@@ -215,7 +216,7 @@ func TestAMissingListFromBeforeTheSplitIsRefused(t *testing.T) {
 		return append(acts, a)
 	})
 	c.runFor(10_000_000)
-	if len(acks) != 1 || acks[0].Decided != 0 || acks[0].PG.Epoch != s.Epoch {
+	if len(acks) != 1 || acks[0].Decided != 0 || acks[0].PG.Epoch != c.table.Epoch {
 		t.Fatalf("disk 2 answered a missing list from before the split with %+v", acks)
 	}
 }

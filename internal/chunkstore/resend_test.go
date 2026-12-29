@@ -708,9 +708,10 @@ func parkedAcrossFence(t *testing.T, notCarried bool) error {
 		return fmt.Errorf("Z answered %+v", rp)
 	}
 	c.hand(c.next(func(t *Table) { mark(t, pg0, 2, MarkUp) }), 0, 1, 2)
+	c.setSessions(SessionTable{Version: 1, Next: 2}, 0)
+	c.untilActive()
 	c.hand(c.next(func(t *Table) { mark(t, pg0, 1, MarkDown) }))
 	c.sendX(w, ch, ws, w)
-	c.setSessions(SessionTable{Version: 1, Next: 2}, 0)
 	c.settle()
 	if l := c.listed(1, ch); l.ListedIn != 0 {
 		return fmt.Errorf("disk 2 still lists A: %+v", l)

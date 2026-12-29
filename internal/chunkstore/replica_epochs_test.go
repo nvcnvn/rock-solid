@@ -124,6 +124,7 @@ func TestTablesAreAppliedAsDeltasAndFetchedWholeAfterAGap(t *testing.T) {
 	t.Parallel()
 	c := newRCluster(t, rtable(4, 2))
 	next := c.next(func(t *Table) { mark(t, pg0, 3, MarkDown) })
+	first := c.table.Epoch
 	d := MakeDelta(&c.table, &next)
 	c.call(0, func(ctx *core.Context, r *Replica, out *ReplicaOutput) { r.ApplyDelta(ctx, &d, out) })
 	if got := c.reps[0].Table(); got.Epoch != next.Epoch || got.CRC() != next.CRC() || c.fetch[0] != 0 {
@@ -134,7 +135,7 @@ func TestTablesAreAppliedAsDeltasAndFetchedWholeAfterAGap(t *testing.T) {
 	gap := c.next(func(t *Table) { t.Epoch++ })
 	g := MakeDelta(&after, &gap)
 	c.call(1, func(ctx *core.Context, r *Replica, out *ReplicaOutput) { r.ApplyDelta(ctx, &g, out) })
-	if c.fetch[1] != gap.Epoch || !c.whole[1] || c.reps[1].Table().Epoch != 1 {
+	if c.fetch[1] != gap.Epoch || !c.whole[1] || c.reps[1].Table().Epoch != first {
 		t.Fatalf("a gap: fetch %d whole %v", c.fetch[1], c.whole[1])
 	}
 	bad := MakeDelta(&c.table, &after)

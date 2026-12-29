@@ -175,6 +175,10 @@ func newSoleCluster(t *testing.T, tbl Table, disks int, edit func(*Config)) *rcl
 	if len(sized.Pools[0].PGs) == len(tbl.Pools[0].PGs) {
 		return newRClusterWith(t, tbl, sim.New(1, sim.DefaultSettings()), edit)
 	}
+	// Its intervals count as recorded, so no table of this cluster comes between it and tbl.
+	for i := range sized.Pools[0].PGs {
+		sized.Pools[0].PGs[i].Activated = sized.Pools[0].PGs[i].Interval
+	}
 	next := cloneTable(tbl)
 	if tbl.Epoch > 1 {
 		sized.Epoch--

@@ -18,6 +18,10 @@ func TestExplainPGNamesWhatPeeringWaitsOn(t *testing.T) {
 		t.Fatalf("explain pg once decided:\n%s", s)
 	}
 	m.PeerWaits = nil
+	if s, _ := c.status().Explain("pg", "1.0"); !strings.Contains(s, "\npeering  every member persisted its missing list; the primary serves once the leader's table records") {
+		t.Fatalf("explain pg waiting for the table:\n%s", s)
+	}
+	m.PeerPersist = false
 	if s, _ := c.status().Explain("pg", "1.0"); !strings.Contains(s, "\npeering  every member asked has answered") {
 		t.Fatalf("explain pg with no wait:\n%s", s)
 	}
