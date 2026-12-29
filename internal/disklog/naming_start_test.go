@@ -178,7 +178,9 @@ func TestTheCheckpointStaysNamedPastAStartThatFreesTheSegmentNamingIt(t *testing
 		}
 		u.unbegun = false
 		u.start(acked)
-		if room := u.log.FreeSegments(); room > 0 && !u.inUse() || room > cfg.Reserve && !u.log.SlotAvailable(u.pool, core.NoBuf) {
+		for u.lookNow(); len(u.pending) > 0; u.step(0) { // The looks something waits for alone: the log owes a header that names the checkpoint.
+		}
+		if room := u.log.FreeSegments(); room > 0 && !u.inUse() || room > cfg.Reserve && !u.slotReady(core.NoBuf) {
 			t.Fatalf("%s: with %d segments free, the start leaves the checkpoint named by a segment in use %v, and gives whole chunks slots %v",
 				u.name, room, u.inUse(), u.log.SlotAvailable(u.pool, core.NoBuf))
 		}
@@ -217,7 +219,7 @@ func TestALogWithNoCheckpointGivesSlotsFromItsStart(t *testing.T) {
 	h := slotHarness(t, core.BlocksPerChunk, 12, testConfig(0))
 	h.crashLanding()
 	h.unbegun = true
-	if h.reopen(); !h.log.SlotAvailable(h.pool, core.NoBuf) {
+	if h.reopen(); !h.slotReady(core.NoBuf) {
 		t.Fatal("no slot for a whole chunk")
 	}
 }

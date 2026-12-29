@@ -449,7 +449,7 @@ func (h *harness) resetIO() {
 		h.tickets.log = nil
 	}
 	h.calls.ForgetAll()
-	h.pending = nil
+	h.pending, h.looks = nil, nil
 	h.trace = nil
 	h.events = nil
 	h.completed = map[core.IOID]bool{}

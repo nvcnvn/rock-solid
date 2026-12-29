@@ -95,6 +95,7 @@ func TestAChunkThatReadsAsAHeaderTakesNoSlot(t *testing.T) {
 			restart(h)
 		}
 		data = pattern(2, core.ChunkSize)
+		h.sync(h.write(chunkC, 0, data, 0)) // To the log: the restarted one reads a free segment again before a slot of it is written.
 		h.sync(h.write(chunkC, 0, data, 0))
 		if len(h.slotsInUse()) != 1 {
 			t.Fatalf("slots %v once the chunk holds other data", h.slotsInUse())

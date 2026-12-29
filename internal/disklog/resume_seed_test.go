@@ -12,7 +12,7 @@ import (
 )
 
 type resumeSeen struct {
-	aside, refused, healed, dropped, lost, unsaid, outranked int
+	aside, refused, healed, dropped, lost, unsaid, outranked, stopped int
 	// steady has no start misread a block.
 	steady bool
 }
@@ -81,7 +81,7 @@ func (h *harness) freeBehind() (seg uint32) {
 // it dropped or lost, but for the newest rounds from a first record misread on, which nothing names. No start brings back a write that one before
 // opened without. With flying, each start comes after a power cut that lands in part what is in flight, commit_depth varies, and segments are freed
 // and used again.
-func runResume(t *testing.T, seed uint64, flying bool, plant func(*disklog.Recovery), plants disklog.Plants, seen *resumeSeen) error {
+func runResume(t *testing.T, seed uint64, flying bool, plant func(*disklog.Recovery), plants disklog.Plants, seen *resumeSeen) (err error) {
 	r := core.NewRand(sim.Salted(seed))
 	cfg := mergeConfig(1)
 	if cfg.Plants = plants; flying {
@@ -109,6 +109,38 @@ func runResume(t *testing.T, seed uint64, flying bool, plant func(*disklog.Recov
 	pieces := map[uint64]bool{}  // the LSNs of a checkpoint's records
 	segOf := map[uint64]uint32{}
 	missed := false // whether a start misread a block
+	h.unwinds = true
+	defer func() {
+		stop := recover()
+		if stop == nil {
+			return
+		}
+		misread, ok := stop.(*disklog.MisreadError)
+		if !ok {
+			panic(stop)
+		}
+		seen.stopped++
+		if !missed {
+			err = fmt.Errorf("a disk of which no start misread a block stops: %w%s", misread, said)
+			return
+		}
+		h.failWhen, h.wrong = nil, nil
+		h.crashLanding()
+		res := h.recover(disklog.ModeOpen)
+		if res.err != nil {
+			return
+		}
+		lost := func(idx uint32, lsn uint64) bool {
+			return slices.ContainsFunc(slices.Concat(res.outranked, res.lostRecords), func(l disklog.LostRecord) bool {
+				return l.LSN == lsn || slices.ContainsFunc(l.Entries, func(e disklog.Entry) bool { return e.Chunk == chunkOf(idx) })
+			})
+		}
+		for idx, lsn := range acked {
+			if lsn > res.replayLSN && !res.holds(idx) && !lost(idx, lsn) {
+				err = fmt.Errorf("the log stops, %w, and the next start says nothing of chunk %d, acknowledged as LSN %d: %v%s", misread, idx, lsn, res, said)
+			}
+		}
+	}()
 	h.onEvent = func(ev disklog.Event) {
 		if ev.Kind == disklog.Durable {
 			segOf[ev.LSN], own[ev.LSN] = ev.Segment, false

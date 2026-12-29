@@ -53,8 +53,12 @@ type harness struct {
 	onWrite func(core.Action)
 	// failWhen, when set, chooses the result of each action instead of executing it.
 	failWhen func(core.Action) core.DiskError
+	// looks is the second looks in flight of a log that is open: run completes them last, and lookNow while something waits for one.
+	looks []pendingIO
 	// wrong is blocks the drive reads as other bytes, with no error, until it writes them.
 	wrong map[core.LBA][]byte
+	// unwinds has a log that stops at its second look unwind the test to where it recovers a *disklog.MisreadError.
+	unwinds bool
 	// ioRand, when set, makes recovery complete its actions in random order.
 	ioRand     *core.Rand
 	readBytes  uint64
@@ -267,6 +271,23 @@ func formatted(t testing.TB, diskBytes uint64, cfg disklog.Config) *harness {
 	return h
 }
 
+// noteOwn counts among firsts an empty record, which a log writes as a start's own: a second one goes out once a segment is free to name the manifest.
+func (h *harness) noteOwn(a core.Action) {
+	if h.log == nil || h.rec != nil || isSlotWrite(a) || len(a.Vec) == 0 {
+		return
+	}
+	var b []byte
+	for _, v := range a.Vec {
+		b = append(b, h.pool.Bytes(v.Buf)[:v.Len]...)
+	}
+	if uint64(a.LBA)%uint64(h.geo.SegmentBlocks) == 0 {
+		b = b[core.BlockSize:]
+	}
+	if len(b) > entriesByte+4 && string(b[:4]) == "RSRC" && binary.LittleEndian.Uint32(b[entriesByte:]) == 0 {
+		h.firsts[binary.LittleEndian.Uint64(b[lsnByte:])] = true
+	}
+}
+
 func (h *harness) absorb() {
 	if !h.victim && h.rec == nil && h.log != nil && h.log.Stalled() {
 		h.log.FailStalled(&h.ctx, &h.out)
@@ -277,6 +298,10 @@ func (h *harness) absorb() {
 	for i, a := range h.out.Actions {
 		switch a.Kind {
 		case core.ActDiskRead:
+			if h.sched == nil && h.rec == nil && h.log.IsOpen() {
+				h.looks = append(h.looks, pendingIO{act: a})
+				continue
+			}
 			h.pending = append(h.pending, pendingIO{act: a})
 			h.trace = append(h.trace, fmt.Sprintf("read %d+%d io%d", a.LBA, a.Len/core.BlockSize, a.IO))
 			h.readBytes += a.Len
@@ -293,6 +318,7 @@ func (h *harness) absorb() {
 				h.onWrite(a)
 			}
 			h.noteOpen(a)
+			h.noteOwn(a)
 			if h.oracle != nil && h.log != nil && h.rec == nil {
 				h.noteRound(a)
 			}
@@ -511,16 +537,18 @@ func (h *harness) feed(ev core.Event) {
 // run executes pending actions oldest first until none is left, but TRIMs while holdTrims is set.
 func (h *harness) run() {
 	h.t.Helper()
-	for len(h.pending) > 0 {
+	for len(h.pending) > 0 || h.lookOne() {
 		i := 0
 		for h.holdTrims && i < len(h.pending) && h.pending[i].act.Kind == core.ActDiskTrim {
 			i++
 		}
-		if i == len(h.pending) {
+		if i < len(h.pending) {
+			h.step(i)
+		} else if !h.lookOne() {
 			return
 		}
-		h.step(i)
 	}
+	h.unwindMisread()
 }
 
 // round executes the oldest round's write and flush.
@@ -614,12 +642,17 @@ func (h *harness) blob(kind disklog.BlobKind, owner uint32, n int, seed uint64) 
 
 func (h *harness) submit(s disklog.Stream, it disklog.Item) disklog.Ticket {
 	h.t.Helper()
+	if s == disklog.Hot && it.Entry.Kind == disklog.EntryWrite && it.Entry.Count == core.BlocksPerChunk {
+		h.slotReady(it.Buf)
+	}
 	t, err := h.log.Submit(&h.ctx, s, it, &h.out)
 	if err != nil {
 		h.t.Fatalf("submit %+v: %v", it.Entry, err)
 	}
 	h.track(t, it.Entry)
 	h.absorb()
+	h.lookNow()
+	h.unwindMisread()
 	return t
 }
 
@@ -655,6 +688,8 @@ func (h *harness) wantLive(n int) {
 // close closes the log, which finds no item waiting, and checks every buffer is back in the pool.
 func (h *harness) close() {
 	h.t.Helper()
+	for h.lookOne() {
+	}
 	if err := h.log.Close(&h.ctx, &h.out); err != nil {
 		h.t.Fatalf("close: %v", err)
 	}

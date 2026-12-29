@@ -27,7 +27,7 @@ func (h *harness) cutRound(it disklog.Item, lands func(block core.LBA, sector in
 		h.step(0)
 	}
 	if len(h.pending) != 1 || at == 0 {
-		h.t.Fatalf("pending %+v, record at LBA %d; want the round's flush alone", h.pending, at)
+		h.t.Fatalf("%d pending, record at LBA %d, the log %v; want the round's flush alone", len(h.pending), at, h.log.Err())
 	}
 	h.disk.CrashSectors(func(_ int, lba core.LBA, sector int) bool {
 		return lba >= at && lba < at+8 && lands(lba-at, sector)

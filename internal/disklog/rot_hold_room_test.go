@@ -57,6 +57,7 @@ func TestPowerCutsInTheCheckpointLeaveItASegmentToEndAMarksHold(t *testing.T) {
 			t.Fatal(err)
 		}
 		h.absorb()
+		h.lookNow()
 		if h.log.FreeSegments() == 0 && len(h.pending) == 0 {
 			t.Fatalf("power cut %d: the checkpoint finds no free segment", cut)
 		}

@@ -462,7 +462,7 @@ func TestOldestAgesEveryFormatWriteAndFlush(t *testing.T) {
 }
 
 func TestAFullPoolNeverStallsARound(t *testing.T) {
-	const own = 64 + 63
+	const own = 64 + 63 + 16*3 // Its round's header and blob buffers, and the second looks'.
 	h := newHarness(t, gib, (own+8)*core.BlockSize, testConfig(0))
 	h.run()
 	var tickets []disklog.Ticket

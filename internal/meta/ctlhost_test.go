@@ -115,7 +115,7 @@ func newHostGroupWith(t *testing.T, voters int, lc disklog.Config, setup func(r 
 // newHostGroupOnDisks is newHostGroupWith, each host's disk of geometry geo and its tree merging in
 // steps of stepBytes.
 func newHostGroupOnDisks(t *testing.T, voters int, lc disklog.Config, geo disklog.Geometry, stepBytes int, setup func(r *hostRun)) *hostRun {
-	r := &hostRun{t: t, lc: lc, geo: geo, stepBytes: stepBytes, hs: make([]*CtlHost, voters), pool: sim.NewPool(16<<20, 0), now: 5_000_000,
+	r := &hostRun{t: t, lc: lc, geo: geo, stepBytes: stepBytes, hs: make([]*CtlHost, voters), pool: sim.NewPool(32<<20, 0), now: 5_000_000,
 		fresh: make([]bool, voters), down: make([]bool, voters), paused: make([]bool, voters),
 		holders: make([]*lease.Holder, voters), grantors: make([]*lease.Grantor, voters)}
 	if setup != nil {

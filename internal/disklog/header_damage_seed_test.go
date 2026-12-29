@@ -222,7 +222,7 @@ func (d *damageRun) rounds() {
 			}
 		case r.Chance(1, 10):
 			d.freeSegments()
-		case !d.cfg.NoSlots && r.Chance(1, 6) && room && len(inUse) < 6:
+		case !d.cfg.NoSlots && r.Chance(1, 6) && room && len(inUse) < 6 && d.slotReady(core.NoBuf):
 			v := d.version()
 			d.submit(disklog.Hot, d.whole(uint32(r.Below(16)), v, d.data[v%4]))
 		case r.Chance(1, 2) && room:

@@ -18,6 +18,7 @@ type flip struct {
 
 const (
 	lsnByte     = 32
+	entriesByte = 40
 	durableByte = 48
 	kindByte    = 56
 )

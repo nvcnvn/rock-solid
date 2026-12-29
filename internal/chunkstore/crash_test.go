@@ -373,7 +373,8 @@ func crashEveryAction(t testing.TB, cfg Config, geo *disklog.Geometry, workload 
 		if geo == nil {
 			return newHarness(t, cfg)
 		}
-		return newHarnessOn(t, cfg, *geo)
+		// The stores dropped at the crashes of one run keep their buffers: at commit_depth 4 each log's own are 8 MiB.
+		return newHarnessWithPool(t, cfg, *geo, sim.NewPool(33<<20, 0), sim.DefaultDiskSettings())
 	}
 	recoverStore := func(h *harness, k int, mode disklog.Mode) {
 		h.recoverStore(mode)

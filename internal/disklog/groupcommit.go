@@ -516,6 +516,7 @@ type Log struct {
 	lent      uint32
 	pinnedLSN uint64
 	slots     slotTable
+	look      secondLook
 	drained   drainedTickets
 	lanes     []lane
 	cpNoSpace bool
@@ -630,8 +631,11 @@ func newLog(ctx *core.Context, cfg Config, sb Superblock, firstIO core.IOID) (*L
 			return nil, err
 		}
 	}
+	if err = l.look.alloc(ctx); err != nil {
+		l.release(ctx)
+		return nil, err
+	}
 	if l.slots.per > 0 {
-		var err error
 		if l.slots.zero, err = ctx.Pool.AllocZeroed(core.BlockSize); err != nil {
 			l.release(ctx)
 			return nil, err
@@ -645,6 +649,7 @@ func (l *Log) release(ctx *core.Context) {
 		ctx.Pool.Free(l.slots.zero)
 		l.slots.zero = core.NoBuf
 	}
+	l.look.release(ctx)
 	for i := range l.rounds {
 		r := &l.rounds[i]
 		for _, b := range []*core.IOBuf{&r.head, &r.tail} {
@@ -656,9 +661,9 @@ func (l *Log) release(ctx *core.Context) {
 	}
 }
 
-// Close fails the items still waiting, for room or for a manifest, and the running checkpoint with ErrClosed, and returns their buffers and the log's own to the pool; it refuses until format finishes and while a write or flush is in flight, and the log takes nothing more.
+// Close fails the items still waiting, for room or for a manifest, and the running checkpoint with ErrClosed, and returns their buffers and the log's own to the pool; it refuses until format finishes and while a write or flush is in flight, or a second look, after which it asks for no more of those, and the log takes nothing more.
 func (l *Log) Close(ctx *core.Context, out *Output) error {
-	if l.count > 0 || l.phase != formatDone || len(l.stale) > 0 || len(l.slots.trims) > 0 {
+	if l.count > 0 || l.phase != formatDone || len(l.stale) > 0 || len(l.slots.trims) > 0 || !l.look.close() {
 		return ErrBusy
 	}
 	if l.err != ErrClosed {
@@ -1094,6 +1099,9 @@ func (l *Log) advanceManifest(out *Output) {
 	if cp == nil || !cp.ended || len(cp.pending) > 0 || cp.piece != 0 {
 		return
 	}
+	if l.look.left != nil {
+		return // The manifest passes each segment not in its table.
+	}
 	if cp.body == nil {
 		l.chooseManifest(cp)
 	}
@@ -1178,10 +1186,11 @@ func (l *Log) OnEvent(ctx *core.Context, ev *core.Event, out *Output) {
 		l.trims.timerAt = 0
 	case ev.Kind == core.EvDiskDone && l.trimDone(ev.IO):
 		l.startRounds(ctx, out)
-	case ev.Kind == core.EvDiskDone:
+	case ev.Kind == core.EvDiskDone && !l.looked(ctx, ev.IO, ev.Err, out):
 		l.diskDone(ctx, ev.IO, ev.Err, out)
 	}
 	l.pumpTrims(out)
+	l.pumpLook(ctx, out)
 }
 
 func (l *Log) diskDone(ctx *core.Context, io core.IOID, derr core.DiskError, out *Output) {
@@ -1528,56 +1537,6 @@ func (l *Log) target() (target, bool) {
 	return target{}, false
 }
 
-// place places a round of lane i, or says why it waits. A round appends to the lane's segment
-// only once the round that opened it is durable, so a segment whose header never landed holds
-// at most the one record written with it, the record recovery checks at block 1. Ordinary
-// items wait while twice MaxReplayBytes follow the newest manifest, and never open a segment of
-// the reserve but the lent ones: when none is free outside it, a lane rolling to name the newest
-// manifest, once per manifest while the other lanes wait for that header, as does an item with no
-// room, since the cleaner may free segments past it, or a PG's decision as the first lent, never more
-// than the lentSegments the reserve counts for them until a segment is free outside it again. The
-// checkpoint's and the merges' items may, and an ordinary lane never shares their segments.
-func (l *Log) place(i int) (target, placement) {
-	ln := &l.lanes[i]
-	ordinary := ordinaryLane(i)
-	if ordinary && l.behind() {
-		if l.cpNoSpace {
-			return target{}, placeNoRoom
-		}
-		return target{}, placeWait
-	}
-	var acc layoutAcc
-	if err := acc.add(&ln.q.at(0).entry); err != nil {
-		panic(fmt.Sprintf("disklog: queued entry no longer validates: %v", err))
-	}
-	lay, _ := acc.layout()
-	c := ln.asm
-	outside := l.freeCount() > l.reserve
-	if outside {
-		l.lent = 0
-	}
-	mayRoll := outside || l.lent < lentSegments && l.freeCount() > 0
-	naming := ordinary && ln.names < l.naming && l.namedLSN < l.naming && (mayRoll || ln.names < l.mustName && l.namedLSN < l.mustName)
-	if naming && !outside && l.namingRolled() {
-		return target{}, placeWait
-	}
-	fromReserve := naming && mayRoll || ordinary && isDecisionKind(&ln.q.at(0).entry) && l.lent < lentDecisions
-	if c.segment != 0 && uint64(l.sb.SegmentBlocks-c.next) >= lay.Blocks() && !naming {
-		if ln.opened > l.durableLSN && !l.appendAnywhere {
-			return target{}, placeWait
-		}
-		return target{lane: i, segment: c.segment, seq: c.seq, offset: c.next}, placeReady
-	}
-	seg, ok := l.firstFree()
-	if !ok || ordinary && !fromReserve && !outside {
-		if !ok && len(l.trims.issued) > 0 || ordinary && l.namingOnItsWay() {
-			return target{}, placeWait
-		}
-		return target{}, placeNoRoom
-	}
-	return target{lane: i, segment: seg, seq: l.nextSeq, offset: 1, roll: true}, placeReady
-}
-
 // NameNewest has an ordinary round open a segment of its lane, rather than append, while its
 // open segment's header and every durable one name a manifest older than the newest now, so an
 // ordinary round started after the call is durable only once a durable segment header names that
@@ -1606,6 +1565,7 @@ func (l *Log) Release(ctx *core.Context, out *Output) {
 }
 
 func (l *Log) startRounds(ctx *core.Context, out *Output) {
+	defer l.pumpLook(ctx, out)
 	if l.owes() && !l.open(ctx, out) {
 		return
 	}

@@ -233,3 +233,12 @@ func ZeroesASegment(l *Log, io core.IOID) bool {
 
 // HeldRecords is how many records replay holds to read past them.
 func HeldRecords(r *Recovery) int { return len(r.held) }
+
+// IsOpen reports whether the log has written its first record, from which on it looks a second time at segments nothing waits for.
+func (l *Log) IsOpen() bool { return l.opened }
+
+// WaitsForLook reports whether a round, a slot or a checkpoint waits for a second look.
+func (l *Log) WaitsForLook() bool {
+	_, ok := l.firstFree()
+	return l.look.left != nil && (!ok || l.cp != nil && l.cp.ended)
+}

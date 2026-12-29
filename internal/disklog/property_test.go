@@ -44,7 +44,7 @@ func runSeed(t testing.TB, seed uint64, setup func(*harness), stats *seedStats) 
 	cfg.MaxReplayBytes = r.Range(4, 200) * core.BlockSize
 	cfg.MergeWorkers = int(r.Range(1, 4))
 	maxWrite := min(maxRec, uint64(geo.SegmentBlocks))
-	own := uint64(cfg.CommitDepth) * (2*maxWrite - 1)
+	own := uint64(cfg.CommitDepth)*(2*maxWrite-1) + 16*3 // The rounds' buffers and the second looks'.
 	h := schedHarness(t, seed, disk, int(own+r.Range(maxWrite, 512))*core.BlockSize, cfg)
 	if setup != nil {
 		setup(h)

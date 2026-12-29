@@ -886,6 +886,7 @@ func runPrimaryRunIn(t *testing.T, seed uint64, plant *peerPlant, crashLeaving b
 		r.addClients(r.other, writes)
 	}
 	r.fill = primaryFiller(c, geos, r.clients)
+	levers := 250 // More than such a run pulls: a start's reads are steps too, and a crash drawn on each can come before every start's end for good.
 	for range 3_000_000 {
 		r.tend()
 		if !r.busy() && c.quiet() || r.endless() || !c.step() {
@@ -896,7 +897,8 @@ func runPrimaryRunIn(t *testing.T, seed uint64, plant *peerPlant, crashLeaving b
 		}
 		rot.inject()
 		// In the leaving variant a lever pulled while a down mark waits stacks on the PG as it was, and every leaving member's crash lands after the clients end.
-		if r.busy() && !(crashLeaving && a.cutting()) && r.rng.Chance(1, 40) && (c.active() || r.duringPeering && r.rng.Chance(1, 10)) && !slices.ContainsFunc(r.members(), func(m Member) bool { return m.Mark == MarkUp && !r.running(m) }) {
+		if levers > 0 && r.busy() && !(crashLeaving && a.cutting()) && r.rng.Chance(1, 40) && (c.active() || r.duringPeering && r.rng.Chance(1, 10)) && !slices.ContainsFunc(r.members(), func(m Member) bool { return m.Mark == MarkUp && !r.running(m) }) {
+			levers--
 			r.inject()
 		}
 	}

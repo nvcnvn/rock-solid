@@ -163,6 +163,7 @@ func TestAHeldSlotSegmentTakesNoNewSlot(t *testing.T) {
 	if res := h.reopen(); res.lost != lost.LSN {
 		t.Fatalf("first restart: lost %d", res.lost)
 	}
+	h.run()
 	h.wantSlots(h.geo.SlotLBA(2, 1), h.geo.SlotLBA(other, 0))
 	k = h.submit(disklog.Hot, h.whole(12, 2, chunkData(12, 2)))
 	h.run()

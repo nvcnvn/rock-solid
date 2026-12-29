@@ -111,9 +111,9 @@ func (st *stage) crash(land func(core.LBA) bool) []core.Action {
 
 func none(core.LBA) bool { return false }
 
-// readInside reports whether reads read a block of segment s past its header and block 1.
+// readInside reports whether reads read a block of segment s past its first three, which a second look reads.
 func readInside(reads []core.Action, s uint32) bool {
-	lo, hi := cleanGeo.LBA(s, 2), cleanGeo.LBA(s+1, 0)
+	lo, hi := cleanGeo.LBA(s, 3), cleanGeo.LBA(s+1, 0)
 	for _, a := range reads {
 		if a.Kind == core.ActDiskRead && a.LBA < hi && a.LBA+core.LBA(a.Len/core.BlockSize) > lo {
 			return true

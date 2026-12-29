@@ -140,15 +140,79 @@ func (l *Log) freeCount() uint32 {
 	return uint32(n)
 }
 
-// firstFree is the lowest free segment no TRIM is discarding: a segment allocated again waits for
-// one issued, so a late discard cannot erase its new records.
+// firstFree is the lowest free segment no TRIM is discarding, as a segment allocated again waits for
+// one issued, so a late discard cannot erase its new records, and that needs no second look.
 func (l *Log) firstFree() (uint32, bool) {
-	for w, bitsSet := range l.freeMap() {
-		for ; bitsSet != 0; bitsSet &= bitsSet - 1 {
-			if s := uint32(w*64 + bits.TrailingZeros64(bitsSet)); len(l.trims.issued) == 0 || !l.trimmed(s) {
+	for w, set := range l.freeMap() {
+		if l.look.left != nil {
+			set &^= l.look.left[w]
+		}
+		for ; set != 0; set &= set - 1 {
+			if s := uint32(w*64 + bits.TrailingZeros64(set)); len(l.trims.issued) == 0 || !l.trimmed(s) {
 				return s, true
 			}
 		}
 	}
 	return 0, false
+}
+
+// nextFree is firstFree for a caller that may open the segment: with none, the looks that are left begin, also before the log is open.
+func (l *Log) nextFree() (uint32, bool) {
+	s, ok := l.firstFree()
+	l.look.want = l.look.want || !ok
+	return s, ok
+}
+
+// place places a round of lane i, or says why it waits. A round appends to the lane's segment
+// only once the round that opened it is durable, so a segment whose header never landed holds
+// at most the one record written with it, the record recovery checks at block 1. Ordinary
+// items wait while twice MaxReplayBytes follow the newest manifest, and never open a segment of
+// the reserve but the lent ones: when none is free outside it, a lane rolling to name the newest
+// manifest, once per manifest while the other lanes wait for that header, as does an item with no
+// room, since the cleaner may free segments past it, or a PG's decision as the first lent, never more
+// than the lentSegments the reserve counts for them until a segment is free outside it again. The
+// checkpoint's and the merges' items may, and an ordinary lane never shares their segments.
+func (l *Log) place(i int) (target, placement) {
+	ln := &l.lanes[i]
+	ordinary := ordinaryLane(i)
+	if ordinary && l.behind() {
+		if l.cpNoSpace {
+			return target{}, placeNoRoom
+		}
+		return target{}, placeWait
+	}
+	var acc layoutAcc
+	if err := acc.add(&ln.q.at(0).entry); err != nil {
+		panic(fmt.Sprintf("disklog: queued entry no longer validates: %v", err))
+	}
+	lay, _ := acc.layout()
+	c := ln.asm
+	outside := l.freeCount() > l.reserve
+	if outside {
+		l.lent = 0
+	}
+	mayRoll := outside || l.lent < lentSegments && l.freeCount() > 0
+	naming := ordinary && ln.names < l.naming && l.namedLSN < l.naming && (mayRoll || ln.names < l.mustName && l.namedLSN < l.mustName)
+	if naming && !outside && l.namingRolled() {
+		return target{}, placeWait
+	}
+	fromReserve := naming && mayRoll || ordinary && isDecisionKind(&ln.q.at(0).entry) && l.lent < lentDecisions
+	if c.segment != 0 && uint64(l.sb.SegmentBlocks-c.next) >= lay.Blocks() && !naming {
+		if ln.opened > l.durableLSN && !l.appendAnywhere {
+			return target{}, placeWait
+		}
+		return target{lane: i, segment: c.segment, seq: c.seq, offset: c.next}, placeReady
+	}
+	next, may := l.firstFree, !ordinary || fromReserve || outside
+	if may {
+		next = l.nextFree
+	}
+	seg, ok := next()
+	if !ok || !may {
+		if !ok && (len(l.trims.issued) > 0 || may && l.look.left != nil) || ordinary && l.namingOnItsWay() {
+			return target{}, placeWait
+		}
+		return target{}, placeNoRoom
+	}
+	return target{lane: i, segment: seg, seq: l.nextSeq, offset: 1, roll: true}, placeReady
 }

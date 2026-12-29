@@ -220,8 +220,8 @@ func TestAPIEdges(t *testing.T) {
 	}
 }
 
-// liveBefore is the pool buffers a settled harness holds: the log's own round buffers.
-func (h *harness) liveBefore() int { return 2 * h.cfg.Log.CommitDepth }
+// liveBefore is the pool buffers a settled harness holds: the log's own, two a round and one for each of its 16 second looks.
+func (h *harness) liveBefore() int { return 2*h.cfg.Log.CommitDepth + 16 }
 
 // W1 = Write(off 0, 10 B 'a') pending, then W2 = Write(off 5, 10 B 'b'): W2's base is W1's
 // merged block, so the block reads aaaaabbbbbbbbbb then zeros.

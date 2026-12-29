@@ -31,7 +31,7 @@ func (l *Log) SlowestRound(now, stood core.Tick) core.Tick {
 	return max(l.slow.cur, l.slow.prev, min(l.Oldest(now), now-min(stood, now)))
 }
 
-// Oldest is the age at now of the oldest write or flush the log issued that has not completed, 0
+// Oldest is the age at now of the oldest write, flush or second look the log issued that has not completed, 0
 // if none; trims and the header writes that stand for a slot's trim are left out.
 func (l *Log) Oldest(now core.Tick) core.Tick {
 	at, ok := l.formatAt, l.phase != formatDone && l.phase != formatTrim
@@ -43,6 +43,11 @@ func (l *Log) Oldest(now core.Tick) core.Tick {
 	for _, f := range l.stale {
 		if !ok || f.at < at {
 			at, ok = f.at, true
+		}
+	}
+	for i := range l.look.reads {
+		if r := &l.look.reads[i]; r.seg != 0 && (!ok || r.at < at) {
+			at, ok = r.at, true
 		}
 	}
 	if !ok {

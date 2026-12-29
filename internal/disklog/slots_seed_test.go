@@ -120,7 +120,7 @@ func TestRandomCrashesOverChunkSlotsOpen(t *testing.T) {
 				case r.Chance(1, 30):
 					h.run()
 					h.checkpointRuns(nil, 0)
-				case r.Chance(1, 4) && h.log.Queued()+h.log.InFlight() < 6 && len(inUse) < 8:
+				case r.Chance(1, 4) && h.log.Queued()+h.log.InFlight() < 6 && len(inUse) < 8 && h.slotReady(core.NoBuf):
 					v := r.Uint64()
 					h.submit(disklog.Hot, h.whole(uint32(r.Below(16)), v, data[v%4]))
 				case r.Chance(1, 3) && h.log.Queued()+h.log.InFlight() < 6:

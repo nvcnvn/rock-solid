@@ -170,9 +170,9 @@ func TestAPassThatFailsGivesItsBuffersBack(t *testing.T) {
 			if s := l.s.CleanStats(); !hit || s.Freed == freed || s.Quarantined > 0 != (c.effect == sim.DamageRead) {
 				t.Fatalf("a read failed: %v, and the cleaner, having freed %d segments, ran %+v", hit, freed, s)
 			}
-			// The log keeps its rounds' own.
-			if u := l.pool.Use(); u.Live != 3 {
-				t.Fatalf("the store at rest holds more than 3 buffers: %+v", u)
+			// The log keeps its rounds' own and its 16 second looks'.
+			if u := l.pool.Use(); u.Live != 3+16 {
+				t.Fatalf("the store at rest holds more than 19 buffers: %+v", u)
 			}
 		})
 	}
