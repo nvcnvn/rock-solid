@@ -264,8 +264,11 @@ type plants struct {
 	// settleLost never lowers a key a request left stronger than its owners need, and carriesOnce
 	// lowers a key once one commit ended, without the writes other owners let go of meanwhile, and
 	// releaseForgetsLoss lets go after a failed commit with the node's claim on its writes kept.
+	// unsureTrusted answers a lock request from memory under an unsure key, unsureGranted grants a downgrade that another node's
+	// key refuses under one, and unsureLeft settles no key a failed lock request may have left.
 	lockUnacked, lockLocal, locksDropped, lockNoWriter, leftForgotten, leftSticks, flockReleaseLost, lockFloorLost, floorHandoffLost,
 	releaseFloorLost, releaseFloorEarly, downgradeFloorLost, foundKeyOwned, settleLost, carriesOnce, releaseForgetsLoss bool
+	unsureTrusted, unsureGranted, unsureLeft bool
 	// succeedsUnseen serves before the node's session table shows the mount's predecessor gone, and
 	// names no version that does.
 	succeedsUnseen bool

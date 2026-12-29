@@ -48,15 +48,15 @@ type lockRun struct {
 	rng  *rand.Rand
 	lrng *rand.Rand
 	crng *rand.Rand
-	// ranges, when set, draws each lock's range.
-	ranges   *rand.Rand
-	inv      sim.Invariants
-	nodes    []*lockNode
-	owners   []*runOwner
-	ino      uint64
-	tab      chunkstore.SessionTable
-	fencedAt map[uint64]uint64
-	plant    plants
+	// ranges, when set, draws each lock's range, and errs the lock changes answered with an error (answer).
+	ranges, errs *rand.Rand
+	inv          sim.Invariants
+	nodes        []*lockNode
+	owners       []*runOwner
+	ino          uint64
+	tab          chunkstore.SessionTable
+	fencedAt     map[uint64]uint64
+	plant        plants
 	// orderErr is the first grant invLockOrder found too early, floorErr the first release
 	// invLockFloor found leaving too old a floor.
 	// needErr is the first key heal found, once quiet, of another mode than its owners need.
@@ -78,6 +78,8 @@ type lockRun struct {
 	// parked counts the times a table listing a successor's incarnation woke its unlocks of adopted
 	// locks, which waited for one, and floored the adopted releases invLockFloor checked.
 	parked, floored int
+	// landed and lost count the lock changes answered with an error that landed, and that did not.
+	landed, lost int
 }
 
 type lateTxn struct {
@@ -97,12 +99,13 @@ type lockNode struct {
 // answer until it asks to weaken it, whether it relies on a lock its node's session left, until it unlocks or closes,
 // and the request it waits on, Unique 0 for none, interrupted once intr. A flock owner is an open
 // file, fh, 0 until its OPEN is answered. free is the run's last step it relied on no lock and
-// waited on nothing.
+// waited on nothing. failed is set while its last request's change was answered with an error, until it unlocks or closes.
 type runOwner struct {
 	node    int
 	id      uint64
 	modes   [2]byte
 	left    bool
+	failed  bool
 	pending fuseproto.Request
 	intr    bool
 	flock   bool
@@ -429,13 +432,13 @@ func (r *lockRun) ask(o *runOwner) {
 		req = fuseproto.Request{Opcode: fuseproto.OpOpen, NodeID: r.ino, Flags: 2}
 	case closes:
 		req = closing
-	case x < 4 && (o.holds() || o.left):
+	case x < 4 && (o.holds() || o.left || o.failed):
 		req = lk(fuseproto.OpSetlk, r.ino, fh, o.id, 0, wholeFile, fuseproto.LockUnlock, o.flock)
 		o.left = false
-	case x < 5 && (o.holds() || o.left) && o.flock:
+	case x < 5 && (o.holds() || o.left || o.failed) && o.flock:
 		o.left = false
 		req, o.fh = fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: r.ino, Fh: fh, LockOwner: o.id, OpFlags: fuseproto.ReleaseFlockUnlock}, 0
-	case x < 5 && (o.holds() || o.left):
+	case x < 5 && (o.holds() || o.left || o.failed):
 		o.left = false
 		req = fuseproto.Request{Opcode: fuseproto.OpFlush, NodeID: r.ino, Fh: fh, LockOwner: o.id}
 	default:
@@ -457,13 +460,14 @@ func (r *lockRun) ask(o *runOwner) {
 	}
 	switch req.Opcode {
 	case fuseproto.OpFlush, fuseproto.OpRelease:
-		o.modes = [2]byte{}
+		o.modes, o.failed = [2]byte{}, false
 	case fuseproto.OpSetlk, fuseproto.OpSetlkw:
 		// Linux drops a flock before it upgrades it.
 		if o.flock && lockMode(req.Lock.Type) > o.modes[0] {
 			o.modes = [2]byte{}
 		}
 		o.set(req.Lock.Start, req.Lock.End, lockMode(req.Lock.Type), true)
+		o.failed = o.failed && lockMode(req.Lock.Type) != 0
 	}
 	n.h.unique += 2
 	req.Unique = n.h.unique
@@ -508,6 +512,9 @@ func (r *lockRun) deliver(n *lockNode, poll bool) {
 	} else {
 		s := h.sent[i-len(reads)]
 		h.sent = slices.Delete(h.sent, i-len(reads), i-len(reads)+1)
+		if r.errs != nil && r.failTxn(n, s) {
+			return
+		}
 		res := r.apply(n, s.Txn)
 		r.floorKept(n, s.Txn, res)
 		r.tape.Record(r.ino, 0, r.nodeOf(n), "session %d: Txn %v answered %d, keys now %+v", h.m.cfg.Session, s.Txn.Ops, res.FailedCheck, lockKeys(h, r.ino))
@@ -670,6 +677,7 @@ func (r *lockRun) settle() error {
 // still holding, it checks invKeyNeed, then each process lets go, until no request is left and no
 // live session holds a key.
 func (r *lockRun) heal() error {
+	r.errs = nil
 	for len(r.late) > 0 {
 		r.applyLate()
 	}
@@ -686,7 +694,8 @@ func (r *lockRun) heal() error {
 	for range 200 {
 		for _, o := range r.owners {
 			switch {
-			case checked && o.pending.Unique == 0 && (o.holds() || o.left):
+			case o.pending.Unique == 0 && (o.failed || checked && (o.holds() || o.left)):
+				o.failed = false
 				n := r.nodes[o.node]
 				var closes bool
 				if o.pending, closes = r.closing(o); !closes {
@@ -706,7 +715,7 @@ func (r *lockRun) heal() error {
 		if err := r.settle(); err != nil {
 			return err
 		}
-		idle := !slices.ContainsFunc(r.owners, func(o *runOwner) bool { return o.pending.Unique != 0 })
+		idle := !slices.ContainsFunc(r.owners, func(o *runOwner) bool { return o.pending.Unique != 0 || o.failed })
 		for _, n := range r.nodes {
 			idle = idle && n.h.m.Pending() == 0
 		}

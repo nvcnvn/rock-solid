@@ -1,7 +1,6 @@
 package fsclient
 
 import (
-	"bytes"
 	"cmp"
 	"errors"
 	"slices"
@@ -45,8 +44,9 @@ type lockOwner struct {
 
 // fileLocks is what the mount's lock owners hold of one file in one kind, meta.LockFlock or 0 for
 // fcntl locks, which never conflict with the other kind's. key is the mode of the session's
-// lock key, the strongest any owner holds, and foreign set while its value names another daemon, or once a change of it was sent
-// that has not succeeded, as it may have landed all the same: a request reads or rewrites such a key before relying on it; busy the request whose scan or Txn changes the key,
+// lock key, the strongest any owner holds, and unsure set while its value names another daemon, once a change of it was sent
+// that has not succeeded, as it may have landed all the same, and while it was then read weaker than the owners' locks
+// need: a request reads or rewrites such a key before relying on it; busy the request whose scan or Txn changes the key,
 // which every other lock request of the file waits behind, as do waiting, the SETLKWs an owner of
 // this mount holds out and the requests behind an unlock of their owner's waiting there: a close's
 // release runs on after its FLUSH is answered. adopted marks a file whose key a predecessor held,
@@ -59,7 +59,7 @@ type fileLocks struct {
 	kind    byte
 	owners  []lockOwner
 	key     byte
-	foreign bool
+	unsure  bool
 	adopted bool
 	refused error
 	busy    *op
@@ -425,7 +425,7 @@ func (m *Machine) setlk(o *op, out *Output) {
 			return
 		}
 		settle := o.req.Unique == 0 && o.req.LockOwner == 0
-		if o.lmode == fl.key && !settle && !fl.foreign {
+		if o.lmode == fl.key && !settle && m.answers(o, fl) {
 			m.covered(o, fl)
 			m.granted(o, fl, out)
 			return
@@ -440,7 +440,7 @@ func (m *Machine) setlk(o *op, out *Output) {
 		}
 		if o.lmode == 0 && fl.key != 0 && !settle && !o.again && !fl.adopted {
 			_ = o.fs.Unlock(o.req.NodeID, fl.kind|fl.key, o.lsess, m.writer(), nil, 0)
-			o.step, fl.foreign = 2, true
+			o.step, fl.unsure = 2, true
 			m.sent(o, trace.FileFree, fl.ino, 0, 0)
 			m.sendTxn(o, out)
 			return
@@ -457,20 +457,20 @@ func (m *Machine) setlk(o *op, out *Output) {
 			m.floor, m.changed = f, true
 		}
 		own := slices.IndexFunc(hs, func(h meta.Holder) bool { return h.Session == o.lsess })
+		var key byte
 		var val []byte
-		was := fl.key
-		fl.key = 0
 		if own >= 0 {
-			fl.key, val = hs[own].Mode&^meta.LockFlock, hs[own].Value
+			key, val = hs[own].Mode&^meta.LockFlock, hs[own].Value
 		}
+		was := fl.key
+		foreign := m.readKey(fl, key, val)
 		if was == 0 && fl.key != 0 {
 			// The session holds a key the mount did not know of: a Lock Txn whose answer was
 			// lost, its resend failing on the key the first copy put, or a predecessor's.
 			m.note(o, trace.FileSettled, fl.ino, uint64(fl.kind|fl.key))
 			m.keyTaken(o, true, out)
 		}
-		fl.foreign = fl.key != 0 && !bytes.Equal(val, m.writer())
-		fl.adopted = fl.adopted || fl.foreign && !m.plant.foundKeyOwned
+		fl.adopted = fl.adopted || foreign && !m.plant.foundKeyOwned
 		if m.carry(o, fl, out) {
 			return
 		}
@@ -480,7 +480,8 @@ func (m *Machine) setlk(o *op, out *Output) {
 		}
 		var err error
 		switch {
-		case o.lmode == fl.key && (fl.key == 0 || bytes.Equal(val, m.writer())):
+		case o.lmode == fl.key && !foreign:
+			fl.unsure = false
 			if fl.key == 0 || was != 0 {
 				m.covered(o, fl)
 			}
@@ -497,15 +498,14 @@ func (m *Machine) setlk(o *op, out *Output) {
 		default:
 			err = o.fs.Lock(o.req.NodeID, fl.kind|o.lmode, o.lsess, hs, m.writer(), m.sessions.Acked, 0)
 		}
-		if errors.Is(err, meta.ErrLocked) && o.lmode != 0 && !fl.weakens(&o.req) {
+		lets := errors.Is(err, meta.ErrLocked) && m.lets(fl, &o.req, foreign)
+		if errors.Is(err, meta.ErrLocked) && !lets {
 			m.locksRefused++
+			m.refusedWeaker(o, fl)
 			m.weaken(o, fl, out)
 		}
 		switch {
-		case errors.Is(err, meta.ErrLocked) && fl.weakens(&o.req) && lockMode(o.req.Lock.Type) != meta.LockExclusive:
-			// Another session took the key the owners' other locks need: this one's was freed
-			// by its fence, which loses those locks, but an unlock always lets go and a
-			// downgrade always weakens.
+		case lets:
 			m.granted(o, fl, out)
 		case errors.Is(err, meta.ErrLocked) && o.intr:
 			m.fail(o, EINTR, out)
@@ -521,7 +521,7 @@ func (m *Machine) setlk(o *op, out *Output) {
 		case err != nil:
 			m.fail(o, EIO, out)
 		default:
-			o.step, fl.foreign = 2, true
+			o.step, fl.unsure = 2, true
 			if o.lmode == 0 {
 				m.sent(o, trace.FileFree, fl.ino, 0, 0)
 			}
@@ -542,7 +542,7 @@ func (m *Machine) setlk(o *op, out *Output) {
 		default:
 			m.note(o, trace.FileRekeyed, fl.ino, uint64(fl.kind|o.lmode))
 		}
-		fl.key, fl.foreign = o.lmode, false
+		fl.key, fl.unsure = o.lmode, false
 		m.granted(o, fl, out)
 	case 3:
 		m.fail(o, EAGAIN, out)
@@ -667,6 +667,12 @@ func (m *Machine) writer() []byte {
 
 // granted gives o's owner its lock in memory and answers it.
 func (m *Machine) granted(o *op, fl *fileLocks, out *Output) {
+	m.holds(o, fl)
+	m.empty(o, out)
+}
+
+// holds has o's owner hold in memory what o asks for.
+func (m *Machine) holds(o *op, fl *fileLocks) {
 	w, _ := fl.after(o.req.LockOwner, &o.req)
 	i := fl.owner(w.id)
 	switch {
@@ -680,7 +686,6 @@ func (m *Machine) granted(o *op, fl *fileLocks, out *Output) {
 	}
 	fl.turn++
 	m.changed = true
-	m.empty(o, out)
 }
 
 // getlk answers a GETLK with a lock that conflicts with its own, unwidened: a range an owner of
@@ -733,8 +738,9 @@ func (m *Machine) lockEnded(o *op, out *Output) {
 	}
 	fl.waiting = slices.DeleteFunc(fl.waiting, func(p *op) bool { return p == o })
 	m.wake(fl, out)
+	o.dropped = o.dropped || m.mayLeave(o, fl)
 	m.weaken(o, fl, out)
-	if len(fl.owners) == 0 && fl.key == 0 && fl.busy == nil && len(fl.waiting) == 0 && !slices.ContainsFunc(m.ops, func(p *op) bool { return p != o && locking(p) && p.req.NodeID == fl.ino && lockKind(&p.req) == fl.kind }) {
+	if len(fl.owners) == 0 && fl.key == 0 && !fl.unsure && fl.busy == nil && len(fl.waiting) == 0 && !slices.ContainsFunc(m.ops, func(p *op) bool { return p != o && locking(p) && p.req.NodeID == fl.ino && lockKind(&p.req) == fl.kind }) {
 		m.locks = slices.DeleteFunc(m.locks, func(f *fileLocks) bool { return f == fl })
 	}
 }
@@ -762,7 +768,7 @@ func (m *Machine) dropFlock(r *fuseproto.Request) bool {
 }
 
 // weaken settles fl's key to what its owners hold once o, a conversion that dropped its owner's
-// flock, is refused by another session's key or ends: the other node's converter would otherwise
+// flock or may have left the key too strong (mayLeave), is refused by another session's key or ends: the other node's converter would otherwise
 // wait on the dropped mode. A request changing the key meanwhile may have counted the dropped
 // flock, so the settling waits behind it. One held out by an owner of the mount needs none, as
 // that owner holds the dropped mode too.
@@ -771,7 +777,7 @@ func (m *Machine) weaken(o *op, fl *fileLocks, out *Output) {
 		return
 	}
 	o.dropped = false
-	if (fl.need() < fl.key || fl.busy != nil && fl.busy != o) && !m.retrying(fl) {
+	if (fl.need() < fl.key || fl.unsure || fl.busy != nil && fl.busy != o) && !m.retrying(fl) {
 		m.lockOp(fl.ino, 0, fl.kind, out)
 	}
 }
@@ -868,7 +874,7 @@ func (m *Machine) dropLocks(out *Output) {
 				}
 			}
 		}
-		fl.owners, fl.key, fl.foreign, fl.adopted, fl.releasing = nil, 0, false, false, nil
+		fl.owners, fl.key, fl.unsure, fl.adopted, fl.releasing = nil, 0, false, false, nil
 	}
 	for _, fl := range slices.Clone(m.locks) {
 		m.wake(fl, out)

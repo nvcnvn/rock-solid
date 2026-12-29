@@ -190,7 +190,7 @@ func (m *Machine) dump(b []byte, name func(token uint64, k waitKind) string) []b
 		b = append(b, '\n')
 	}
 	for _, fl := range m.locks {
-		if fl.need() < fl.key && !slices.ContainsFunc(m.ops, func(p *op) bool { return locking(p) && p.req.NodeID == fl.ino && lockKind(&p.req) == fl.kind }) {
+		if (fl.need() < fl.key || fl.unsure && len(fl.owners) == 0) && !slices.ContainsFunc(m.ops, func(p *op) bool { return locking(p) && p.req.NodeID == fl.ino && lockKind(&p.req) == fl.kind }) {
 			b = appendIno(append(b, "  lock key no lock needs, its settle refused; another node's lock of the file waits until a lock here changes it or the session ends: node "...), fl.ino)
 			b = strconv.AppendUint(append(b, " mode "...), uint64(fl.kind|fl.key), 10)
 			if fl.refused != nil {

@@ -396,7 +396,7 @@ func (m *Machine) adoptLocks(locks []Lock, out *Output) {
 			continue
 		}
 		fl := m.fileLocks(l.Ino, l.Mode&meta.LockFlock, true)
-		fl.adopted = true
+		fl.adopted, fl.unsure = true, true
 		if l.Owner == 0 {
 			continue
 		}
@@ -438,7 +438,7 @@ func (m *Machine) beforeListing(o *op, fl *fileLocks) bool {
 
 // waitListing has o wait for that table. A kernel request that leaves the key shared is answered
 // at once, since the key, stronger than its owners need, still covers them: a settle waits in its
-// place and lowers the key once the table comes, so only other sessions wait. Not on a foreign
+// place and lowers the key once the table comes, so only other sessions wait. Not on an unsure
 // key: the predecessor's late unlock may still delete it, until a request rewrites it.
 func (m *Machine) waitListing(o *op, fl *fileLocks, out *Output) {
 	m.incWait = true
@@ -446,7 +446,7 @@ func (m *Machine) waitListing(o *op, fl *fileLocks, out *Output) {
 	if busy {
 		fl.busy, o.step = nil, 0
 	}
-	if o.lmode == 0 || o.req.Unique == 0 || fl.foreign {
+	if o.lmode == 0 || o.req.Unique == 0 || fl.unsure {
 		if busy {
 			m.wake(fl, out)
 		}
