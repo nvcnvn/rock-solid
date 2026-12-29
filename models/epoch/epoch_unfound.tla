@@ -243,10 +243,22 @@ DoubtRottedOrder ==
     /\ Len(tbl') = Len(tbl) \/ Len(tbl) # 3 \/ run[3] = 2
 SpecDoubtRotted == Init /\ [][Next /\ DoubtRottedOrder]_vars
 
-\* ci-doubt-served, neg-doubt-drops-served, neg-doubt-unrecorded-is-never: y, ordered with disk 2 down, reaches no disk but 1, or 3 too, and is kept and
+\* ci-doubt-served, neg-doubt-drops-served, neg-doubt-served-before-table: y, ordered with disk 2 down, reaches no disk but 1, or 3 too, and is kept and
 \* served with disk 3 down. Disk 1 goes down before disk 2 has its copy, as disk 3 comes back: disk 3 proves that no client
 \* heard OK for y, not that none read it.
 DoubtServedPlans == {Plan(<<Mark(2, "down"), Up3("up", "up", "down"), Up3("down", "up", "up")>>, TwoWhole, {})}
+
+\* ci-doubt-served-forgot, neg-doubt-served-forgot: the same, and disk 2 restarts once it persisted decision 3 and holds nothing of interval 2 or later, and
+\* replays without its record of that decision, saying nothing of it. Where interval 3 served, a table says so, and disk 2 vouches for nothing.
+ServedForgotPlans == {[Plan(<<Mark(2, "down"), Up3("up", "up", "down"), Up3("down", "up", "up")>>, TwoWhole, {"restart", "aimed", "headergone"}) EXCEPT !.k = 1]}
+Holds3Only == persIv[2][1] = 3 /\ \A v \in dlog[2][1] : IvOfV(v) < 2
+Forgets3 ==
+    /\ persIv' = [persIv EXCEPT ![2][1] = 1]
+    /\ miss' = [miss EXCEPT ![2] = [c \in Chunk |-> IF ChunkPG[c] = 1 THEN NoMiss ELSE @[c]]]
+    /\ gat' = [gat EXCEPT ![2] = @ \cup {g \in [c : ChunksOf(1), v : UNION {dlog[2][c] : c \in Chunk}] : g.v \in dlog[2][g.c]}]
+    /\ UNCHANGED <<rot, fix, ids, wm, ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, dlog, rcv, drp, rdrp, ahd, ldrp, dbt, lost,
+                   mrecv, failed, priVars, dataVars, leaseVars, clockVars, raftVars>>
+SpecServedForgot == Init /\ [][IF run[2] = 2 /\ Holds3Only THEN Forgets3 ELSE Next /\ (run'[2] = run[2] \/ Holds3Only)]_vars
 
 \* ci-doubt-withheld, neg-doubt-serves-unproved: a write with disk 4 down reaches disks 1 and 2, not 3. It rots on disk 1,
 \* which restarts, and disk 2, whose log is full, is down with 3: the write is kept, unfound, until disk 2 serves the
@@ -283,7 +295,7 @@ SpecDoubtEndLost == Init /\ [][Next /\ DoubtEndLostOrder]_vars
 \* deep-doubt-end-lost: disk 4 restarts so at any moment after 1 and 2 go down.
 SpecDoubtEndLostLater == Init /\ [][Next /\ DoubtEndLostLater]_vars
 
-\* ci-doubt-kept-then-lost: y may reach disks 1 and 3 alone. Disk 3 loses its record of y, and with disk 2, which lacks y, down, y is
+\* ci-doubt-kept-then-lost, neg-doubt-recorded-unheard: y may reach disks 1 and 3 alone. Disk 3 loses its record of y, and with disk 2, which lacks y, down, y is
 \* kept from disk 1. Disk 1 then loses its record too, and disk 2 is back.
 KeptThenLostPlans == {[Plan(<<Mark(2, "down"), Mark(2, "up")>>, OneWhole, {"restart", "lostrec", "heard"}) EXCEPT !.k = 2]}
 KeptThenLostOrder == run'[2] = run[2] /\ (run'[1] = run[1] \/ persIv[3][1] > 1)

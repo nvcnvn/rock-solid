@@ -151,6 +151,8 @@ that node: declare it lost, as [above](#replace-a-dead-disk).
 `Blocked`, and every disk that could hold them is lost for good, or `explain pg` says that no disk left can say
 what the PG keeps. Rarely, a chunk stays unfound with every disk up: the only copy of a write that no application was
 told had been saved is damaged, and the PG can't tell whether one read it. Then no disk is left to wait for either.
+If such a chunk still can't be read after the give-up, the copy it went back to is damaged too, a
+[known problem](https://github.com/nvcnvn/rock-solid/issues/608).
 
 A give-up can lose data: each chunk goes back to the newest version a disk left holds,
 so the writes after it are gone, and a chunk no disk holds reads as zeros. Restore the files they

@@ -22,9 +22,9 @@ func (c unfoundRig) split(n uint32, groups ...[]uint32) {
 	}
 }
 
-// V reaches no disk but holders of interval 2, not disk 2, which was up in it. Interval 3 keeps V, activates and answers its client OK, which no table records. Then
+// V reaches no disk but holders of interval 2, not disk 2, which was up in it. Interval 3 keeps V, activates once a table records it, and answers its client OK. Then
 // a disk forgets that decision, its newest record, without a word (#587), and restarts. In interval 4 it names an older one, disk 2 is back without V, and another disk names decision 3.
-// V stays: the older decision is no proof that interval 3 served nobody (#590). With unrecordedIsNever, the cure refused for #590, the write that the client heard OK for is gone for good.
+// V stays, as the table says that interval 3 may have served it. Served before a table records it active, the write that the client heard OK for is gone for good (#590).
 func TestAnAcknowledgedWriteStaysThoughADiskForgotItsNewestDecision(t *testing.T) {
 	t.Parallel()
 	maint3 := Member{Disk: 3, Mark: MarkMaint}
@@ -56,7 +56,7 @@ func TestAnAcknowledgedWriteStaysThoughADiskForgotItsNewestDecision(t *testing.T
 					all[i] = upAs(uint32(i) + 1)
 				}
 				c := newUnfoundRig(t, all...)
-				c.plant(func(p *replicaPlants) { p.unrecordedIsNever, p.noRecovery = planted, true })
+				c.plant(func(p *replicaPlants) { p.serveBeforeTable, p.noRecovery = planted, true })
 				c.interval(2, 0, tc.in2...)
 				c.drop = func(n int, a *core.Action) bool {
 					return n == 0 && a.Kind == core.ActNetSend && a.Msg.Len >= headSize && Kind(a.Msg.Body[1]) == KindReplicaWrite && !slices.Contains(tc.holders, a.Peer.Node+1)
@@ -71,6 +71,7 @@ func TestAnAcknowledgedWriteStaysThoughADiskForgotItsNewestDecision(t *testing.T
 				}
 				waits("V logged", func(d uint32) bool { return c.reps[d-1].Store().newestWhole(testPool, c.ch) == MakeVersion(2, 1) }, tc.holders)
 				c.split(n, tc.apart3...)
+				c.unrecorded = planted
 				heldReplyTable(c.rcluster, 3, false, tc.in3...)
 				c.untilActive()
 				c.until(v)
@@ -78,7 +79,10 @@ func TestAnAcknowledgedWriteStaysThoughADiskForgotItsNewestDecision(t *testing.T
 					t.Fatalf("V is answered %+v", rp)
 				}
 				c.tearNewest(tc.forgets, 2, disklog.EntryDecision)
-				c.activations, c.drop = nil, nil
+				c.drop = nil
+				if planted {
+					c.activations = nil
+				}
 				c.split(n, tc.apart4...)
 				c.restart(tc.forgets)
 				c.plant(func(p *replicaPlants) { p.noRecovery = false })
