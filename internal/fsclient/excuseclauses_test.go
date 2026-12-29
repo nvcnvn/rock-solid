@@ -530,6 +530,54 @@ func TestAWriteThatSyncsAcrossAnAdoptionMayReportARefusalFromBeforeTheCall(t *te
 	}
 }
 
+// A crash loses writes of a file, and the call that syncs it next fails with that. Before its process takes the call's
+// result, a second crash loses writes again: the first loss is told, or, had the call returned 0, was hidden, and the second is
+// owed to the next sync (issue #599).
+func TestACallThatReturnedBeforeASecondLossIsJudgedByTheFirst(t *testing.T) {
+	const ino = 0xc2
+	for _, kind := range []uint64{sim.FileWrite, sim.FileFsync} {
+		for _, c := range []struct {
+			name            string
+			first           bool
+			errno, next     int32
+			told, again, ok bool
+		}{
+			{"both told", true, int32(EIO), int32(EIO), true, true, true},
+			{"the first hidden", true, 0, int32(EIO), false, true, false},
+			{"the second hidden", true, int32(EIO), 0, true, false, false},
+			{"no first loss", false, int32(EIO), int32(EIO), false, true, true},
+		} {
+			r := &fsRun{s: sim.New(1, sim.DefaultSettings()), clients: 1, nodeOf: []int{0}, reps: [3]*metaRep{{}, {}, {}}, writeBack: true}
+			r.hist = sim.NewHistory(r.s, 16)
+			d := &daemon{r: r}
+			r.ds = []*daemon{d}
+			pr := &runProc{d: d, p: &sim.Process{}, op: -1, open: true, ino: ino, openAt: 10}
+			d.procs = []*runProc{pr}
+			call := func(errno int32) {
+				r.s.Advance(r.s.Time() + 10)
+				pr.op = r.hist.Invoke(0, [sim.OpWords]uint64{kind | ino<<8, 0, 8})
+				r.s.Advance(r.s.Time() + 10)
+				pr.p.Errno = errno
+				r.hist.Complete(pr.op, [sim.OpWords]uint64{uint64(errno), 0, 0, 1})
+				r.s.Advance(r.s.Time() + 10)
+			}
+			r.s.Advance(20)
+			if c.first {
+				r.lose(pr, pr.op, true)
+			}
+			call(c.errno)
+			r.lose(pr, pr.op, true)
+			if told := pr.lost && r.lostCall(pr); told != c.told {
+				t.Errorf("call kind %d, %s: the call before the second loss counts as a report of the first: %v, want %v", kind, c.name, told, c.told)
+			}
+			call(c.next)
+			if again := pr.lost && r.lostCall(pr); again != c.again || (r.adopt.err == nil) != c.ok {
+				t.Errorf("call kind %d, %s: the call after the second loss counts as its report: %v, want %v; %v, want none: %v", kind, c.name, again, c.again, r.adopt.err, c.ok)
+			}
+		}
+	}
+}
+
 // A device refuses a second flush at the tick the call that reported the first returned, and the next fsync, called
 // at that tick too, reports it: nothing is owed then. A failed call reports no refusal of after its return, whether the
 // process takes it for the first time or again.
