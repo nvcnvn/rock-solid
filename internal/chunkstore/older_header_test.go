@@ -99,6 +99,33 @@ func lostStart(t *testing.T, h *harness, lsn uint64, damaged core.ChunkID, keep 
 	return h.s.LostLSN()
 }
 
+// A start took a record for lost and wrote its dead header. Then the header of the write in front of it rots, so that its place may have held the lost one as
+// far as the disk tells. The store's index sends reads to that write, so no start writes over its header (#627).
+func TestARottedHeaderInUseTakesNoDeadHeaderOfALostRecordBehindIt(t *testing.T) {
+	cfg := testConfig()
+	cfg.HeaderCache = 0
+	h := newHarnessOn(t, cfg, slotGeometry)
+	h.sync(h.write(chunk(1), 0, fill(core.BlockSize, 0x10), 0))
+	h.sync(h.write(chunk(2), 0, fill(core.BlockSize, 0x11), 0))
+	h.s.beginCheckpoint(&h.ctx, true, &h.out)
+	h.take()
+	h.settle()
+	h.sync(h.write(chunk(4), 0, fill(core.BlockSize, 0x44), 0))
+	h.sync(h.write(chunk(5), 0, fill(core.BlockSize, 0x55), 0))
+	openSegment(h, chunk(3))
+	h.inv.Off(invReplay)
+	h.inv.Off(invReads)
+	h.inv.Off(invAcked)
+	older, _ := h.s.Index().Lookup(testPool, chunk(2), 0)
+	lost, _ := h.s.Index().Lookup(testPool, chunk(4), 0)
+	disklogtest.RotHeader(h.disk, lost.Header, 60, 1)
+	lsn := lostStart(t, h, 0, chunk(2))
+	disklogtest.RotHeader(h.disk, older.Header, 60, 1)
+	for range 3 {
+		lostStart(t, h, lsn, chunk(2), older.Header)
+	}
+}
+
 // newerThanReplayed is a store whose index holds a write of chunk 3 while its replay LSN is that of the record before, a write of chunk 2, and where the
 // headers of the two are: one record held the write and the first part of another, and a checkpoint flushed the index before the rest of that was durable.
 func newerThanReplayed(t *testing.T) (*harness, []core.LBA) {

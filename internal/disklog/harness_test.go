@@ -115,6 +115,8 @@ type harness struct {
 	refuseLost bool
 	// inUse is headers the owner's index sends reads to, beside those of the blocks it maps.
 	inUse []core.LBA
+	// holds, unless nil, is more of them: those of an index that holds what the log wrote up to LSN after.
+	holds func(after uint64) []core.LBA
 	// hostsRaft has the owner of every recovery refuse a log past a record lost with its header, as a store hosting Raft shards does.
 	hostsRaft bool
 	// shards are the Raft shards it hosts beside those a lost record names: it opens past no block that may have held a round of one none halts.

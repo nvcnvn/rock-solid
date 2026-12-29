@@ -346,7 +346,11 @@ func (h *harness) readsOf(res *recovered) func(from, at core.LBA) bool {
 		}
 	}
 	used := map[core.LBA]bool{}
-	for _, at := range h.inUse {
+	inUse := h.inUse
+	if h.holds != nil {
+		inUse = slices.Concat(inUse, h.holds(res.replayLSN))
+	}
+	for _, at := range inUse {
 		used[at] = true
 	}
 	for _, v := range res.index {

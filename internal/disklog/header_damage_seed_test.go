@@ -72,6 +72,7 @@ func TestDamagedSegmentHeadersNeverLoseARoundUnseen(t *testing.T) {
 		d := &damageRun{harness: slotHarness(t, core.BlocksPerChunk, 24, cfg), seed: seed, r: r, data: data, issued: map[uint64]bool{},
 			acked: map[uint64]uint64{}, dropped: map[uint64]bool{}, freed: map[uint64]bool{}, slots: map[core.LBA]uint64{}, before: map[uint32][]byte{}, recs: map[core.LBA]placed{}, sent: map[core.LBA][]byte{}}
 		d.onEvent, d.onWrite, d.byLog = d.durable, d.noteHeader, true
+		d.holds = func(after uint64) []core.LBA { return d.records(func(p placed) bool { return p.lsn <= after }) }
 		defer d.sayStarts()
 		for range 6 {
 			d.rounds()
@@ -218,7 +219,7 @@ func (d *damageRun) rounds() {
 		case r.Chance(1, 25):
 			d.run()
 			if d.log.FreeSegments() > 4 {
-				d.checkpointRuns(nil, 0)
+				d.checkpoint()
 			}
 		case r.Chance(1, 10):
 			d.freeSegments()
@@ -246,6 +247,18 @@ func (d *damageRun) rounds() {
 			d.step(ready[r.Below(uint64(len(ready)))])
 		}
 	}
+}
+
+// checkpoint has an index hold what the log wrote so far, and sends reads to it from then on.
+func (d *damageRun) checkpoint() {
+	if err := d.log.BeginCheckpoint([]disklog.CheckpointIndex{{Owner: indexOwner, ReplayLSN: d.harness.acked()}}); err != nil {
+		d.t.Fatalf("seed %d: %v", d.seed, err)
+	}
+	if err := d.log.EndCheckpoint(&d.ctx, &d.out); err != nil {
+		d.t.Fatalf("seed %d: %v", d.seed, err)
+	}
+	d.absorb()
+	d.run()
 }
 
 func (d *damageRun) freeSlot(lba core.LBA) {
