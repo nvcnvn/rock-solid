@@ -14,7 +14,7 @@ import (
 
 func testArea(blocks int) ([]byte, *Kept) {
 	mem := make([]byte, KeptSize(blocks*core.BlockSize))
-	return mem, NewKept(mem, 5, func() {})
+	return mem, NewKept(mem, 5, func() error { return nil })
 }
 
 func place(mem []byte, i uint32) []byte {
@@ -58,7 +58,7 @@ func TestAnEntryReadsBackAsLastSet(t *testing.T) {
 // is above it: a state that names the new one counts only those.
 func TestANewGenerationVoidsTheEntriesBeforeIt(t *testing.T) {
 	mem := make([]byte, KeptSize(8*core.BlockSize))
-	k := NewKept(mem, 40, func() {})
+	k := NewKept(mem, 40, func() error { return nil })
 	old, since := fsclient.Entry{Ino: 5, End: 100}, fsclient.Entry{Ino: 6, End: 200}
 	k.Set(&old)
 	k.NewGeneration()

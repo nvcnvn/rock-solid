@@ -387,14 +387,15 @@ func decodeSlot(fd int, off int64, head []byte) (State, error) {
 // writeState writes the mount's state into the slot of its next Seq, before the replies of the
 // pass that changed it, so a successor adopting the mount after any reply knows every handle the
 // kernel holds. A failed or short write goes to Config.StateFailed before any of those replies;
-// its Seq is spent all the same, as the mount is held no longer.
+// its Seq is spent all the same, as the mount is held no longer. Where that fails too the daemon halts, with an error: it sends
+// nothing of its pass, so that a successor finds it dead at the state before.
 //
 // A state that raises the version and changes the locks goes into both slots: an older release told
 // to adopt the copy before it (ReadState) would let a process write under a lock it does not know
 // (the sessions model's LockInEveryCopy), and finds no such copy instead.
-func (d *Daemon) writeState() {
-	if d.state < 0 {
-		return
+func (d *Daemon) writeState() error {
+	if d.state < 0 || d.halted {
+		return nil
 	}
 	st := d.current()
 	d.sbuf, d.last = d.last, d.sbuf
@@ -405,9 +406,11 @@ func (d *Daemon) writeState() {
 	if err != nil && d.cfg.StateFailed != nil {
 		err = d.cfg.StateFailed(err)
 	}
-	if err != nil && d.broken == nil {
-		d.broken = err
+	if err == nil || d.broken != nil {
+		return nil
 	}
+	d.broken, d.halted = err, true
+	return err
 }
 
 // writeSlot writes st as the memfd's next Seq.

@@ -100,6 +100,9 @@ func (m *mount) OnEvent(ctx *core.Context, ev *core.Event, acts []core.Action) (
 
 // do does the process's steps and logs what the pass left to log.
 func (m *mount) do(ctx *core.Context, p *node.Process) {
+	if err := m.Halted(); err != nil && p.Err == nil {
+		p.Stop(fmt.Errorf("mount %s: stopped for a successor to adopt it: %w", m.path, err))
+	}
 	for i := 0; i < len(p.Steps); i++ {
 		switch p.Steps[i] {
 		case node.StepAttach:

@@ -304,6 +304,9 @@ type Machine struct {
 	// their files lost writes, change.
 	files   []uint64
 	changed bool
+	// halted says that a state written in the middle of a step failed (tellNow): the kept area stays as a successor is to
+	// find it, and the daemon sends nothing of the step.
+	halted bool
 	// ops are the requests in hand, the oldest first.
 	ops     []*op
 	free    []*op
