@@ -42,7 +42,11 @@ func TestAnOrdinaryRestoreWithANodeMissingHoldsNoPlacementGroup(t *testing.T) {
 			t.Errorf("disk %d does not hold the ended purger's punch back: the case is not the one meant", d+1)
 		}
 	}
-	c.handUp(func(t *Table) { _, e := t.entry(pg0); setInterval(t, pg0, e.Interval+1); mark(t, pg0, replicas, MarkDown) })
+	c.handUp(func(t *Table) {
+		_, e := t.entry(pg0)
+		setInterval(t, pg0, e.Interval+1)
+		mark(t, pg0, replicas, MarkDown)
+	})
 	if got := c.readNow(pg0, ch, 0, core.BlockSize); got[0] != 0 {
 		t.Errorf("the freed chunk reads %#x", got[0])
 	}
