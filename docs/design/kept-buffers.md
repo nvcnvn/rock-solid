@@ -183,7 +183,7 @@ It is built together with the first holder that restarts so fast, systemd's desc
 
 | What | Where |
 | --- | --- |
-| Spec | `models/keepbuf/keepbuf.tla`; what a loss still does, `models/loss/loss.tla` |
+| Spec | `models/keepbuf/keepbuf.tla`; what a loss still does, `models/loss/loss.tla`; the code checked against it, [the kept buffers' traces](conformance-traces.md#the-kept-buffers-traces) |
 | Buffers, entries, adoption | `internal/fsclient`: `writeback.go`, `kept.go`, `adopt.go` |
 | The area, state, memfd, holder | `internal/frontend/fuse`: `kept.go`, `keptarea_linux.go`, `state.go`, `statelosses.go`, `statekept.go`, `holder_linux.go` |
 | Settings | the mount's write-back share ([tech debt](../tech-debts.md#workaround-a-mount-buffers-at-most-32-mib)), `session_lease` |
