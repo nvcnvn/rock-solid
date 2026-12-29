@@ -1,7 +1,7 @@
-# What the recall and purge traces check
+# What the recall, purge and kept-buffer traces check
 
-The [spec conformance check](protocol-models.md#protocol-models) takes each line of a recorded run as a step of the model. This page says, for the two
-models of a mount and of the files' owner, what a run records, what is compared and what is not.
+The [spec conformance check](protocol-models.md#protocol-models) takes each line of a recorded run as a step of the model. This page says, for the
+models of a mount, of the files' owner and of a mount's kept buffers, what a run records, what is compared and what is not.
 
 ## The recall trace
 
@@ -37,3 +37,14 @@ The files' owner, its purgers and the mounts are checked against `purge.tla` on 
 - Not compared: writing back, whose flushes are no line; the sessions model's half of the owner's grace; a session's lease; what a fenced session still sends, an open, a chunk write a store takes or a `Txn` that changes nothing, which the traces of the sessions model owe (that the owner registers no such open is); the orphan list; a file's change time, which decides what a drain cuts, and which the runs' own invariant checks; the bytes in a chunk; the acknowledged version a punch names, in the purge run, which has no sessions; a punch refused; what a drain's ask names; that a commit or a settle comes, as no line names a step left out: a look at a gap that finds nothing has no record, so an extension over stale bytes passes here, and the truncate run's own invariant catches it.
 - An eviction or an owner's failover while a purge or a drain is under way comes in a few seeds of the truncate run, and in neither other run.
 - `scripts/conform.sh plants purge` takes one rule at a time from the owner, the purger or the mount. TLC must reject the trace of some seed at a line. Rules that random seeds seldom reach have a short script instead (`purgeScripts`, `scriptedTruncPlants` for the mount's, and `internal/node`'s late punch), whose trace must pass and be rejected once the rule is gone. The gate runs the scripts, in the `resend` part of the plants; the seeded ones take over two minutes and run nightly.
+
+## The kept buffers' traces
+
+[What a crash keeps](kept-buffers.md#what-a-crash-keeps) is an order of steps, so its traces are scripts, not seeded runs: `TestConformScriptedKept` has a mount write, overwrite, grow a buffer, append, write through, flush, commit, unlock and close, beside a refused flush, another node's truncate, a fence with and without a daemon, and a daemon of the release before. Each script runs once whole and once with the daemon dying at each point of it, and all its runs are one trace against `keepbuf.tla`.
+
+- **A line is what a successor and the world could see,** not a step's name: the entry, the bytes it names, the state, the store, the size, the lock, the open, the drain and the answers. The test writes it before and after each store to the area, state write, answer and landing, and only when it changed. TLC finds the step, and a step that shows nothing has no line. So there is no mapping tool: `models/keepbuf/trace_keepbuf.tla` compares the line with the state.
+- **Two regions, told by one byte each,** next to the file's first size on either side. What a write does to its other bytes is `TestTheOrderOfABufferedWritesStores`'s to check.
+- **Not compared:** bytes no entry names, so an append's may be copied before the state lists it; an entry of a generation the state does not name; the number of a generation, only that a new one is new; and whether a told loss is of an answered write, as the code tells of one it can't be sure about. A loss told for no reason fails.
+- **One step is the trace spec's own,** a flush's answer that leaves the end of the writes in the entry (`AckFlushEnd`): a successor's before it has read the file's size, and a refused one, whose claim on the size the code keeps.
+- **No trace has** another node's write, `chmod`, extension or removal of the file, a drain asked again, or a write sent through that is refused. The runs of `internal/fsclient` have them, against their own invariants.
+- `scripts/conform.sh plants kept` takes 15 rules out of the code, one at a time; each must have its trace rejected at a line. The rules of a commit's compare, of a predecessor's late messages and of a drain asked again have [plants in the runs](../../scripts/model-rules.tsv) alone.

@@ -1,7 +1,7 @@
 #!/bin/bash
 # Spec conformance: runs the simulator's conformance traces and has the TLC scripts/models.sh pins check each is a behavior
 # of its model ("From spec to code" in docs/design/protocol-models.md): a trace named voters-* of models/voters/voters.tla,
-# recall-* of models/recall/recall.tla, purge-* of models/purge/purge.tla, any other of models/epoch/epoch.tla. Not part of lint; the conform workflow runs it nightly, and the gate
+# recall-* of models/recall/recall.tla, purge-* of models/purge/purge.tla, kept-* of models/keepbuf/keepbuf.tla, any other of models/epoch/epoch.tla. Not part of lint; the conform workflow runs it nightly, and the gate
 # workflow for a change to a path in scripts/conform-paths.
 #   scripts/conform.sh                  every trace of TestConform*, or of the test RUN names, seeded
 #                                       ones over COUNT seeds from FIRST (default 0): by default 10 of
@@ -23,15 +23,16 @@
 #                                       a trace gives no data or verdict, or a plant whose rule the check
 #                                       catches passes; then the lease plants, as the epoch plants but
 #                                       failing too when a plant trace gives no data or verdict; then the
-#                                       recall plants and the purge plants
+#                                       recall plants, the kept buffers' and the purge plants
 #   scripts/conform.sh plants lease     the lease plants alone
 #   scripts/conform.sh plants recall    the recall plants alone: the file client's scripted trace passes, and
 #                                       under each of them is rejected at a line
+#   scripts/conform.sh plants kept      the kept buffers' plants alone, as the recall plants
 #   scripts/conform.sh plants purge     the purge plants alone: over COUNT seeds (default 10) from FIRST the traces
 #                                       of the purge model's runs pass, and under each plant some seed's is
 #                                       rejected at a line, as is each scripted one
 #   scripts/conform.sh plants resend|slow|rest|rest1|rest2
-#                                       a part of the plants: the resend plants and the scripted purge plants; the primary-change
+#                                       a part of the plants: the resend plants, the scripted purge plants and the kept buffers'; the primary-change
 #                                       plants of pslow, then the scripted, voter and lease plants; the other
 #                                       primary-change plants, or those of them named before "o" (rest1)
 #                                       or from it (rest2), as the gate's four jobs run them
@@ -81,8 +82,8 @@ kinds() {
 			"apply Apply removed Apply notice Notice delete Delete crash Crash restart Restart halt Halt die Die" \
 			"fortify Fortify lapse Lapse askleader AskLeader handofffails HandOffFails"
 		;;
-	# Its trace spec names the action of each step itself (took): Open is OpenFirst or OpenMore, Grows and TimesOnly are that spec's own.
-	recall | purge) grep -o "took' = \"[A-Z][A-Za-z]*" "models/$1/trace_$1.tla" | sed 's/.*"//' | { [ "$1" = purge ] && cat || grep -vx -e Open -e Grows -e TimesOnly; } | sort -u | sed 's/.*/& &/' ;;
+	# Its trace spec names the action of each step itself (took): Open is OpenFirst or OpenMore, Grows and TimesOnly are that spec's own, AckFlushEnd trace_keepbuf's.
+	recall | purge | keepbuf) grep -o "took' = \"[A-Z][A-Za-z]*" "models/$1/trace_$1.tla" | sed 's/.*"//' | { [ "$1" = purge ] && cat || grep -vx -e Open -e Grows -e TimesOnly -e AckFlushEnd; } | sort -u | sed 's/.*/& &/' ;;
 	esac
 }
 
@@ -155,7 +156,7 @@ rm -f "$tmp/late"
 
 # model prints the model trace $1 is checked against, and spec the name of its trace spec: a lease trace's is
 # trace_lease, of the epoch model.
-model() { case $(basename "$1") in voters-*) echo voters ;; recall-*) echo recall ;; purge-*) echo purge ;; *) echo epoch ;; esac; }
+model() { case $(basename "$1") in voters-*) echo voters ;; recall-*) echo recall ;; purge-*) echo purge ;; kept-*) echo keepbuf ;; *) echo epoch ;; esac; }
 spec() { case $(basename "$1") in lease-*) echo lease ;; *) model "$1" ;; esac; }
 
 # steps prints a data module's trace lines.
@@ -166,8 +167,10 @@ data() {
 	name=$(basename "$1" .trace)
 	dir=$tmp/check/$name
 	mkdir -p "$dir"
-	case $(spec "$1") in voters) tool=votersdata ;; recall) tool=recalldata ;; purge) tool=purgedata ;; lease) tool=leasedata ;; *) tool=tracedata ;; esac
-	if ! "$tmp/$tool" "$1" >"$dir/data.new"; then
+	case $(spec "$1") in voters) tool=votersdata ;; recall) tool=recalldata ;; purge) tool=purgedata ;; keepbuf) tool= ;; lease) tool=leasedata ;; *) tool=tracedata ;; esac
+	if [ -z "$tool" ]; then
+		cp "$1" "$dir/data.new" # The test writes the module itself, as its lines are what it sees, not records to map.
+	elif ! "$tmp/$tool" "$1" >"$dir/data.new"; then
 		rm -f "$dir/data.new" "$dir/verdict"
 		return 1
 	fi
@@ -252,8 +255,8 @@ check() {
 cover() {
 	dir=$tmp/check/$(basename "$1" .trace)
 	m=$(model "$1")
-	# The recall and purge trace specs name the action of each step themselves.
-	if [ "$m" = recall ] || [ "$m" = purge ]; then
+	# The recall, purge and keepbuf trace specs name the action of each step themselves.
+	if [ "$m" = recall ] || [ "$m" = purge ] || [ "$m" = keepbuf ]; then
 		sed -n 's/^\/\\ took = "\([A-Za-z][A-Za-z]*\)"$/\1/p' "$dir/out" | sort | uniq -c |
 			awk '$2 == "stutter" { print "- line 0", $1; next } { print $2, "line", $1, 0 }' >"$dir/cover"
 		return
@@ -504,6 +507,29 @@ recallplants() {
 	done
 }
 
+# keptplants checks the kept buffers' traces, and that each rule of them taken from the code has its trace rejected at a line.
+keptplants() {
+	rm -f "$tmp"/traces/*
+	CONFORM_DIR=$tmp/traces go test -count=1 ./internal/fsclient -run '^(TestConformScriptedKept|TestKeptPlantsKeepTraces)$'
+	each plain "$tmp"/traces/kept-*.trace
+	for f in "$tmp"/traces/kept-*.trace; do
+		name=$(basename "$f" .trace)
+		line=$(tr '\n' ' ' <"$tmp/check/$name/line")
+		case $name:$line in
+		kept-plant-*": no step for line "*) echo "${name#kept-plant-}: caught, ${line#*"$name: "}" ;;
+		kept-plant-*)
+			echo "FAIL ${name#kept-plant-}: a plant expected rejected at a line, $line"
+			failed=1
+			;;
+		*:ok*) ;;
+		*)
+			echo "FAIL kept plants: no evidence, a baseline fails: $line"
+			failed=1
+			;;
+		esac
+	done
+}
+
 # purgeplants checks the traces of the purge model's runs, and that under each plant of internal/meta's
 # registryPlants and runPlants and internal/fsclient's truncatePlants some seed's is rejected at a line. A plant changes few seeds' runs, so one alone may pass.
 # With an argument it checks the one trace of each rule of purgeScripts, of internal/fsclient's scriptedTruncPlants
@@ -546,7 +572,7 @@ purgeplants() {
 	done
 }
 
-if [ "${1:-}" = plants ] && { [ "${2:-}" = lease ] || [ "${2:-}" = recall ] || [ "${2:-}" = purge ]; }; then
+if [ "${1:-}" = plants ] && { [ "${2:-}" = lease ] || [ "${2:-}" = recall ] || [ "${2:-}" = purge ] || [ "${2:-}" = kept ]; }; then
 	failed=0
 	[ "$2" != purge ] || purgeplants scripted
 	"${2}plants"
@@ -646,7 +672,7 @@ if [ "${1:-}" = plants ]; then
 			passed "$plant"
 		fi
 	done
-	[ "$part" != resend ] || purgeplants scripted
+	[ "$part" != resend ] || { purgeplants scripted && keptplants; }
 	case $part in resend | rest | rest1 | rest2)
 		! late || failed=1
 		exit $failed
@@ -730,6 +756,7 @@ if [ "${1:-}" = plants ]; then
 	coverage "$tmp"/traces/voters-*.trace
 	leaseplants
 	recallplants
+	keptplants
 	purgeplants scripted
 	purgeplants
 	! late || failed=1
