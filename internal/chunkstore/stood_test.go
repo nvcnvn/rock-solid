@@ -69,6 +69,9 @@ func TestADiskKeepsItsDoubtAfterARestore(t *testing.T) {
 			c.reps[1].plant.standForgotten = o.planted
 			c.setSessions(SessionTable{Version: 6, Next: 2, Live: []uint64{1}, Purgers: 4}, 1)
 			c.runFor(1000)
+			if left := c.reps[1].Store().plant.standsRefused; left != max(o.refused-1, 0) {
+				t.Errorf("the log refused the record %d times within %d us", o.refused-left, 1000)
+			}
 			if o.restarts {
 				c.call(1, func(ctx *core.Context, r *Replica, _ *ReplicaOutput) { r.st.beginCheckpoint(ctx, true, &r.sout) })
 				c.runFor(5_000_000)
@@ -149,5 +152,16 @@ func TestOnlyTheRunThatLedAnIntervalVouchesForItsPunches(t *testing.T) {
 	lead.run++
 	if got := lead.stood(pg0, 1, 2); got != stoodDoubt {
 		t.Errorf("a later run says %d, want %d", got, stoodDoubt)
+	}
+	lead.standing = standing{id: persistBit | 1<<40, run: lead.run - 1}
+	c.runFor(1_000_000)
+	if lead.standing.id != 0 {
+		t.Error("the record that a run of the store took with it is not logged again")
+	}
+	// As a rebuild of the index leaves a lead of the interval, whose punches of before this run knows nothing of.
+	lead.leads[lead.lead(pg0)].active = false
+	c.setSessions(SessionTable{Version: 7, Next: 2, Live: []uint64{1}, Purgers: 5}, 0)
+	if got := lead.stood(pg0, 1, 2); got != stoodDoubt {
+		t.Errorf("the lead a rebuild left says %d of another restore, want %d", got, stoodDoubt)
 	}
 }
