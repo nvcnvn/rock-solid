@@ -106,7 +106,7 @@ type spy struct {
 	f func()
 }
 
-func (s spy) WriteState() { s.f(); s.area.WriteState() }
+func (s spy) WriteState() error { s.f(); return s.area.WriteState() }
 
 // A raise of the allocation commits the size written so far, which ends the claim the entry holds before the next write is sent.
 func TestARaiseThatCommitsTheSizeEndsItsClaim(t *testing.T) {
@@ -197,4 +197,26 @@ func TestAReleaseLeavesNoEntryBehind(t *testing.T) {
 	ino, fh := h.create(meta.RootInode, "f")
 	h.ok(h.write(ino, fh, 0, pattern(100)))
 	a.want("the release", "flush [0,100), entry end 100, free, clear, closed, answer", func() { h.release(ino, fh) })
+}
+
+// A successor that finds its predecessor's session over, and can't write the state that tells of the losses, leaves the entries as they are: the
+// next successor drops them, and tells of the loss.
+func TestAFailedStateAtADropLeavesTheEntries(t *testing.T) {
+	h, a := keptMount(t, 64, 16)
+	ino, fh := h.create(meta.RootInode, "f")
+	h.ok(h.write(ino, fh, 0, pattern(16)))
+	h.ok(h.sync(fuseproto.OpFsync, ino, fh))
+	h.ok(h.write(ino, fh, 16, pattern(16)))
+	st := a.stateNow()
+	a.failing = true
+	h.takeOver(st, 9)
+	if !a.failed {
+		t.Fatal("the drop wrote no state")
+	}
+	if es := a.kept(st); len(es) != 1 {
+		t.Fatalf("the state before still counts, and its entries are %+v", es)
+	}
+	a.failing, a.failed = false, false
+	h.takeOver(st, 9)
+	h.errno(h.sync(fuseproto.OpFsync, ino, fh), EIO)
 }

@@ -2,6 +2,7 @@ package fsclient
 
 import (
 	"encoding/binary"
+	"errors"
 	"flag"
 	"fmt"
 	"strings"
@@ -58,6 +59,9 @@ type area struct {
 	late  []func()
 	asked map[uint32]Entry
 	sums  map[uint32]uint32
+	// failing has the next state written in the middle of a step fail, and failed is set once it did, after which the area must
+	// stay as it is.
+	failing, failed bool
 }
 
 // keptState is what a successor takes of the mount's state.
@@ -84,6 +88,9 @@ func (a *area) NewGeneration() {
 }
 
 func (a *area) at() {
+	if a.failed {
+		a.t.Errorf("a store to the area, or a state, after a failed write of the state")
+	}
 	if a.point != nil {
 		a.point()
 	}
@@ -98,7 +105,7 @@ func (a *area) made() {
 
 // flushed writes the state after a step that changed it.
 func (a *area) flushed() {
-	if a.state != nil && (a.m.unsavedAppend() || a.m.changed) {
+	if a.state != nil && !a.failed && (a.m.unsavedAppend() || a.m.changed) {
 		a.at()
 		a.m.changed, a.state = false, a.stateNow()
 		a.note("state")
@@ -179,19 +186,24 @@ func (a *area) Clear(e *Entry) {
 	a.note("clear")
 }
 
-func (a *area) WriteState() {
+func (a *area) WriteState() error {
 	a.current()
+	if a.failing {
+		a.failed = true
+		return errors.New("no room for the state")
+	}
 	a.at()
 	if a.note("state"); a.quiet {
 		a.onState()
 		a.made()
-		return
+		return nil
 	}
 	if a.state != nil {
 		a.state = a.stateNow()
 	}
 	a.told, a.appends = append(a.told, a.m.Handles(nil)), append(a.appends, a.m.Appends(nil))
 	a.unreported = len(a.m.Unreported(nil)) > 0
+	return nil
 }
 
 func (a *area) Free(b core.IOBuf) {
@@ -213,7 +225,7 @@ func (a *area) Free(b core.IOBuf) {
 // check compares each file's entry with what the machine holds of its writes.
 func (a *area) check() {
 	a.t.Helper()
-	if a.current(); a.m == nil || a.lax {
+	if a.current(); a.m == nil || a.lax || a.failed {
 		return
 	}
 	named := 0

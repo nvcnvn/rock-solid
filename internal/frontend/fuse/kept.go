@@ -52,14 +52,14 @@ type Kept struct {
 	numbers    []uint64
 	free       []uint32
 	generation uint64
-	state      func()
+	state      func() error
 	// scratch is the copy put makes, here as the checksum would move one of its own to the heap.
 	scratch [copyLen]byte
 }
 
 // NewKept is the kept area of a new mount in mem, all zero and at a block's boundary, whose entries count
 // under generation; state writes the mount's state.
-func NewKept(mem []byte, generation uint64, state func()) *Kept {
+func NewKept(mem []byte, generation uint64, state func() error) *Kept {
 	if len(mem) < keptData+core.BlockSize || uintptr(unsafe.Pointer(&mem[0]))%8 != 0 {
 		panic(fmt.Sprintf("fuse: a kept area of %d bytes at %p", len(mem), &mem[0]))
 	}
@@ -96,7 +96,7 @@ func (k *Kept) Clear(e *fsclient.Entry) {
 var noEntry fsclient.Entry
 
 // WriteState is fsclient.Kept's.
-func (k *Kept) WriteState() { k.state() }
+func (k *Kept) WriteState() error { return k.state() }
 
 // NewGeneration is fsclient.Kept's: one more than the last. A daemon that makes the area draws its start time in
 // microseconds, and none leaves a session once a microsecond, so that stays below every later start's.

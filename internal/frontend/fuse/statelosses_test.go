@@ -2,6 +2,8 @@ package fuse
 
 import (
 	"encoding/binary"
+	"errors"
+	"os"
 	"os/signal"
 	"slices"
 	"testing"
@@ -110,11 +112,11 @@ func TestAnAdoptingDaemonWritesTheLossesOn(t *testing.T) {
 		name      string
 		most, seq uint64
 	}{{"no further than the state", stateSlot + stateEnd(AppendState(nil, d.current())) + 4, 4}, {"whole", limit.Cur, 5}} {
-		d.st.Seq = 4
+		d.st.Seq, d.broken, d.halted = 4, nil, false
 		if err := unix.Setrlimit(unix.RLIMIT_FSIZE, &unix.Rlimit{Cur: c.most, Max: limit.Max}); err != nil {
 			t.Fatal(err)
 		}
-		d.writeState()
+		_ = d.writeState()
 		if err := unix.Setrlimit(unix.RLIMIT_FSIZE, &limit); err != nil {
 			t.Fatal(err)
 		}
@@ -130,6 +132,27 @@ func TestACountNoStateHasSizesNoRead(t *testing.T) {
 	for count, want := range map[uint32]uint64{maxStateLosses: 4 + maxStateLosses*stateLoss + 4, maxStateLosses + 1: 0, 1<<32 - 1: 0} {
 		if end := lossesEnd(binary.LittleEndian.AppendUint32(nil, count), 0); end != want {
 			t.Errorf("a count of %d ends the losses at %d, want %d", count, end, want)
+		}
+	}
+}
+
+// A daemon whose device the kernel refused a frame of still holds the mount for a successor: a state write that fails then, with a holder that
+// does not answer, stops the machine's stores too. One whose mount the kernel ended goes on, as no program is left to tell.
+func TestAStateThatFailsAfterTheDeviceBrokeHaltsToo(t *testing.T) {
+	f, err := os.Open(os.DevNull)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer func() { _ = f.Close() }()
+	refused := errors.New("fuse: the kernel refused a reply's frame")
+	for _, c := range []struct {
+		broken error
+		halts  bool
+	}{{nil, true}, {refused, true}, {ErrGone, false}} {
+		d := New(Config{Volume: 1, Pool: 1, Inc: 1, StateFailed: func(err error) error { return err }})
+		d.state, d.broken = int(f.Fd()), c.broken
+		if err := d.writeState(); (err != nil) != c.halts || (d.Halted() != nil) != c.halts || c.broken != nil && !errors.Is(d.broken, c.broken) {
+			t.Errorf("with the device broken by %v, a failed state write returns %v, and the daemon halts by %v; want it to halt: %v", c.broken, err, d.Halted(), c.halts)
 		}
 	}
 }

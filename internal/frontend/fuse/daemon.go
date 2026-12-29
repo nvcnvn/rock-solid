@@ -91,6 +91,8 @@ type Daemon struct {
 	out     fsclient.MountOutput
 	refused error
 	broken  error
+	// halted says that broken is a state no successor may miss (writeState).
+	halted  bool
 	creds   fsclient.Creds
 	callers string
 	// state is the mount's state memfd, -1 until State makes it or Adopt keeps its predecessor's;
@@ -295,6 +297,15 @@ func (d *Daemon) Quit(ctx *core.Context, acts []core.Action) []core.Action {
 // Serving reports whether the device is attached and the kernel has not ended its connection.
 func (d *Daemon) Serving() bool { return d.buf != core.NoBuf && d.broken == nil }
 
+// Halted is why the daemon must stop, as it could neither write its state nor have the holder drop the mount, nil while
+// it need not: a successor goes on from the state before.
+func (d *Daemon) Halted() error {
+	if !d.halted {
+		return nil
+	}
+	return d.broken
+}
+
 // Lives reports whether the kernel still holds the mount, as it does one whose device failed the
 // daemon, which a successor may take from the holder.
 func (d *Daemon) Lives() bool { return d.buf != core.NoBuf && !errors.Is(d.broken, ErrGone) }
@@ -334,7 +345,10 @@ func (d *Daemon) serve(ctx *core.Context, acts []core.Action, limit int) ([]core
 // flush reads what the mount asked of each process, rewrites the mount's state if it
 // changed, writes the replies it framed and appends its actions to acts.
 func (d *Daemon) flush(ctx *core.Context, acts []core.Action) []core.Action {
-	d.g.Flush(ctx, &d.out, d.opener, d.writeState, d.write)
+	d.g.Flush(ctx, &d.out, d.opener, func() { _ = d.writeState() }, d.write)
+	if d.halted {
+		return acts
+	}
 	return append(acts, d.out.Actions...)
 }
 
