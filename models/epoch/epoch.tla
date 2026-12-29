@@ -1086,17 +1086,18 @@ ProvesUnsaid(d, c, v) ==
 \* The newest interval whose decision a member of V persisted, or L.
 NewestOf(p, V, L) == Max({persIv[AnsDisk(d)][p] : d \in V} \cup {L})
 
+\* Whether no client read version v by a table whose last activated interval of its PG is la: an interval serves nobody before a
+\* table records it (MayServe), so none after v's own did (#590), given up since or not. RecordedUnheard asks the newest
+\* decision, LS, instead, activated or not.
+Unread(la, LS, v) == (IF Bug("RecordedUnheard") THEN LS ELSE la) <= IvOfV(v)
+
 \* Whether version v of c, which peering of p over V, the members that vouch,
-\* keeps in table e with no source, was never served: no interval activated
-\* since v's own, or the decision that fixed v says so of itself. Intervals an
-\* operator gave up may have served it (GivenUpSaysNever). UnrecordedIsNever takes
-\* it from a table that records no such interval active, too, which only
-\* a primary that waits for that table makes true (MayServe).
+\* keeps in table e with no source, was never served: Unread says so, or the
+\* decision that fixed v says so of itself.
 NeverServed(e, p, V, L, c, v) ==
     LET LS == NewestOf(p, V, L)
     IN /\ ~Bug("KeptInDoubtForGood")
-       /\ \/ /\ IvOfV(v) >= LS \/ (Bug("UnrecordedIsNever") /\ tbl[e][p].la < LS)
-             /\ ~DecisionGivenUp(e, p) \/ Bug("GivenUpSaysNever")
+       /\ \/ Unread(tbl[e][p].la, LS, v)
           \/ \E d \in V : Reply(d, c).decided = LS /\ Reply(d, c).list = v /\ Reply(d, c).doubt = v
 
 \* The keep rule over the replies of J. LS is the newest interval whose peering
@@ -1157,7 +1158,7 @@ Kept(p, la, L, J, X, c, k, U) ==
                      /\ ~Bug("KeptInDoubtForGood")
                      /\ \/ \E d \in RS : r[d].list = fixed /\ r[d].doubt = fixed
                         \/ Bug("DropsServed")
-                        \/ Bug("UnrecordedIsNever") /\ la < LS
+                        \/ Unread(la, LS, fixed)
                      /\ provers # {} \/ Bug("DropsUnproved")
                      /\ ~\E d \in J \cap UpIn(p, k) : r[d].whole >= fixed /\ r[d].list = NoMiss
         base == IF disproved THEN Newest({r[d].whole : d \in IF provers = {} THEN J ELSE provers}) ELSE fixed
@@ -4114,18 +4115,15 @@ HolderStaysOff == [][\A x \in Decides : \A c \in ChunksOf(x.p), d \in Vouching(e
 \* 35. Peering leaves no chunk unfound for a version no client ever saw, neither
 \* acknowledged nor served, that no disk the table names holds whole, once an up
 \* member proves it: with nobody left to wait for, only an operator's give-up
-\* would end it. A decision up to the newest a reply names that kept the version from
-\* a whole copy may have served it and the copy gone since: the chunk may then wait
-\* for a give-up (#590). The members peering reached beside the up ones, J, may name
-\* a newer decision than those.
+\* would end it. An interval that a table records active, and that kept the version from
+\* a whole copy, may have served it and the copy gone since: the chunk then waits for a
+\* give-up, also where the leader heard of the interval too late for it to serve (Fold).
 UnfoundIsWaitedFor == [][\A x \in Decides : \A c \in x.unf :
     \/ \E d \in Disk : Named(Len(tbl), x.p, d) /\ Reply(d, c).whole >= x.kept[c]
     \/ \E u \in EverCommitAt(c) : x.kept[c] \in Chain(c, u.v)
     \/ ~\E d \in Vouching(ep[x.n], x.p, UpIn(x.p, x.k)) : ProvesUnsaid(d, c, x.kept[c])
-    \/ \E J \in SUBSET PeerElig(x.n, x.p), y \in dec :
-         /\ UpIn(x.p, x.k) \subseteq J
-         /\ y.p = x.p /\ y.kept[c] = x.kept[c] /\ c \notin y.unf
-         /\ y.k <= NewestOf(x.p, Vouching(ep[x.n], x.p, J), FixedBy(ep[x.n], x.p))]_vars
+    \/ \E y \in dec : /\ y.p = x.p /\ y.kept[c] = x.kept[c] /\ c \notin y.unf
+                      /\ \E e \in 1..Len(tbl) : tbl[e][x.p].la = y.k]_vars
 
 \* 36. A decision says "never served" (dk) of no version that an activated interval
 \* kept and could serve, unless it takes the word over from an older decision past

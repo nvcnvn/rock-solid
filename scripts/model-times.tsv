@@ -241,8 +241,8 @@ epoch/neg-doubt-drops-unproved.cfg	13
 epoch/neg-doubt-lost-proves.cfg	9
 epoch/neg-doubt-doubter-proves.cfg	14
 epoch/neg-doubt-drops-served.cfg	11
-epoch/neg-doubt-unrecorded-is-never.cfg	9
-epoch/neg-doubt-given-up-unserved.cfg	5
+epoch/neg-doubt-served-before-table.cfg	18
+epoch/neg-doubt-recorded-unheard.cfg	45
 epoch/neg-doubt-serves-unproved.cfg	35
 epoch/neg-doubt-serves-recopied.cfg	8
 epoch/neg-abort-keeps-term.cfg	3

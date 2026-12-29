@@ -2,6 +2,7 @@ package chunkstore
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -27,6 +28,13 @@ func keepEntry(down map[uint32][]uint32) *PGEntry {
 		return out
 	}
 	return &PGEntry{Members: ms(43), Interval: 43, Activated: 41, Past: []PastInterval{{Interval: 41, Members: ms(41)}, {Interval: 42, Members: ms(42)}}}
+}
+
+// recordedEntry is keepEntry with 42 recorded active too.
+func recordedEntry(down map[uint32][]uint32) *PGEntry {
+	e := keepEntry(down)
+	e.Activated, e.Past = 42, e.Past[1:]
+	return e
 }
 
 // The keep rule's cases, one chunk: the version kept, whether it is unfound,
@@ -80,7 +88,11 @@ func TestTheKeepRule(t *testing.T) {
 		{"B lists 39.4, C full down in 43 lists it", map[uint32][]uint32{43: {3}}, []peerReply{{disk: 2, decided: 41, chunks: lists(MakeVersion(39, 3), MakeVersion(39, 4))}, {disk: 3, decided: 41, chunks: full(0, 0, MakeVersion(39, 4))}}, MakeVersion(39, 4), true, []uint32{2}},
 		{"A holds 41.8 in part, alone up in 43", map[uint32][]uint32{43: {2, 3, 4}}, []peerReply{{disk: 1, decided: 41, chunks: []ChunkPeer{{Chunk: ch, Whole: v41(7), Logged: v41(8)}}}, {disk: 2, decided: 41, chunks: holds(v41(8))}, {disk: 3, decided: 41, chunks: holds(v41(8))}}, v41(7), false, nil},
 	} {
-		_, got := keep(keepEntry(tc.down), tc.replies, nil, nil, replicaPlants{})
+		e := keepEntry(tc.down)
+		if strings.HasPrefix(tc.name, "42 kept") {
+			e = recordedEntry(tc.down)
+		}
+		_, got := keep(e, tc.replies, nil, nil, replicaPlants{})
 		if len(got) != 1 || got[0].kept != tc.kept || got[0].unfound != tc.unfound {
 			t.Errorf("%s: decided %+v, want %#x unfound %v", tc.name, got, tc.kept, tc.unfound)
 			continue

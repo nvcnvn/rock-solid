@@ -243,7 +243,7 @@ DoubtRottedOrder ==
     /\ Len(tbl') = Len(tbl) \/ Len(tbl) # 3 \/ run[3] = 2
 SpecDoubtRotted == Init /\ [][Next /\ DoubtRottedOrder]_vars
 
-\* ci-doubt-served, neg-doubt-drops-served, neg-doubt-unrecorded-is-never: y, ordered with disk 2 down, reaches no disk but 1, or 3 too, and is kept and
+\* ci-doubt-served, neg-doubt-drops-served, neg-doubt-served-before-table: y, ordered with disk 2 down, reaches no disk but 1, or 3 too, and is kept and
 \* served with disk 3 down. Disk 1 goes down before disk 2 has its copy, as disk 3 comes back: disk 3 proves that no client
 \* heard OK for y, not that none read it.
 DoubtServedPlans == {Plan(<<Mark(2, "down"), Up3("up", "up", "down"), Up3("down", "up", "up")>>, TwoWhole, {})}
@@ -283,7 +283,7 @@ SpecDoubtEndLost == Init /\ [][Next /\ DoubtEndLostOrder]_vars
 \* deep-doubt-end-lost: disk 4 restarts so at any moment after 1 and 2 go down.
 SpecDoubtEndLostLater == Init /\ [][Next /\ DoubtEndLostLater]_vars
 
-\* ci-doubt-kept-then-lost: y may reach disks 1 and 3 alone. Disk 3 loses its record of y, and with disk 2, which lacks y, down, y is
+\* ci-doubt-kept-then-lost, neg-doubt-recorded-unheard: y may reach disks 1 and 3 alone. Disk 3 loses its record of y, and with disk 2, which lacks y, down, y is
 \* kept from disk 1. Disk 1 then loses its record too, and disk 2 is back.
 KeptThenLostPlans == {[Plan(<<Mark(2, "down"), Mark(2, "up")>>, OneWhole, {"restart", "lostrec", "heard"}) EXCEPT !.k = 2]}
 KeptThenLostOrder == run'[2] = run[2] /\ (run'[1] = run[1] \/ persIv[3][1] > 1)
