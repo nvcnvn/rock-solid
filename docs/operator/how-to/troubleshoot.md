@@ -366,9 +366,10 @@ Anything else is damage: keep the copies, and [collect a support bundle](#collec
 exits with 0, so a compare that ran while the node lost its session can name files that are right. Run the
 same compare again: a file it no longer names was only a failed read, and one it still names is different.
 
-### A file's reads fail with EIO after a daemon crash
+### A file's reads fail with EIO after lost writes
 
-The daemon crashed, or its node was cut off, while the mount still held writes to the file that no `fsync` had
+The node was cut off from the cluster, the pool was full, or the daemon crashed and no other took over within about
+10 seconds, while the mount still held writes to the file that no `fsync` had
 covered. Those writes are gone. Reads of the file on that node, and `lseek` to its end, fail until an `fsync`
 of the file has reported the loss, because the bytes on the disks are older than what the program was told it
 wrote. `ls -l` works, and may show the older size.
@@ -397,7 +398,7 @@ PostgreSQL does; SQLite does not. If a pod keeps failing with I/O errors, run th
   the file is a catalog's, until a checkpoint's `fsync` reports the loss and PostgreSQL recovers by itself. Do
   not wait for it. On a busy server that takes up to about twice `checkpoint_timeout`. On an idle one, or when
   the log repeats `could not seek to end of file`, as with a table over 1 GB, it does not end by itself.
-- If the daemon crashes again during that recovery, PostgreSQL exits (`shutting down due to startup process
+- If the mount loses writes again during that recovery, PostgreSQL exits (`shutting down due to startup process
   failure`) and the next start succeeds. Something must start it: Kubernetes does by default, a systemd unit
   needs `Restart=on-failure`.
 - Keep these three settings at their defaults. `recovery_init_sync_method=fsync`: with `syncfs` a start syncs
@@ -410,7 +411,7 @@ until you run the command, however often the program restarts. Stop every progra
 the command on each of its files that `explain mount` names (the database, its `-wal`, its `-shm`), and start the
 programs again.
 
-- With `synchronous=NORMAL` this is what to expect after such a crash, and the last commits before it may be
+- With `synchronous=NORMAL` this is what to expect after such a loss, and the last commits before it may be
   gone, as after a power cut. With `synchronous=FULL` it is rare, and no commit is lost.
 - WAL mode works on one node only: [Guarantees and limits](../concepts/guarantees.md).
 - If only the daemon stopped, the running program can get one I/O error. Restart the program then, in any journal

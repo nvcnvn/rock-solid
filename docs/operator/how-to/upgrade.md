@@ -73,9 +73,10 @@ A voter on a build from before this hand-over keeps the lead instead: `status` r
 the voter that holds it. Restart that voter, on the new build if you can.
 
 Data that programs wrote but have not synced is safe in the walk, on the way up and on the way back: a mount's daemon
-stores it before it stops. Only a daemon that crashes loses it, on either build, and the program's next `fsync` or
-`close` then fails ([Guarantees](../concepts/guarantees.md#what-does-not-yet)). What the daemons hand each other about a
-mount reads the same on both builds.
+stores it before it stops. A daemon that crashes leaves it to the next one, unless one of the two builds is from before
+that was possible: then it is lost, and the program's next `fsync` or `close` fails
+([Guarantees](../concepts/guarantees.md#what-does-not-yet)). Both builds read what the daemons hand each other about a
+mount.
 
 ## If the walk stops
 
