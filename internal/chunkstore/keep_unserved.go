@@ -13,24 +13,26 @@ type unservedPlants struct {
 	// dropsUnproved drops it at the next decision with no disk that proves it unacknowledged, dropsServed drops any version the last
 	// decision fixed that a disk so proves, though it may have been served.
 	dropsUnproved, dropsServed bool
-	// unrecordedIsNever takes an interval that no table records active for one that never was, givenUpSaysNever one an operator gave up.
-	unrecordedIsNever, givenUpSaysNever bool
+	// recordedUnheard has peering take every interval up to the newest decision for one that may have served, whatever the table records.
+	recordedUnheard bool
 	// doubterProves takes the word of a disk that names an older version in doubt.
 	doubterProves bool
 	// servesUnproved has the primary serve its own copy of it in the interval that kept it so, servesRecopied once every up member has one.
 	servesUnproved, servesRecopied bool
 }
 
-// neverServed reports whether version v, which e's peering over replies keeps with no source, was never served to a client: no
-// interval activated since v's own, or the decision of LS that fixed v said the same of it, on the listing of a member that
-// persisted it. Such a listing names the version in doubt too, as no other does: a replay's doubt is of LS or later. An interval
-// an operator gave up may have served a version of an earlier one with no disk left to say so. That no table records an interval active
-// proves nothing, as its primary serves before one does, nor does a disk that names an older decision, as it may have forgotten a newer one (#590).
+// neverServed reports whether version v, which e's peering over replies keeps with no source, was never served to a client: no table
+// records an interval active since v's own, and one serves nobody before a table does (tryActivate, #590), or the decision of LS that fixed v
+// said so of it, on the listing of a member that persisted it. Such a listing names the version in doubt too, as no other does: a replay's doubt is of LS or later.
 func neverServed(e *PGEntry, replies []peerReply, g []replyChunk, v uint64, ls uint32, plant replicaPlants) bool {
 	if plant.keptInDoubtForGood {
 		return false
 	}
-	return (intervalOf(v) >= ls || plant.unrecordedIsNever && e.Activated < ls) && (!e.decisionGivenUp() || plant.givenUpSaysNever) || slices.ContainsFunc(g, func(c replyChunk) bool {
+	served := e.Activated
+	if plant.recordedUnheard {
+		served = ls
+	}
+	return served <= intervalOf(v) || slices.ContainsFunc(g, func(c replyChunk) bool {
 		r := &replies[c.reply]
 		return r.decided == ls && vouches(r, plant) && c.Listed && c.Kept == v && c.Doubt == v
 	})

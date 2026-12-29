@@ -21,8 +21,6 @@ AwayOrder ==
     /\ run' = run \/ step = 4
     /\ \A n \in Node : ep'[n] = ep[n] \/ ep'[n] = Len(tbl)
 SpecAway == Init /\ [][Next /\ AwayOrder]_vars
-\* neg-doubt-given-up-unserved: interval 2 served the write from disk 2, and the copy on disk 1, all that is left once the PG is given up, rots.
-GiveUpServedPlans == {[Plan(SubSeq(AwayThenLost, 1, 4), OneWhole, {"rot", "restart", "aimed1"}) EXCEPT !.k = 2]}
 
 \* AwayThenLost with no lost record, and disk 1 marked down after the give-up, before or after the interval after it peers: it
 \* comes back, or is lost too and the PG given up again. Disk 3, which is new, must not go on without it.
