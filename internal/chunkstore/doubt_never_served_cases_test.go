@@ -37,20 +37,19 @@ func TestWhatEndsAVersionNeverServed(t *testing.T) {
 	}
 }
 
-// Decision 43 keeps 41.8, in doubt on disk 1, for disk 2, which is down. No interval since 41 is known to have activated, so it says that nobody
-// read it. An operator who gave up interval 42 may have given up the one that served it: then it does not say so.
-func TestAVersionOfAGivenUpIntervalMayHaveBeenServed(t *testing.T) {
+// Decision 43 keeps 41.8, in doubt on disk 1, for disk 2, which is down. No table records an interval active since 41, so it says that nobody
+// read it. Where one records 42, that interval may have served it, though an operator gave it up since: then it does not say so.
+func TestAVersionOfARecordedIntervalMayHaveBeenServed(t *testing.T) {
 	t.Parallel()
 	ch := core.ChunkID{Volume: 1, Inode: 2}
-	for _, tc := range []struct{ given, planted bool }{{}, {given: true}, {given: true, planted: true}} {
-		given := tc.given
+	for _, recorded := range []bool{false, true} {
 		e := keepEntry(map[uint32][]uint32{43: {2, 3}})
-		if given {
+		if recorded {
 			e.Activated, e.GiveUps = 42, []GiveUp{{Interval: 42}}
 		}
-		_, got := keep(e, []peerReply{{disk: 1, decided: 41, chunks: []ChunkPeer{{Chunk: ch, Whole: v41(7), Logged: v41(7), Doubt: v41(8)}}}}, nil, nil, replicaPlants{unservedPlants: unservedPlants{givenUpSaysNever: tc.planted}})
-		if len(got) != 1 || got[0].kept != v41(8) || !got[0].unfound || got[0].unserved != (!given || tc.planted) {
-			t.Errorf("%+v: decided %+v, want 41.8 unfound, and never served unless given up, or planted", tc, got)
+		_, got := keep(e, []peerReply{{disk: 1, decided: 41, chunks: []ChunkPeer{{Chunk: ch, Whole: v41(7), Logged: v41(7), Doubt: v41(8)}}}}, nil, nil, replicaPlants{})
+		if len(got) != 1 || got[0].kept != v41(8) || !got[0].unfound || got[0].unserved == recorded {
+			t.Errorf("42 recorded %v: decided %+v, want 41.8 unfound, and never served unless a table records 42", recorded, got)
 		}
 	}
 }

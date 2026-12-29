@@ -67,11 +67,11 @@ A primary takes a client's write while its interval number is at least the one i
 
 ### A table records the interval before it serves
 
-**A new interval answers nobody before its primary holds a table that records it active** (`MayServe`, `neg-serve-before-table`). Reads and writes that reach the primary before then wait in it. So an interval no table records served nobody, whatever a disk forgets since. A disk can [lose its newest decision without a word](keep-rule.md#a-disk-whose-newest-decision-is-damaged), and nothing on it tells that from a power cut. Where the interval served, the table says so, and peering takes the disk's older answer as lost, so no acknowledged write goes with the decision (`ci-decision-forgotten`).
+**A new interval answers nobody before its primary holds a table that records it active** (`MayServe`, `neg-serve-before-table`). Reads and writes that reach the primary before then wait in it. So an interval no table records served nobody, whatever a disk forgets since. A disk can [lose its newest decision without a word](keep-rule.md#a-disk-whose-newest-decision-is-damaged), and nothing on it tells that from a power cut. Where the interval served, the table says so, and peering takes the disk's older answer as lost, so no acknowledged write goes with the decision (`ci-decision-forgotten`). It also shows that nobody read a version kept in an interval no table records, so its chunk [need not wait for a give-up](keep-rule.md#a-copy-that-went-before-its-interval-activated).
 
 What it costs is a round trip to the control plane in each interval change, and nothing per write. The leader puts every report it has into its next table, at most one each 100 ms, so the hundreds of PGs that peer after a node's restart wait for one table. The wait is about 60 ms, seldom over 110 ms, and about 1.1 s where the report or the table is lost: the primary reports again every second, and at once to a new leader. While the control plane has no quorum, a PG whose interval is new waits for it; one already active serves on, as does a kept primary's read of what its last interval had acknowledged, under its leases.
 
-Every storage node must run a build with this rule before that promise holds: a primary of an older build serves first and is recorded after.
+Every storage node must run a build with this rule before either holds: a primary of an older build serves first and is recorded after.
 
 Ceph records its `up_thru` in the map first too, there so that peering can skip an interval that never activated. Rejected:
 

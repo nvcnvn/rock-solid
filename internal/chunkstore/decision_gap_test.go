@@ -82,18 +82,19 @@ func TestADecisionLostAfterItsIntervalActivatedDropsNoWrite(t *testing.T) {
 }
 
 // Interval 3 kept W, 8s nobody heard OK for, in doubt, as never served. Interval 4 finds it whole on disk 1 and serves it, and its decision says
-// "never served" no more. No table records that 4 activated. A header sector of that decision's record rots on disk 2, which
+// "never served" no more. A header sector of that decision's record rots on disk 2, which
 // restarts, disk 1 goes down, and disk 4, which proves that no client heard OK for W, is back. A client read W, so it is not rolled
-// back to X, 7s, but unfound until disk 1 is back. With DecisionDropped disk 2 says "never served" once more, and W goes.
+// back to X, 7s, but unfound until disk 1 is back. Nor is it where disk 2 forgets the decision and says "never served" once more, as the table records 4 active.
+// Served before a table does, W then goes.
 func TestAVersionServedByADecisionThatRottedIsNotRolledBack(t *testing.T) {
 	t.Parallel()
-	for _, plant := range []bool{false, true} {
-		t.Run(fmt.Sprint("DecisionDropped=", plant), func(t *testing.T) {
+	for _, tc := range []struct{ forgets, before bool }{{}, {forgets: true}, {forgets: true, before: true}} {
+		t.Run(fmt.Sprintf("%+v", tc), func(t *testing.T) {
 			t.Parallel()
 			left := Member{Disk: 3, Leaving: true}
 			tbl := rtable(1, 2)
 			tbl.Pools[0].PGs[0].Members = []Member{upAs(1), upAs(2), upAs(4), left}
-			c := unfoundRig{rcluster: newRClusterWith(t, tbl, sim.New(1, sim.DefaultSettings()), func(cfg *Config) { cfg.Log.Plants.DecisionDropped = plant }), ch: chunkIn(pg0, 1, 0)}
+			c := unfoundRig{rcluster: newRClusterWith(t, tbl, sim.New(1, sim.DefaultSettings()), func(cfg *Config) { cfg.Log.Plants.DecisionDropped = tc.forgets }), ch: chunkIn(pg0, 1, 0)}
 			until := func(what string, done func() bool) {
 				t.Helper()
 				for i := 0; !done(); i++ {
@@ -129,6 +130,8 @@ func TestAVersionServedByADecisionThatRottedIsNotRolledBack(t *testing.T) {
 				t.Fatal("disk 2 does not say that W was never served")
 			}
 			full()
+			c.unrecorded = tc.before
+			c.plant(func(p *replicaPlants) { p.serveBeforeTable = tc.before })
 			c.publish(c.next(func(t *Table) { setInterval(t, pg0, 4) }), true)
 			st, b := StatusRefused, []byte(nil)
 			for i := 0; st != StatusOK && i < 50; i++ {
@@ -145,13 +148,15 @@ func TestAVersionServedByADecisionThatRottedIsNotRolledBack(t *testing.T) {
 			c.tearNewest(2, 1, disklog.EntryDecision)
 			c.restart(2)
 			c.s.Heal(1, 3)
-			c.activations = nil // No table records that interval 4 activated.
+			if tc.before {
+				c.unrecorded, c.activations, c.recorded = false, nil, 0
+			}
 			heldReplyTable(c.rcluster, 5, false, downAs(1), upAs(2), upAs(4))
 			c.runFor(40 * RetryAfter)
-			if st, b = readBlock(c.rcluster, c.ch); (st == StatusOK && b[0] != 8) != plant {
-				t.Fatalf("a client read W, 8s; with disk 1 down the chunk reads as status %v, %v; want it rolled back: %v", st, b[:min(1, len(b))], plant)
+			if st, b = readBlock(c.rcluster, c.ch); (st == StatusOK && b[0] != 8) != tc.before {
+				t.Fatalf("a client read W, 8s; with disk 1 down the chunk reads as status %v, %v; want it rolled back: %v", st, b[:min(1, len(b))], tc.before)
 			}
-			if plant {
+			if tc.before {
 				return
 			}
 			c.s.Heal(0, 1)

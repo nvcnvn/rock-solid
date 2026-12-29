@@ -189,8 +189,10 @@ type epochChecks struct {
 	listedSource map[keptAt]bool
 	// readable is each version a decision kept that its primary could serve.
 	readable map[keptAt]bool
-	// sourced is, for each version, the intervals whose decision kept it from a copy a reply held whole: each may have served it.
+	// sourced is, for each version, the intervals whose decision kept it from a copy a reply held whole: each may have served it, once a table recorded it active.
 	sourced map[keptAt][]uint32
+	// recorded is the intervals some table a node held records as its PG's last activated one.
+	recorded map[pgInterval]bool
 	// rcvs is the version and interval of each disk's last recovery of an acknowledged chunk, the epoch model's rcv.
 	rcvs map[diskChunk]rcvAt
 	// prims is the primary disk of each PG interval the cluster's table recorded.
@@ -262,7 +264,7 @@ func watchEpochs(c *rcluster, rec *DiskRecord) *epochChecks {
 	x := &epochChecks{c: c, rec: rec, seen: make([]memberSeen, len(c.reps)), epochs: make([]uint64, len(c.reps)),
 		intervals: map[nodePG]uint32{}, activated: map[core.PGID]uint32{}, logs: map[uint32]uint64{},
 		decisions: map[core.PGID]map[uint32][]keptChunk{}, members: map[pgInterval][]Member{}, errs: map[string]error{},
-		writes: map[core.RequestID]PoolChunk{}, updates: map[updateAt]PoolChunk{}, held: map[heldAt]bool{}, persisted: map[persistedAt]uint64{}, acked: map[PoolChunk]uint64{}, clean: map[diskChunk]uint64{}, unread: map[diskChunk]uint64{}, mapped: map[diskChunk]mappedAt{}, listedSource: map[keptAt]bool{}, readable: map[keptAt]bool{}, rcvs: map[diskChunk]rcvAt{}, prims: map[pgInterval]uint32{}, ran: map[uint32]int{}, gone: map[uint32]core.Tick{}}
+		writes: map[core.RequestID]PoolChunk{}, updates: map[updateAt]PoolChunk{}, held: map[heldAt]bool{}, sourced: map[keptAt][]uint32{}, recorded: map[pgInterval]bool{}, persisted: map[persistedAt]uint64{}, acked: map[PoolChunk]uint64{}, clean: map[diskChunk]uint64{}, unread: map[diskChunk]uint64{}, mapped: map[diskChunk]mappedAt{}, listedSource: map[keptAt]bool{}, readable: map[keptAt]bool{}, rcvs: map[diskChunk]rcvAt{}, prims: map[pgInterval]uint32{}, ran: map[uint32]int{}, gone: map[uint32]core.Tick{}}
 	for _, inv := range epochInvariants {
 		c.inv.Register(inv, func() error { return x.errs[inv] })
 	}
@@ -543,9 +545,13 @@ func (x *epochChecks) forward(d int) {
 	if t.Epoch < x.epochs[d] {
 		x.fail(invForward, factsf(x.c.facts(core.ChunkID{}, nil, x.c.reps[d].cfg.Disk), "node %d holds table epoch %d after %d", d, t.Epoch, x.epochs[d]))
 	}
+	newer := t.Epoch > x.epochs[d]
 	x.epochs[d] = max(x.epochs[d], t.Epoch)
 	for _, p := range t.Pools {
 		for i, e := range p.PGs {
+			if newer {
+				x.recorded[pgInterval{core.PGID{Pool: p.ID, Index: uint32(i)}, e.Activated}] = true
+			}
 			k := nodePG{d, core.PGID{Pool: p.ID, Index: uint32(i)}}
 			if e.Interval < x.intervals[k] {
 				x.fail(invForward, factsf(x.c.facts(core.ChunkID{}, nil, x.c.reps[d].cfg.Disk), "node %d holds %v at interval %d after %d", d, k.pg, e.Interval, x.intervals[k]))
