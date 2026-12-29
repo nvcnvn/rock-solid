@@ -50,8 +50,15 @@ type rcluster struct {
 	// activations is every activation a primary reported, which next records in its table, and
 	// recovered every recovered interval.
 	activations []PGReport
+	// recorded counts the activations step has looked at: it records each of a PG's current interval in a table of its own, unless
+	// unrecorded leaves that to the test or to its authority.
+	recorded   int
+	recordBy   core.Tick
+	unrecorded bool
 	// activated is each interval a primary said it activated, of one too that a table ended in the same pass.
 	activated map[pgInterval]bool
+	// persisted is the disks that said they persisted each interval's list.
+	persisted map[pgInterval][]uint32
 	recovered []PGReport
 	inv       sim.Invariants
 	// sentVer is the newest version of each chunk a primary sent each member on its current connection, boots counting each node's starts and lost the connections each lost; orderErr is the first send out of order.
@@ -81,6 +88,8 @@ type rcluster struct {
 	drop   func(d int, a *core.Action) bool
 	// onEvent, when set, sees each event before each replica takes it, and again after with done.
 	onEvent func(d int, ev *core.Event, done bool)
+	// onCall, when set, sees each replica after a call.
+	onCall func(d int)
 	// ids is the disk ID of node d's disk and logs its log ID; reformat has node d's next start format its disk with the log ID in logs, and onFormat, when set, then gives its disk ID.
 	ids      []uint32
 	logs     []uint64
@@ -398,6 +407,7 @@ func newRClusterOnDisks(t *testing.T, tbl Table, s *sim.Scheduler, edit func(*Co
 	}
 	c.s.AddNode(sim.DefaultClock, nil, func(n *sim.Node) { c.client = n.Start(c.cl, nil) })
 	c.settle()
+	c.table = Table{}
 	c.publish(tbl, false)
 	c.runFor(lease.DefaultConfig.Lease + 500_000)
 	c.untilActive()
@@ -493,6 +503,9 @@ func (c *rcluster) call(d int, f func(ctx *core.Context, r *Replica, out *Replic
 		f(ctx, c.reps[d], &out)
 		return c.took(d, &out, acts)
 	})
+	if c.onCall != nil {
+		c.onCall(d)
+	}
 }
 
 // join has every replica take part in PG pg's interval as if it had persisted the interval's list, for a test that activates it by hand.
@@ -503,7 +516,11 @@ func (c *rcluster) join(pg core.PGID, interval uint32) {
 }
 
 // publish hands every replica t and, with activate, runs the cluster until every PG a running replica leads has peered.
+// The table is newer than the last, and keeps what that one recorded of an interval active, if a test wrote t before it.
 func (c *rcluster) publish(t Table, activate bool) {
+	if !c.unrecorded {
+		t = c.after(t)
+	}
 	c.noteTable(&t)
 	c.table = t
 	for d := range c.reps {
@@ -512,6 +529,27 @@ func (c *rcluster) publish(t Table, activate bool) {
 	if activate {
 		c.untilActive()
 	}
+}
+
+// after is t made a table that follows the cluster's.
+func (c *rcluster) after(t Table) Table {
+	if t.Epoch <= c.table.Epoch {
+		t.Epoch = c.table.Epoch + 1
+	}
+	for pi := range t.Pools {
+		p, was := &t.Pools[pi], c.table.pool(t.Pools[pi].ID)
+		if was == nil || len(was.PGs) != len(p.PGs) {
+			continue
+		}
+		for i := range p.PGs {
+			if e, a := &p.PGs[i], was.PGs[i].Activated; e.Activated < a && a <= e.Interval {
+				t = cloneTable(t)
+				t.Pools[pi].PGs[i].Activated = a
+				p = &t.Pools[pi]
+			}
+		}
+	}
+	return t
 }
 
 // untilActive steps the cluster until every PG that a running replica leads in the cluster's table, with min_live members live, is active in its interval.
@@ -594,6 +632,7 @@ func (c *rcluster) step() bool {
 	defer c.dumpOnPanic()
 	more := c.s.Step()
 	c.formatUnformatted()
+	more = c.recordActive() || more
 	if err := c.inv.Check(); err != nil {
 		if !c.planted {
 			c.t.Fatal(c.sliced(err))
@@ -606,6 +645,64 @@ func (c *rcluster) step() bool {
 		c.t.Fatal(err)
 	}
 	return more
+}
+
+// recordActive publishes a table for the intervals reported active and not recorded, and reports whether it did: one for every PG,
+// so it waits for those still peering, for as long as the control plane takes at most between two tables.
+func (c *rcluster) recordActive() bool {
+	if c.unrecorded || len(c.activations) == c.recorded {
+		return false
+	}
+	due := slices.ContainsFunc(c.activations, func(a PGReport) bool {
+		_, e := c.table.entry(a.PG)
+		return e != nil && a.Interval == e.Interval && a.Interval > e.Activated
+	})
+	if due && c.recordBy == 0 {
+		c.recordBy = c.s.Time() + 100_000
+	}
+	if due && c.s.Time() < c.recordBy && !c.reported() {
+		return false
+	}
+	c.recorded, c.recordBy = len(c.activations), 0
+	if due {
+		t := cloneTable(c.table)
+		t.Epoch++
+		c.recordIn(&t)
+		was := c.table.Epoch
+		c.noteTable(&t)
+		c.table = t
+		for d, r := range c.reps {
+			// One that lacks the last table is cut off from the control plane.
+			if r != nil && c.s.Node(uint32(d)).Up() && r.table.Epoch == was {
+				c.call(d, func(ctx *core.Context, r *Replica, out *ReplicaOutput) { r.SetTable(ctx, t, out) })
+			}
+		}
+	}
+	return due
+}
+
+// reported reports whether every PG with a primary to peer is active or has an activation no table records yet.
+func (c *rcluster) reported() bool {
+	for pi := range c.table.Pools {
+		p := &c.table.Pools[pi]
+		for i := range p.PGs {
+			at := PGFields{PG: core.PGID{Pool: p.ID, Index: uint32(i)}, Interval: p.PGs[i].Interval}
+			if !c.pgActive(p, i) && !slices.ContainsFunc(c.activations, func(a PGReport) bool { return a.PG == at.PG && a.Interval == at.Interval }) {
+				return false
+			}
+		}
+	}
+	return true
+}
+
+// recordIn records in t each activation reported that is newer than the last t records of its PG.
+func (c *rcluster) recordIn(t *Table) {
+	for _, a := range c.activations {
+		if _, e := t.entry(a.PG); e != nil && a.Interval > e.Activated && a.Interval <= e.Interval {
+			e.Activated = a.Interval
+			e.Past = slices.DeleteFunc(e.Past, func(p PastInterval) bool { return p.Interval < a.Interval })
+		}
+	}
 }
 
 // formatUnformatted restarts each node whose disk opened with no superblock, a crash having cut its

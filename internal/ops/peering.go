@@ -36,6 +36,9 @@ func (st *Status) peeringLine(p *PGStatus) string {
 		}
 		return "peering  no member asked yet\n"
 	}
+	if len(p.PeerWaits) == 0 && p.PeerPersist {
+		return "peering  every member persisted its missing list; the primary serves once the leader's table records the interval active\n"
+	}
 	if len(p.PeerWaits) == 0 {
 		return "peering  every member asked has answered; activation waits on the primary itself\n"
 	}

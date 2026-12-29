@@ -24,12 +24,7 @@ func cloneTable(t Table) Table {
 func (c *rcluster) next(edit func(t *Table)) Table {
 	t := cloneTable(c.table)
 	t.Epoch++
-	for _, a := range c.activations {
-		if _, e := t.entry(a.PG); e != nil && a.Interval > e.Activated && a.Interval <= e.Interval {
-			e.Activated = a.Interval
-			e.Past = slices.DeleteFunc(e.Past, func(p PastInterval) bool { return p.Interval < a.Interval })
-		}
-	}
+	c.recordIn(&t)
 	for _, r := range c.recovered {
 		if _, e := t.entry(r.PG); e != nil && r.Interval == e.Interval &&
 			!slices.ContainsFunc(c.asks, func(a PGFields) bool { return a.PG == r.PG && a.Interval == r.Interval }) {
@@ -188,33 +183,34 @@ func TestAMemberAcceptsOnlyThePGsCurrentInterval(t *testing.T) {
 		c.settle()
 		return id
 	}
-	for _, epoch := range []uint64{9, 11} {
+	at := c.table.Epoch
+	for _, epoch := range []uint64{at - 1, at + 1} {
 		if rp := c.reply(send(epoch, 42)); rp.Status != StatusOK {
 			t.Fatalf("tag 42 at sender epoch %d: %+v", epoch, rp)
 		}
 	}
-	if rp := c.reply(send(12, 41)); rp.Status != StatusRefused || rp.Epoch != 10 || rp.Interval != 42 {
+	if rp := c.reply(send(at+2, 41)); rp.Status != StatusRefused || rp.Epoch != at || rp.Interval != 42 {
 		t.Fatalf("tag 41: %+v", rp)
 	}
-	id := send(12, 43)
-	if _, ok := c.cl.replies[id]; ok || c.fetch[member] != 12 {
-		t.Fatalf("tag 43 from epoch 12: answered before a fetch (asked for %d)", c.fetch[member])
+	id := send(at+2, 43)
+	if _, ok := c.cl.replies[id]; ok || c.fetch[member] != at+2 {
+		t.Fatalf("tag 43 from two epochs on: answered before a fetch (asked for %d)", c.fetch[member])
 	}
-	c.publish(c.next(func(t *Table) { t.Epoch = 12; setInterval(t, pg7, 43) }), true)
+	c.publish(c.next(func(t *Table) { t.Epoch = at + 2; setInterval(t, pg7, 43) }), true)
 	c.settle()
 	if rp := c.reply(id); rp.Status != StatusRefused || rp.Interval != 43 {
 		t.Fatalf("tag 43 as PG 7 comes to 43, no list of it persisted: %+v", rp)
 	}
-	if rp := c.reply(send(12, 43)); rp.Status != StatusOK {
+	if rp := c.reply(send(c.table.Epoch, 43)); rp.Status != StatusOK {
 		t.Fatalf("tag 43 once PG 7 is active in 43: %+v", rp)
 	}
-	id = send(13, 44)
-	c.publish(c.next(func(t *Table) { t.Epoch = 13; setInterval(t, pg7, 45) }), true)
+	id = send(c.table.Epoch+1, 44)
+	c.publish(c.next(func(t *Table) { setInterval(t, pg7, 45) }), true)
 	c.settle()
 	if rp := c.reply(id); rp.Status != StatusRefused || rp.Interval != 45 {
 		t.Fatalf("tag 44 once PG 7 is at 45: %+v", rp)
 	}
-	if rp := c.reply(send(12, 46)); rp.Status != StatusRefused || rp.Interval != 45 {
+	if rp := c.reply(send(c.table.Epoch-1, 46)); rp.Status != StatusRefused || rp.Interval != 45 {
 		t.Fatalf("tag 46 from an older table: %+v", rp)
 	}
 }

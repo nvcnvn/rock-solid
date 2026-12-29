@@ -88,6 +88,7 @@ func TestPlantedPeeringBugsBreakTheOracle(t *testing.T) {
 		{"removed before recovered", 3, seeds.For(52, 150), peerPlant{invRemoval, func(r *primaryRun) { r.a.plant.removeOnActivation = true }}},
 		{"old recovered report", 3, seeds.For(63, 150), peerPlant{invRemoval, func(r *primaryRun) { r.a.plant.oldReport = true }}},
 		{"activation reported once decided", 0, seeds.For(150, 150), peerPlant{invActivations, func(r *primaryRun) { r.c.replicaPlants.reportDecided = true }}},
+		{"served before a table records it", 0, seeds.For(150, 150), peerPlant{invRecordedFirst, func(r *primaryRun) { r.c.replicaPlants.serveBeforeTable = true }}},
 		{"half an answer taken for whole", 0, seeds.For(78, 150), peerPlant{invWholePages, func(r *primaryRun) { r.c.replicaPlants.halfAnswers = true }}},
 		{"members never recovered", 1, seeds.For(140, 150), peerPlant{invRecovered, func(r *primaryRun) { r.c.replicaPlants.recoverSelfOnly = true }}},
 	} {

@@ -44,7 +44,9 @@ type replicaPlants struct {
 	ownInterval       bool
 	activateEarly     bool
 	reportDecided     bool
-	relistNever       bool
+	// serveBeforeTable activates an interval before a table records it active.
+	serveBeforeTable bool
+	relistNever      bool
 	// listerVetoes has a member that lists a chunk veto a version it lacks, giveWayUnclean one that lists it or holds a version in part veto none though no up member holds it clean, forgetDoubt one holding it in doubt; doubtReachedOnly drops a version in doubt no reached member holds whole though a member up in its interval was not reached; lostCounts counts a reply answering lost as evidence, gapVouches one that misses a decision its disk persisted (missesDecision); keepPastMember has a
 	// reached member outside the interval veto a version every up member holds; writeOnUnfound
 	// orders a write to an unfound chunk; neverUnfound leaves a chunk with no source neither recovering nor unfound;

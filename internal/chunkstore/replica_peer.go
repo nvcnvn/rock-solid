@@ -29,6 +29,8 @@ type peering struct {
 	acked   []uint32
 	on      bool
 	all     []replyChunk
+	// told is set once the control plane was told that every up member persisted its list.
+	told bool
 }
 
 // peerAsk is a peering request a member has yet to answer: from a primary's loop, or from this disk's own lead when local, for page page, behind chunk after.
@@ -629,7 +631,7 @@ func (r *Replica) persistAcked(pg core.PGID, interval uint32, disk uint32) {
 	}
 }
 
-// tryActivate activates the lead once every up member of its interval persisted its list: it refuses the clients waiting on a chunk with fewer than min_live copies, since persisted lists say nothing of what the members hold, hands the store the decision on each chunk with versions pending from earlier intervals, lists the chunks to recover, then activates and reports it.
+// tryActivate reports the lead's interval once every up member persisted its list, and activates it once the table records it active, so that what no table records served nobody: it then refuses the clients waiting on a chunk with fewer than min_live copies, since persisted lists say nothing of what the members hold, hands the store the decision on each chunk with versions pending from earlier intervals, lists the chunks to recover, then activates.
 func (r *Replica) tryActivate(ctx *core.Context, i int, out *ReplicaOutput) {
 	l := &r.leads[i]
 	pr := l.peer
@@ -641,6 +643,13 @@ func (r *Replica) tryActivate(ctx *core.Context, i int, out *ReplicaOutput) {
 		if m.Mark == MarkUp && !slices.Contains(pr.acked, m.Disk) && !r.plant.activateEarly {
 			return
 		}
+	}
+	if !pr.told {
+		pr.told = true
+		out.Activations = append(out.Activations, r.reportOf(l.pg, l.interval))
+	}
+	if e.Activated < l.interval && !r.plant.serveBeforeTable {
+		return
 	}
 	r.unsettled = r.Unsettled(l.pg, r.unsettled[:0])
 	if !r.step(ctx, out) {
@@ -674,24 +683,15 @@ func (r *Replica) tryActivate(ctx *core.Context, i int, out *ReplicaOutput) {
 	}
 	r.planRecovery(l, pr, e)
 	l.kept, pr.kept = pr.kept, l.kept[:0]
-	pg, k := l.pg, l.interval
-	if r.Activate(ctx, pg, k, out) != nil {
-		return
-	}
-	if i = r.lead(pg); i < 0 || !r.leads[i].active {
-		return
-	}
-	out.Activations = append(out.Activations, r.reportOf(pg, k))
+	_ = r.Activate(ctx, l.pg, l.interval, out)
 }
 
-// peerRetry reports again, every RetryAfter, the activations no table has recorded, and has peering ask the members a new table names; peerSend times what each was asked for.
+// peerRetry tells the control plane again, every RetryAfter, of each interval no table has recorded active yet, and has peering ask the members a new table names; peerSend times what each was asked for.
 func (r *Replica) peerRetry(ctx *core.Context, out *ReplicaOutput) {
+	r.tellAgain(out)
 	for i := range r.leads {
 		l := &r.leads[i]
-		_, e := r.table.entry(l.pg)
 		switch {
-		case l.active && e.Activated < l.interval:
-			out.Activations = append(out.Activations, r.reportOf(l.pg, l.interval))
 		case l.peer != nil && !l.peer.decided:
 			r.askPeers(i)
 		case l.peer != nil:
@@ -700,12 +700,18 @@ func (r *Replica) peerRetry(ctx *core.Context, out *ReplicaOutput) {
 	}
 }
 
-// peering reports whether a lead peers or has an activation to report, for which RetryTimer stays armed.
+// tellAgain reports each interval whose lead waits for the table that records it active.
+func (r *Replica) tellAgain(out *ReplicaOutput) {
+	for i := range r.leads {
+		if l := &r.leads[i]; l.peer != nil && l.peer.told {
+			out.Activations = append(out.Activations, r.reportOf(l.pg, l.interval))
+		}
+	}
+}
+
+// peering reports whether a lead peers, for which RetryTimer stays armed.
 func (r *Replica) peering() bool {
-	return slices.ContainsFunc(r.leads, func(l lead) bool {
-		_, e := r.table.entry(l.pg)
-		return l.peer != nil || l.active && e.Activated < l.interval
-	})
+	return slices.ContainsFunc(r.leads, func(l lead) bool { return l.peer != nil })
 }
 
 // isUnfound reports whether the lead's last peering found no member to serve chunk c from.
