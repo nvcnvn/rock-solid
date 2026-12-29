@@ -33,7 +33,7 @@ func TestPlantedPeeringBugsBreakTheFaultRun(t *testing.T) {
 	}{
 		{"no ask after a restart", 0, seeds.For(5, 24), true, faultPlant{invActivates, func(c *rcluster) { c.replicaPlants.neverAsk = true }}},
 		{"logged out of order", 13, seeds.For(7, 150), false, faultPlant{invRecovered, func(c *rcluster) { c.replicaPlants.resendNewestFirst = true }}},
-		{"activated before lists are durable", 12, seeds.For(56, 150), false, faultPlant{invMappedAnswers, func(c *rcluster) { c.replicaPlants.activateEarly = true }}},
+		{"activated before lists are durable", 12, seeds.For(56, 150), false, faultPlant{invMappedAnswers, func(c *rcluster) { c.replicaPlants.activateEarly, c.replicaPlants.serveBeforeTable = true, true }}},
 		{"lists never recovered", 0, seeds.For(31, 40), false, faultPlant{invRecovered, noRecovery}},
 		{"writes held on lists never recovered", 0, seeds.For(18, 40), false, faultPlant{invHeldOrdered, noRecovery}},
 		{"no ask after a failed version", 4, seeds.For(35, 150), false, faultPlant{invAsks, func(c *rcluster) { c.replicaPlants.neverAskOnFail = true }}},
@@ -88,6 +88,7 @@ func TestPlantedPeeringBugsBreakTheOracle(t *testing.T) {
 		{"removed before recovered", 3, seeds.For(52, 150), peerPlant{invRemoval, func(r *primaryRun) { r.a.plant.removeOnActivation = true }}},
 		{"old recovered report", 3, seeds.For(63, 150), peerPlant{invRemoval, func(r *primaryRun) { r.a.plant.oldReport = true }}},
 		{"activation reported once decided", 0, seeds.For(150, 150), peerPlant{invActivations, func(r *primaryRun) { r.c.replicaPlants.reportDecided = true }}},
+		{"served before a table records it", 0, seeds.For(150, 150), peerPlant{invRecordedFirst, func(r *primaryRun) { r.c.replicaPlants.serveBeforeTable = true }}},
 		{"half an answer taken for whole", 0, seeds.For(78, 150), peerPlant{invWholePages, func(r *primaryRun) { r.c.replicaPlants.halfAnswers = true }}},
 		{"members never recovered", 1, seeds.For(140, 150), peerPlant{invRecovered, func(r *primaryRun) { r.c.replicaPlants.recoverSelfOnly = true }}},
 	} {

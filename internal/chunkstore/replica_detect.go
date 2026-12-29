@@ -18,6 +18,7 @@ const WaitTimer core.TimerID = 0x77616974
 // SetAuthority has the replica heartbeat the control plane at addr every RetryAfter, from now on, with its disk's state and, as a primary, its members' acknowledgment latencies, and report to it every member that keeps it waiting past member_timeout.
 func (r *Replica) SetAuthority(ctx *core.Context, addr core.NodeID, out *ReplicaOutput) {
 	r.auth, r.reporting = addr, true
+	r.tellAgain(out)
 	r.report(ctx, out)
 }
 

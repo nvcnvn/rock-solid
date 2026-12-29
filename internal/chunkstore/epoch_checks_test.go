@@ -13,7 +13,8 @@ const (
 	invLateLog       = "no member logs a write tagged with an earlier interval of its PG than its table's"
 	invSameInterval  = "no write is refused for its interval while its PG's interval has not changed"
 	invForward       = "no node's table epoch or PG interval number goes backwards"
-	invActivations   = "no PG's last activated interval goes down, and every activation a table records happened"
+	invActivations   = "no PG's last activated interval goes down, and every activation a table records happened, or every up member persisted its decision"
+	invRecordedFirst = "a primary serves an interval only once its table records it active"
 	invDiskIDs       = "no disk ID names two log IDs, and no log ID is up under two disk IDs"
 	invKeptAfterDrop = "no version peering keeps follows a dropped version of its chunk"
 	invActivates     = "once membership stops changing, every PG whose current interval has at least min_live live members on running nodes activates it"
@@ -152,7 +153,7 @@ func (c *rcluster) stillAsking() error {
 }
 
 // epochInvariants are the checks epochChecks finds broken as replicas take events.
-var epochInvariants = []string{invLateLog, invSameInterval, invForward, invKeptAfterDrop, invAckCopies, invWaitsForADisk}
+var epochInvariants = []string{invLateLog, invSameInterval, invForward, invKeptAfterDrop, invAckCopies, invWaitsForADisk, invRecordedFirst}
 
 // epochChecks holds a cluster to the epoch change model's properties 3, 5, 7, 9 and 17 and to the disk record's identities, after every step.
 type epochChecks struct {
@@ -165,9 +166,9 @@ type epochChecks struct {
 	intervals map[nodePG]uint32
 	activated map[core.PGID]uint32
 	logs      map[uint32]uint64
-	// decisions is each activated interval's kept version of each chunk, by PG, and members its members.
+	// decisions is each activated interval's kept version of each chunk, by PG; past every interval a table a node held names, as the table that records one active drops those before it.
 	decisions map[core.PGID]map[uint32][]keptChunk
-	members   map[pgInterval][]Member
+	past      map[pgInterval]PastInterval
 	errs      map[string]error
 	// writes is the chunk of each client write or punch a primary took, updates of each member update a node took; held the disks that acknowledged each version, which a disk restarting cannot show by its index.
 	writes  map[core.RequestID]PoolChunk
@@ -260,7 +261,7 @@ type memberSeen struct {
 func watchEpochs(c *rcluster, rec *DiskRecord) *epochChecks {
 	x := &epochChecks{c: c, rec: rec, seen: make([]memberSeen, len(c.reps)), epochs: make([]uint64, len(c.reps)),
 		intervals: map[nodePG]uint32{}, activated: map[core.PGID]uint32{}, logs: map[uint32]uint64{},
-		decisions: map[core.PGID]map[uint32][]keptChunk{}, members: map[pgInterval][]Member{}, errs: map[string]error{},
+		decisions: map[core.PGID]map[uint32][]keptChunk{}, past: map[pgInterval]PastInterval{}, errs: map[string]error{},
 		writes: map[core.RequestID]PoolChunk{}, updates: map[updateAt]PoolChunk{}, held: map[heldAt]bool{}, persisted: map[persistedAt]uint64{}, acked: map[PoolChunk]uint64{}, clean: map[diskChunk]uint64{}, unread: map[diskChunk]uint64{}, mapped: map[diskChunk]mappedAt{}, listedSource: map[keptAt]bool{}, readable: map[keptAt]bool{}, rcvs: map[diskChunk]rcvAt{}, prims: map[pgInterval]uint32{}, ran: map[uint32]int{}, gone: map[uint32]core.Tick{}}
 	for _, inv := range epochInvariants {
 		c.inv.Register(inv, func() error { return x.errs[inv] })
@@ -270,7 +271,7 @@ func watchEpochs(c *rcluster, rec *DiskRecord) *epochChecks {
 	if rec != nil {
 		c.inv.Register(invDiskIDs, x.identities)
 	}
-	c.onEvent = x.event
+	c.onEvent, c.onCall = x.event, x.passed
 	return x
 }
 
@@ -329,6 +330,12 @@ func (x *epochChecks) event(d int, ev *core.Event, done bool) {
 	if s := x.seen[d]; s.ok {
 		x.judge(d, &s)
 	}
+	x.passed(d)
+}
+
+// passed checks what node d's last pass left: on an event, or on a call, as a table that lets it answer.
+func (x *epochChecks) passed(d int) {
+	r := x.c.reps[d]
 	x.forward(d)
 	x.decided(r)
 	x.persists(d)
@@ -456,10 +463,10 @@ func (x *epochChecks) copies(d int, ch PoolChunk, v uint64) {
 	}
 	maint(e.Members)
 	own, logged := e.Members, e.Interval == intervalOf(v)
-	if j := slices.IndexFunc(e.Past, func(q PastInterval) bool { return q.Interval == intervalOf(v) }); j >= 0 {
-		need = min(need, int(e.Past[j].MinLive))
-		maint(e.Past[j].Members)
-		own, logged = e.Past[j].Members, true
+	if q, ok := x.past[pgInterval{p, intervalOf(v)}]; ok && !logged {
+		need = min(need, int(q.MinLive))
+		maint(q.Members)
+		own, logged = q.Members, true
 	}
 	acked := map[uint32]bool{r.cfg.Disk: true}
 	for n, o := range x.c.reps {
@@ -536,10 +543,16 @@ func (x *epochChecks) forward(d int) {
 	if t.Epoch < x.epochs[d] {
 		x.fail(invForward, factsf(x.c.facts(core.ChunkID{}, nil, x.c.reps[d].cfg.Disk), "node %d holds table epoch %d after %d", d, t.Epoch, x.epochs[d]))
 	}
+	newer := t.Epoch > x.epochs[d]
 	x.epochs[d] = max(x.epochs[d], t.Epoch)
 	for _, p := range t.Pools {
 		for i, e := range p.PGs {
 			k := nodePG{d, core.PGID{Pool: p.ID, Index: uint32(i)}}
+			if newer {
+				for _, q := range append(slices.Clone(e.Past), PastInterval{Interval: e.Interval, MinLive: p.MinLive, Members: e.Members}) {
+					x.past[pgInterval{k.pg, q.Interval}] = q
+				}
+			}
 			if e.Interval < x.intervals[k] {
 				x.fail(invForward, factsf(x.c.facts(core.ChunkID{}, nil, x.c.reps[d].cfg.Disk), "node %d holds %v at interval %d after %d", d, k.pg, e.Interval, x.intervals[k]))
 			}
@@ -562,12 +575,13 @@ func (x *epochChecks) decided(r *Replica) {
 			byPG = map[uint32][]keptChunk{}
 			x.decisions[l.pg] = byPG
 		}
+		if _, e := r.table.entry(l.pg); e.Activated < l.interval {
+			x.fail(invRecordedFirst, factsf(x.c.facts(core.ChunkID{}, nil, r.cfg.Disk), "disk %d serves interval %d of %v, and its table records %d", r.cfg.Disk, l.interval, l.pg, e.Activated))
+		}
 		if _, ok := byPG[l.interval]; ok {
 			continue
 		}
 		byPG[l.interval] = slices.Clone(l.kept)
-		_, e := r.table.entry(l.pg)
-		x.members[pgInterval{l.pg, l.interval}] = membersIn(e, l.interval)
 		x.uncopied(l)
 		for _, k := range slices.Sorted(maps.Keys(byPG)) {
 			earlier := byPG[k]
@@ -633,7 +647,7 @@ func (x *epochChecks) note() {
 	}
 }
 
-// activations checks the cluster's table: no PG's last activated interval went down, and each is one a primary activated.
+// activations checks the cluster's table: no PG's last activated interval went down, and each is one a primary activated or every up member persisted.
 func (x *epochChecks) activations() error {
 	x.note()
 	for _, p := range x.c.table.Pools {
@@ -642,7 +656,11 @@ func (x *epochChecks) activations() error {
 			if e.Activated < x.activated[pg] {
 				return factsf(x.c.facts(core.ChunkID{}, nil, memberDisks(e.Members)...), "%s: %v last activated %d after %d", invActivations, pg, e.Activated, x.activated[pg])
 			}
-			if _, ok := x.decisions[pg][e.Activated]; e.Activated > x.activated[pg] && !ok && !x.c.activated[pgInterval{pg, e.Activated}] {
+			ms := membersIn(&e, e.Activated)
+			persisted := len(ms) > 0 && !slices.ContainsFunc(ms, func(m Member) bool {
+				return m.Mark == MarkUp && !slices.Contains(x.c.persisted[pgInterval{pg, e.Activated}], m.Disk)
+			})
+			if _, ok := x.decisions[pg][e.Activated]; e.Activated > x.activated[pg] && !ok && !persisted && !x.c.activated[pgInterval{pg, e.Activated}] {
 				return factsf(x.c.facts(core.ChunkID{}, nil, memberDisks(e.Members)...), "%s: %v records interval %d activated, which no primary activated", invActivations, pg, e.Activated)
 			}
 			x.activated[pg] = e.Activated

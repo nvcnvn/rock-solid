@@ -57,28 +57,6 @@ func TestARestartedMemberJoinsNoPeeringDuringItsWait(t *testing.T) {
 	}
 }
 
-// A primary reports each activation on every heartbeat until a table records it, then stops.
-func TestAnActivationIsReportedUntilATableRecordsIt(t *testing.T) {
-	t.Parallel()
-	c := newRCluster(t, rtable(4, 2))
-	want := PGReport{PGFields: PGFields{Epoch: 1, PG: pg0, Interval: 1}, PGCount: 4}
-	count := func() int {
-		return len(slices.DeleteFunc(slices.Clone(c.activations), func(a PGReport) bool { return a != want }))
-	}
-	before := count()
-	c.runFor(2*RetryAfter + 100_000)
-	if before == 0 || count() < before+2 {
-		t.Fatalf("reported %d times at boot and %d since", before, count()-before)
-	}
-	c.publish(c.next(func(*Table) {}), false)
-	c.runFor(RetryAfter)
-	before = count()
-	c.runFor(2 * RetryAfter)
-	if count() != before {
-		t.Fatalf("reported %d times after a table recorded it", count()-before)
-	}
-}
-
 // Under min_live 1, disk 3, down in interval 1, becomes PG 0's primary in interval 2 and lacks 1.1, which peering
 // keeps from disk 2: disk 3 lists it, and while recovery has not brought it 1.1 a partial-block
 // write to the chunk waits, as does a whole-block write to it, since the primary lists the chunk,

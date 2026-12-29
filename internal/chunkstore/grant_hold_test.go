@@ -87,6 +87,11 @@ func raiseBeforeRefill(t *testing.T, seed uint64, during bool, plant func(*autho
 	if err := x.r.lost(lost); err != nil {
 		t.Fatalf("seed %d: disk %d not declared lost: %v", seed, lost, err)
 	}
+	// The leader sends each table as it commits: the one that records the refill's interval may reach a primary before its next grants, a report interval away.
+	for range 100 {
+		x.c.runFor(10_000)
+		x.r.publish()
+	}
 	if during {
 		raise(false)
 	}

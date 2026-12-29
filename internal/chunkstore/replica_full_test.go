@@ -178,6 +178,14 @@ func readFullChunk(t *testing.T, d *dcluster, i int, then func()) (core.RequestI
 	return d.read(pg0, ch, uint32(w%fullWrites)*fullWriteBlocks*core.BlockSize, core.BlockSize, d.primary(pg0)), byte(w)
 }
 
+// nextInterval starts PG 0's interval iv and runs the cluster until it is active, its leader recording it.
+func (d *dcluster) nextInterval(iv uint32) {
+	d.publish(d.next(func(t *Table) { setInterval(t, pg0, iv) }), false)
+	for !d.pgActive(&d.table.Pools[0], 0) {
+		d.run(100_000)
+	}
+}
+
 // A full primary that holds the one clean copy of a chunk's acknowledged writes stays its recovery
 // source once marked down: its log reads fine, so the chunk reads back the newest of them.
 func TestAFullPrimarysAcknowledgedChunkStaysReadable(t *testing.T) {
@@ -215,7 +223,7 @@ func TestAFullSourceStaysASourceInTheNextInterval(t *testing.T) {
 	recover(false)
 	r, want := readFullChunk(t, d, i, func() {
 		_, e := d.table.entry(pg0)
-		d.publish(d.next(func(t *Table) { setInterval(t, pg0, e.Interval+1) }), true)
+		d.nextInterval(e.Interval + 1)
 		recover(true)
 		d.run(3 * sec)
 	})
@@ -554,7 +562,7 @@ func TestConformScriptedFull(t *testing.T) {
 			return func() {
 				_, e := d.table.entry(pg0)
 				d.s.Node(d.client.Node).Output(d.client, trace.Record{Name: trace.OutAsk, Fields: [trace.MaxFields]uint64{pgField(pg0), uint64(e.Interval)}})
-				d.publish(d.next(func(t *Table) { setInterval(t, pg0, e.Interval+1) }), true)
+				d.nextInterval(e.Interval + 1)
 				recover(true)
 				d.run(3 * sec)
 			}

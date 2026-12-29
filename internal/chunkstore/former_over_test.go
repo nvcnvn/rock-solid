@@ -255,7 +255,7 @@ func TestConformScriptedLateRefill(t *testing.T) {
 	}
 	run := func(name string, stale bool, between func(c unfoundRig), drop ...trace.Name) {
 		marks := map[uint32]Mark{}
-		c, next := lateReportRun(t, lateReport{between: 3, hold: true, stale: stale, marks: marks, before: refuse}, false)
+		c, next := lateReportRun(t, lateReport{between: 3, hold: true, stale: stale, marks: marks, before: refuse}, false, false)
 		c.untilGated(1)
 		between(c)
 		marks[1] = MarkDown

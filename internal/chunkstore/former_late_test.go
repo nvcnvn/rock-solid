@@ -1,9 +1,7 @@
 package chunkstore
 
 import (
-	"os"
 	"slices"
-	"strings"
 	"testing"
 )
 
@@ -25,13 +23,16 @@ var lateReports = map[string]lateReport{
 // lateReportRun moves a PG on disks 2 and 3 from disk 3 to disk 1. Y is acknowledged on all three, and interval 3 goes on without
 // disk 3 and recovers. The leader hears that report, and the one that it activated only as x says. Each member then loses Y in
 // turn, disk 1 before disk 2 is refilled, and asks for the next interval: 4, then 5. It returns the run in interval 5, and next,
-// which publishes the table the leader computes from its inputs and runs until its interval is active.
-func lateReportRun(t *testing.T, x lateReport, forget bool) (unfoundRig, func(Inputs) *PGEntry) {
+// which publishes the table the leader computes from its inputs and runs until its interval is active. An interval recovers with its
+// activation unheard only where it serves before a table records it, so without early the leader hears of neither.
+func lateReportRun(t *testing.T, x lateReport, early, forget bool) (unfoundRig, func(Inputs) *PGEntry) {
 	t.Helper()
 	tbl := rtable(1, 2)
 	tbl.Pools[0].Replicas = 2
 	tbl.Pools[0].PGs[0].Members = []Member{{Disk: 2}, {Disk: 3}}
 	c := unfoundRig{rcluster: newRCluster(t, tbl), ch: chunkIn(pg0, 1, 0)}
+	c.unrecorded = early
+	c.plant(func(p *replicaPlants) { p.serveBeforeTable = early })
 	c.conformBegin()
 	at := func(k uint32) []PGInterval {
 		if k == 0 {
@@ -74,8 +75,12 @@ func lateReportRun(t *testing.T, x lateReport, forget bool) (unfoundRig, func(In
 	next(Inputs{Moves: 1, Activations: at(1), Recovered: at(1)})
 	c.acked(c.ch, 8)
 	next(Inputs{Recovered: at(2)})
-	if e := next(Inputs{Recovered: at(3)}); e.Interval != 3 || !e.Recovered || len(e.Members) != 2 || !e.Names(3) {
-		t.Fatalf("with interval 3 recovered and not known active: %+v", e)
+	heard := Inputs{}
+	if early {
+		heard.Recovered = at(3)
+	}
+	if e := next(heard); e.Interval != 3 || e.Recovered != early || len(e.Members) != 2 || !e.Names(3) {
+		t.Fatalf("with interval 3 recovered, before the leader heard of it: %+v", e)
 	}
 	if x.stale {
 		c.plant(func(p *replicaPlants) { p.sourceUnproven = true })
@@ -102,7 +107,7 @@ func TestALateActivatedReportForgetsNoDiskTheGroupLeft(t *testing.T) {
 	t.Parallel()
 	for name, x := range lateReports {
 		for _, forget := range []bool{false, true} {
-			c, next := lateReportRun(t, x, forget)
+			c, next := lateReportRun(t, x, true, forget)
 			if e := c.table.Entry(pg0); e.Interval != 5 || e.Names(3) == forget {
 				t.Errorf("%s, planted %v: the table is %+v", name, forget, e)
 			}
@@ -201,19 +206,6 @@ func TestADeadDiskThePGLeftHoldsUpNothing(t *testing.T) {
 	c.publish(c.next(func(*Table) {}), true)
 	if _, e := c.table.entry(pg0); !e.Recovered || e.Names(3) {
 		t.Errorf("once interval 5 recovered the table is %+v", e)
-	}
-}
-
-// Under CONFORM_PLANTS naming the plant each run's planted trace is kept too, for the spec to reject.
-func TestConformScriptedLateReport(t *testing.T) {
-	t.Parallel()
-	for name, x := range lateReports {
-		c, _ := lateReportRun(t, x, false)
-		conformWrite(t, "scripted-late-report-"+name, c.rcluster)
-		if slices.Contains(strings.Fields(os.Getenv("CONFORM_PLANTS")), "forgetAtLateReport") {
-			c, _ := lateReportRun(t, x, true)
-			conformWrite(t, "scripted-forget-"+name, c.rcluster)
-		}
 	}
 }
 

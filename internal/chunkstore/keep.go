@@ -40,6 +40,9 @@ type peerReply struct {
 	out     bool
 	late    bool
 	since   core.Tick
+
+	// saidLost is what the disk answered; lost counts one that misses a decision too, by the table peering judges the answer by (judge).
+	saidLost bool
 }
 
 // vouches reports whether a reply counts as evidence for the keep rule. One answering lost does not: its log passed a record of unknown content, so it vetoes nothing, raises no interval, offers no candidate and stands for no interval it was up in, as a member peering did not reach; it still gets its list.

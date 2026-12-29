@@ -23,7 +23,7 @@ func TestARestartedPrimaryTakesANewIntervalBeforeItServes(t *testing.T) {
 	c.settle()
 	pg3 := core.PGID{Pool: testPool, Index: 3}
 	for i := range uint32(4) {
-		if pg := (core.PGID{Pool: testPool, Index: i}); !slices.Contains(c.asks, PGFields{Epoch: 1, PG: pg, Interval: 1}) {
+		if pg := (core.PGID{Pool: testPool, Index: i}); !slices.Contains(c.asks, PGFields{Epoch: c.table.Epoch, PG: pg, Interval: 1}) {
 			t.Fatalf("no ask for %v: %+v", pg, c.asks)
 		}
 	}
