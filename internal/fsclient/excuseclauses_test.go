@@ -494,6 +494,46 @@ func TestTheSyncAfterAWriteThatHidALossIsExcused(t *testing.T) {
 	}
 }
 
+// A full disk refuses a flush, and the daemon dies before every handle of the file has reported the loss. Its successor
+// kept the buffers, so the crash itself loses nothing, but the state says only that a handle has a loss to report: its
+// next read, as its next sync, fails EIO where the predecessor would have said ENOSPC. EIO with no refusal, no
+// successor, or neither since the handle's open is still a failure.
+func TestARefusalASuccessorTellsAsEIOIsExcused(t *testing.T) {
+	const ino, other = 0x1c3, 0x1c4
+	for _, c := range []struct {
+		name             string
+		file             uint64
+		refused, resumed core.Tick
+		wants            bool
+	}{
+		{"refused, then taken over", ino, 20, 30, true},
+		{"taken over alone", ino, 0, 30, false},
+		{"refused alone", ino, 20, 0, false},
+		{"another file's refusal", other, 20, 30, false},
+		{"refused before the open", ino, 5, 30, false},
+	} {
+		for _, kind := range []uint64{sim.FileRead, sim.FileMapRead, sim.FileCopy, sim.FileFsync, sim.FileClose, sim.FileWrite} {
+			r := &fsRun{s: sim.New(1, sim.DefaultSettings()), clients: 1, nodeOf: []int{0}, reps: [3]*metaRep{{}, {}, {}}, writeBack: true, kept: true}
+			r.hist = sim.NewHistory(r.s, 1)
+			r.ds = []*daemon{{r: r}}
+			pr := &runProc{d: r.ds[0], p: &sim.Process{}, open: true, ino: ino, openAt: 10, openedAt: 10, direct: true}
+			if c.refused != 0 {
+				r.refusedAt[0] = map[uint64][]core.Tick{c.file: {c.refused}}
+			}
+			if c.resumed != 0 {
+				r.adopt.resumed[0] = []core.Tick{c.resumed}
+			}
+			r.s.Advance(40)
+			pr.op = r.hist.Invoke(0, [sim.OpWords]uint64{kind | ino<<8, 0, 8})
+			r.s.Advance(50)
+			r.hist.Complete(pr.op, [sim.OpWords]uint64{uint64(EIO), 0, 0, 1})
+			if got := r.excused(pr, r.hist.Ops()[pr.op], int32(EIO)); got != c.wants {
+				t.Errorf("%s, then call kind %d: excused %v, want %v", c.name, kind, got, c.wants)
+			}
+		}
+	}
+}
+
 // A write that syncs goes out as several WRITEs. The daemon answers the first ENOSPC, for a write before the
 // call whose flush was refused, and crashes; its successor fails the others EIO, and the call returns the
 // first error. That tells the process of its losses. ENOSPC with no refusal it has yet to hear of does not,

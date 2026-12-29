@@ -271,7 +271,8 @@ func overlaps(w [2]core.Tick, from, to core.Tick) bool {
 // failed before that session was left included; and, for daemon 1, which runs no
 // setup, ENOENT from an open overlapping a gap of the name it opened, or ESTALE where its walk
 // again met another gap, as the kernel walks once more only; ENOSPC from any call but
-// an open or a write that does not sync under a flush of its file refused since the handle's open or last report;
+// an open or a write that does not sync under a flush of its file refused since the handle's open or last report, and EIO in its
+// place from a sync, a read or a copy once a successor that kept the buffers took the handle;
 // ENOSPC from a write or copy of bytes a full disk refused while it ran (refusedThrough);
 // in a sized run, ENOSPC from a write that adds more than the least room its mount's figures left while it ran (outgrows); and
 // EFAULT from an append of a bad buffer (sim.Process.AppendDirect).
@@ -299,7 +300,7 @@ func (r *fsRun) excused(pr *runProc, op sim.Op, errno int32) bool {
 	if errno == int32(ENOSPC) && (kind != sim.FileWrite || write) && kind != sim.FileAppend && kind != sim.FileOpen && within(r.refusedAt[k][pr.ino], since, op.Complete) {
 		return true
 	}
-	if errno == int32(EIO) && syncs && r.kept && within(r.refusedAt[k][pr.ino], since, op.Complete) && within(r.adopt.resumed[k], since, op.Complete) {
+	if errno == int32(EIO) && (syncs || reads) && r.kept && within(r.refusedAt[k][pr.ino], since, op.Complete) && within(r.adopt.resumed[k], since, op.Complete) {
 		return true // A successor knows that a handle has a loss to report, not its errno.
 	}
 	if errno == int32(ENOSPC) && r.refusedThrough(k, op) {
