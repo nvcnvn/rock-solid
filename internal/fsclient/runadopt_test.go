@@ -25,8 +25,8 @@ const invAdopted = "an adopting daemon's state lists every file handle the kerne
 // run's session table raises, holding every request until each device holds that table, or, when
 // the state's session is no longer live, takes a new one, its handles failing as fenced. Half the
 // crashes cut a flush that writes the state, after some of its frames. lostOpens are the handles,
-// by client and open, an adoption listed Lost, failedAt the history's index of each fsync or close
-// that failed as lost with no fault to excuse it, and unclaimed those listed Lost that no process held, by node until its
+// by client and open, an adoption listed Lost, failedAt the history's index of each call that failed
+// as lost, true with no fault to excuse it, and unclaimed those listed Lost that no process held, by node until its
 // daemon's next start, handed out again to an OPEN the crash left in flight; resumed the times of
 // the adoptions that resumed their session, by node, faults kept apart from faultAt, all
 // every adoption, and woke the times each node resumed from a stop, and each successor took a
@@ -289,8 +289,12 @@ func (r *fsRun) listed(d *daemon, st []Handle, lost []Unreported) {
 	}
 }
 
-// lose marks pr's handle Lost from its call at op, or the next one if that returned.
+// lose marks pr's handle Lost from its call at op, or the next one if that returned. Such a call, which its process may
+// not have taken yet, is first judged by the loss of before, whose marks end here.
 func (r *fsRun) lose(pr *runProc, op int, returned bool) {
+	if returned && pr.lost && !pr.silent {
+		r.lostCall(pr)
+	}
 	if r.adopt.lostOpens == nil {
 		r.adopt.lostOpens = map[lostOpen]bool{}
 	}
@@ -332,7 +336,8 @@ func (r *fsRun) lostCall(pr *runProc) bool {
 		}
 	}
 	if pr.op < pr.lostFrom {
-		return false
+		_, told := r.adopt.failedAt[pr.op]
+		return told
 	}
 	switch {
 	case pr.p.Errno != 0:
