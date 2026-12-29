@@ -318,6 +318,12 @@ func (m *Mount) Trusts(ino uint64) bool {
 	return in != nil && !in.stale && !m.expired(in.expiry)
 }
 
+// Mtime is the mtime the kernel holds of ino, which it knows.
+func (m *Mount) Mtime(ino uint64) int64 {
+	in := m.inodes[ino]
+	return int64(in.mtime)*1e9 + int64(in.mtimeNsec)
+}
+
 // expired follows time_before64(expiry, jiffies); jiffies are never 0.
 func (m *Mount) expired(expiry core.Tick) bool { return expiry == 0 || expiry < m.now() }
 
