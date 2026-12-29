@@ -52,11 +52,12 @@ func (r *fsRun) notePurges(s *meta.Shard) {
 	}
 }
 
-// settles notes that a daemon settles a file, from which on the shard's leader runs its purger.
+// settles notes that a daemon settles a file, or cuts one as its kernel undoes an io_uring's failed write, from which on
+// the shard's leader runs its purger: a write past the entry either leaves waits for its end.
 // Before that a run without truncates keeps every purge entry, so that purged sees what each one
 // covers; after it, notePurges notes that.
 func (d *daemon) settles() {
-	d.r.purging = d.r.purging || slices.ContainsFunc(d.g.m.ops, func(o *op) bool { return o.look.settling })
+	d.r.purging = d.r.purging || slices.ContainsFunc(d.g.m.ops, func(o *op) bool { return o.look.settling || o.cuts })
 }
 
 // current is the state of an up replica that has applied every entry any replica has, if any.
@@ -849,6 +850,27 @@ func (r *fsRun) heldStored(d *daemon) {
 		if a := &d.g.m.nodes[ino].attr; a.Mode&meta.ModeType == meta.ModeFile && !r.stored[storedPair{ino, a.Size, a.Ctime}] {
 			r.unheld = r.inodeErrorf(ino, "daemon %d holds size %d and ctime %d of inode %#x at %d, which no Txn stored together", d.k, a.Size, a.Ctime, ino, r.s.Time())
 			return
+		}
+	}
+}
+
+// A run keeps every purge entry only while nothing waits for one: state in, what a daemon has in hand; state out, whether the
+// shard's leader runs its purger from then on.
+func TestARunPurgesOnceADaemonSettlesOrCutsAFile(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		op   op
+		want bool
+	}{
+		{"a file grows", op{}, false},
+		{"a settle", op{look: look{settling: true}}, true},
+		{"a kernel's undoing cuts", op{cuts: true}, true},
+	} {
+		r := newFSRun(t, 1, plants{})
+		d := &daemon{r: r, g: &Mount{m: &Machine{ops: []*op{&c.op}}}}
+		d.settles()
+		if r.purging != c.want {
+			t.Errorf("%s: the run purges %v, want %v", c.name, r.purging, c.want)
 		}
 	}
 }

@@ -307,7 +307,7 @@ type fsRun struct {
 	lossErr, unreadErr error
 	scan               meta.ScanResult
 	// truncating runs the truncate workload, whose ghost state tg holds, and purging the purger: from
-	// the start then, else once a daemon settles a file.
+	// the start then, else once a daemon settles a file or cuts one.
 	truncating, purging bool
 	// recreates has the truncate workload truncate by a CREATE with O_TRUNC too, and unlinks no
 	// file, so a process's name stays its file's.

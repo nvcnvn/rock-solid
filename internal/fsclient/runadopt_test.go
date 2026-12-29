@@ -638,7 +638,7 @@ func (r *fsRun) evict(d *daemon) {
 	d.fenceLapse = true
 }
 
-// purges reports whether the shard's leader runs its purger: from the run's first settle on, but not
+// purges reports whether the shard's leader runs its purger: from the run's first settle or cut on, but not
 // while a daemon has yet to take the next session after one fenced before its lease ended. A control
 // plane fences none so early, and that daemon would serve the zeros of the purges of files it has open.
 func (r *fsRun) purges() bool {
