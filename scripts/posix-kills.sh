@@ -400,7 +400,7 @@ pg_round() {
 		fi
 	fi
 	tail -n +"$((from + 1))" "$work/pg.log" >"$work/pg-round.log"
-	echo "$counts, after recovery $(pg_sql -c "$gone_sql"), panics $(grep -c 'PANIC: ' "$work/pg-round.log" || true), recoveries that ended the server $(grep -c 'shutting down due to startup process failure' "$work/pg-round.log" || true), pages PostgreSQL left stale $(grep -cs '^stale ' "$work/pg-stale.out" || true)"
+	echo "$counts, after recovery $(pg_sql -c "$gone_sql"), panics $(grep -c 'PANIC: ' "$work/pg-round.log" || true), recoveries that ended the server $(grep -c 'shutting down due to startup process failure' "$work/pg-round.log" || true), pages PostgreSQL left stale $(cat "$work/pg-stale.out" 2>/dev/null | grep -c '^stale ' || true)"
 	[ -z "${kills_kept:-}" ] || ! grep -q 'PANIC: \|Input/output error' "$work/pg-round.log" || case_result "$key:errors" fail "$(grep -m1 'PANIC: \|Input/output error' "$work/pg-round.log" | cut -c1-200)"
 	[ -z "${pg_rate:-}" ] || python3 "$root/scripts/posix-kills.py" windows "$work/pg-round.log" "$work/seen"
 	echo "   $key: PostgreSQL panicked $(grep -c 'PANIC: ' "$work/pg-round.log" || true) times, failed $(grep -c 'could not read.*Input/output error' "$work/pg-round.log" || true) reads with EIO"
