@@ -9,6 +9,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/disklog/disklogtest"
 )
 
 // besideLost is the cold lane's LSNs 1 to 3 side by side, behind a checkpoint whose base is 3 and whose index holds what the log wrote up to LSN 2,
@@ -78,6 +79,68 @@ func TestADamagedHeaderInUseIsNoPlaceOfALostRecord(t *testing.T) {
 	h.crashLanding()
 	if res := h.recover(disklog.ModeOpen); res.err != nil || len(lostLSNs(res)) > 0 {
 		t.Fatalf("%v; want the disk open with nothing lost", res)
+	}
+}
+
+// An index that holds what the log wrote up to LSN 2 for certain may hold LSN 3 too, and send reads to it. The headers of both rot, so
+// nothing bounds what the second place held, but its header still reads as LSN 3's. It is of no other record, so each start opens, says LSN 3 is lost, and
+// leaves both headers as they are.
+func TestALostRecordTheIndexSendsReadsToIsLostAtEachStart(t *testing.T) {
+	h, at := besideLost(t)
+	h.inUse = append(h.inUse, at[3])
+	disklogtest.RotHeader(h.disk, at[2], 60, 1)
+	disklogtest.RotHeader(h.disk, at[3], 60, 1)
+	was := h.disk.Read(at[2], uint64(at[3]+1-at[2]))
+	for start := 1; start <= 3; start++ {
+		res := h.recover(disklog.ModeOpen)
+		if res.err != nil || !slices.Equal(lostLSNs(res), []uint64{3}) || res.holds(3) {
+			t.Fatalf("start %d: %v; want LSN 3 alone lost", start, res)
+		}
+		if !bytes.Equal(h.disk.Read(at[2], uint64(at[3]+1-at[2])), was) {
+			t.Fatalf("start %d wrote over a header that the index sends reads to", start)
+		}
+		h.put(disklog.Hot, h.chunkWrite(10+uint32(start), 0, 1, 1))
+		h.crashLanding()
+	}
+}
+
+// As above, but the header fails its read, or its second block does, or it reads as LSN 2's: the next start may read it whole, or it may be of another record
+// that the index sends reads to. So the start refuses the disk.
+func TestALostRecordWhosePlaceInUseMayBeAnothersRefusesTheDisk(t *testing.T) {
+	for _, c := range []struct {
+		name string
+		hurt func(h *harness, at core.LBA)
+	}{
+		{"fails its read", func(h *harness, at core.LBA) { h.failReads(at) }},
+		{"its second block fails its read", func(h *harness, at core.LBA) { h.failReads(at + 1) }},
+		{"reads as LSN 2's", func(h *harness, at core.LBA) {
+			disklogtest.RotHeader(h.disk, at, lsnByte, 1)
+			disklogtest.RotHeader(h.disk, at, 60, 1)
+		}},
+	} {
+		t.Run(c.name, func(t *testing.T) {
+			h := slotHarness(t, 1024, 12, testConfig(0))
+			h.put(disklog.Cold, h.chunkWrite(1, 0, 1, 1))
+			h.submit(disklog.Cold, h.chunkWrite(2, 0, 1, 2))
+			for i := range uint16(180) {
+				h.submit(disklog.Cold, h.chunkWrite(3, i, 1, 3)) // all wait for LSN 2, and go out in one record, whose header takes two blocks
+			}
+			h.run()
+			at := placesOf(h)
+			checkpointAt(t, h, 2)
+			h.put(disklog.Hot, h.chunkWrite(4, 0, 1, 4))
+			h.crashLanding()
+			h.inUse = []core.LBA{at[1], at[2], at[3], at[3] + 1}
+			disklogtest.RotHeader(h.disk, at[2], 60, 1)
+			c.hurt(h, at[3])
+			im := h.image(nil)
+			if res := h.recover(disklog.ModeOpen); res.err == nil {
+				t.Errorf("%v; want the disk refused", res)
+			}
+			if now := h.image(nil); !reflect.DeepEqual(now, im) {
+				t.Error("the refused start wrote to the disk")
+			}
+		})
 	}
 }
 

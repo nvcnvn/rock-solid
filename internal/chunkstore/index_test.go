@@ -705,3 +705,15 @@ func TestReadsNamesEveryBlockOfARecordInUse(t *testing.T) {
 		t.Error("a block behind a record that starts before from is in use")
 	}
 }
+
+// A punch stores no block, so its record is in use only as far as the write in it, also in the disk's first segment, where an address is no more than a count.
+func TestReadsNamesNoBlockBehindAPunch(t *testing.T) {
+	x := NewIndex(newIndex(t).Tree(), 1024, 12)
+	apply(t, x, record(300, disklog.WriteEntry(1, chunk(2), 1, 0, core.BlocksPerChunk)))
+	apply(t, x, record(100, disklog.WriteEntry(1, chunk(1), 1, 0, 4), disklog.PunchEntry(1, chunk(2), 2, 0, 600)))
+	for at, want := range map[core.LBA]bool{100: true, 104: true, 105: false, 200: false} {
+		if got := x.Reads(1, at); got != want {
+			t.Errorf("block %d in use: %v, want %v", at, got, want)
+		}
+	}
+}
