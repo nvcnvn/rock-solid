@@ -57,7 +57,7 @@ func TestARoundWithoutItsFirstSectorInASegmentReadInFullStaysGone(t *testing.T) 
 		torn := placesOf(h)[3] + 2
 		checkpointAt(t, h, 3)
 		h.put(disklog.Hot, h.chunkWrite(4, 0, 1, 4))
-		acked := h.log.DurableLSN()
+		acked := h.acked()
 		h.submit(disklog.Cold, h.chunkWrite(80, 0, 1, 80))
 		h.stepWrites()
 		h.disk.CrashSectors(func(_ int, l core.LBA, s int) bool { return l != torn || s > 0 })

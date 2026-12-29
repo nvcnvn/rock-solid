@@ -26,7 +26,7 @@ func TestTheCleanerLeavesTheSegmentOfALostRoundAHaltedReplicaPins(t *testing.T) 
 		h.submit(disklog.Hot, h.chunkWrite(7, 0, 1, 7))
 		h.submit(disklog.Hot, h.blob(disklog.BlobRaftEntries, 9, 100, 3))
 		h.run()
-		mixed := h.log.DurableLSN()
+		mixed := h.acked()
 		h.put(disklog.Hot, h.chunkWrite(8, 0, 12, 8)) // opens the next segment
 		at := placesOf(h)
 		if seg := core.LBA(h.geo.SegmentBlocks); at[mixed+1]/seg == at[mixed]/seg {
@@ -100,8 +100,9 @@ func TestARoundNotReadBesideALostOneDoesNotComeBack(t *testing.T) {
 // naming 8. Start 2 can read none of 7, 8, 9 and that block, and ends the log at 6. The cold lane then goes on in its next segment with a new
 // LSN 7, and the power goes as LSN 8 is written, its data torn. The old dead header names 8 and lies before a record of LSN 7, so it
 // says nothing of this LSN 8: that round was never acknowledged and is dropped, not lost.
+// The disk is an older release's: start 1's first record would prove 7, 8 and 9 durable, and start 2 report them lost.
 func TestADeadHeaderBeforeAnOlderRecordVouchesForNoNewRound(t *testing.T) {
-	h := slotHarness(t, 64, 16, testConfig(16))
+	h := slotHarness(t, 64, 16, older(testConfig(16)))
 	h.poolBytes = 6 << 20
 	for i, l := range "ccchhchhh" {
 		n := uint16(1)

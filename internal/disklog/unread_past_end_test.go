@@ -144,7 +144,7 @@ func TestADroppedRoundItsStartCouldNotReadDoesNotComeBack(t *testing.T) {
 		if lane == disklog.Cold {
 			h.put(lane, h.chunkWrite(91, 0, 1, 91))
 		}
-		acked := h.log.DurableLSN()
+		acked := h.acked()
 		h.crashLanding()
 		heal()
 		if res := h.recover(disklog.ModeOpen); res.err != nil || res.durable != acked || res.holds(2) {
@@ -187,7 +187,7 @@ func TestADroppedRoundBesideABadSlotHeadDoesNotComeBack(t *testing.T) {
 			if lane == disklog.Cold {
 				h.put(lane, h.chunkWrite(91, 0, 1, 91))
 			}
-			acked := h.log.DurableLSN()
+			acked := h.acked()
 			h.crashLanding()
 			h.failReads(fail[1:]...)
 			if res := h.recover(disklog.ModeOpen); res.err != nil || res.durable != acked || res.holds(4) {
@@ -200,8 +200,9 @@ func TestADroppedRoundBesideABadSlotHeadDoesNotComeBack(t *testing.T) {
 // commit_depth 2. A power cut lands the round of LSN 4 whole and of the one behind it, LSN 5, the header alone, so a start keeps LSN 4 and
 // a mark that puts the write of LSN 5 in doubt. At the next start the headers of LSN 2 and LSN 4 fail their reads: LSN 2 is lost and the
 // log ends at LSN 3, in front of the mark. Then both read well: the disk opens with the write that has taken LSN 4 since.
+// Start 1 is an older release's: the first record of one now proves LSN 4 durable, and start 2 reports it lost.
 func TestAHeaderInFrontOfAMarkThatReadsWellAgainStaysGone(t *testing.T) {
-	cfg := testConfig(8)
+	cfg := older(testConfig(8))
 	cfg.CommitDepth = 2
 	h := slotHarness(t, 64, 16, cfg)
 	h.put(disklog.Cold, h.chunkWrite(0, 0, 1, 1))

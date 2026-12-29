@@ -211,7 +211,7 @@ func TestAnOldRottenHeaderInAnIdleLaneIsLostOnce(t *testing.T) {
 	h.checkpointRuns(nil, 0)
 	h.nameManifest()
 	for start := 2; start <= 4; start++ {
-		last := h.log.DurableLSN()
+		last := h.acked()
 		h.crashLanding()
 		if res := h.reopen(); res.err != nil || res.lost != 0 || res.durable != last {
 			t.Fatalf("start %d: %v, lost %d, durable %d, want nothing lost up to %d", start, res.err, res.lost, res.durable, last)

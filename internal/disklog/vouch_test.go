@@ -34,7 +34,7 @@ func markedLostRound(t *testing.T) (h *harness, acked uint64, five core.LBA) {
 	h.submit(disklog.Hot, h.write(2, 120, 2))
 	h.submit(disklog.Cold, h.write(3, 1, 3))
 	h.run()
-	acked = h.log.DurableLSN()
+	acked = h.acked()
 	rec := h.eventsOf(disklog.Durable)[1]
 	if acked != 3 || rec.LSN != 2 {
 		t.Fatalf("acknowledged to LSN %d, the hot lane's record at LSN %d; want 3 and 2", acked, rec.LSN)
@@ -91,7 +91,7 @@ func TestAPowerCutDuringTheCheckpointAfterAMarkLeavesItDue(t *testing.T) {
 		for _, land := range []bool{false, true} {
 			h, acked, five := markedLostRound(t)
 			h.reopen()
-			if err := h.log.BeginCheckpoint([]disklog.CheckpointIndex{{Owner: runOwner, ReplayLSN: h.log.DurableLSN()}}); err != nil {
+			if err := h.log.BeginCheckpoint([]disklog.CheckpointIndex{{Owner: runOwner, ReplayLSN: h.acked()}}); err != nil {
 				t.Fatal(err)
 			}
 			if err := h.log.EndCheckpoint(&h.ctx, &h.out); err != nil {
@@ -132,7 +132,7 @@ func TestALostRoundAKeptRoundProvesOpensReportingIt(t *testing.T) {
 	h.put(disklog.Cold, h.write(1, 1, 1))
 	h.put(disklog.Hot, h.write(2, 120, 2))
 	h.put(disklog.Cold, h.write(3, 1, 3))
-	acked := h.log.DurableLSN()
+	acked := h.acked()
 	rec := h.eventsOf(disklog.Durable)[1]
 	if acked != 3 || rec.LSN != 2 {
 		t.Fatalf("acknowledged to LSN %d, the hot lane's record at LSN %d; want 3 and 2", acked, rec.LSN)
@@ -154,7 +154,7 @@ func TestALostRoundItsRottedHeaderProvesOpensReportingIt(t *testing.T) {
 	h.submit(disklog.Hot, h.write(2, 1, 2))
 	h.submit(disklog.Cold, h.write(3, 1, 3))
 	h.run()
-	acked := h.log.DurableLSN()
+	acked := h.acked()
 	rec := h.eventsOf(disklog.Durable)[1]
 	if acked != 3 || rec.LSN != 2 {
 		t.Fatalf("acknowledged to LSN %d, the hot lane's record at LSN %d; want 3 and 2", acked, rec.LSN)
@@ -179,7 +179,7 @@ func TestALostRoundTheManifestProvesPutsNoWriteInDoubt(t *testing.T) {
 	h.put(disklog.Hot, h.write(1, 1, 1))
 	h.submit(disklog.Hot, h.write(2, 120, 2))
 	h.checkpointRuns(nil, 0)
-	acked := h.log.DurableLSN()
+	acked := h.acked()
 	rec := h.eventsOf(disklog.Durable)[1]
 	if m := h.log.Manifest(); acked != 3 || rec.LSN != 2 || m.LSN != 3 || h.record(posEvent(h, m)).Record.Durable >= 2 {
 		t.Fatalf("acknowledged to LSN %d, the hot lane's record at LSN %d, the manifest at %+v; want 3, 2 and 3 naming 1 durable", acked, rec.LSN, m)

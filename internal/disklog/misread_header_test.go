@@ -31,7 +31,7 @@ func TestAHeaderMisreadForAWholeStartCostsNoLaterRound(t *testing.T) {
 		first := h.reopen()
 		h.disk.FlipBit(rec.LBA, at, 1)
 		h.put(lane, h.write(3, 120, 3))
-		acked := h.log.DurableLSN()
+		acked := h.acked()
 		h.disk.Flush()
 		if res := h.recover(disklog.ModeOpen); res.err != nil || res.durable != acked {
 			t.Errorf("slot %v: the first start opened at LSN %d of %d, lost %d, headerless %d; the next at LSN %d of %d, %v, lost %d, headerless %d, %d writes in doubt",

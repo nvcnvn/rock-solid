@@ -65,7 +65,7 @@ func TestRoundsOfAListedSegmentUnderAnEarlierHeaderAreCorruption(t *testing.T) {
 				h.nameManifest()
 				h.coldRounds(40)
 				h.disk.Put(h.geo.LBA(2, 0), h.earlierHeader(2))
-				h.wantKeptOrRefused(h.log.DurableLSN())
+				h.wantKeptOrRefused(h.acked())
 			})
 		}
 	}
@@ -98,7 +98,7 @@ func TestRoundsBehindADoubtMarkUnderNoHeaderAreCorruption(t *testing.T) {
 					b = h.earlierHeader(seg)
 				}
 				h.disk.Put(h.geo.LBA(seg, 0), b)
-				h.wantKeptOrRefused(h.log.DurableLSN())
+				h.wantKeptOrRefused(h.acked())
 			})
 		}
 	}

@@ -284,6 +284,8 @@ func TestAPrimaryLoggingItsListedVersionWholeIsNoSource(t *testing.T) {
 // as never logged and roll the acknowledged write back.
 func TestAVersionInDoubtSurvivesItsSegmentHeaderLostBeforeACheckpoint(t *testing.T) {
 	h := newRecoveryHarness(t)
+	// The start is an older release's: a record behind the mark, as this one's own, has the disk refused once the header is gone.
+	h.cfg.Log.Plants.LSNsGivenAgain = true
 	geo, err := disklog.GeometryFor(diskBytes)
 	if err != nil {
 		t.Fatal(err)

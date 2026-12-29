@@ -158,7 +158,7 @@ func TestRoundsBehindAHeaderlessMarkAreCorruption(t *testing.T) {
 	for i := range uint64(40) {
 		h.put(disklog.Cold, h.write(uint32(i), 1, 50+i))
 	}
-	acked := h.log.DurableLSN()
+	acked := h.acked()
 	h.crashLanding()
 	h.disk.Put(h.geo.LBA(2, 0), make([]byte, core.BlockSize))
 	if res := h.recover(disklog.ModeOpen); res.err == nil && res.durable < acked {

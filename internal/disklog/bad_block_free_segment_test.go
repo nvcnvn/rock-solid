@@ -35,7 +35,7 @@ func everySegmentKind(t *testing.T) (h *harness, slot uint32, acked uint64) {
 	}
 	h.absorb()
 	h.put(disklog.Hot, h.write(600, 5, 600))
-	return h, slot, h.log.DurableLSN()
+	return h, slot, h.acked()
 }
 
 // A read that fails once, of any block a start reads to learn what the segments are, costs nothing: the start opens with every record and

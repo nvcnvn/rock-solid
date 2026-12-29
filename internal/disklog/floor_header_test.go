@@ -18,10 +18,10 @@ func TestALossElsewhereLeavesTheHeaderOfARecordBehindTheCheckpoint(t *testing.T)
 		h.put(disklog.Cold, h.chunkWrite(0, 0, 1, 1))
 		checkpointAt(t, h, 1)
 		h.put(disklog.Hot, h.chunkWrite(1, 0, 120, 2))
-		for i := uint32(2); uint64(placesOf(h)[h.log.DurableLSN()])%1024 != 1 || i < 4; i++ {
+		for i := uint32(2); uint64(placesOf(h)[h.acked()])%1024 != 1 || i < 4; i++ {
 			h.put(disklog.Hot, h.chunkWrite(i%16, 0, 120, uint64(i+1)))
 		}
-		lost := h.log.DurableLSN()
+		lost := h.acked()
 		at := placesOf(h)
 		h.put(disklog.Cold, h.chunkWrite(20, 0, 1, 90))
 		h.crashLanding()
@@ -50,9 +50,9 @@ func TestARecordBehindTheTableOfItsSegmentHasItsOwnPlace(t *testing.T) {
 		h.put(disklog.Cold, h.chunkWrite(0, 0, 1, 1))
 		checkpointAt(t, h, 1)
 		h.put(disklog.Cold, h.chunkWrite(1, 0, 1, 2))
-		lost := h.log.DurableLSN()
+		lost := h.acked()
 		h.put(disklog.Hot, h.chunkWrite(2, 0, 1, 3))
-		at, durable := placesOf(h), h.log.DurableLSN()
+		at, durable := placesOf(h), h.acked()
 		h.crashLanding()
 		if at[lost] != at[1]+2 {
 			t.Fatalf("LSN %d at %d, LSN 1 at %d; want them one behind the other", lost, at[lost], at[1])
