@@ -218,10 +218,12 @@ epoch/ci-transfer.cfg	42
 epoch/ci-twice-back.cfg	31
 epoch/ci-unfound-ahead.cfg	240
 epoch/ci-unfound-doubt-beside-lost.cfg	36
-epoch/ci-decision-rotted.cfg	9
+epoch/ci-decision-forgotten.cfg	9
 epoch/ci-decision-listed.cfg	6
 epoch/ci-decision-gone.cfg	2
-epoch/neg-decision-dropped.cfg	4
+epoch/neg-serve-before-table.cfg	4
+epoch/ci-judge-late-record.cfg	166
+epoch/neg-judged-on-arrival.cfg	5
 epoch/neg-decision-unlisted.cfg	2
 epoch/neg-decision-gap-vouches.cfg	1
 epoch/ci-decision-late.cfg	101

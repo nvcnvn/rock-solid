@@ -62,7 +62,7 @@ SpecFormerDropped == Init /\ [][Next /\ InOrder(2, {1}, 3, 2) /\ Held2(3) <= 1]_
 ForgottenOrder ==
     /\ vers' = vers \/ \A n \in Node : ep[n] = 2
     /\ step # 2 \/ step' = 2 \/ \A d \in 1..3 : Held2(d) = 1
-    /\ tbl' = tbl \/ CASE Len(tbl) = 2 -> step' = 3
+    /\ Len(tbl') = Len(tbl) \/ CASE Len(tbl) = 2 -> step' = 3
                        [] Len(tbl) = 3 -> tbl'[4][2].la = 3
                        [] OTHER -> TRUE
     /\ \A d \in 1..2 : rot'[d] \subseteq rot[d] \/ d = 2 \/ rot[2] # {}
@@ -80,7 +80,7 @@ FormerStalePlans ==
 StaleOrder ==
     /\ vers' = vers \/ \A n \in 1..2 : IvAt(n, 2) = IF vers = {} THEN 2 ELSE 3
     /\ step # 2 \/ step' = 2 \/ \A d \in 1..3 : Held2(d) = 1
-    /\ tbl' = tbl \/ Len(tbl) # 2 \/ step' = 3
+    /\ Len(tbl') = Len(tbl) \/ Len(tbl) # 2 \/ step' = 3
     /\ \A d \in Disk : rot'[d] \subseteq rot[d] \/ (d = 2 /\ Held2(1) = 2 /\ Held2(2) = 2)
     /\ \A d \in Disk \ {1} : lost'[d] \subseteq lost[d]
     /\ run'[3] = run[3]
@@ -135,10 +135,10 @@ Found3 == \E x \in dec : x.k = 3 /\ 2 \notin x.unf
 AllAt(e) == \A n \in Node : ep[n] = e
 GatedUntilLeft ==
     /\ vers' = vers \/ AllAt(2)
-    /\ tbl' = tbl \/ AllAt(Len(tbl))
+    /\ Len(tbl') = Len(tbl) \/ AllAt(Len(tbl))
     /\ rot' = rot \/ ~Found3
     /\ (rot' = rot /\ run'[1] = run[1] /\ run'[2] = run[2]) \/ Found3 \/ \A n \in 1..2 : ep[n] < 3
-    /\ tbl' = tbl \/ Len(tbl) < 3 \/ (Len(tbl) = 3 /\ tbl'[4][2].la = 3) \/ Found3
+    /\ Len(tbl') = Len(tbl) \/ Len(tbl) < 3 \/ (Len(tbl) = 3 /\ tbl'[4][2].la = 3) \/ Found3
     /\ run' = run \/ Found3 \/ (run'[3] = run[3] /\ \A n \in 1..2 : run'[n] <= 2)
     /\ dec' = dec \/ (\A x \in dec' : x.k < 3) \/ (run[1] > 1 /\ run[2] > 1)
     /\ rcv'[2] = rcv[2] \/ ep[2] = 2 \/ IvAt(2, 2) > 3 \/ run'[2] > 2
@@ -158,11 +158,11 @@ FormerCopyGiveUpPlans ==
 BothBlocks == [c \in OneChunk |-> 2]
 CopyGiveUpOrder ==
     /\ vers' = vers \/ AllAt(2) \/ AllAt(4)
-    /\ tbl' = tbl \/ AllAt(Len(tbl))
+    /\ Len(tbl') = Len(tbl) \/ AllAt(Len(tbl))
     /\ step # 2 \/ step' = 2 \/ \A d \in 1..3 : Held2(d) = 1
     /\ step # 3 \/ step' = 3 \/ \E x \in act : x.k = 3
     /\ rcv'[1] = rcv[1] \/ IvAt(1, 2) > 3
-    /\ tbl' = tbl \/ Len(tbl) # 3 \/ step' = 4
+    /\ Len(tbl') = Len(tbl) \/ Len(tbl) # 3 \/ step' = 4
     /\ rot' = rot \/ (step = 3 /\ \A d \in 1..2 : rot'[d] \subseteq rot[d] \/ d = 2 \/ rot[2] # {})
     /\ run'[3] = run[3]
     /\ run'[2] = run[2] \/ (rot[1] # {} /\ run[2] = 1 /\ \A x \in dec : x.k < 3) \/ (run[2] = 2 /\ wst[2] = 2)
@@ -186,7 +186,7 @@ FormerCopyStalePlans == {[x EXCEPT !.f = @ \cup {"late"}, !.k = 4] : x \in Forme
 CopyStaleOrder ==
     /\ vers' = vers \/ \A n \in 1..2 : IvAt(n, 2) = IF vers = {} THEN 2 ELSE 3
     /\ step # 2 \/ step' = 2 \/ \A d \in 1..3 : Held2(d) = 1
-    /\ tbl' = tbl \/ (AllAt(Len(tbl)) /\ (Len(tbl) # 2 \/ step' = 3))
+    /\ Len(tbl') = Len(tbl) \/ (AllAt(Len(tbl)) /\ (Len(tbl) # 2 \/ step' = 3))
     /\ \A d \in Disk : rot'[d] \subseteq rot[d] \/ (d = 2 /\ Held2(1) = 2 /\ Held2(2) = 2)
     /\ \A d \in Disk \ {1} : lost'[d] \subseteq lost[d]
     /\ run'[3] = run[3]
@@ -217,7 +217,7 @@ DoubtBackRottedPlans == {[Plan(DoubtBackMoves, TwoWhole, {"rot", "rotheld", "res
 \* down and once disk 2 has the decision that keeps y.
 DoubtBackOrder ==
     /\ sends'[2] = sends[2] \/ \A n \in Node : IvAt(n, 1) = 2
-    /\ tbl' = tbl \/ Len(tbl) # 2 \/ run[1] = 2
+    /\ Len(tbl') = Len(tbl) \/ Len(tbl) # 2 \/ run[1] = 2
     /\ rot'[2] = rot[2]
     /\ rot'[1] \subseteq rot[1] \/ Cardinality(dlog[1][1]) = 2
     /\ run'[2] = run[2]
@@ -231,7 +231,7 @@ DoubtLostOrder ==
     /\ run'[1] = run[1] \/ dlog'[1][1] # {}
     /\ rot'[1] \subseteq rot[1] \/ \E e \in rot'[1] : IvOfV(e.v) = 2
     /\ run'[3] = run[3] \/ (persIv[1][1] > 2 /\ lost'[3] # {})
-    /\ tbl' = tbl \/ Len(tbl) # 3 \/ lost[3] # {}
+    /\ Len(tbl') = Len(tbl) \/ Len(tbl) # 3 \/ lost[3] # {}
 SpecDoubtLost == Init /\ [][Next /\ DoubtLostOrder]_vars
 \* The same with a copy that rots on disk 3 in place of the lost record.
 DoubtRottedOrder ==
@@ -240,7 +240,7 @@ DoubtRottedOrder ==
     /\ rot'[1] \subseteq rot[1] \/ \E e \in rot'[1] : IvOfV(e.v) = 2
     /\ rot'[3] = rot[3] \/ (persIv[1][1] > 2 /\ persIv[2][1] > 2)
     /\ run'[3] = run[3] \/ rot[3] # {}
-    /\ tbl' = tbl \/ Len(tbl) # 3 \/ run[3] = 2
+    /\ Len(tbl') = Len(tbl) \/ Len(tbl) # 3 \/ run[3] = 2
 SpecDoubtRotted == Init /\ [][Next /\ DoubtRottedOrder]_vars
 
 \* ci-doubt-served, neg-doubt-drops-served, neg-doubt-unrecorded-is-never: y, ordered with disk 2 down, reaches no disk but 1, or 3 too, and is kept and
