@@ -73,7 +73,7 @@ func TestAHalfLandedHeaderIsNotCompletedByALaterRound(t *testing.T) {
 			}
 			h.submit(disklog.Cold, h.write(7, 1, 7))
 			h.run()
-			acked := h.log.DurableLSN()
+			acked := h.acked()
 			if acked != 2 {
 				t.Fatalf("acknowledged to LSN %d, want 2", acked)
 			}
@@ -122,8 +122,8 @@ func TestAHalfLandedHeaderOnAFullDiskCostsNoRoom(t *testing.T) {
 	h.reopen()
 	held := h.submit(disklog.Hot, h.write(51, 120, 51))
 	h.run()
-	if ev := h.durableOf(held); h.log.Stalled() || ev.LBA != half {
-		t.Fatalf("stalled %v, the write durable at block %d; want it at %d, where the half lay", h.log.Stalled(), ev.LBA, half)
+	if ev := h.durableOf(held); h.log.Stalled() || ev.LBA != half+1 {
+		t.Fatalf("stalled %v, the write durable at block %d; want it at %d, behind the start's first record, which lies where the half did", h.log.Stalled(), ev.LBA, half+1)
 	}
 }
 
@@ -140,8 +140,8 @@ func TestADamagedSequenceInAHalfHeaderIsNotCountedOn(t *testing.T) {
 		binary.LittleEndian.PutUint64(img[24:], seq)
 		h.disk.Put(h.geo.LBA(12, 1), img)
 		h.reopen()
-		if n := h.log.NextOpenSeq(); n != top+1 {
-			t.Errorf("a header naming sequence %x: the next segment opens at %x, want %x", seq, n, top+1)
+		if n := h.log.NextOpenSeq(); n <= top || n >= 1<<32 {
+			t.Errorf("a header naming sequence %x: the next segment opens at %x, want past %x, and not past that sequence", seq, n, top)
 		}
 	}
 }
@@ -172,7 +172,7 @@ func TestAHalfLandedHeaderBehindAGapIsNotCompleted(t *testing.T) {
 	}
 	h.put(disklog.Hot, h.whole(3, 1, data))
 	h.put(disklog.Cold, h.write(7, 1, 7))
-	acked := h.log.DurableLSN()
+	acked := h.acked()
 	if acked != 3 {
 		t.Fatalf("acknowledged to LSN %d, want 3", acked)
 	}

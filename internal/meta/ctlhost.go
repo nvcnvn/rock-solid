@@ -308,7 +308,7 @@ func (h *CtlHost) Control() *Control { return h.ctl }
 func (h *CtlHost) OnEvent(ctx *core.Context, ev *core.Event, out *CtlHostOutput) {
 	trim := ev.Kind == core.EvTimer && ev.Timer == disklog.TrimTimer
 	switch {
-	case h.err != nil || h.shard == nil && ev.Kind != core.EvDiskDone && (!trim || h.rec == nil):
+	case h.err != nil || h.shard == nil && ev.Kind != core.EvDiskDone && !trim:
 		if ev.Kind == core.EvNetRecv {
 			free(ctx, &ev.Msg)
 		}
@@ -737,6 +737,9 @@ func (h *CtlHost) logEvents(ctx *core.Context, out *CtlHostOutput) {
 		case disklog.CheckpointDone:
 			err = h.checkpointDone(ctx)
 		case disklog.Replayed:
+			if len(ev.Entries) == 0 {
+				break // A start's first record, in a log of any owner.
+			}
 			if !h.replayed && !holdsCtlRound(&ev) {
 				err = ErrNotCtlLog
 				break
@@ -757,23 +760,25 @@ func (h *CtlHost) logEvents(ctx *core.Context, out *CtlHostOutput) {
 				log.Recount(nil)
 				h.disk.Recovered(log)
 				h.rec = nil
-				st := h.cfg.Raft.Storage
-				switch err = h.recs.load(); {
-				case err != nil:
-				case st.Deleted():
-					h.deletion, h.del.durable = raftshard.Round{Removed: true, Deleted: true}, true
-					if err = h.start(ctx, out); err == nil && h.sawDeleted() {
-						err = ErrDeleted
-					} else if err == nil {
-						h.tellDeleted(ctx, out)
-					}
-				case !h.replayed:
-					if err = st.ApplySnapshot(raftpb.Snapshot{Metadata: h.boot}); err == nil {
-						err = h.writeBoot(ctx, h.boot)
-					}
-				default:
-					err = h.start(ctx, out)
+				if err = h.recs.load(); err == nil {
+					log.Begin(ctx, &h.lout)
 				}
+			}
+		case disklog.Opened:
+			switch st := h.cfg.Raft.Storage; {
+			case st.Deleted():
+				h.deletion, h.del.durable = raftshard.Round{Removed: true, Deleted: true}, true
+				if err = h.start(ctx, out); err == nil && h.sawDeleted() {
+					err = ErrDeleted
+				} else if err == nil {
+					h.tellDeleted(ctx, out)
+				}
+			case !h.replayed:
+				if err = st.ApplySnapshot(raftpb.Snapshot{Metadata: h.boot}); err == nil {
+					err = h.writeBoot(ctx, h.boot)
+				}
+			default:
+				err = h.start(ctx, out)
 			}
 		case disklog.Failed, disklog.InDoubt, disklog.RecoveryFailed, disklog.CheckpointFailed:
 			err = ev.Err

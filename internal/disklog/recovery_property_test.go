@@ -98,7 +98,7 @@ func crashSeed(t *testing.T, seed uint64, st *crashStats, plant crashPlant) (_ *
 			laneOf[seg], rec = sh.Lane, a.LBA+1
 		}
 		lsnAt[rec] = nextLSN
-		mergeLSNs[nextLSN] = laneOf[seg] > 0
+		mergeLSNs[h.view(nextLSN)] = laneOf[seg] > 0
 		nextLSN++
 	}
 	nodeEvent := h.onEvent
@@ -199,8 +199,8 @@ func crashSeed(t *testing.T, seed uint64, st *crashStats, plant crashPlant) (_ *
 				break
 			}
 		}
-		acked, inFlight := h.log.DurableLSN(), uint64(h.log.InFlight())
-		newest, replayBytes := h.log.Manifest(), h.log.ReplayBytes()
+		acked, inFlight := h.acked(), uint64(h.log.InFlight())
+		newest, replayBytes, durable := h.log.Manifest(), h.log.ReplayBytes(), h.log.DurableLSN()
 		usage := disklog.ChunkUsageOf(h.log)
 		if r.Chance(1, 4) {
 			st.restarts++
@@ -216,13 +216,16 @@ func crashSeed(t *testing.T, seed uint64, st *crashStats, plant crashPlant) (_ *
 			h.crashRandom(r)
 			return true
 		})
+		if reb.err != nil && plant == plantStopEarly {
+			return h, reb.err // It gave the LSN it left out again, to its own first record.
+		}
 		if reb.err != nil {
 			t.Fatalf("seed %d cycle %d: rebuild: %v", seed, cycle, reb.err)
 		}
 		if err := oracleCheck(reb); err != nil {
 			return h, fmt.Errorf("seed %d cycle %d: rebuild: %w", seed, cycle, err)
 		}
-		rebuiltReplay := h.log.ReplayBytes()
+		rebuiltReplay, rebuiltDurable := h.log.ReplayBytes(), h.log.DurableLSN()
 		rebuiltUsage := disklog.ChunkUsageOf(h.log)
 		res := h.recover(disklog.ModeOpen)
 		if res.err != nil {
@@ -237,11 +240,11 @@ func crashSeed(t *testing.T, seed uint64, st *crashStats, plant crashPlant) (_ *
 		if h.disk.Unflushed() != 0 {
 			t.Fatalf("seed %d cycle %d: recovered with %d blocks unflushed", seed, cycle, h.disk.Unflushed())
 		}
-		if got := disklog.ChunkUsageOf(h.log); !slices.Equal(got, rebuiltUsage) || (inFlight == 0 && !slices.Equal(got, usage)) {
+		if got := disklog.ChunkUsageOf(h.log); !h.sameUsage(got, rebuiltUsage) || inFlight == 0 && !h.sameUsage(got, usage) {
 			t.Fatalf("seed %d cycle %d: open's usage %+v, rebuild's %+v, before the crash %+v", seed, cycle, got, rebuiltUsage, usage)
 		}
-		if h.log.ReplayBytes() != rebuiltReplay {
-			t.Fatalf("seed %d cycle %d: open leaves %d bytes to replay, rebuild %d", seed, cycle, h.log.ReplayBytes(), rebuiltReplay)
+		if h.log.ReplayBytes() != rebuiltReplay+(h.log.DurableLSN()-rebuiltDurable)*core.BlockSize {
+			t.Fatalf("seed %d cycle %d: open leaves %d bytes to replay, rebuild %d and its own first record at most", seed, cycle, h.log.ReplayBytes(), rebuiltReplay)
 		}
 		d := res.durable
 		if reb.durable != d {
@@ -272,7 +275,6 @@ func crashSeed(t *testing.T, seed uint64, st *crashStats, plant crashPlant) (_ *
 		if got := reb.lsns(); !slices.Equal(got, wantReplayed) {
 			t.Fatalf("seed %d cycle %d: rebuild replayed %v, want every LSN to %d but the merge records'", seed, cycle, got, d)
 		}
-		nextLSN = d + 1
 		for _, ev := range reb.replayed {
 			for i, e := range ev.Entries {
 				switch {
@@ -288,8 +290,8 @@ func crashSeed(t *testing.T, seed uint64, st *crashStats, plant crashPlant) (_ *
 				}
 			}
 		}
-		if d == acked && res.manifest == newest && h.log.ReplayBytes() != replayBytes {
-			t.Fatalf("seed %d cycle %d: %d bytes to replay after recovery, %d before the crash", seed, cycle, h.log.ReplayBytes(), replayBytes)
+		if d == acked && res.manifest == newest && h.log.ReplayBytes() != replayBytes+(h.log.DurableLSN()-durable)*core.BlockSize {
+			t.Fatalf("seed %d cycle %d: %d bytes to replay, %d before the crash and %d starts' first records", seed, cycle, h.log.ReplayBytes(), replayBytes, h.log.DurableLSN()-durable)
 		}
 		h.readBack(res.expect)
 		if gapNamedDurable(t, h, r, res, st) {
@@ -297,6 +299,7 @@ func crashSeed(t *testing.T, seed uint64, st *crashStats, plant crashPlant) (_ *
 				t.Fatalf("seed %d cycle %d: reopened at LSN %d after undoing the gap, want %d", seed, cycle, again.durable, d)
 			}
 		}
+		nextLSN = h.log.DurableLSN() + 1
 		n.live, n.running, n.failed = res.index, false, false
 	}
 	if plant == plantDropAnswer {
@@ -317,8 +320,8 @@ func crashSeed(t *testing.T, seed uint64, st *crashStats, plant crashPlant) (_ *
 func gapNamedDurable(t *testing.T, h *harness, r *core.Rand, res *recovered, st *crashStats) bool {
 	t.Helper()
 	var candidates []int
-	for i, ev := range res.replayed {
-		if ev.LSN > res.replayLSN && ev.LSN > res.manifest.LSN && i+1 < len(res.replayed) && !checkpointRecord(ev) {
+	for i, ev := range res.raw {
+		if ev.LSN > res.replayLSN && ev.LSN > res.manifest.LSN && i+1 < len(res.raw) && !checkpointRecord(ev) {
 			candidates = append(candidates, i)
 		}
 	}
@@ -329,18 +332,18 @@ func gapNamedDurable(t *testing.T, h *harness, r *core.Rand, res *recovered, st 
 	if r.Chance(1, 2) {
 		i = candidates[r.Below(uint64(len(candidates)))]
 	}
-	gap := res.replayed[i]
-	namer := slices.IndexFunc(res.replayed[i+1:], func(ev disklog.Event) bool { return h.record(ev).Record.Durable >= gap.LSN })
+	gap := res.raw[i]
+	namer := slices.IndexFunc(res.raw[i+1:], func(ev disklog.Event) bool { return h.record(ev).Record.Durable >= gap.LSN })
 	if namer < 0 {
 		return false
 	}
 	st.gaps++
-	if res.durable < gap.LSN+uint64(h.cfg.CommitDepth) {
+	if res.opened < gap.LSN+uint64(h.cfg.CommitDepth) {
 		st.gapsInsideTheWindow++
 	}
 	whole := slices.Clone(h.disk.Read(gap.LBA, 1))
 	disklogtest.RotHeader(h.disk, gap.LBA, int(r.Below(56)), 1)
-	wantLostOrCorrupt(t, h.recover(disklog.ModeOpen), gap.LSN)
+	wantLostOrCorrupt(t, h.recover(disklog.ModeOpen), h.view(gap.LSN))
 	for i, b := range h.disk.Read(gap.LBA, 1) {
 		if b != whole[i] {
 			h.disk.FlipBit(gap.LBA, i, b^whole[i])
@@ -432,9 +435,9 @@ func FuzzRecover(f *testing.F) {
 			}
 			return
 		}
-		durable := h.log.DurableLSN()
+		durable := h.acked()
 		h.put(disklog.Hot, h.chunkWrite(99, 0, 1, 999))
-		if h.log.DurableLSN() != durable+1 {
+		if h.acked() != durable+1 {
 			return
 		}
 		res := h.reopen()

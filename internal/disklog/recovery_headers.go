@@ -132,7 +132,7 @@ func (r *Recovery) applyTable(ctx *core.Context, out *Output) bool {
 		there := f.ok || f.unread
 		stray := there && f.seq >= next && f.seq != info.seq
 		switch {
-		case info.state == segQuarantined, info.state == segUsed && info.seq >= next:
+		case info.state == segQuarantined, info.state == segUsed && info.seq >= next && !(stray && f.seq > info.seq):
 			continue
 		case info.state == segUsed && info.listed && there && f.seq > info.seq && f.seq < next:
 			info.state = segSuspect
@@ -210,7 +210,7 @@ func (r *Recovery) noteHeaderless(s uint32, rec Record) {
 // foundRecord is what recovery keeps of header h, with its mark when h may have to be dropped under no
 // header of its segment: a block of memory, which a start never takes for a segment under its own header.
 func foundRecord(h *RecordHeader, mark bool) firstRecord {
-	f := firstRecord{ok: true, doubt: h.Doubt, seq: h.Record.Seq, lsn: h.Record.LSN, durable: h.Record.Durable}
+	f := firstRecord{ok: true, doubt: h.Doubt, seq: h.Record.Seq, lsn: h.Record.LSN, durable: h.Record.Durable, knows: h.knows()}
 	if mark {
 		f.mark = h.marked(headerlessMagic)
 	}

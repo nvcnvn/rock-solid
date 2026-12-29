@@ -31,13 +31,13 @@ func (h *harness) landAll() (recs []core.LBA) {
 // writes from chunk 1000 on, whose header takes two blocks and which starts at the block it returns. The round before them is durable.
 func (h *harness) longBehind(it disklog.Item) core.LBA {
 	h.t.Helper()
-	before := h.log.DurableLSN()
+	before := h.acked()
 	h.submit(disklog.Cold, h.write(9, 1, 9))
 	h.submit(disklog.Hot, it)
 	for i := range uint32(120) {
 		h.submit(disklog.Hot, h.chunkWrite(1000+i, 0, 1, 1))
 	}
-	for h.log.DurableLSN() == before {
+	for h.acked() == before {
 		h.step(0)
 	}
 	recs := h.landAll()
@@ -109,8 +109,12 @@ func TestARoundDroppedBehindAGapStaysDroppedOnceTheGapIsFilled(t *testing.T) {
 			if res := h.reopen(); res.durable != 1 {
 				t.Fatalf("opened at LSN %d, want 1", res.durable)
 			}
-			h.put(disklog.Hot, item(h, 3))
-			acked := h.log.DurableLSN()
+			fill := item(h, 3)
+			if name == "one block" {
+				fill = h.write(3, 119, 1) // The start's first record takes a block of the gap.
+			}
+			h.put(disklog.Hot, fill)
+			acked := h.acked()
 			if at := h.cutRound(item(h, 5), func(core.LBA, int) bool { return false }); at != second {
 				t.Fatalf("the round went to %d, not %d", at, second)
 			}
@@ -132,7 +136,7 @@ func TestARoundDroppedBehindAGapStaysDroppedOnceTheGapIsFilled(t *testing.T) {
 			t.Fatalf("opened at LSN %d, want 2", res.durable)
 		}
 		h.put(disklog.Hot, h.write(3, 1, 3))
-		acked := h.log.DurableLSN()
+		acked := h.acked()
 		h.crashLanding()
 		if res := h.recover(disklog.ModeOpen); res.err != nil || res.durable != acked || replaysChunk(res, 1000) {
 			t.Fatalf("one power cut and a clean restart: %v, durable %d of %d acknowledged; replayed %v", res.err, res.durable, acked, res.lsns())
@@ -147,7 +151,7 @@ func TestARoundDroppedUnseenBehindTheOneGivenItsLSNOpensTheLog(t *testing.T) {
 	cfg.CommitDepth = 2
 	h := slotHarness(t, 4096, 8, cfg)
 	h.put(disklog.Hot, h.write(1, 1, 1))
-	dropped := h.longBehind(h.write(2, 3, 2))
+	dropped := h.longBehind(h.write(2, 4, 2))
 	h.disk.CrashSectors(func(_ int, lba core.LBA, s int) bool { return lba > dropped || lba == dropped && s != 0 })
 	if res := h.reopen(); res.durable != 2 {
 		t.Fatalf("opened at LSN %d, want 2", res.durable)
@@ -159,14 +163,11 @@ func TestARoundDroppedUnseenBehindTheOneGivenItsLSNOpensTheLog(t *testing.T) {
 		if res := h.recover(disklog.ModeOpen); res.err != nil || res.durable != 4 || res.lost != 0 || replaysChunk(res, 1000) {
 			t.Fatalf("start %d: %v, durable %d of 4, lost %d", start, res.err, res.durable, res.lost)
 		}
-		if h.disk.Flush(); !isZeroBlock(h.read(dropped, 1)) {
-			t.Fatalf("start %d leaves the dropped header for the next one", start)
-		}
+	}
+	if d, err := h.headerAt(dropped); err != nil || len(d.Entries) != 0 {
+		t.Fatalf("%v, %d entries where the dropped round was; want the start's own record over it", err, len(d.Entries))
 	}
 	h.put(disklog.Hot, h.write(5, 1, 5))
-	if at := h.lastHeader(); at != dropped {
-		t.Fatalf("the next round went to %d, not over the dropped one at %d", at, dropped)
-	}
 	h.crashLanding()
 	if res := h.recover(disklog.ModeOpen); res.err != nil || res.durable != 5 || res.lost != 0 {
 		t.Fatalf("over the dropped round: %v, durable %d of 5, lost %d", res.err, res.durable, res.lost)
@@ -184,7 +185,7 @@ func TestARoundKeptWithoutItsParityIsSafeFromTheNextDamage(t *testing.T) {
 		for i := range c.n {
 			h.submit(disklog.Hot, h.chunkWrite(uint32(100+i), 0, 1, 1))
 		}
-		for h.log.DurableLSN() < 2 {
+		for h.acked() < 2 {
 			h.step(0)
 		}
 		at := h.landAll()[0]
@@ -232,7 +233,7 @@ func TestAMarkBehindAnotherThatLandedWithoutItsParityStaysAMark(t *testing.T) {
 			t.Fatalf("setup: cut %v, durable %d, %d in doubt", cut, res.durable, len(res.doubted))
 		}
 		h.put(stream, h.write(9, 1, 9))
-		acked := h.log.DurableLSN()
+		acked := h.acked()
 		h.crashLanding()
 		h.damageSector(core.NewRand(1), second, 0, sectorDamage["zeros"])
 		if res = h.recover(disklog.ModeOpen); res.err != nil || res.durable != acked || replaysChunk(res, 3) {
@@ -303,7 +304,7 @@ func TestAStaleCopyOfASegmentHeaderHidesNoRound(t *testing.T) {
 			if more > 0 {
 				h.put(disklog.Cold, h.write(8, 1, 8))
 			}
-			acked := h.log.DurableLSN()
+			acked := h.acked()
 			h.crashLanding()
 			h.damageSector(r, at, 0, damage)
 			if res := h.recover(disklog.ModeOpen); res.err != nil || res.durable != acked || res.lost != 0 {

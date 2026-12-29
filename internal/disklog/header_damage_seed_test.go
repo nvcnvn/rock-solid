@@ -32,10 +32,11 @@ type damageRun struct {
 	// before is each segment's first block as it was when a round wrote a header over it last.
 	before map[uint32][]byte
 	// recs is where each acknowledged record of a segment in use lies, sent the header blocks the log wrote at each place last, and
-	// wrote what recovery wrote.
-	recs  map[core.LBA]placed
-	sent  map[core.LBA][]byte
-	wrote []core.Action
+	// wrote what recovery wrote, began what the log wrote before the start was done.
+	recs         map[core.LBA]placed
+	sent         map[core.LBA][]byte
+	wrote, began []core.Action
+	starting     bool
 	// opening is set while a round that opens a segment may be in flight, hurt once a header was damaged.
 	opening, hurt bool
 	misreads      int
@@ -70,7 +71,7 @@ func TestDamagedSegmentHeadersNeverLoseARoundUnseen(t *testing.T) {
 		cfg.NoTrim, cfg.NoSlots = r.Chance(1, 2), r.Chance(1, 4)
 		d := &damageRun{harness: slotHarness(t, core.BlocksPerChunk, 24, cfg), seed: seed, r: r, data: data, issued: map[uint64]bool{},
 			acked: map[uint64]uint64{}, dropped: map[uint64]bool{}, freed: map[uint64]bool{}, slots: map[core.LBA]uint64{}, before: map[uint32][]byte{}, recs: map[core.LBA]placed{}, sent: map[core.LBA][]byte{}}
-		d.onEvent, d.onWrite = d.durable, d.noteHeader
+		d.onEvent, d.onWrite, d.byLog = d.durable, d.noteHeader, true
 		defer d.sayStarts()
 		for range 6 {
 			d.rounds()
@@ -78,6 +79,7 @@ func TestDamagedSegmentHeadersNeverLoseARoundUnseen(t *testing.T) {
 			d.crashRandom(r)
 			d.damageHeaders()
 			misreads := d.misreads
+			d.starting, d.began = true, d.began[:0]
 			res, short := d.recoverShort()
 			if res.err != nil && d.misreads > misreads {
 				// The log may refuse over one bad read, as of the manifest, and opens at the next start.
@@ -102,6 +104,7 @@ func TestDamagedSegmentHeadersNeverLoseARoundUnseen(t *testing.T) {
 				reported++
 			}
 			d.check(res)
+			d.starting = false
 		}
 	}
 	seeds.Run(t, 1, 200, run)
@@ -174,7 +177,11 @@ func (d *damageRun) noteHeader(a core.Action) {
 	case d.rec != nil:
 		d.wrote = append(d.wrote, a)
 	case d.log != nil:
-		d.intact(a, false)
+		if d.starting {
+			d.began = append(d.began, a)
+		} else {
+			d.intact(a, false)
+		}
 		if !isSlotWrite(a) {
 			d.noteSent(a)
 		}
@@ -385,6 +392,9 @@ func (d *damageRun) check(res *recovered) {
 		}
 	}
 	maps.DeleteFunc(d.recs, func(_ core.LBA, p placed) bool { return p.lsn > res.durable || replayed[p.lsn] })
+	for _, a := range d.began {
+		d.intact(a, false)
+	}
 	for _, ev := range res.replayed {
 		replayed[ev.LSN] = true
 		d.place(ev)

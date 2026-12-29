@@ -22,6 +22,7 @@ type headerRot struct {
 	marked  map[int]markedDecision
 	durable map[int]durableWrite
 	forgot  error
+	log     disklog.Plants
 }
 
 // markedDecision is a decision's record: its segment, LSN and interval, and the chunks it names.
@@ -114,7 +115,9 @@ func (rr *rotRun) holdsPast(disk *sim.Disk, m markedDecision, floor uint64) bool
 }
 
 func runHeaderRot(t *testing.T, seed uint64, plant *peerPlant) error {
-	x := &headerRot{decided: map[int]uint32{}, marked: map[int]markedDecision{}, durable: map[int]durableWrite{}}
+	x := &headerRot{decided: map[int]uint32{}, marked: map[int]markedDecision{}, durable: map[int]durableWrite{},
+		// The first record of a start's own puts the replay point past the mark, so lateTaken shows only on a disk whose starts wrote none.
+		log: disklog.Plants{LSNsGivenAgain: plant != nil}}
 	_, err := runPrimaryRunOn(t, seed, plant, false, 2, false, false, true, &rotRun{rng: core.NewRand(seed ^ 0x707), header: x})
 	return err
 }

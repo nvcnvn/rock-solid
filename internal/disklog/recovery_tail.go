@@ -59,6 +59,7 @@ type laneScan struct {
 	pos       uint32
 	searching bool
 	lastLSN   uint64
+	known     uint64 // what the record of lastLSN proves durable
 	done      bool
 	hasHead   bool
 	head      DecodedRecord
@@ -86,6 +87,9 @@ func (r *Recovery) take(ctx *core.Context, d *DecodedRecord, seg, block uint32, 
 		torn = false // Its data rotted, or a sector of its header, and a start before replayed it so.
 	}
 	switch {
+	case d.Record.Durable < r.known:
+		r.disown(d, seg, block)
+		return
 	case torn && !r.gapped && lsn == r.expected && r.gaveUp(lsn):
 		// In doubt, it would end the log before a record that an earlier start's dead header hides.
 		r.holes = append(r.holes, hole{seg: seg, block: block, img: d.marked(recordMagic)[:core.BlockSize], lo: lsn, hi: lsn, used: true, lost: lsn, own: true, read: true})
@@ -96,6 +100,7 @@ func (r *Recovery) take(ctx *core.Context, d *DecodedRecord, seg, block uint32, 
 		return
 	case torn || r.gapped:
 	case lsn == r.expected:
+		r.learn(d)
 		r.keep(d, seg, block)
 		r.count(d, seg)
 		if !merge {
@@ -110,6 +115,7 @@ func (r *Recovery) take(ctx *core.Context, d *DecodedRecord, seg, block uint32, 
 		r.fail(ctx, &CorruptError{LSN: lsn}, out)
 		return
 	case r.pastGaps:
+		r.learn(d)
 		r.keep(d, seg, block)
 		r.count(d, seg)
 		if !merge {
@@ -181,6 +187,7 @@ func blobLost(d *DecodedRecord, err error) []Entry {
 // lose passes LSNs g to before lsn as lost, each with its header's entries when a hole here holds them.
 func (r *Recovery) lose(g, lsn uint64) {
 	for ; g < lsn; g++ {
+		r.filled = g
 		l := LostRecord{LSN: g}
 		if i := slices.IndexFunc(r.holes, func(h hole) bool { return h.lo == g && h.hi == g && h.ents != nil }); i >= 0 {
 			l.Entries = r.holes[i].ents
@@ -489,7 +496,7 @@ func (r *Recovery) Headerless() (lsn uint64) {
 		}
 	}
 	for _, l := range dropped {
-		if l > r.durable && (lsn == 0 || l < lsn) {
+		if l > r.filled && (lsn == 0 || l < lsn) {
 			lsn = l
 		}
 	}
@@ -586,6 +593,7 @@ func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
 			r.quarantined = append(r.quarantined, uint32(s))
 		}
 	}
+	r.freeEmpty()
 	r.resumeLanes()
 	for _, f := range r.found {
 		if f.lsn > r.durable {
@@ -652,6 +660,22 @@ func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
 		return
 	}
 	r.settle(ctx, 0, out)
+}
+
+// freeEmpty frees the segments opened since the manifest that hold no record of the log, so that no lane goes on in one: a checkpoint may call it free, by
+// a start that misread its header, and the next start pass over what was written there since. Nor would the lane go on in the segment before while a start
+// misreads this header, and be replayed from this one at the next.
+func (r *Recovery) freeEmpty() {
+	for s := range r.segs {
+		if info := &r.segs[s]; info.state == segUsed && !info.listed {
+			if next, ok := r.appendable(uint32(s)); ok && next == 1 {
+				info.state = segFree
+				if info.first.ok && !info.first.doubt {
+					r.halves = append(r.halves, foundHeader{segment: uint32(s), block: 1}) // else a rotted header over it reads as damage to the log
+				}
+			}
+		}
+	}
 }
 
 // resumeLanes has each lane append on in its newest segment, where it may.

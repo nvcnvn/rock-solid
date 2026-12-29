@@ -98,3 +98,14 @@ func TestADroppedAnswerFailsTheStoresRuns(t *testing.T) {
 }
 
 var _ = disklog.ModeOpen
+
+// actions counts the store's actions of a kind since mark, reads of blocks only.
+func (h *harness) actions(mark int, kind core.ActionKind) int {
+	n := 0
+	for _, a := range h.acts[mark:] {
+		if a.Kind == kind {
+			n++
+		}
+	}
+	return n
+}

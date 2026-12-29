@@ -81,8 +81,12 @@ func TestQuarantinedSegmentsAreNeverReused(t *testing.T) {
 		if !slices.Equal(res.quarantined, damaged) {
 			t.Fatalf("seed %d: quarantined %v, want %v", seed, res.quarantined, damaged)
 		}
-		if free := disklog.FreeSegments(h.log); free != int(h.geo.SegmentCount)-1-len(used) {
-			t.Fatalf("seed %d: %d segments free, want %d", seed, free, int(h.geo.SegmentCount)-1-len(used))
+		want := int(h.geo.SegmentCount) - 1 - len(used)
+		if s := h.log.Lanes(nil)[0].Segment; !slices.Contains(used, s) {
+			want-- // The lanes were full, and the start's own record opened it.
+		}
+		if free := disklog.FreeSegments(h.log); free != want {
+			t.Fatalf("seed %d: %d segments free, want %d", seed, free, want)
 		}
 		h.wantModel("open", res.index, n.live)
 		n.live = res.index
@@ -211,7 +215,7 @@ func TestAFreedQuarantinedSegmentOpensOnlyOnceAManifestListsItFree(t *testing.T)
 	if inQ > 0 {
 		t.Fatalf("a lane opened freed quarantined segment %d before a manifest listing it free was named", q)
 	}
-	want := h.log.DurableLSN()
+	want := h.acked()
 	h.crashLanding()
 	if res := h.recover(disklog.ModeOpen); res.err != nil || res.durable < want {
 		t.Fatalf("recovery %v, durable %d; want %d", res.err, res.durable, want)
@@ -238,7 +242,7 @@ func TestAFreedQuarantinedSegmentOpensOnlyOnceAManifestListsItFree(t *testing.T)
 	if inQ < 3 {
 		t.Fatalf("no lane opened segment %d once a manifest listing it free was named", q)
 	}
-	want = h.log.DurableLSN()
+	want = h.acked()
 	h.crashLanding()
 	if res := h.recover(disklog.ModeOpen); res.err != nil || res.durable < want {
 		t.Fatalf("second restart: recovery %v, durable %d; want %d", res.err, res.durable, want)

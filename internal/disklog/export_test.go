@@ -146,6 +146,14 @@ func CheckMetaLive(l *Log) error {
 	return nil
 }
 
+// LivePieces is how many blocks of segment s live metadata pieces touch.
+func LivePieces(l *Log, s uint32) uint32 {
+	if l.streams[s] != Meta {
+		return 0
+	}
+	return l.usage[s].Live
+}
+
 // HoldsLivePiece reports whether ref is among the pieces the log counts live.
 func HoldsLivePiece(l *Log, ref BlobRef) bool { return l.pieces.holds(ref) }
 

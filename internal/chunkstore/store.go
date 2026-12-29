@@ -490,6 +490,7 @@ func Format(ctx *core.Context, cfg Config, sb disklog.Superblock, out *Output) (
 	if err := s.resume(log); err != nil {
 		return nil, err
 	}
+	s.phase = serving
 	s.pump(ctx, out)
 	return s, nil
 }
@@ -543,7 +544,7 @@ func (s *Store) resume(log *disklog.Log) error {
 	}
 	s.ix.TrackLive(true)
 	s.adm.bucket = bucket{}
-	s.phase, s.checkpointing, s.inPiece, s.piecesOut, s.pieceWait, s.retryAfter = serving, false, false, 0, false, false
+	s.checkpointing, s.inPiece, s.piecesOut, s.pieceWait, s.retryAfter = false, false, 0, false, false
 	return nil
 }
 
@@ -1803,13 +1804,16 @@ func (s *Store) logEvent(ctx *core.Context, ev *disklog.Event, out *Output) {
 			s.recoveryFailed(ctx, err)
 			return
 		}
-		// After resume's Recount: replay counted again the blobs that died before the manifest.
-		if s.raft != nil {
-			s.raft.Recovered(log)
-			out.Mail = s.raft.Mail(out.Mail)
-		}
 		s.gateHeld(ctx.Now)
 		s.freeUnmapped()
+		log.Begin(ctx, &s.lout)
+	case disklog.Opened:
+		s.phase = serving
+		// After resume's Recount: replay counted again the blobs that died before the manifest.
+		if s.raft != nil {
+			s.raft.Recovered(s.log)
+			out.Mail = s.raft.Mail(out.Mail)
+		}
 	case disklog.RecoveryFailed:
 		s.recoveryFailed(ctx, ev.Err)
 	}
@@ -2041,28 +2045,6 @@ func (s *Store) unpin(slot core.LBA) {
 	} else {
 		delete(s.pinned, slot)
 	}
-}
-
-// reading reports whether a read in flight reads from the chunk slot starting at slot.
-func (s *Store) reading(slot core.LBA) bool {
-	for i := range s.fetches {
-		f := &s.fetches[i]
-		if at, ok := s.ix.slotOf(Extent{First: f.first, LBA: f.lba, Header: f.header}); f.lba != 0 && ok && at == slot {
-			return true
-		}
-	}
-	return false
-}
-
-// readsFrom reports whether a read in flight reads data or a record header from segment seg.
-func (s *Store) readsFrom(seg uint32) bool {
-	n := core.LBA(s.sb.SegmentBlocks)
-	for i := range s.fetches {
-		if f := &s.fetches[i]; f.lba != 0 && (uint32(f.lba/n) == seg || uint32(f.header/n) == seg) {
-			return true
-		}
-	}
-	return false
 }
 
 func (s *Store) mapItem(it *item) {

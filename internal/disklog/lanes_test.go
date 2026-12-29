@@ -142,8 +142,8 @@ func TestAMergeLaneContinuesItsSegment(t *testing.T) {
 	res := h.reopen()
 	h.wantLSNs(res, []uint64{3})
 	c := h.putMerge(1, 6, 100, 4)
-	if c.Segment != a.Segment || c.Block != b.Block+2 || c.LSN != 4 {
-		t.Fatalf("after a restart the lane appends at %d/%d LSN %d, want %d/%d LSN 4", c.Segment, c.Block, c.LSN, a.Segment, b.Block+2)
+	if c.Segment != a.Segment || c.Block != b.Block+2 || h.view(c.LSN) != 4 {
+		t.Fatalf("after a restart the lane appends at %d/%d LSN %d, want %d/%d LSN 4", c.Segment, c.Block, h.view(c.LSN), a.Segment, b.Block+2)
 	}
 	cp := h.checkpointRuns(nil, 1)
 	if cp.runs[0].Segment == a.Segment {
@@ -180,13 +180,14 @@ func mergeAcrossTheReplayPoint(t *testing.T, newest bool) (*harness, uint64, []u
 func TestRecoverReadsEachLaneFromItsOwnStart(t *testing.T) {
 	for _, newest := range []bool{false, true} {
 		h, base, merges := mergeAcrossTheReplayPoint(t, newest)
-		durable := h.log.DurableLSN()
+		durable := h.acked()
 		var want []uint64
 		for lsn := base + 1; lsn <= durable; lsn++ {
 			if !slices.Contains(merges, lsn) {
 				want = append(want, lsn)
 			}
 		}
+		h.unbegun = true // The second start judges the same disk.
 		res := h.reopen()
 		if got := res.lsns(); !slices.Equal(got, want) || res.durable != durable {
 			t.Fatalf("newest %v: replayed %v to LSN %d, want %v to %d", newest, got, res.durable, want, durable)
@@ -195,7 +196,7 @@ func TestRecoverReadsEachLaneFromItsOwnStart(t *testing.T) {
 
 		h.plant = disklog.ReplayPerStream
 		res = h.recover(disklog.ModeOpen)
-		h.plant = nil
+		h.plant, h.unbegun = nil, false
 		if !newest {
 			wantCorrupt(t, res, merges[0])
 			continue
@@ -226,7 +227,7 @@ func TestRecoverTornMergeRecordAtTheTail(t *testing.T) {
 	if res.durable != 1 || !isZeroBlock(h.read(67, 1)) {
 		t.Fatalf("recovered LSN %d; the torn merge record's header %s", res.durable, map[bool]string{true: "erased", false: "kept"}[isZeroBlock(h.read(67, 1))])
 	}
-	if ev := h.putMerge(1, runOwner, 100, 3); ev.LSN != 2 || ev.Segment != 1 || ev.Block != 3 {
+	if ev := h.putMerge(1, runOwner, 100, 3); h.view(ev.LSN) != 2 || ev.Segment != 1 || ev.Block != 3 {
 		t.Fatalf("next merge piece %+v, want LSN 2 at 1/3", ev)
 	}
 	h.close()
@@ -260,11 +261,11 @@ func TestRecoverCrashInTheRoundThatOpensAMergeSegment(t *testing.T) {
 			t.Fatal("the record of a merge segment whose header never landed was not dropped")
 		}
 		ev := h.putMerge(1, runOwner, 100, 3)
-		wantSeq, wantBlock := uint64(3), uint32(1)
+		wantBlock := uint32(1)
 		if header {
-			wantSeq, wantBlock = 2, 3
+			wantBlock = 3
 		}
-		if ev.Segment != 2 || ev.Block != wantBlock || h.segmentHeader(2).Seq != wantSeq {
+		if ev.Segment != 2 || ev.Block != wantBlock || (h.segmentHeader(2).Seq == 2) != header {
 			t.Fatalf("header %v: next merge piece at %d/%d in seq %d", header, ev.Segment, ev.Block, h.segmentHeader(2).Seq)
 		}
 		h.wantLane(2, disklog.Meta, 1)
