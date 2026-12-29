@@ -397,6 +397,13 @@ PostgreSQL does; SQLite does not. If a pod keeps failing with I/O errors, run th
   the file is a catalog's, until a checkpoint's `fsync` reports the loss and PostgreSQL recovers by itself. Do
   not wait for it. On a busy server that takes up to about twice `checkpoint_timeout`. On an idle one, or when
   the log repeats `could not seek to end of file`, as with a table over 1 GB, it does not end by itself.
+- Restart it before you run the command above on its files, never while it runs. PostgreSQL 16 and later have a
+  fault that such a crash can meet: when a table lost its last blocks and PostgreSQL adds a block again without
+  having restarted, it can put a page of another table there. A restart rules it out. When PostgreSQL recovers by
+  itself, a few hundred milliseconds remain in which it can happen.
+- Look in its log for `page <n> of relation "<table>" should be empty but is not`. After that line the table can
+  hold rows of another table, and page checksums do not show it. Check it with `pg_amcheck --heapallindexed`, and
+  restore the table from a backup.
 - If the daemon crashes again during that recovery, PostgreSQL exits (`shutting down due to startup process
   failure`) and the next start succeeds. Something must start it: Kubernetes does by default, a systemd unit
   needs `Restart=on-failure`.
