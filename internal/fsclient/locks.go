@@ -45,8 +45,8 @@ type lockOwner struct {
 
 // fileLocks is what the mount's lock owners hold of one file in one kind, meta.LockFlock or 0 for
 // fcntl locks, which never conflict with the other kind's. key is the mode of the session's
-// lock key, the strongest any owner holds, and foreign set while its value names another daemon,
-// which a request rewrites before relying on it; busy the request whose scan or Txn changes the key,
+// lock key, the strongest any owner holds, and foreign set while its value names another daemon, or once a change of it was sent
+// that has not succeeded, as it may have landed all the same: a request reads or rewrites such a key before relying on it; busy the request whose scan or Txn changes the key,
 // which every other lock request of the file waits behind, as do waiting, the SETLKWs an owner of
 // this mount holds out and the requests behind an unlock of their owner's waiting there: a close's
 // release runs on after its FLUSH is answered. adopted marks a file whose key a predecessor held,
@@ -433,9 +433,9 @@ func (m *Machine) setlk(o *op, out *Output) {
 		if settle {
 			fl.refused = nil
 		}
-		if o.lmode == 0 && !settle && !o.again && !fl.adopted {
+		if o.lmode == 0 && fl.key != 0 && !settle && !o.again && !fl.adopted {
 			_ = o.fs.Unlock(o.req.NodeID, fl.kind|fl.key, o.lsess, m.writer(), nil, 0)
-			o.step = 2
+			o.step, fl.foreign = 2, true
 			m.sent(o, trace.FileFree, fl.ino, 0, 0)
 			m.sendTxn(o, out)
 			return
@@ -497,7 +497,7 @@ func (m *Machine) setlk(o *op, out *Output) {
 			m.weaken(o, fl, out)
 		}
 		switch {
-		case errors.Is(err, meta.ErrLocked) && fl.weakens(&o.req):
+		case errors.Is(err, meta.ErrLocked) && fl.weakens(&o.req) && lockMode(o.req.Lock.Type) != meta.LockExclusive:
 			// Another session took the key the owners' other locks need: this one's was freed
 			// by its fence, which loses those locks, but an unlock always lets go and a
 			// downgrade always weakens.
@@ -516,7 +516,7 @@ func (m *Machine) setlk(o *op, out *Output) {
 		case err != nil:
 			m.fail(o, EIO, out)
 		default:
-			o.step = 2
+			o.step, fl.foreign = 2, true
 			if o.lmode == 0 {
 				m.sent(o, trace.FileFree, fl.ino, 0, 0)
 			}
