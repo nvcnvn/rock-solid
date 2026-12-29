@@ -641,6 +641,8 @@ sessions/neg-answer-on-commit.cfg	8
 sessions/neg-late-unlock.cfg	2
 sessions/neg-window-per-run.cfg	2
 voldel/ci-restore.cfg	540
+voldel/ci-restore-doubt.cfg	5
+voldel/ci-restore-doubt-alone.cfg	5
 voldel/ci-restore-faults.cfg	401
 voldel/ci-restore-old.cfg	67
 voldel/ci-restore-purge.cfg	100
