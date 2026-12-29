@@ -54,6 +54,12 @@ const Told = 1<<64 - 1
 // it no second time. A release that knows no such entry takes it for one of a handle that is not there.
 const Heard = 1<<64 - 2
 
+// Doubtful is what a successor takes of ls, losses that may be an earlier state's: one told already may be told again,
+// where a Told or a Heard of then would hide the loss of a write since.
+func Doubtful(ls []Unreported) []Unreported {
+	return slices.DeleteFunc(ls, func(l Unreported) bool { return l.Fh == Told || l.Fh == Heard })
+}
+
 // MaxUnreported bounds the files whose losses wait for an FSYNC, the oldest let go of first: a
 // deleted file's waits for ever.
 const MaxUnreported = 1 << 16

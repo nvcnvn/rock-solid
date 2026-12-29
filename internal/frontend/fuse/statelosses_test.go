@@ -33,11 +33,11 @@ func TestReadStateKeepsTheLossesNoFsyncReported(t *testing.T) {
 		for slot := range int64(2) {
 			fd := tempState(t)
 			longer := State{Seq: uint64(slot), Session: 7, Handles: make([]fsclient.Handle, 5), Unreported: many}
-			if err := pwriteState(fd, AppendState(nil, &longer), slot*stateSlot, true); err != nil {
+			if err := pwriteState(fd, AppendState(nil, &longer), slot*stateSlot); err != nil {
 				t.Fatal(err)
 			}
 			st.Seq, st.Session = 4+uint64(slot), 7
-			if err := pwriteState(fd, AppendState(nil, &st), slot*stateSlot, len(st.Unreported) > 0); err != nil {
+			if err := pwriteState(fd, AppendState(nil, &st), slot*stateSlot); err != nil {
 				t.Fatal(err)
 			}
 			got, err := ReadState(fd)
@@ -58,7 +58,7 @@ func TestACutStateWriteForgetsNoLoss(t *testing.T) {
 	state := int(stateEnd(b)) + 4
 	for cut := range len(b) + 1 {
 		fd := tempState(t)
-		if err := pwriteState(fd, AppendState(nil, &older), 0, true); err != nil {
+		if err := pwriteState(fd, AppendState(nil, &older), 0); err != nil {
 			t.Fatal(err)
 		}
 		tail := min(cut, len(b)-state)
@@ -93,7 +93,7 @@ func TestAnAdoptingDaemonWritesTheLossesOn(t *testing.T) {
 	o, _ := fsclient.Negotiate(&in)
 	st := State{Seq: 4, Session: 7, Params: fuseproto.Params{Kernel: in, Daemon: o}, Unreported: []fsclient.Unreported{{Ino: 9}}}
 	state := tempState(t)
-	if err := pwriteState(state, AppendState(nil, &st), 0, true); err != nil {
+	if err := pwriteState(state, AppendState(nil, &st), 0); err != nil {
 		t.Fatal(err)
 	}
 	d := New(Config{Volume: 1, Pool: 1, Inc: 1})
