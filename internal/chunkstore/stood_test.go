@@ -47,6 +47,9 @@ func TestTheIndexKeepsThatTheDiskStoodStillUntilEachPGDecides(t *testing.T) {
 	says("a half of PG 1 decided", 4, false, false, false, true)
 	apply(8, disklog.StoodEntry())
 	says("after another restore", 4, true, true, true, true)
+	if new(Store).Stood(testPool, 0, 1) {
+		t.Error("a store that serves nothing yet says its node stood still")
+	}
 }
 
 // A disk in doubt whose log refused the record at first, or that took a checkpoint and restarted, or whose pool splits, still says so, and its PG
