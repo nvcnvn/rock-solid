@@ -29,7 +29,7 @@ const outOfServiceTaint = "node.kubernetes.io/out-of-service"
 
 const nodeUsage = `usage:
   rock-solid node safe-to-stop <node> [-o text|json]                         whether the node may stop, from the facts
-  rock-solid node maintenance <node> -for <duration>|-end [-force] -ctl node=host:port,...  mark a node's disks in maintenance
+  rock-solid node maintenance <node> -for <duration>|-end [-force] -ctl node=host:port,...  mark a node's disks, or its control-plane voter with none, in maintenance
   rock-solid node refill <node> -ctl node=host:port,...                     refill a down node's members now
   rock-solid node hold <node> -for <duration>|-end -ctl node=host:port,...  hold a down node's refills
   rock-solid node out-of-service <node> [-end] -ctl node=host:port,...      let Kubernetes move a down node's pods

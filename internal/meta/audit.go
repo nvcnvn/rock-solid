@@ -87,6 +87,11 @@ func (c *Control) unaudit(a *Admin) {
 	}
 }
 
+// auditing reports whether the audit entry of command a is staged.
+func (c *Control) auditing(a *Admin) bool {
+	return slices.ContainsFunc(c.audits, func(w auditWait) bool { return sameAdmin(&w.a, a) })
+}
+
 func sameAdmin(a, b *Admin) bool {
 	return a.Op == b.Op && a.Disk == b.Disk && a.Pool == b.Pool && a.PG == b.PG && a.Interval == b.Interval && a.Node == b.Node && a.End == b.End && slices.Equal(a.Disks, b.Disks) && a.Audit == b.Audit
 }

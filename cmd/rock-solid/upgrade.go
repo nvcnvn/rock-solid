@@ -121,15 +121,9 @@ func (w *walk) plan(st *ops.Status, done []uint32) []ops.NodeStatus {
 	if i := slices.IndexFunc(st.Groups, func(g ops.GroupStatus) bool { return g.Control }); i >= 0 {
 		leader = leaderNode(st.Groups[i])
 	}
-	var voters []uint32
 	var ns []ops.NodeStatus
-	if i := slices.IndexFunc(st.Groups, func(g ops.GroupStatus) bool { return g.Control }); i >= 0 {
-		for _, v := range st.Groups[i].Voters {
-			voters = append(voters, v.Node)
-		}
-	}
 	for _, n := range st.Nodes {
-		if n.Mark == "" && len(n.Devices) == 0 && !slices.Contains(voters, n.Node) {
+		if n.Mark == "" && len(n.Devices) == 0 && !ctlVoter(st, n.Node) {
 			continue
 		}
 		if n.Node != 0 && !slices.Contains(w.skip, n.Node) && !slices.Contains(done, n.Node) {
@@ -146,6 +140,13 @@ func (w *walk) plan(st *ops.Status, done []uint32) []ops.NodeStatus {
 		return int(a.Node) - int(b.Node)
 	})
 	return ns
+}
+
+// ctlVoter reports whether st names node a voter of the control-plane group.
+func ctlVoter(st *ops.Status, node uint32) bool {
+	return slices.ContainsFunc(st.Groups, func(g ops.GroupStatus) bool {
+		return g.Control && slices.ContainsFunc(g.Voters, func(v ops.Voter) bool { return v.Node == node })
+	})
 }
 
 func nodeNames(ids []uint32) string {
@@ -272,7 +273,7 @@ func (w *walk) node(st *ops.Status, runs map[uint32]uint64, n ops.NodeStatus) er
 		return fmt.Errorf("%s is not safe to stop: %s; the walk stops here, and rock-solid upgrade --resume continues it", ops.NodeName(n.Node), strings.Join(stop.Reasons, "; "))
 	}
 	end := w.now().Add(w.limit)
-	marked := n.Mark != ""
+	marked := n.Mark != "" || ctlVoter(st, n.Node)
 	if marked {
 		if err := w.mark(n.Node, false); err != nil {
 			return fmt.Errorf("the maintenance mark on %s: %w", ops.NodeName(n.Node), err)

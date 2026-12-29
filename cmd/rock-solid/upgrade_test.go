@@ -19,7 +19,7 @@ import (
 // upgradeCluster is a cluster a walk reads and restarts: a restarted node answers no read for a
 // seeded few, under a new run after, and status reads Degraded for a seeded few more, as does a
 // restarted client pod, which runs again after a seeded few reads. Node 4 holds no disk, so the
-// cluster map names it with no mark; it is a control-plane voter.
+// cluster map names it with no mark; it is a control-plane voter, whose mark the leader alone holds.
 type upgradeCluster struct {
 	t                  *testing.T
 	rng                *rand.Rand
@@ -88,7 +88,7 @@ func (c *upgradeCluster) walk() *walk {
 			if !c.healthyAfter {
 				c.t.Fatalf("node %d restarted before status read Healthy with node %d back", n.Node, c.restarted[len(c.restarted)-1])
 			}
-			if want := n.Node; n.Mark != "" && c.marked != want || n.Mark == "" && c.marked != 0 {
+			if want := n.Node; want <= 4 && c.marked != want || want > 4 && c.marked != 0 {
 				c.t.Fatalf("node %d restarted under the mark of node %d", n.Node, c.marked)
 			}
 			c.restarted = append(c.restarted, n.Node)
@@ -160,7 +160,7 @@ func TestUpgradeTakesTheNextNodeOnlyWhenHealthy(t *testing.T) {
 			if err := c.walk().run(); err != nil {
 				t.Fatal(err)
 			}
-			want := []string{"mark 2", "restart 2", "end 2", "mark 3", "restart 3", "end 3", "restart 4", "mark 1", "restart 1", "end 1",
+			want := []string{"mark 2", "restart 2", "end 2", "mark 3", "restart 3", "end 3", "mark 4", "restart 4", "end 4", "mark 1", "restart 1", "end 1",
 				"rock-solid-mounter worker-a", "rock-solid-csi-node worker-a", "rock-solid-mounter worker-b", "rock-solid-csi-node worker-b"}
 			if !slices.Equal(c.events, want) || len(c.state.Rolled) != 0 {
 				t.Fatalf("seed %d: events %q, left %+v", seed, c.events, c.state)

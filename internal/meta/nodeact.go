@@ -6,6 +6,8 @@ import (
 	"fmt"
 	"math"
 	"slices"
+	"strconv"
+	"strings"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -43,6 +45,52 @@ type diskMark struct {
 	hold  bool
 	away  bool
 	until core.Tick
+}
+
+// voterMark is an operator's maintenance mark on a control-plane voter whose node has no disk, until a time on the
+// leader's clock or the voter's return: away is set once it was silent for node_down_after.
+type voterMark struct {
+	node  uint32
+	away  bool
+	until core.Tick
+}
+
+// diskless reports whether node holds a voter of the control-plane group and no disk.
+func (c *Control) diskless(node uint32) bool {
+	return len(c.smap.Groups) > 0 && slices.ContainsFunc(c.smap.Groups[0].Voters, func(v Replica) bool { return v.Node == node }) && len(c.nodeDisks(node)) == 0
+}
+
+// markVoter is Maintenance for a control-plane voter on a node with no disk.
+func (c *Control) markVoter(now core.Tick, node uint32, d core.Tick, end bool) error {
+	if !end {
+		if !c.voterHeard(node) {
+			return ErrNodeNotUp
+		}
+		if err := c.majorityLost(node); err != nil {
+			return err
+		}
+	}
+	c.voterMarks = slices.DeleteFunc(c.voterMarks, func(m voterMark) bool { return m.node == node })
+	if !end {
+		c.voterMarks = append(c.voterMarks, voterMark{node: node, until: now + d})
+	}
+	return nil
+}
+
+// votersMark reports whether a, once taken, marks a control-plane voter on a node with no disk.
+func votersMark(a *Admin) bool { return a.Op == AdminMaintenance && a.reset }
+
+func (c *Control) voterHeard(node uint32) bool {
+	return slices.ContainsFunc(c.voters, func(v nodeState) bool { return v.id == node })
+}
+
+// expireVoters ends each voter's mark due at now or whose voter was silent under it and is heard again.
+func (c *Control) expireVoters(now core.Tick) {
+	c.voterMarks = slices.DeleteFunc(c.voterMarks, func(m voterMark) bool { return m.until <= now || m.away && c.voterHeard(m.node) })
+	for i := range c.voterMarks {
+		m := &c.voterMarks[i]
+		m.away = m.away || !c.voterHeard(m.node)
+	}
 }
 
 // marked is when disk id's maintenance mark, or with hold its hold, ends, false for none.
@@ -94,6 +142,7 @@ func (c *Control) expire(now core.Tick) {
 		}
 	}
 	c.refills = slices.DeleteFunc(c.refills, func(id uint32) bool { m, _ := c.det.Mark(id); return m != chunkstore.MarkDown })
+	c.expireVoters(now)
 }
 
 // nodeDisks is each disk of node the record holds and whose log is not gone.
@@ -110,12 +159,16 @@ func (c *Control) nodeDisks(node uint32) []uint32 {
 // Maintenance takes an operator's maintenance mark at now on every disk of node for d, or with end
 // ends it, which the next Step commits: the node's members are marked in maintenance whatever the
 // detector says until the mark ends, at its time or once the node is back after node_down_after of
-// silence, then up if the detector has them up and down from the end otherwise. ErrUnknownNode for a node with no disk; ErrNodeNotUp while a disk of it not in
+// silence, then up if the detector has them up and down from the end otherwise. A control-plane voter on a node with no
+// disk takes a mark of this lead alone. ErrUnknownNode for any other node with no disk; ErrNodeNotUp while a disk of it not in
 // maintenance is down; ErrGroupMajority when a metadata group with a voter on it would keep no
 // majority of up voters without it; ErrLastCleanCopy, unless force, when a PG may hold a chunk's
 // last clean copy on it. An end of no mark passes, so an operator may repeat it.
 func (c *Control) Maintenance(now core.Tick, node uint32, d core.Tick, end, force bool) error {
 	c.begin(now)
+	if c.diskless(node) {
+		return c.markVoter(now, node, d, end)
+	}
 	ids := c.nodeDisks(node)
 	if len(ids) == 0 {
 		return ErrUnknownNode
@@ -212,36 +265,61 @@ func (c *Control) majorityLost(node uint32) error {
 			return fmt.Errorf("%w: group %d is changing its voters", ErrGroupMajority, g.group)
 		}
 		on, up := false, 0
+		var marked []string
 		for _, v := range g.voters {
 			at := func(h host) bool { return h.group == g.group && h.id == v }
 			switch {
 			case slices.ContainsFunc(hosts, func(h host) bool { return at(h) && h.node == node }):
 				on = true
-			case slices.ContainsFunc(hosts, func(h host) bool { return at(h) && h.live && !c.maintained(h.node) }):
+			case slices.ContainsFunc(hosts, func(h host) bool {
+				if at(h) && c.maintained(h.node) {
+					marked = append(marked, "node "+strconv.Itoa(int(h.node)))
+					return true
+				}
+				return false
+			}):
+			case slices.ContainsFunc(hosts, func(h host) bool { return at(h) && h.live }):
 				up++
 			}
 		}
 		if on && up <= len(g.voters)/2 {
-			return fmt.Errorf("%w: group %d keeps %d of %d voters up", ErrGroupMajority, g.group, up, len(g.voters))
+			why := ""
+			if len(marked) > 0 {
+				why = ", with " + strings.Join(marked, ", ") + " in maintenance"
+			}
+			return fmt.Errorf("%w: group %d keeps %d of %d voters up%s", ErrGroupMajority, g.group, up, len(g.voters), why)
 		}
 	}
 	return nil
 }
 
-// maintained reports whether a disk of node is in maintenance.
+// maintained reports whether a disk of node, or its control-plane voter with no disk, is in maintenance.
 func (c *Control) maintained(node uint32) bool {
-	return slices.ContainsFunc(c.nodeDisks(node), func(id uint32) bool { _, ok := c.marked(id, false); return ok })
+	return slices.ContainsFunc(c.voterMarks, func(m voterMark) bool { return m.node == node }) ||
+		slices.ContainsFunc(c.nodeDisks(node), func(id uint32) bool { _, ok := c.marked(id, false); return ok })
 }
 
-// Maintained appends to dst each node with a disk the committed record holds in maintenance, in
-// rising order, once each.
+// Maintained appends to dst each node with a disk the committed record holds in maintenance, and each
+// of VotersMaintained, in rising order, once each.
 func (c *Control) Maintained(dst []uint32) []uint32 {
 	for i := range c.disks {
 		if d := &c.disks[i]; d.Maint && !slices.Contains(dst, d.Node) {
 			dst = append(dst, d.Node)
 		}
 	}
+	dst = c.VotersMaintained(dst)
 	slices.Sort(dst)
+	return dst
+}
+
+// VotersMaintained appends to dst the node of each control-plane voter with no disk whose maintenance
+// mark's audit entry, and any other of the node's, committed: a leader hands its leadership on under its mark, so it writes the entry first.
+func (c *Control) VotersMaintained(dst []uint32) []uint32 {
+	for _, m := range c.voterMarks {
+		if !slices.ContainsFunc(c.audits, func(w auditWait) bool { return w.a.Node == m.node }) {
+			dst = append(dst, m.node)
+		}
+	}
 	return dst
 }
 
@@ -344,14 +422,14 @@ func (c *Control) act(now core.Tick, a *Admin, disks []chunkstore.Disk) error {
 // back the marks, refills, staged out-of-service facts and down counts of the node's disks the action changed.
 func (c *Control) Preview(now core.Tick, a *Admin, disks []chunkstore.Disk) (chunkstore.Delta, error) {
 	c.begin(now)
-	marks, refills, outs := slices.Clone(c.marks), slices.Clone(c.refills), slices.Clone(c.outs)
+	marks, voters, refills, outs := slices.Clone(c.marks), slices.Clone(c.voterMarks), slices.Clone(c.refills), slices.Clone(c.outs)
 	ids := c.nodeDisks(a.Node)
 	since := make([]core.Tick, len(ids))
 	for i, id := range ids {
 		_, since[i] = c.det.Mark(id)
 	}
 	defer func() {
-		c.marks, c.refills, c.outs = marks, refills, outs
+		c.marks, c.voterMarks, c.refills, c.outs = marks, voters, refills, outs
 		for i, id := range ids {
 			c.det.SetDownSince(id, since[i])
 		}
@@ -558,8 +636,13 @@ func nodeAction(op AdminOp) bool {
 }
 
 // nodeSettled reports whether node action a has committed, and else whether the leader still
-// stages it: a maintenance mark or a hold as asked, a refill, or the out-of-service fact.
+// stages it: a maintenance mark or a hold as asked, a refill, or the out-of-service fact; for a
+// voter's mark, which nothing but its audit entry commits, that entry.
 func (c *Control) nodeSettled(a *Admin) (done, waits bool) {
+	if votersMark(a) {
+		waits = c.auditing(a)
+		return !waits, waits
+	}
 	if took(&c.ctlState, a, chunkstore.Pool{}) {
 		return true, false
 	}

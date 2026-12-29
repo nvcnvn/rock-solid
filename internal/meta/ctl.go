@@ -152,6 +152,8 @@ type Control struct {
 	now       core.Tick
 	marks     []diskMark
 	marksRead bool
+	// voterMarks are the maintenance marks of control-plane voters on nodes with no disk, which no record holds: they end with this lead.
+	voterMarks []voterMark
 	// outs are the out-of-service facts staged, audits the audit entries.
 	outs   []outFact
 	audits []auditWait

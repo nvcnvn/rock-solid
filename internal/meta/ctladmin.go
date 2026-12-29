@@ -327,6 +327,7 @@ func (h *CtlHost) admin(ctx *core.Context, ev *core.Event, request uint64, out *
 			}
 		}
 		if err = wrap(h.noDisk(c.act(ctx.Now, &w.a, c.AppendDisks(h.disks[:0])), w.a.Node), "node %d", w.a.Node); err == nil {
+			w.a.reset = w.a.Op == AdminMaintenance && c.diskless(w.a.Node)
 			c.Audit(&w.a, w.want, note)
 		}
 	default:
