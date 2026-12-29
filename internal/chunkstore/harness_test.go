@@ -769,6 +769,13 @@ func (h *harness) noteWrite(a *core.Action) {
 	h.records = append(h.records, rec)
 	h.noteSteps(segment, d.Entries)
 	if h.oracle != nil {
+		// A start's own first record says where its recovery ended, also if a crash leaves the start unfinished.
+		if len(rec.entries) == 0 {
+			if _, err := h.oracle.Recovered(rec.lsn - 1); err != nil {
+				h.recoverErr = err
+				return
+			}
+		}
 		if err := h.oracle.Written(rec.lsn, rec); err != nil {
 			h.t.Fatal(err)
 		}
@@ -950,17 +957,6 @@ func (h *harness) block(c core.ChunkID, b uint16, epoch uint64) []byte {
 		return make([]byte, core.BlockSize)
 	}
 	return h.disk.Read(e.BlockLBA(b), 1)
-}
-
-// actions counts the store's actions of a kind since mark, reads of blocks only.
-func (h *harness) actions(mark int, kind core.ActionKind) int {
-	n := 0
-	for _, a := range h.acts[mark:] {
-		if a.Kind == kind {
-			n++
-		}
-	}
-	return n
 }
 
 // logged lists the entries of the records written since mark that name chunk c, in log order.

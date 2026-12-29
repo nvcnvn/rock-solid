@@ -404,7 +404,7 @@ func TestAVoterRestartedWithDeadBlobsToReplayGoesOn(t *testing.T) {
 				h.fail(h.writeRecords(ctx), out)
 			})
 		}
-		for range 1 + n%11 {
+		for range 4 + n%11 {
 			token++
 			r.ask(0, token, &Txn{Ops: []Op{Put(attr(1, 2, 2+token%50), val)}})
 		}

@@ -91,7 +91,7 @@ func TestRecoverEmptyLog(t *testing.T) {
 		t.Fatalf("empty log recovered %+v", res)
 	}
 	h.put(disklog.Hot, h.chunkWrite(0, 0, 1, 1))
-	if d := h.eventsOf(disklog.Durable); len(d) != 1 || d[0].LSN != 1 {
+	if d := h.eventsOf(disklog.Durable); len(d) != 1 || h.view(d[0].LSN) != 1 {
 		t.Fatalf("first write after recovery: %+v", d)
 	}
 	h.close()
@@ -166,7 +166,7 @@ func TestRecoverExactlyFullSegment(t *testing.T) {
 	}
 	n.live = h.reopen().index
 	h.put(disklog.Hot, h.chunkWrite(21, 0, 2, 22))
-	if d := h.eventsOf(disklog.Durable); len(d) != 1 || d[0].LSN != 22 || d[0].Segment != 2 {
+	if d := h.eventsOf(disklog.Durable); len(d) != 1 || h.view(d[0].LSN) != 22 || d[0].Segment != 2 {
 		t.Fatalf("record 22: %+v", d)
 	}
 	for i := range 8 {
@@ -201,7 +201,7 @@ func TestRecoverCrashInTheRoundThatOpensASegment(t *testing.T) {
 				last = 22
 			}
 			h.wantLSNs(res, lsnRange(1, last))
-			if record && !header && startsRecord(h.read(129, 1)) {
+			if d, err := h.headerAt(129); record && !header && err == nil && len(d.Entries) > 0 {
 				t.Fatal("the record of a segment whose header never landed was not dropped")
 			}
 			wantUsage := []disklog.SegmentUsage{{Segment: 1, State: disklog.SegmentUsed, Live: 42, Newest: 21}}
@@ -211,17 +211,13 @@ func TestRecoverCrashInTheRoundThatOpensASegment(t *testing.T) {
 					wantUsage[1].Live, wantUsage[1].Newest = 2, 22
 				}
 			}
-			if got := disklog.SegmentUsageOf(h.log); !slices.Equal(got, wantUsage) {
+			if got := disklog.SegmentUsageOf(h.log); !h.sameUsage(got, wantUsage) {
 				t.Fatalf("header %v, record %v: usage %+v, want %+v", header, record, got, wantUsage)
 			}
 			n.live = res.index
 			h.put(disklog.Hot, h.chunkWrite(30, 0, 1, 99))
-			wantSeq := uint64(2)
-			if record && !header {
-				wantSeq = 3
-			}
-			if sh := h.segmentHeader(2); sh.Seq != wantSeq {
-				t.Fatalf("header %v, record %v: segment 2 has seq %d, want %d", header, record, sh.Seq, wantSeq)
+			if sh := h.segmentHeader(2); (sh.Seq == 2) != (header && record) {
+				t.Fatalf("header %v, record %v: segment 2 has seq %d, want 2 where its round landed whole, and another where the segment is opened anew", header, record, sh.Seq)
 			}
 			res = h.reopen()
 			h.wantLSNs(res, lsnRange(1, last+1))
@@ -246,7 +242,7 @@ func TestRecoverTornRecordLeftInTheOtherStream(t *testing.T) {
 	}
 	n.live = res.index
 	h.put(disklog.Hot, h.chunkWrite(5, 0, 1, 5))
-	if d := h.eventsOf(disklog.Durable); len(d) != 1 || d[0].LSN != 3 || d[0].Segment != 1 {
+	if d := h.eventsOf(disklog.Durable); len(d) != 1 || h.view(d[0].LSN) != 3 || d[0].Segment != 1 {
 		t.Fatalf("next hot write: %+v", d)
 	}
 	res = h.reopen()
@@ -298,7 +294,7 @@ func TestRecoverManySegmentsEveryLane(t *testing.T) {
 	if n.checkpoints == 0 {
 		t.Fatal("no checkpoint ran")
 	}
-	durable := h.log.DurableLSN()
+	durable := h.acked()
 	if last := h.eventsOf(disklog.Durable); last[len(last)-1].Segment < 20 {
 		t.Fatalf("200 writes reached only segment %d", last[len(last)-1].Segment)
 	}
@@ -369,7 +365,7 @@ func TestRecoverManifestInPieces(t *testing.T) {
 		h.put(disklog.Hot, h.chunkWrite(uint32(i), 0, 1, uint64(i+1)))
 	}
 	begin := func(carried []disklog.BlobRef, runs int) {
-		if err := h.log.BeginCheckpoint([]disklog.CheckpointIndex{{Owner: runOwner, ReplayLSN: h.log.DurableLSN(), Runs: carried}}); err != nil {
+		if err := h.log.BeginCheckpoint([]disklog.CheckpointIndex{{Owner: runOwner, ReplayLSN: h.acked(), Runs: carried}}); err != nil {
 			t.Fatal(err)
 		}
 		for i := range runs {
@@ -412,7 +408,7 @@ func TestRecoverManifestInPieces(t *testing.T) {
 	for i := range 40 {
 		h.put(disklog.Hot, h.chunkWrite(uint32(10+i), 0, 1, uint64(10+i)))
 	}
-	durable := h.log.DurableLSN()
+	durable := h.acked()
 	res := wantLoaded("snapshot", first, written)
 	h.wantLSNs(res, lsnRange(written.Indexes[0].ReplayLSN+1, durable))
 
@@ -484,8 +480,8 @@ func TestRecoverReportsWhatIsLeftToReplay(t *testing.T) {
 	h.put(disklog.Hot, h.chunkWrite(0, 0, 3, 1))
 	h.put(disklog.Hot, h.chunkWrite(1, 0, 3, 2))
 	h.reopen()
-	if !h.log.CheckpointDue() || h.log.ReplayBytes() != 8*core.BlockSize {
-		t.Fatalf("after recovery: due %v with %d bytes to replay, want 8 blocks", h.log.CheckpointDue(), h.log.ReplayBytes())
+	if !h.log.CheckpointDue() || h.log.ReplayBytes() != 9*core.BlockSize {
+		t.Fatalf("after recovery: due %v with %d bytes to replay, want 8 blocks and the start's own", h.log.CheckpointDue(), h.log.ReplayBytes())
 	}
 }
 
@@ -551,8 +547,9 @@ func TestRecoverRejectsAnImplausibleHeaderLength(t *testing.T) {
 	}
 }
 
-func TestRecoverReportsADuplicateLSN(t *testing.T) {
-	cfg := testConfig(0)
+// An older release's start gives LSN 23 out again: of two records of it, the log's is the one that knows LSN 22 to be durable.
+func TestRecoverTakesTheRecordOfAnLSNThatKnowsMoreDurable(t *testing.T) {
+	cfg := older(testConfig(0))
 	cfg.CommitDepth = 2
 	h := formatted(t, gib, cfg)
 	h.twoBlockWrites(21)
@@ -568,19 +565,55 @@ func TestRecoverReportsADuplicateLSN(t *testing.T) {
 	if sh := h.segmentHeader(2); sh.Seq != 2 {
 		t.Fatalf("segment 2 reopened with seq %d", sh.Seq)
 	}
-	wantCorrupt(t, h.recover(disklog.ModeOpen), 23)
+	res := h.reopen()
+	if h.wantLSNs(res, lsnRange(1, 23)); res.holds(31) || !res.holds(33) {
+		t.Fatalf("%v; want the write acknowledged, not the dropped one of its LSN", res)
+	}
 }
 
+// Behind the last record, one of its LSN that knows as much durable is corruption. One that knows less is a round an earlier start did not see, which counts as lost.
+// An empty one held nothing. One that knows more is corruption too: no log writes that there, and nothing says which record is the log's.
 func TestRecoverReportsADuplicateLSNInOneStream(t *testing.T) {
-	h := formatted(t, gib, testConfig(0))
+	cfg := testConfig(0)
+	cfg.CommitDepth = 2
+	h := formatted(t, gib, cfg)
+	h.byLog = true
+	h.reopen()
+	own := h.log.DurableLSN() // an empty record
 	h.twoBlockWrites(4)
 	durable := h.eventsOf(disklog.Durable)
-	second, last := durable[1], durable[3]
-	img := h.read(second.LBA, 3)
-	binary.LittleEndian.PutUint32(img[12:], last.Block+3)
-	disklog.FixRecordCRC(img)
-	h.disk.Put(last.LBA+3, img)
-	wantCorrupt(t, h.recover(disklog.ModeOpen), 2)
+	last := durable[3]
+	empty := core.LBA(0)
+	for _, ev := range h.reopen().raw {
+		if ev.LSN == own {
+			empty = ev.LBA
+		}
+	}
+	put := func(from, to core.LBA, lsn, names uint64) {
+		img := h.read(from, 3)
+		binary.LittleEndian.PutUint32(img[12:], last.Block+uint32(to-last.LBA))
+		binary.LittleEndian.PutUint64(img[32:], lsn)
+		binary.LittleEndian.PutUint64(img[48:], names)
+		disklog.FixRecordCRC(img)
+		h.disk.Put(to, img)
+	}
+	behind := func(from core.LBA, lsn, names uint64) *recovered {
+		put(from, last.LBA+3, lsn, names)
+		h.unbegun = true
+		return h.recover(disklog.ModeOpen)
+	}
+	n := last.LSN
+	wantCorrupt(t, behind(last.LBA, n, n-1), n)
+	if res := behind(empty, n, n-2); res.err != nil || res.durable != n || len(res.outranked) > 0 {
+		t.Errorf("an empty record that knows less is no loss: %v", res)
+	}
+	res := behind(durable[1].LBA, n-2, n-3)
+	h.wantLSNs(res, lsnRange(1, n))
+	if !slices.Equal(lsnsOf(res.outranked), []uint64{n - 2}) {
+		t.Errorf("records %v count as lost, want %d", lsnsOf(res.outranked), n-2)
+	}
+	put(last.LBA, last.LBA, n, n-2)
+	wantCorrupt(t, behind(last.LBA, n, n-1), n)
 }
 
 func TestRecoverRefusesToDropADurableManifest(t *testing.T) {
@@ -730,9 +763,9 @@ func TestRecoverAfterAFailedWrite(t *testing.T) {
 				res := h.reopen()
 				h.wantLSNs(res, lsnRange(1, 3))
 				h.wantModel("index", res.index, n.live)
-				h.wantNoRecordIn(74, 3)
+				h.wantNoRecordIn(75, 2) // The start's first record is at 74.
 				h.put(disklog.Hot, h.chunkWrite(9, 0, 1, 9))
-				if d := h.eventsOf(disklog.Durable); len(d) != 1 || d[0].LSN != 4 {
+				if d := h.eventsOf(disklog.Durable); len(d) != 1 || h.view(d[0].LSN) != 4 {
 					t.Fatalf("next write after recovery: %+v", d)
 				}
 				res = h.reopen()
@@ -943,11 +976,11 @@ func TestRecoverEndsTheLogOnlyWhereNoLaterHeaderNamesItDurable(t *testing.T) {
 			last := c.lsns[len(c.lsns)-1]
 			h.put(disklog.Hot, h.chunkWrite(9, 0, 1, 9))
 			d := h.eventsOf(disklog.Durable)
-			if len(d) != 1 || d[0].LSN != last+1 {
+			if len(d) != 1 || h.view(d[0].LSN) != last+1 {
 				t.Fatalf("next write after recovering LSN %d: %+v", last, d)
 			}
-			if got := h.record(d[0]).Record.Durable; got != last {
-				t.Fatalf("LSN %d names %d durable, want the recovered %d", d[0].LSN, got, last)
+			if got := h.record(d[0]).Record.Durable; got != last+1 {
+				t.Fatalf("LSN %d names %d durable, want %d, the start's first record", d[0].LSN, got, last+1)
 			}
 		})
 	}

@@ -510,7 +510,7 @@ type headerlessMark struct {
 }
 
 // heldMarks keeps the segments holding a mark past the manifest's replay floor, a hole replay
-// passed as a lost record, or that record itself where another hole passed for it, from the cleaner until a checkpoint
+// passed as a lost record, or that record itself where another hole passed for it, or an outranked one, from the cleaner until a checkpoint
 // taken after this restart: a replay before then must find the mark or the hole again, and only the record's own header
 // says what was lost. A slot segment a round in flight opened again,
 // which recovery frees, it lists as used and empty instead, so that no lane or slot takes it before then.
@@ -548,6 +548,13 @@ func (r *Recovery) heldMarks(l *Log) markState {
 			l.free[s/64] &^= 1 << (s % 64)
 			l.usage[s], l.streams[s] = SegmentUsage{State: SegmentUsed}, streamOfLane(r.segs[s].lane)
 		}
+	}
+	for i, s := range r.outrankedIn {
+		h := markHold{segment: s, until: r.durable + 1}
+		if next, _ := r.keptEnd(s); next == 1 && r.segs[s].live == 0 {
+			h.outranked = r.outranked[i].LSN
+		}
+		held.holds = append(held.holds, h)
 	}
 	return held
 }

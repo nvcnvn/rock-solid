@@ -335,6 +335,42 @@ func (l *Log) Cleanable(segment uint32) bool {
 type markHold struct {
 	segment uint32
 	until   uint64
+	// outranked is the LSN of the outranked record it is for, in a segment with no record of the log, else 0.
+	outranked uint64
+}
+
+// usageRows is the segment usage table as of the durable LSN, of a manifest that replays from floor: every segment that is not free. It has
+// the next edit take each segment an outranked record holds, whose row turns free with the floor.
+func (l *Log) usageRows(floor uint64) []SegmentUsage {
+	var rows []SegmentUsage
+	for _, h := range l.marks.holds {
+		if h.outranked != 0 {
+			l.changed[h.segment/64] |= 1 << (h.segment % 64)
+		}
+	}
+	for s := range l.usage {
+		if u := l.usageRow(uint32(s), floor); u.State != SegmentFree {
+			rows = append(rows, u)
+		}
+	}
+	return rows
+}
+
+// usageRow is segment s's row in the table of a manifest that replays from floor. A segment that outranked records alone hold is free once floor has passed
+// them, though none may open it yet: listed as used, a later start would replay its lane from there, past what was written in the segment before while
+// one misread its header.
+func (l *Log) usageRow(s uint32, floor uint64) SegmentUsage {
+	u, last := l.usage[s], uint64(0)
+	for _, h := range l.marks.holds {
+		if h.segment == s && u.Newest < h.until {
+			last = max(last, h.outranked)
+		}
+	}
+	if last != 0 && last <= floor {
+		u = SegmentUsage{}
+	}
+	u.Segment = s
+	return u
 }
 
 // markState is what recovery leaves the log of the doubt marks and lost records' holes it found: their holds, and

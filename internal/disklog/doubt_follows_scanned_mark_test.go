@@ -45,6 +45,7 @@ func TestARecordWithinCommitDepthAfterAMarkUnderALostHeaderIsInDoubt(t *testing.
 			h.stepWrites()
 			h.crashLanding(lbas...)
 			l1 := h.read(l1Header, 1)
+			h.unbegun = true
 			if res := h.reopen(); len(res.doubted) != 2 {
 				t.Fatalf("first restart: %d writes in doubt, want 2: %+v", len(res.doubted), res.doubted)
 			}
@@ -54,6 +55,7 @@ func TestARecordWithinCommitDepthAfterAMarkUnderALostHeaderIsInDoubt(t *testing.
 				}
 			}
 			h.disk.Put(l1Header, l1)
+			h.unbegun = false
 			if c.lost {
 				h.disk.Put(h.geo.LBA(lSeg, 0), make([]byte, core.BlockSize))
 			}
@@ -106,11 +108,12 @@ func pendingWriteLBAs(h *harness, skip ...core.LBA) []core.LBA {
 // header lost. L+2' lies within commit_depth after L's mark, L+3' beyond it but after L+2'. With S's header intact
 // the lane passes L's mark and replay puts both in doubt; with it lost the scan finds the mark after replay, and
 // the end of replay must put both in doubt too, L+3' as a record dropped after one in doubt.
+// The restart is an older release's: the first record of one now goes behind the mark, in its lane, and settles it.
 func TestARecordDroppedAfterOneInDoubtIsInDoubtBeyondCommitDepthOfAMarkUnderALostHeader(t *testing.T) {
 	for _, c := range []struct{ lost, blob bool }{{false, false}, {true, false}, {false, true}, {true, true}} {
 		lost := c.lost
 		t.Run(fmt.Sprintf("header lost %v, L+2' a blob %v", c.lost, c.blob), func(t *testing.T) {
-			cfg := testConfig(0)
+			cfg := older(testConfig(0))
 			cfg.CommitDepth = 3
 			h := slotHarness(t, 4096, 8, cfg)
 			h.submit(disklog.Cold, h.write(3, 1, 3))

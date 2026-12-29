@@ -194,8 +194,8 @@ func TestCrashOrderReusedBeforeNamed(t *testing.T) {
 	st.h.settle()
 	newest := st.usage().Newest
 	st.crash(none)
-	if u := st.usage(); u.State != disklog.SegmentUsed || u.Newest != newest {
-		t.Fatalf("segment %d is %+v, want used with newest LSN %d from its new records", st.s, u, newest)
+	if u := st.usage(); u.State != disklog.SegmentUsed || u.Newest != newest && u.Newest != newest+1 {
+		t.Fatalf("segment %d is %+v, want used with newest LSN %d from its new records, or the start's own behind it", st.s, u, newest)
 	}
 }
 

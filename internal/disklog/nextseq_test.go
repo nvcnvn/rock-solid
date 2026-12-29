@@ -204,7 +204,7 @@ func TestRecoverRecordUnderAStaleHeaderIsErased(t *testing.T) {
 			h, _, _, _ = usedLog(t)
 		}
 		stray := maxSeq(h) + 1
-		durable := h.log.DurableLSN()
+		durable := h.acked()
 		recordAt(h, 1, stray, durable+1)
 		res := h.reopen()
 		if res.durable != durable || res.erased != 1 || startsRecord(h.read(h.geo.LBA(1, 1), 1)) {
@@ -237,7 +237,7 @@ func TestRecoverReusedSegmentRowComesFromReplay(t *testing.T) {
 	}
 	usage := disklog.ChunkUsageOf(h.log)
 	res := h.reopen()
-	if got := disklog.ChunkUsageOf(h.log); !slices.Equal(got, usage) {
+	if got := disklog.ChunkUsageOf(h.log); !h.sameUsage(got, usage) {
 		t.Fatalf("usage after recovery %+v, before %+v", got, usage)
 	}
 	if row, _ := usageRow(h, 1); row.Newest <= res.loaded.BaseLSN {
@@ -256,7 +256,7 @@ func TestRecoverIgnoresAnOldRecordAtBlock1(t *testing.T) {
 	durable := h.log.DurableLSN()
 	recordAt(h, 1, maxSeq(h)+1, durable+1)
 	res = h.reopen()
-	if !h.readsInside(res.trace, 1) || res.erased != 1 || res.durable != durable {
-		t.Fatalf("a record at NextSeq or more under a zeroed header: read in full %v, %d erased, durable %d", h.readsInside(res.trace, 1), res.erased, res.durable)
+	if !h.readsInside(res.trace, 1) || res.erased != 1 || res.opened != durable {
+		t.Fatalf("a record at NextSeq or more under a zeroed header: read in full %v, %d erased, durable %d", h.readsInside(res.trace, 1), res.erased, res.opened)
 	}
 }

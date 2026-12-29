@@ -23,12 +23,12 @@ func (h *harness) flipHeader(lsn uint64, flips ...flip) {
 // putTo writes one-block rounds to stream s up to LSN lsn.
 func (h *harness) putTo(lsn uint64, s disklog.Stream) {
 	h.t.Helper()
-	for l := h.log.DurableLSN() + 1; l <= lsn; l++ {
+	for l := h.acked() + 1; l <= lsn; l++ {
 		h.put(s, h.chunkWrite(uint32(l%6), 0, 1, l))
 	}
 }
 
-// LSN 6's header had its LSN field rot and was reported lost at an earlier start. LSN 14, acknowledged and the last, has
+// LSN 6's header had its LSN field rot and was reported lost at an earlier start, whose first record took LSN 7. LSN 14, acknowledged and the last, has
 // one bit of its LSN field rot, so that it reads 6, alone or beside another field. LSN 6's header checks as its own, and
 // both are lost, whichever lane each lies in.
 func TestALastHeaderReadingAnEarlierLostLSNIsLost(t *testing.T) {
@@ -42,11 +42,11 @@ func TestALastHeaderReadingAnEarlierLostLSNIsLost(t *testing.T) {
 			if res := h.reopen(); res.durable != 6 || res.lost != 6 {
 				t.Fatalf("start 1: durable %d, lost %d; want 6 and 6", res.durable, res.lost)
 			}
-			h.putTo(13, six)
-			h.putTo(14, disklog.Hot+disklog.Cold-six)
+			h.putTo(12, six)
+			h.putTo(13, disklog.Hot+disklog.Cold-six)
 			h.flipHeader(14, flips...)
 			h.crashLanding()
-			h.wantLost(14, 6, 14)
+			h.wantLost(13, 6, 13)
 		}
 	}
 }
@@ -100,7 +100,7 @@ func TestAnOldRottenHeaderBehindACheckpointIsNoLoss(t *testing.T) {
 				h.put(disklog.Hot, h.chunkWrite(3, 0, 250, 6))
 				h.put(disklog.Hot, h.chunkWrite(4, 0, 250, 7))
 				h.putTo(end, disklog.Hot)
-				end := h.log.DurableLSN()
+				end := h.acked()
 				h.flipHeader(2, tc.flips(end+1)...)
 				h.crashLanding()
 				res := h.recover(disklog.ModeOpen)

@@ -363,8 +363,8 @@ func crashCycle(t *testing.T, h *harness, w *workload, r *core.Rand, seed uint64
 			}
 			h.disk.CrashRandom(r)
 			h.recoverStore(disklog.ModeOpen)
-			if h.recoveredLSN != found {
-				t.Fatalf("seed %d cycle %d: recovered to LSN %d, the crashed recovery found %d", seed, cycle, h.recoveredLSN, found)
+			if h.recoveredLSN != found+1 {
+				t.Fatalf("seed %d cycle %d: recovered to LSN %d with the start's own record, the crashed recovery found %d", seed, cycle, h.recoveredLSN, found)
 			}
 		} else {
 			h.recoverStore(disklog.ModeOpen)

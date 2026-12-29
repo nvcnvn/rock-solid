@@ -454,7 +454,7 @@ func (h *harness) recoveredNewest() {
 	durable := h.s.Log().DurableLSN()
 	for i := range h.records {
 		r := &h.records[i]
-		r.lost = r.lost || r.lsn > durable
+		r.lost = r.lost || r.lsn > durable || h.recAt[r.lsn] != i // A start's own record takes the LSN of a round it dropped.
 		if seq, ok := h.seqOf[r.segment]; ok && seq == r.seq && !r.lost {
 			h.newestIn[r.segment] = max(h.newestIn[r.segment], r.lsn)
 		}

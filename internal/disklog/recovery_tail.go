@@ -59,6 +59,7 @@ type laneScan struct {
 	pos       uint32
 	searching bool
 	lastLSN   uint64
+	known     uint64 // what the record of lastLSN proves durable
 	done      bool
 	hasHead   bool
 	head      DecodedRecord
@@ -73,6 +74,8 @@ type laneScan struct {
 	reread core.LBA
 	sum    uint32
 	until  core.Tick
+	// laterFirst is laterFirsts of segs.
+	laterFirst []uint64
 }
 
 // take puts the next record in LSN order into the chain, or past its end.
@@ -86,6 +89,9 @@ func (r *Recovery) take(ctx *core.Context, d *DecodedRecord, seg, block uint32, 
 		torn = false // Its data rotted, or a sector of its header, and a start before replayed it so.
 	}
 	switch {
+	case d.Record.Durable < r.known:
+		r.disown(d, seg, block)
+		return
 	case torn && !r.gapped && lsn == r.expected && r.gaveUp(lsn):
 		// In doubt, it would end the log before a record that an earlier start's dead header hides.
 		r.holes = append(r.holes, hole{seg: seg, block: block, img: d.marked(recordMagic)[:core.BlockSize], lo: lsn, hi: lsn, used: true, lost: lsn, own: true, read: true})
@@ -96,6 +102,7 @@ func (r *Recovery) take(ctx *core.Context, d *DecodedRecord, seg, block uint32, 
 		return
 	case torn || r.gapped:
 	case lsn == r.expected:
+		r.learn(d)
 		r.keep(d, seg, block)
 		r.count(d, seg)
 		if !merge {
@@ -110,6 +117,7 @@ func (r *Recovery) take(ctx *core.Context, d *DecodedRecord, seg, block uint32, 
 		r.fail(ctx, &CorruptError{LSN: lsn}, out)
 		return
 	case r.pastGaps:
+		r.learn(d)
 		r.keep(d, seg, block)
 		r.count(d, seg)
 		if !merge {
@@ -489,7 +497,7 @@ func (r *Recovery) Headerless() (lsn uint64) {
 		}
 	}
 	for _, l := range dropped {
-		if l > r.durable && (lsn == 0 || l < lsn) {
+		if l > r.filled && (lsn == 0 || l < lsn) {
 			lsn = l
 		}
 	}
@@ -586,6 +594,7 @@ func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
 			r.quarantined = append(r.quarantined, uint32(s))
 		}
 	}
+	r.freeEmpty()
 	r.resumeLanes()
 	for _, f := range r.found {
 		if f.lsn > r.durable {
@@ -646,12 +655,28 @@ func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
 		}
 	}
 	// What a slot segment is, or whether a reader needs a place beside a lost record, the caller's index says, which LostFound asks before the first write.
-	if len(r.lost) > 0 || len(r.unproven) > 0 {
+	if lsn := r.firstLost(); lsn != 0 || len(r.unproven) > 0 {
 		r.phase = recLost
-		out.Events = append(out.Events, Event{Kind: LostFound, LSN: r.Lost()})
+		out.Events = append(out.Events, Event{Kind: LostFound, LSN: lsn})
 		return
 	}
 	r.settle(ctx, 0, out)
+}
+
+// freeEmpty frees the segments opened since the manifest that hold no record of the log, so that no lane goes on in one: a checkpoint may call it free, by
+// a start that misread its header, and the next start pass over what was written there since. Nor would the lane go on in the segment before while a start
+// misreads this header, and be replayed from this one at the next.
+func (r *Recovery) freeEmpty() {
+	for s := range r.segs {
+		if info := &r.segs[s]; info.state == segUsed && !info.listed {
+			if next, ok := r.appendable(uint32(s)); ok && next == 1 {
+				info.state = segFree
+				if info.first.ok && !info.first.doubt {
+					r.halves = append(r.halves, foundHeader{segment: uint32(s), block: 1}) // else a rotted header over it reads as damage to the log
+				}
+			}
+		}
+	}
 }
 
 // resumeLanes has each lane append on in its newest segment, where it may.
@@ -686,8 +711,8 @@ func (r *Recovery) maybeOlder(seg uint32) bool {
 // the block past that record, 1 for none.
 func (r *Recovery) appendable(seg uint32) (next uint32, ok bool) {
 	next, ok = r.keptEnd(seg)
-	// The lane would append over a hole hiding a lost record, which a replay before the next checkpoint must find again.
-	return next, ok && !slices.ContainsFunc(r.holes, func(h hole) bool { return h.used && h.seg == seg })
+	// The lane would append over a hole hiding a lost record, or one outranked, which a replay before the next checkpoint must find again.
+	return next, ok && !slices.Contains(r.outrankedIn, seg) && !slices.ContainsFunc(r.holes, func(h hole) bool { return h.used && h.seg == seg })
 }
 
 // newestBefore is the newest LSN a record at a block of seg may have, by those found behind it: in its lane, or in the segment alone where its own

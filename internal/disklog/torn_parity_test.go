@@ -27,11 +27,12 @@ func TestADroppedRoundsLastSectorIsNotCompletedByALaterRound(t *testing.T) {
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			h := slotHarness(t, 4096, 8, testConfig(0))
-			lane, header, at := disklog.Hot, core.LBA(0), h.geo.LBA(1, 3)
-			h.put(disklog.Hot, h.write(1, 1, 1))
+			// The start's first record goes to the hot lane, so the rounds go to the cold one.
+			lane, first, header, at := disklog.Cold, disklog.Cold, core.LBA(0), h.geo.LBA(1, 3)
 			if c.opens {
-				lane, header, at = disklog.Cold, 1, h.geo.LBA(2, 0)
+				first, header, at = disklog.Hot, 1, h.geo.LBA(2, 0)
 			}
+			h.put(first, h.write(1, 1, 1))
 			old := make([]byte, 16*core.BlockSize)
 			core.NewRand(1).Fill(old)
 			h.disk.Put(at, old)
@@ -46,25 +47,20 @@ func TestADroppedRoundsLastSectorIsNotCompletedByALaterRound(t *testing.T) {
 			}
 			acked := uint64(1)
 			if c.between {
-				other := disklog.Cold
-				if c.opens {
-					other = disklog.Hot
-				}
-				h.put(other, h.write(7, 1, 7))
+				h.put(disklog.Hot, h.write(7, 1, 7))
 				acked++
 			}
 			cut(78, func(b core.LBA, s int) bool { return b < header || b == header && s > 0 && s < 7 })
-			res := h.recover(disklog.ModeOpen)
-			if res.err != nil || res.durable != acked || res.lost != 0 || slices.ContainsFunc(res.doubted, func(e disklog.Entry) bool { return e.Version != 77 }) || res.headerless != 0 {
-				t.Fatalf("recovered to LSN %d, %v, lost LSN %d, %d writes in doubt, LSN %d under no header; want LSN %d, and only the dropped write in doubt", res.durable, res.err, res.lost, len(res.doubted), res.headerless, acked)
-			}
-			if h.disk.Flush(); c.between && !isZeroBlock(h.read(at+header, 1)) {
-				t.Fatal("the dropped header, whose LSN another round has, is left for the next start")
-			}
-			for _, ev := range res.replayed {
-				for _, e := range ev.Entries {
-					if e.Version == 77 {
-						t.Fatalf("LSN %d brings back a write that an earlier start dropped", ev.LSN)
+			for range 2 {
+				res := h.recover(disklog.ModeOpen)
+				if res.err != nil || res.durable != acked || res.lost != 0 || slices.ContainsFunc(res.doubted, func(e disklog.Entry) bool { return e.Version != 77 }) || res.headerless != 0 || len(res.outranked) > 0 {
+					t.Fatalf("recovered to LSN %d, %v, lost LSN %d, %d writes in doubt, LSN %d under no header; want LSN %d, and only the dropped write in doubt", res.durable, res.err, res.lost, len(res.doubted), res.headerless, acked)
+				}
+				for _, ev := range res.replayed {
+					for _, e := range ev.Entries {
+						if e.Version == 77 {
+							t.Fatalf("LSN %d brings back a write that an earlier start dropped", ev.LSN)
+						}
 					}
 				}
 			}
