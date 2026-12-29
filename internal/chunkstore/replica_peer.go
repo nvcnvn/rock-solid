@@ -206,7 +206,7 @@ func (r *Replica) peerAsked(ctx *core.Context, ev *core.Event, p *Peering, out *
 
 // answerPeers answers the first peering request it may, if the pass's step is left (step): in the PG's current interval, once the restart wait is over and every chunk of the PG a give-up drops is dropped, no grant to a primary the interval moves away from runs, and the store has resolved every write of the PG and every list it persists.
 func (r *Replica) answerPeers(ctx *core.Context, out *ReplicaOutput) {
-	if !r.standsLogged(ctx, out) {
+	if !r.standsLogged(ctx) {
 		return
 	}
 	for i := 0; i < len(r.pager.asks); {

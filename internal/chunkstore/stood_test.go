@@ -57,8 +57,8 @@ func TestADiskKeepsItsDoubtAfterARestore(t *testing.T) {
 		refused                   int
 		restarts, splits, planted bool
 	}{
-		{name: "the log refuses the record", refused: 3},
-		{name: "the log refuses the record, taken for logged", refused: 3, planted: true},
+		{name: "the log refuses the record", refused: 9},
+		{name: "the log refuses the record, taken for logged", refused: 9, planted: true},
 		{name: "a checkpoint and a restart", restarts: true},
 		{name: "the pool splits", splits: true},
 	} {
@@ -99,6 +99,7 @@ func TestADiskKeepsItsDoubtAfterARestore(t *testing.T) {
 					mark(t, pg0, 3, MarkDown)
 				})
 			}
+			c.runFor(core.Tick(o.refused) * RetryAfter)
 			_, e := c.table.entry(pg)
 			if got := c.reps[1].PeeringHeld(pg, e.Interval); slices.Contains(got, 3) == o.planted {
 				t.Errorf("the peering waits for %v", got)

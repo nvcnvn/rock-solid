@@ -98,14 +98,11 @@ func (r *Replica) standLogged(ctx *core.Context, err error) {
 }
 
 // standsLogged reports whether the store holds the record, if there is one to hold, before which this disk answers no peering. One the log
-// refused, as a full one does, or a run of the store took with it, goes again.
-func (r *Replica) standsLogged(ctx *core.Context, out *ReplicaOutput) bool {
+// refused, as a full one does, or a run of the store took with it, goes again, with the asks that wait for it: each is asked again after RetryAfter.
+func (r *Replica) standsLogged(ctx *core.Context) bool {
 	s := &r.standing
 	if s.id != 0 && (s.run != r.run || s.refused != 0 && ctx.Now-s.refused >= RetryAfter) {
 		r.stand(ctx)
-	}
-	if s.id != 0 {
-		r.armPeer(ctx, ctx.Now+RetryAfter, out)
 	}
 	return s.id == 0
 }
