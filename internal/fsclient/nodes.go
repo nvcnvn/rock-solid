@@ -248,7 +248,7 @@ func (m *Machine) stored(n *node, a *meta.Attr) {
 // a chmod, chown, link, rename or setxattr, which moves the ctime alone, costs nothing.
 // The clock's time is past any its predecessor showed for writes no commit carried, which bring does not know to pass.
 func (m *Machine) take(n *node, from, a *meta.Attr, now int64) {
-	old := n.attr
+	old, was := n.attr, n.reported
 	m.bring(n, from, a)
 	switch {
 	case n.unknown:
@@ -260,6 +260,11 @@ func (m *Machine) take(n *node, from, a *meta.Attr, now int64) {
 	case a.Mtime == old.Mtime && (a.SetBacks == old.SetBacks || m.plant.setBackUnseen):
 	case max(n.top, n.reported) >= a.Mtime:
 		n.unseen()
+		if m.plant.lastShownOnly {
+			if n.reported = max(a.Mtime, was) + 1; n.reported == n.mtime {
+				n.reported++
+			}
+		}
 	default:
 		n.owed = false
 	}
@@ -269,16 +274,14 @@ func (m *Machine) take(n *node, from, a *meta.Attr, now int64) {
 // followed by a utimes back to the old time: n's reads are shown an mtime no kernel of the node was
 // shown, whose answer drops the pages. A stat is still given the stored one, unless it was shown one
 // past it already. The kernel may discard an answer, so reads are shown it until a request comes
-// through a handle whose open dropped the pages since (reached).
+// through a handle whose open dropped the pages since (reached), and that mtime is past every one it
+// was shown, as it holds the one before a discarded answer's.
 func (n *node) unseen() {
 	if n.attr.Mode&meta.ModeType != meta.ModeFile {
 		return
 	}
 	n.hidden = n.hidden || n.reported == 0 || n.reported <= n.attr.Mtime
-	n.reported = max(n.attr.Mtime, n.reported) + 1
-	if n.reported == n.mtime {
-		n.reported++
-	}
+	n.reported = max(n.attr.Mtime, n.reported, n.top) + 1
 	n.owed = n.hidden
 }
 
