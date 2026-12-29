@@ -122,6 +122,28 @@ func TestASegmentIsNotLookedAtOnceTheLogWritesThere(t *testing.T) {
 	}
 }
 
+// Nor does asking for it again keep a checkpoint from the looks it waits for.
+func TestACheckpointEndsWhenASegmentWasAskedForAgain(t *testing.T) {
+	h := slotHarness(t, core.BlocksPerChunk, 24, testConfig(0))
+	h.put(disklog.Hot, h.chunkWrite(1, 0, 1, 1))
+	h.crashLanding()
+	h.reopen()
+	if err := h.log.BeginCheckpoint([]disklog.CheckpointIndex{{Owner: indexOwner, ReplayLSN: h.acked()}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := h.log.EndCheckpoint(&h.ctx, &h.out); err != nil {
+		t.Fatal(err)
+	}
+	h.absorb()
+	for len(h.pending) > 0 {
+		h.log.SlotAvailable(h.pool, core.NoBuf)
+		h.step(0)
+	}
+	if h.log.Manifest().IsNone() {
+		t.Error("the checkpoint never ends")
+	}
+}
+
 // A log that failed while a second look was in flight keeps the error it failed with.
 func TestASecondLookAfterTheLogFailedChangesNothing(t *testing.T) {
 	h, _ := unseenSegment(t)

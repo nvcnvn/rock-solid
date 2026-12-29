@@ -59,11 +59,7 @@ func (l *Log) pumpLook(out *Output) {
 	if k.want == 0 || k.seg != 0 || l.err != nil {
 		return
 	}
-	want := k.want
-	if k.want = 0; k.left[want/64]&(1<<(want%64)) == 0 {
-		return // It was asked for again while its read was in flight.
-	}
-	k.seg, k.io = want, l.io()
+	k.seg, k.io, k.want = k.want, l.io(), 0
 	out.Actions = append(out.Actions, core.Action{Kind: core.ActDiskRead, IO: k.io, LBA: l.sb.LBA(k.seg, 0), Buf: k.buf, Len: lookBlocks * core.BlockSize})
 }
 
@@ -74,7 +70,9 @@ func (l *Log) looked(ctx *core.Context, io core.IOID, derr core.DiskError, out *
 		return false
 	}
 	seg := k.seg
-	k.seg = 0
+	if k.seg = 0; k.want == seg {
+		k.want = 0 // It was asked for again meanwhile.
+	}
 	if l.err != nil {
 		return true
 	}
