@@ -73,7 +73,9 @@ type segInfo struct {
 	first           firstRecord
 	listed, foreign bool
 	// aside is set for a segment that a checkpoint newer than the loaded one, by a record replayed, lists as quarantined.
-	aside  bool
+	aside bool
+	// blank is set where block 1 read as no record header.
+	blank  bool
 	live   uint32
 	newest uint64
 	// slots is a slot segment's slots in use; marks those the records replayed past the manifest's base name.
@@ -959,7 +961,7 @@ func (r *Recovery) Log(ctx *core.Context) (*Log, error) {
 	l.marks = r.heldMarks(l)
 	var unseen []uint64
 	for s := range r.segs {
-		if info := &r.segs[s]; s > 0 && info.state == segFree && !info.first.ok && !info.first.unread {
+		if info := &r.segs[s]; info.state == segFree && info.blank {
 			if unseen == nil {
 				unseen = make([]uint64, len(l.free))
 			}

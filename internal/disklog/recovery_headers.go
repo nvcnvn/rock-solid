@@ -140,7 +140,7 @@ func (r *Recovery) applyTable(ctx *core.Context, out *Output) bool {
 			r.noteFound(uint32(s), 1, f)
 		}
 		if info.state == segUsed && !info.listed {
-			*info = segInfo{state: segFree, first: f}
+			*info = segInfo{state: segFree, first: f, blank: info.blank}
 		}
 		if stray || info.state == segSuspect {
 			r.scan = append(r.scan, uint32(s))
@@ -201,6 +201,7 @@ func (r *Recovery) checkFirst(ctx *core.Context, s uint32, img []byte, out *Outp
 		r.headBlank = append(r.headBlank, s)
 	}
 	if !ok {
+		r.segs[s].blank = true
 		return
 	}
 	if p.seq < 1<<63 {

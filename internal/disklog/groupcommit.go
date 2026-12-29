@@ -1577,8 +1577,12 @@ func (l *Log) place(i int) (target, placement) {
 		}
 		return target{lane: i, segment: c.segment, seq: c.seq, offset: c.next}, placeReady
 	}
-	seg, ok := l.firstFree()
-	if !ok || ordinary && !fromReserve && !outside {
+	next, may := l.firstFree, !ordinary || fromReserve || outside
+	if may {
+		next = l.nextFree
+	}
+	seg, ok := next()
+	if !ok || !may {
 		if !ok && (len(l.trims.issued) > 0 || l.looking()) || ordinary && l.namingOnItsWay() {
 			return target{}, placeWait
 		}

@@ -614,12 +614,16 @@ func (h *harness) blob(kind disklog.BlobKind, owner uint32, n int, seed uint64) 
 
 func (h *harness) submit(s disklog.Stream, it disklog.Item) disklog.Ticket {
 	h.t.Helper()
+	if s == disklog.Hot && it.Entry.Kind == disklog.EntryWrite && it.Entry.Count == core.BlocksPerChunk {
+		h.slotReady(it.Buf)
+	}
 	t, err := h.log.Submit(&h.ctx, s, it, &h.out)
 	if err != nil {
 		h.t.Fatalf("submit %+v: %v", it.Entry, err)
 	}
 	h.track(t, it.Entry)
 	h.absorb()
+	h.lookNow()
 	return t
 }
 

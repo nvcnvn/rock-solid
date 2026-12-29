@@ -60,7 +60,7 @@ func (l *Log) owes() bool {
 	if l.unopened || !l.unnamed {
 		return l.unopened
 	}
-	_, free := l.firstFree()
+	_, free := l.nextFree()
 	return free || len(l.slots.held) > 0
 }
 
@@ -70,7 +70,7 @@ func (l *Log) openTarget() (target, bool) {
 		return target{lane: laneHot, segment: seg, seq: l.nextSeq, offset: 1, roll: true}, ok
 	}
 	if l.unnamed {
-		if seg, ok := l.firstFree(); ok || l.looking() {
+		if seg, ok := l.nextFree(); ok || l.looking() {
 			return roll(ok, seg)
 		}
 	}
@@ -79,7 +79,7 @@ func (l *Log) openTarget() (target, bool) {
 			return target{lane: i, segment: c.segment, seq: c.seq, offset: c.next}, true
 		}
 	}
-	seg, ok := l.firstFree()
+	seg, ok := l.nextFree()
 	return roll(ok && l.freeCount() > l.reserve, seg)
 }
 

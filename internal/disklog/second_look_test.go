@@ -41,13 +41,9 @@ func TestAWriteOneStartDidNotSeeIsNotWrittenOver(t *testing.T) {
 		{"a lane opens its segment", func(h *harness) { h.submit(disklog.Cold, h.chunkWrite(3, 0, 1, 3)) }},
 		{"a slot takes it", func(h *harness) {
 			for v := range uint32(3) {
-				if it := h.whole(10+v, 1, chunkData(10+v, 1)); h.log.SlotAvailable(h.pool, it.Buf) {
-					h.submit(disklog.Hot, it)
-				} else {
-					h.pool.Free(it.Buf)
+				if h.slotReady(core.NoBuf) {
+					h.submit(disklog.Hot, h.whole(10+v, 1, chunkData(10+v, 1)))
 				}
-				h.log.OnEvent(&h.ctx, &core.Event{}, &h.out)
-				h.absorb()
 				h.run()
 			}
 		}},
@@ -129,6 +125,23 @@ func TestASecondLookThatFindsNothingLostLetsTheLogGoOn(t *testing.T) {
 	})
 }
 
+// lookNow completes the second look a round waits for, if any, before a test tells the round's writes apart.
+func (h *harness) lookNow() {
+	h.t.Helper()
+	for len(h.pending) > 0 && h.pending[len(h.pending)-1].act.Kind == core.ActDiskRead {
+		h.step(len(h.pending) - 1)
+	}
+}
+
+// slotReady reports whether the whole chunk in buf goes to a slot, once the second look at the segment of the slot is done.
+func (h *harness) slotReady(buf core.IOBuf) bool {
+	h.log.SlotAvailable(h.pool, buf)
+	h.log.OnEvent(&h.ctx, &core.Event{}, &h.out)
+	h.absorb()
+	h.lookNow()
+	return h.log.SlotAvailable(h.pool, buf)
+}
+
 // lowestFree is the segment the log opens next.
 func (h *harness) lowestFree() uint32 {
 	for s := uint32(1); ; s++ {
@@ -174,7 +187,9 @@ func (h *harness) goesOn() {
 // A log is not closed, nor its buffers given back, while a second look is in flight.
 func TestALogDoesNotCloseUnderASecondLook(t *testing.T) {
 	h, _ := unseenSegment(t)
-	h.submit(disklog.Cold, h.chunkWrite(3, 0, 1, 3))
+	h.log.SlotAvailable(h.pool, core.NoBuf)
+	h.log.OnEvent(&h.ctx, &core.Event{}, &h.out)
+	h.absorb()
 	if err := h.log.Close(&h.ctx, &h.out); !errors.Is(err, disklog.ErrBusy) {
 		t.Fatalf("closed with a read in flight: %v", err)
 	}

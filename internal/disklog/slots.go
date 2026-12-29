@@ -161,11 +161,11 @@ func (l *Log) slotFor() (segment uint32, slot uint16, open bool, ok bool) {
 	if t.per == 0 {
 		return 0, 0, false, false
 	}
-	segment, ok = l.firstFree()
-	if !ok || l.freeCount() <= l.reserve {
+	if l.freeCount() <= l.reserve {
 		return 0, 0, false, false
 	}
-	return segment, 0, true, true
+	segment, ok = l.nextFree()
+	return segment, 0, true, ok
 }
 
 // takeSlot gives a whole chunk's write a slot as it is submitted, so it never waits for one.
