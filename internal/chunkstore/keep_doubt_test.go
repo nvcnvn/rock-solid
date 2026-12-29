@@ -27,15 +27,15 @@ func TestTheKeepRuleOverAVersionInDoubtAfterARestore(t *testing.T) {
 		{"B holds it", ChunkPeer{Whole: v41(8), Logged: v41(8)}, v41(8), v41(8)},
 	} {
 		tc.b.Chunk = ch
-		for _, s := range []stood{0, stoodDoubt} {
-			want := tc.kept
-			if s == 0 {
-				want = tc.plain
-			}
-			replies := []peerReply{{disk: 1, decided: 41, stood: s, chunks: []ChunkPeer{{Chunk: ch, Whole: v41(8), Logged: v41(8)}}}, {disk: 2, decided: 41, chunks: []ChunkPeer{tc.b}}}
+		for _, s := range []struct {
+			name     string
+			a, older stood
+			want     uint64
+		}{{"nobody stood still", 0, 0, tc.plain}, {"A did", stoodDoubt, 0, tc.kept}, {"a disk that decided 40 last did", 0, stoodDoubt, tc.plain}} {
+			replies := []peerReply{{disk: 1, decided: 41, stood: s.a, chunks: []ChunkPeer{{Chunk: ch, Whole: v41(8), Logged: v41(8)}}}, {disk: 2, decided: 41, chunks: []ChunkPeer{tc.b}}, {disk: 3, decided: 40, stood: s.older}}
 			e := &PGEntry{Interval: 42, Activated: 41, Members: []Member{{Disk: 1}, {Disk: 2}}, Past: []PastInterval{{Interval: 41, MinLive: 1, Members: []Member{{Disk: 1}, {Disk: 2}}}}}
-			if _, got := keep(e, replies, nil, nil, replicaPlants{}); len(got) != 1 || got[0].kept != want {
-				t.Errorf("%s, stood %d: decided %+v, want %#x", tc.name, s, got, want)
+			if _, got := keep(e, replies, nil, nil, replicaPlants{}); len(got) != 1 || got[0].kept != s.want {
+				t.Errorf("%s, %s: decided %+v, want %#x", tc.name, s.name, got, s.want)
 			}
 		}
 	}

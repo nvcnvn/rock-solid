@@ -47,6 +47,12 @@ func TestTheIndexKeepsThatTheDiskStoodStillUntilEachPGDecides(t *testing.T) {
 	says("a half of PG 1 decided", 4, false, false, false, true)
 	apply(8, disklog.StoodEntry())
 	says("after another restore", 4, true, true, true, true)
+	if !Reserved(StoodPool) {
+		t.Error("a chunk may use the pool ID the index keeps this under")
+	}
+	if x.keep(StoodPool, testPool, core.ChunkID{Volume: 1}, 9); x.Check() == nil {
+		t.Error("the index check takes a chunk kept under it")
+	}
 	if new(Store).Stood(testPool, 0, 1) {
 		t.Error("a store that serves nothing yet says its node stood still")
 	}
