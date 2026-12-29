@@ -5,6 +5,7 @@ import (
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/sim"
 	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
 
@@ -138,6 +139,29 @@ func TestARefusalNoDaemonLivedToTakeLosesNothing(t *testing.T) {
 		}
 		if got := r.refusedAt[0][ino]; !slices.Equal(got, want) || !slices.Equal(r.adopt.lossAt[0][ino], want) || len(r.refusedRange[0][ino]) != len(want) || (pr.owed != 0) != c.loses {
 			t.Errorf("%s: the run counts refusals at %v and losses at %v, want %v; its process is owed %d", c.name, got, r.adopt.lossAt[0][ino], want, pr.owed)
+		}
+	}
+}
+
+// A write the kernel split is only half told of by the daemon that dies between its parts: state in, a write still out as its daemon dies and
+// the successor finds no bytes of its file, whose program hears ENOSPC of another write at its next fsync; state out, the write is not synced, and is
+// if its bytes were kept.
+func TestAWriteItsDaemonDiedInIsNotSyncedByAFailedFsync(t *testing.T) {
+	const ino = 5
+	for _, lost := range []bool{true, false} {
+		r := keptTrunc(t, 1, plants{})
+		d := r.ds[0]
+		pr := &runProc{d: d, p: &sim.Process{}, ino: ino}
+		w := &ghostWrite{op: r.hist.Invoke(0, [sim.OpWords]uint64{sim.FileWrite | ino<<8, 4000, 200}), ino: ino, off: 4000, end: 4200}
+		r.tg.writes[1], r.tg.byIno[ino] = w, []*ghostWrite{w}
+		r.tg.lostBuffers(r, d.k, func(uint64) bool { return lost })
+		r.hist.Complete(w.op, [sim.OpWords]uint64{0, 200})
+		r.s.Advance(r.s.Time() + 1)
+		pr.op = r.hist.Invoke(0, [sim.OpWords]uint64{sim.FileFsync | ino<<8})
+		r.hist.Complete(pr.op, [sim.OpWords]uint64{uint64(ENOSPC)})
+		pr.truncNext()
+		if got := w.synced == 0 && w.lost; got != lost {
+			t.Errorf("buffers lost %v: the write is synced at %d, lost %v", lost, w.synced, w.lost)
 		}
 	}
 }

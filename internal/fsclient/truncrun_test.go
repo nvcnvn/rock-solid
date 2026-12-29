@@ -86,6 +86,8 @@ type ghostWrite struct {
 	called, under core.Tick
 	synced        core.Tick
 	lost          bool
+	// torn says that its daemon died before it returned, and that what the daemon had buffered of it may be lost.
+	torn bool
 	// direct says that it went out as several WRITEs at once, each committed by itself.
 	direct bool
 	// died is when its daemon crashed, 0 until then, and size the largest its file had from its call
@@ -292,7 +294,7 @@ func (pr *runProc) truncNext() {
 					continue
 				}
 				if wo := r.hist.Ops()[w.op]; w.synced == 0 && !w.lost && wo.Client == pr.client && wo.Done && wo.Output[0] == 0 && wo.Output[1] == wo.Input[2] && wo.Invoke >= pr.openAt {
-					if ok || op.Output[0] == uint64(ENOSPC) && !r.refusedUnder(pr.d.k, w.ino, w.off, w.end, wo.Invoke, op.Complete) {
+					if ok || op.Output[0] == uint64(ENOSPC) && !w.torn && !r.refusedUnder(pr.d.k, w.ino, w.off, w.end, wo.Invoke, op.Complete) {
 						w.synced = op.Complete
 						if ok {
 							r.checkSynced(w)
