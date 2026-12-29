@@ -33,6 +33,9 @@ func (l *Log) open(ctx *core.Context, out *Output) bool {
 		return false
 	}
 	t, ok := l.openTarget()
+	if !ok && l.looking() {
+		return false
+	}
 	if !ok {
 		l.noteOpened(out)
 		return true
@@ -63,17 +66,21 @@ func (l *Log) owes() bool {
 
 // openTarget is where the empty record goes: a segment of its own, from the reserve too, where no header the start keeps names the manifest it loaded.
 func (l *Log) openTarget() (target, bool) {
-	seg, ok := l.firstFree()
-	roll := target{lane: laneHot, segment: seg, seq: l.nextSeq, offset: 1, roll: true}
-	if ok && l.unnamed {
-		return roll, true
+	roll := func(ok bool, seg uint32) (target, bool) {
+		return target{lane: laneHot, segment: seg, seq: l.nextSeq, offset: 1, roll: true}, ok
+	}
+	if l.unnamed {
+		if seg, ok := l.firstFree(); ok || l.looking() {
+			return roll(ok, seg)
+		}
 	}
 	for _, i := range [...]int{laneHot, laneCold, laneMeta} {
 		if c := l.lanes[i].asm; c.segment != 0 && c.next < l.sb.SegmentBlocks {
 			return target{lane: i, segment: c.segment, seq: c.seq, offset: c.next}, true
 		}
 	}
-	return roll, ok && l.freeCount() > l.reserve
+	seg, ok := l.firstFree()
+	return roll(ok && l.freeCount() > l.reserve, seg)
 }
 
 // unnamed reports that no segment this start keeps in use has a header that names the manifest it loaded: the last one that does lies in a segment

@@ -516,6 +516,7 @@ type Log struct {
 	lent      uint32
 	pinnedLSN uint64
 	slots     slotTable
+	look      secondLook
 	drained   drainedTickets
 	lanes     []lane
 	cpNoSpace bool
@@ -645,6 +646,10 @@ func (l *Log) release(ctx *core.Context) {
 		ctx.Pool.Free(l.slots.zero)
 		l.slots.zero = core.NoBuf
 	}
+	if l.look.buf != core.NoBuf {
+		ctx.Pool.Free(l.look.buf)
+		l.look.buf = core.NoBuf
+	}
 	for i := range l.rounds {
 		r := &l.rounds[i]
 		for _, b := range []*core.IOBuf{&r.head, &r.tail} {
@@ -658,7 +663,7 @@ func (l *Log) release(ctx *core.Context) {
 
 // Close fails the items still waiting, for room or for a manifest, and the running checkpoint with ErrClosed, and returns their buffers and the log's own to the pool; it refuses until format finishes and while a write or flush is in flight, and the log takes nothing more.
 func (l *Log) Close(ctx *core.Context, out *Output) error {
-	if l.count > 0 || l.phase != formatDone || len(l.stale) > 0 || len(l.slots.trims) > 0 {
+	if l.count > 0 || l.phase != formatDone || len(l.stale) > 0 || len(l.slots.trims) > 0 || l.look.seg != 0 {
 		return ErrBusy
 	}
 	if l.err != ErrClosed {
@@ -1094,6 +1099,9 @@ func (l *Log) advanceManifest(out *Output) {
 	if cp == nil || !cp.ended || len(cp.pending) > 0 || cp.piece != 0 {
 		return
 	}
+	if l.look.want = cmp.Or(l.look.want, l.look.next()); l.look.want != 0 {
+		return // The manifest passes each segment not in its table.
+	}
 	if cp.body == nil {
 		l.chooseManifest(cp)
 	}
@@ -1178,10 +1186,11 @@ func (l *Log) OnEvent(ctx *core.Context, ev *core.Event, out *Output) {
 		l.trims.timerAt = 0
 	case ev.Kind == core.EvDiskDone && l.trimDone(ev.IO):
 		l.startRounds(ctx, out)
-	case ev.Kind == core.EvDiskDone:
+	case ev.Kind == core.EvDiskDone && !l.looked(ctx, ev.IO, ev.Err, out):
 		l.diskDone(ctx, ev.IO, ev.Err, out)
 	}
 	l.pumpTrims(out)
+	l.pumpLook(out)
 }
 
 func (l *Log) diskDone(ctx *core.Context, io core.IOID, derr core.DiskError, out *Output) {
@@ -1570,7 +1579,7 @@ func (l *Log) place(i int) (target, placement) {
 	}
 	seg, ok := l.firstFree()
 	if !ok || ordinary && !fromReserve && !outside {
-		if !ok && len(l.trims.issued) > 0 || ordinary && l.namingOnItsWay() {
+		if !ok && (len(l.trims.issued) > 0 || l.looking()) || ordinary && l.namingOnItsWay() {
 			return target{}, placeWait
 		}
 		return target{}, placeNoRoom
@@ -1606,6 +1615,7 @@ func (l *Log) Release(ctx *core.Context, out *Output) {
 }
 
 func (l *Log) startRounds(ctx *core.Context, out *Output) {
+	defer l.pumpLook(out)
 	if l.owes() && !l.open(ctx, out) {
 		return
 	}

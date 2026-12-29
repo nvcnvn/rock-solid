@@ -140,14 +140,22 @@ func (l *Log) freeCount() uint32 {
 	return uint32(n)
 }
 
-// firstFree is the lowest free segment no TRIM is discarding: a segment allocated again waits for
-// one issued, so a late discard cannot erase its new records.
+// firstFree is the lowest free segment no TRIM is discarding, as a segment allocated again waits for
+// one issued, so a late discard cannot erase its new records, and that needs no second look. With none it asks for a look at the lowest that does.
 func (l *Log) firstFree() (uint32, bool) {
-	for w, bitsSet := range l.freeMap() {
-		for ; bitsSet != 0; bitsSet &= bitsSet - 1 {
-			if s := uint32(w*64 + bits.TrailingZeros64(bitsSet)); len(l.trims.issued) == 0 || !l.trimmed(s) {
+	for w, set := range l.freeMap() {
+		if l.look.left != nil {
+			set &^= l.look.left[w]
+		}
+		for ; set != 0; set &= set - 1 {
+			if s := uint32(w*64 + bits.TrailingZeros64(set)); len(l.trims.issued) == 0 || !l.trimmed(s) {
 				return s, true
 			}
+		}
+	}
+	for w, set := range l.freeMap() {
+		if l.look.want == 0 && l.look.left != nil && set&l.look.left[w] != 0 {
+			l.look.want = uint32(w*64 + bits.TrailingZeros64(set&l.look.left[w]))
 		}
 	}
 	return 0, false

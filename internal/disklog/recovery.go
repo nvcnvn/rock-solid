@@ -957,6 +957,19 @@ func (r *Recovery) Log(ctx *core.Context) (*Log, error) {
 		}
 	}
 	l.marks = r.heldMarks(l)
+	var unseen []uint64
+	for s := range r.segs {
+		if info := &r.segs[s]; s > 0 && info.state == segFree && !info.first.ok && !info.first.unread {
+			if unseen == nil {
+				unseen = make([]uint64, len(l.free))
+			}
+			unseen[s/64] |= 1 << (s % 64)
+		}
+	}
+	if err := l.lookAgain(ctx, r.nextSeq, unseen); err != nil {
+		l.release(ctx)
+		return nil, err
+	}
 	if r.mode == ModeRebuild && r.hasManifest {
 		l.pinnedLSN = r.manifestPos.LSN
 	} else {
