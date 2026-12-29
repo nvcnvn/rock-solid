@@ -2,6 +2,7 @@ package fsclient
 
 import (
 	"errors"
+	"fmt"
 	"testing"
 
 	"go.etcd.io/raft/v3/raftpb"
@@ -432,6 +433,44 @@ func TestTheNextHolderLooksBeforeItShowsOrExtends(t *testing.T) {
 			d.entry(d.lookup(meta.RootInode, "log"))
 			if got := string(d.read(ino, d.open(ino).Fh, 0, 64)); got != "nxselost" {
 				t.Errorf("the file reads %q, want %q", got, "nxselost")
+			}
+		})
+	}
+}
+
+// What recall.tla's CutSince, PurgedSince and PurgeFirst ask of the metadata: the commit of a fenced node, on its
+// way since before a truncate to the size it compares, or a settle, is refused while the purge is pending and
+// once it ended. The size alone would let it land.
+func TestALateCommitIsRefusedOverACutAndASettle(t *testing.T) {
+	for i := range 4 {
+		settles, purged := i&1 != 0, i&2 != 0
+		t.Run(fmt.Sprintf("a settle %t, its purge ended %t", settles, purged), func(t *testing.T) {
+			h, ino, _, commit := lateCommit(t, false, false)
+			if settles {
+				a, f := h.attr(ino), meta.FS{Volume: vol}
+				if err := f.Settle(ino, &a, 0); err != nil {
+					t.Fatal(err)
+				}
+				if r := h.apply(&f.Txn); r.FailedCheck != -1 {
+					t.Fatal(r)
+				}
+			} else {
+				b := sessionNode(h, 8, gone)
+				b.entry(b.lookup(meta.RootInode, "log"))
+				b.resize(ino, 2)
+				b.purgeNow(ino)
+				b.resize(ino, 4)
+			}
+			if _, pending := h.purgeOf(ino); purged {
+				h.purgeNow(ino)
+			} else if !pending && settles {
+				t.Fatal("no purge is pending")
+			}
+			if got := h.attr(ino).Size; got != 4 {
+				t.Fatalf("the file holds %d bytes, want the 4 the commit compares", got)
+			}
+			if r := h.apply(commit); r.FailedCheck == -1 {
+				t.Errorf("the late commit lands, and the file holds %d bytes", h.attr(ino).Size)
 			}
 		})
 	}

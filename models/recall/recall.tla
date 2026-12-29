@@ -1580,7 +1580,7 @@ CommitSend(n, w, mt) ==
 \* whatever its node does, so it lands beside a node that stands still, whose lease ran out or whose
 \* session is fenced, where a later write of another node has replaced the bytes it covers. The handles
 \* of a fenced node were told EIO, which does not say that the write never happened: until another node
-\* was granted the lock (over) it may, and is then none that was lost. A truncate whose purge ended since
+\* was granted the lock (over) it may, and is then none that was lost, unless a purge zeroed it. A truncate whose purge ended since
 \* moved the ctime, which one that moves the size compares: a live node's drain has seen to that, a fenced
 \* one's was waited for no more.
 Compares(n) == size = cm[n].was /\ (LateAttrs /\ cm[n].to # cm[n].was => late[n].cc = Stored.c)
@@ -1598,11 +1598,12 @@ CommitLand(n) ==
     /\ cm[n].to # cm[n].was => CutSince(n) = {} /\ ~PurgedSince(n)
     /\ cm' = [cm EXCEPT ![n].landed = TRUE]
     /\ LET S == {r \in Regions : cm[n].sn[r] # 0} \ CutSince(n)
-           back == IF fenced[n] /\ ~cm[n].over THEN {cm[n].sn[r] : r \in S} \cup Uncovered(n) ELSE {}
+           lost == {w.id : w \in {x \in hist.acked : x.id \in hist.failed /\ x.id > tf.pz[x.r]}}
+           back == IF fenced[n] /\ ~cm[n].over THEN lost \cap ({cm[n].sn[r] : r \in S} \cup Uncovered(n)) ELSE {}
        IN /\ store' = [r \in Regions |-> IF r \notin S THEN store[r]
                                           ELSE IF fenced[n] THEN Max(store[r], cm[n].sn[r]) ELSE cm[n].sn[r]]
           /\ size' = cm[n].to
-          /\ hist' = [hist EXCEPT !.closed = [Superseded(@, S) EXCEPT ![n] = hist.closed[n]],
+          /\ hist' = [hist EXCEPT !.closed = [Superseded(@, {r \in S : store'[r] = cm[n].sn[r]}) EXCEPT ![n] = hist.closed[n]],
                                   !.failed = @ \ back, !.back = @ \cup back,
                                   !.bufd[n] = @ \ {w.id : w \in {x \in hist.acked : x.id <= cm[n].sn[x.r]}}]
     /\ IF cm[n].mt THEN MtimeMoves ELSE UNCHANGED <<kmt, kpo>>

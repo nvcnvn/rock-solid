@@ -588,6 +588,8 @@ recall/neg-truncate-shown.cfg	3
 recall/neg-writer-keeps-attrs.cfg	1
 recall/neg-writer-no-mtime.cfg	19
 recall/ci-late-commit.cfg	300
+recall/ci-late-commit-cut.cfg	253
+recall/ci-late-commit-modes.cfg	222
 sessions/ci-evict.cfg	26
 sessions/ci-faults.cfg	68
 sessions/ci-fence.cfg	394
