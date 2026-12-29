@@ -82,7 +82,7 @@ func TestABlockThatFailsBeforeReplayAndReadsWellInItLosesNothing(t *testing.T) {
 		}
 		block := rec.LBA + core.LBA(h.record(rec).Layout.Blocks()) - 1
 		h.put(disklog.Hot, h.chunkWrite(201, 0, 1, 2))
-		durable := h.log.DurableLSN()
+		durable := h.acked()
 		h.crashLanding()
 		fails := 0
 		h.failWhen = func(a core.Action) core.DiskError {
@@ -156,7 +156,7 @@ func TestABadBlockBehindTheManifestOpens(t *testing.T) {
 			h := slotHarness(t, 4096, 8, testConfig(0))
 			h.put(disklog.Hot, h.chunkWrite(1, 0, 1, 1))
 			checkpointAt(t, h, 1)
-			durable := h.log.DurableLSN()
+			durable := h.acked()
 			pos := h.log.Manifest()
 			at := h.geo.LBA(pos.Segment, pos.Block)
 			h.crashLanding()

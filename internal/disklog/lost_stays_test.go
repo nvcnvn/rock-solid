@@ -284,8 +284,9 @@ func TestAStartWaitsOnceForAllItsBadBlocks(t *testing.T) {
 // The log may end before a lost record at a later start, when neither its dead header nor any header past it reads, and
 // go on with the record's LSN. The new record is replayed though the dead header, read again, still names that LSN: so
 // replay cannot take a dead header as proof that a sound record elsewhere is the lost one.
+// Only a disk of an older release ends its log so: a start's first record proves every record before it.
 func TestANewRecordIsReplayedBesideADeadHeaderOfItsLSN(t *testing.T) {
-	h := slotHarness(t, 1024, 16, testConfig(0))
+	h := slotHarness(t, 1024, 16, older(testConfig(0)))
 	for i := range uint32(5) {
 		h.put(disklog.Hot, h.chunkWrite(i, 0, 1, uint64(i+1)))
 	}
@@ -317,7 +318,7 @@ func TestANewRecordIsReplayedBesideADeadHeaderOfItsLSN(t *testing.T) {
 // The same with the new record in the other lane: the start that ended the log before 4 wrote over the places of 4 and 5, so neither names
 // an LSN given out since, and the starts after it lose LSN 2 alone.
 func TestANewRecordIsReplayedBesideADeadHeaderOfItsLSNInAnotherLane(t *testing.T) {
-	h := slotHarness(t, 1024, 16, testConfig(0))
+	h := slotHarness(t, 1024, 16, older(testConfig(0)))
 	for i := range uint32(5) {
 		h.put(disklog.Hot, h.chunkWrite(i, 0, 1, uint64(i+1)))
 	}

@@ -17,7 +17,7 @@ func (h *harness) laneOpen(name string) uint32 {
 // checkpointAll checkpoints everything durable, in a manifest the next round of an ordinary lane names.
 func (h *harness) checkpointAll() {
 	h.t.Helper()
-	if err := h.log.BeginCheckpoint([]disklog.CheckpointIndex{{Owner: indexOwner, ReplayLSN: h.log.DurableLSN()}}); err != nil {
+	if err := h.log.BeginCheckpoint([]disklog.CheckpointIndex{{Owner: indexOwner, ReplayLSN: h.acked()}}); err != nil {
 		h.t.Fatal(err)
 	}
 	if err := h.log.EndCheckpoint(&h.ctx, &h.out); err != nil {
@@ -106,7 +106,7 @@ func TestAWriteAfterAStartThatMisreadALanesNewestHeaderIsKept(t *testing.T) {
 						t.Fatalf("a disk that lost nothing is refused: %v", one)
 					}
 					l.write(h, 40, 1)
-					acked := h.log.DurableLSN()
+					acked := h.acked()
 					if more {
 						h.put(disklog.Hot, h.chunkWrite(51, 0, 1, 51))
 						h.put(disklog.Cold, h.chunkWrite(52, 0, 1, 52))
@@ -199,15 +199,15 @@ func TestALaneBehindASegmentSetAsideNeedsAFreeOne(t *testing.T) {
 	if res := h.recover(disklog.ModeOpen); res.err != nil {
 		t.Fatal(res)
 	}
-	at := h.log.DurableLSN()
+	at := h.acked()
 	h.log.SetNoRoom(true)
 	h.put(disklog.Cold, h.chunkWrite(60, 0, 1, 60))
-	if got := h.log.DurableLSN(); got != at {
+	if got := h.acked(); got != at {
 		t.Fatalf("LSN %d is acknowledged with no segment free", got)
 	}
 	h.log.SetNoRoom(false)
 	h.put(disklog.Cold, h.chunkWrite(61, 0, 1, 61))
-	acked := h.log.DurableLSN()
+	acked := h.acked()
 	h.crashLanding()
 	heal()
 	if res := h.recover(disklog.ModeOpen); res.err != nil || res.durable != acked || !res.holds(61) {

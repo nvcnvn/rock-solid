@@ -51,7 +51,7 @@ func keptByATornRound(t *testing.T, three, four, six func(h *harness) disklog.It
 	at3, slot := h.submitAt(three(h))
 	at4, _ = h.submitAt(four(h))
 	h.run()
-	if got := h.log.DurableLSN(); got != 4 {
+	if got := h.acked(); got != 4 {
 		t.Fatalf("durable up to %d, want 4", got)
 	}
 	h.submit(disklog.Hot, h.chunkWrite(5, 0, 1, 5))
@@ -200,7 +200,7 @@ func TestAWholeRaftRoundIsNotCutOffBehindALostOneAndARottedHeader(t *testing.T) 
 	three, _ := h.submitAt(h.chunkWrite(3, 0, 200, 3))
 	h.submit(disklog.Hot, h.blob(disklog.BlobRaftEntries, 9, 600, 4))
 	h.run()
-	if got := h.log.DurableLSN(); got != 4 {
+	if got := h.acked(); got != 4 {
 		t.Fatalf("durable up to %d, want 4", got)
 	}
 	h.crashLanding()

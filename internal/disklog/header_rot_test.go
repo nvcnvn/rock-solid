@@ -37,7 +37,7 @@ func TestAHeaderWithMagicAndLogIDRottedIsCorruption(t *testing.T) {
 			h.run()
 			h.submit(disklog.Cold, h.write(7, 1, 7))
 			h.run()
-			acked := h.log.DurableLSN()
+			acked := h.acked()
 			for _, f := range flips {
 				disklogtest.RotHeader(h.disk, h.geo.LBA(2, 0), f.at, f.mask)
 			}

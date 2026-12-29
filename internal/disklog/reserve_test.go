@@ -477,9 +477,9 @@ func TestDecisionsAfterAReopenTakeNoMoreOfTheReserve(t *testing.T) {
 			if i == 64 {
 				t.Fatal("decisions never failed for room")
 			}
-			durable := h.log.DurableLSN()
+			durable := h.acked()
 			h.put(disklog.Hot, disklog.Item{Entry: disklog.DecisionEntry(1, 0, 1, 1)})
-			if h.log.DurableLSN() == durable {
+			if h.acked() == durable {
 				return
 			}
 		}
@@ -512,7 +512,7 @@ func TestNamingPastTheLentSegmentsLeavesWritesAppending(t *testing.T) {
 			h.put(disklog.Hot, h.write(uint32(i), 1, uint64(i)))
 		}
 		for n := range 3 {
-			if err := h.log.BeginCheckpoint([]disklog.CheckpointIndex{{Owner: runOwner, ReplayLSN: h.log.DurableLSN()}}); err != nil {
+			if err := h.log.BeginCheckpoint([]disklog.CheckpointIndex{{Owner: runOwner, ReplayLSN: h.acked()}}); err != nil {
 				t.Fatal(err)
 			}
 			if err := h.log.EndCheckpoint(&h.ctx, &h.out); err != nil {
@@ -525,13 +525,13 @@ func TestNamingPastTheLentSegmentsLeavesWritesAppending(t *testing.T) {
 			} else {
 				h.log.NameNewestIfRoom()
 			}
-			durable := h.log.DurableLSN()
+			durable := h.acked()
 			it := disklog.Item{Entry: disklog.DecisionEntry(1, 0, 1, 1)}
 			if n < 2 {
 				it = h.write(uint32(6+n), 1, uint64(6+n))
 			}
 			h.put(disklog.Hot, it)
-			if logged := h.log.DurableLSN() != durable; logged == (strict && n == 2) {
+			if logged := h.acked() != durable; logged == (strict && n == 2) {
 				t.Fatalf("manifest %d of 3 (strict %v), %d free outside the reserve: the record logged %v", n+1, strict, h.log.FreeOutsideReserve(), logged)
 			}
 		}
@@ -553,7 +553,7 @@ func TestARecordWaitsForTheHeaderNamedFromTheLastLentSegment(t *testing.T) {
 		h.put(disklog.Hot, h.write(uint32(i), 1, uint64(i)))
 	}
 	for n := range 2 {
-		if err := h.log.BeginCheckpoint([]disklog.CheckpointIndex{{Owner: runOwner, ReplayLSN: h.log.DurableLSN()}}); err != nil {
+		if err := h.log.BeginCheckpoint([]disklog.CheckpointIndex{{Owner: runOwner, ReplayLSN: h.acked()}}); err != nil {
 			t.Fatal(err)
 		}
 		if err := h.log.EndCheckpoint(&h.ctx, &h.out); err != nil {

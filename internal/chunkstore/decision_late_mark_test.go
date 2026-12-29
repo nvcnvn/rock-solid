@@ -19,6 +19,8 @@ func lateMark(t *testing.T, first bool, missing, images []ChunkVersion) (h *harn
 	t.Helper()
 	cfg := testConfig()
 	cfg.Log.MaxRecordBytes = 16 * core.BlockSize
+	// The starts are an older release's: a replay point is past the mark once this one's own record follows it.
+	cfg.Log.Plants.LSNsGivenAgain = true
 	h = newHarnessOn(t, cfg, disklog.Geometry{SegmentBlocks: lateSegment, SegmentCount: 512})
 	h.merging = true
 	h.s.SetSessions(SessionTable{Next: 1})

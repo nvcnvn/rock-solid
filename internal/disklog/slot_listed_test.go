@@ -32,7 +32,7 @@ func TestAListedSlotSegmentOpenedAgainKeepsItsRoundsOrIsCorruption(t *testing.T)
 	if hd := h.segmentHeader(2); hd.Stream != disklog.Cold {
 		t.Fatalf("segment 2 was not opened again: %+v", hd)
 	}
-	acked := h.log.DurableLSN()
+	acked := h.acked()
 	disklogtest.RotHeader(h.disk, h.geo.LBA(2, 0), 24, 0x10)
 	h.crashLanding()
 	if res := h.recover(disklog.ModeOpen); res.err == nil && res.durable < acked {
@@ -55,7 +55,7 @@ func TestAListedSlotSegmentOpenedByARoundInFlightOpens(t *testing.T) {
 	h.absorb()
 	h.submit(disklog.Hot, h.write(3, 1, 3))
 	h.run()
-	acked := h.log.DurableLSN()
+	acked := h.acked()
 	h.reopenSlotSegment()
 	h.crashLanding(h.geo.LBA(2, 1), h.geo.LBA(2, 2))
 	for i, want := range []uint64{2 + 2 + 4095, 2 + 2} {
@@ -117,9 +117,10 @@ func TestARecoveryCutShortStillReportsARoundDroppedUnderNoHeader(t *testing.T) {
 // header is then lost over that acknowledged round. Recovery drops the round under no header and marks it, and a
 // start after one cut short at any point still names the round, though its mark is not at block 1. The doubt mark
 // at block 1 stays one.
+// Behind the first record of a start, the round is proven, and the disk refused.
 func TestARoundDroppedUnderNoHeaderBehindADoubtMarkIsReportedAfterARecoveryCutShort(t *testing.T) {
 	for cut := 1; ; cut++ {
-		h := slotHarness(t, 4096, 8, testConfig(0))
+		h := slotHarness(t, 4096, 8, older(testConfig(0)))
 		h.submit(disklog.Hot, h.write(1, 2, 1))
 		h.stepWrites()
 		h.crashLanding(h.geo.LBA(1, 0), h.geo.LBA(1, 1))
@@ -128,7 +129,7 @@ func TestARoundDroppedUnderNoHeaderBehindADoubtMarkIsReportedAfterARecoveryCutSh
 		}
 		h.submit(disklog.Hot, h.write(2, 1, 2))
 		h.run()
-		if acked, rec := h.log.DurableLSN(), h.geo.LBA(1, 4); acked != 1 || bytes.Equal(h.read(rec, 1), make([]byte, core.BlockSize)) {
+		if acked, rec := h.acked(), h.geo.LBA(1, 4); acked != 1 || bytes.Equal(h.read(rec, 1), make([]byte, core.BlockSize)) {
 			t.Fatalf("acknowledged LSN %d, block %d empty; want LSN 1 there, behind the mark", acked, rec)
 		}
 		h.disk.Put(h.geo.LBA(1, 0), make([]byte, core.BlockSize))

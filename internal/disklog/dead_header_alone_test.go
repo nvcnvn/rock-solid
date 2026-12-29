@@ -57,7 +57,7 @@ func TestADeadHeaderBehindALaterRecordStandsForItOnceMoreIsWritten(t *testing.T)
 	h.submit(disklog.Hot, h.chunkWrite(3, 0, 1, 3))
 	h.run()
 	at := placesOf(h)
-	if acked := h.log.DurableLSN(); acked != 3 {
+	if acked := h.acked(); acked != 3 {
 		t.Fatalf("durable up to %d; want 3", acked)
 	}
 	for i := uint32(80); i < 83; i++ {

@@ -31,7 +31,7 @@ func (h *harness) checkpointRuns(carried []disklog.BlobRef, n int) begun {
 // checkpointPieces is checkpointRuns with pieces of size bytes.
 func (h *harness) checkpointPieces(carried []disklog.BlobRef, n, size int) begun {
 	h.t.Helper()
-	b := begun{base: h.log.DurableLSN(), nextSeq: disklog.NextSeqOf(h.log), rows: disklog.SegmentUsageOf(h.log)}
+	b := begun{base: h.acked(), nextSeq: disklog.NextSeqOf(h.log), rows: disklog.SegmentUsageOf(h.log)}
 	if err := h.log.BeginCheckpoint([]disklog.CheckpointIndex{{Owner: runOwner, ReplayLSN: b.base, Runs: carried}}); err != nil {
 		h.t.Fatal(err)
 	}
@@ -223,7 +223,7 @@ func failACheckpoint(h *harness, first begun) []uint32 {
 	for i := 0; disklog.FreeSegments(h.log) > 0; i++ {
 		h.put(disklog.Hot, h.write(uint32(i+1), 1, uint64(i+2)))
 	}
-	if err := h.log.BeginCheckpoint([]disklog.CheckpointIndex{{Owner: runOwner, ReplayLSN: h.log.DurableLSN(), Runs: first.runs}}); err != nil {
+	if err := h.log.BeginCheckpoint([]disklog.CheckpointIndex{{Owner: runOwner, ReplayLSN: h.acked(), Runs: first.runs}}); err != nil {
 		h.t.Fatal(err)
 	}
 	it := h.blob(disklog.BlobRun, runOwner, int(h.log.MaxBlobBytes()), 7)

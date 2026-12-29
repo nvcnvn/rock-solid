@@ -246,7 +246,7 @@ func crashRun(t *testing.T, start startFunc, crashAt, failAt int, landing string
 	}) {
 		return nil, fmt.Errorf("the item held for room was acknowledged")
 	}
-	acked, inFlight := s.h.log.DurableLSN(), s.h.log.InFlight()
+	acked, inFlight := s.h.acked(), s.h.log.InFlight()
 	s.h.plant = plant
 	seed := uint64(max(crashAt, failAt))
 	s.crash(landing, seed)

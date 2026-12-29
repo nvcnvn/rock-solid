@@ -325,7 +325,7 @@ func (w *tornWalk) tearNext(cut int) {
 		}
 	}
 	sent, at, v := w.fly()
-	acked := w.log.DurableLSN()
+	acked := w.acked()
 	w.disk.Crash(func(int, core.LBA) bool { return false })
 	img := w.read(0, w.disk.Blocks())
 	if cut == 1 {

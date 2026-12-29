@@ -70,7 +70,7 @@ func TestResumedKeepsRoundsInFlight(t *testing.T) {
 		t.Fatalf("Resumed changed group commit: %d rounds, %d actions, trace %v", h.log.InFlight(), len(h.pending), h.trace)
 	}
 	h.run()
-	if h.log.DurableLSN() != 2 {
-		t.Fatalf("durable LSN %d after Resumed, want 2", h.log.DurableLSN())
+	if h.acked() != 2 {
+		t.Fatalf("durable LSN %d after Resumed, want 2", h.acked())
 	}
 }
