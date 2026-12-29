@@ -1598,7 +1598,7 @@ PurgedSince(n) == fenced[n] /\ \E r \in Regions :
     /\ ~\E w \in hist.acked : w.n = n /\ r <= w.r /\ w.r < cm[n].to /\ w.id > tf.pz[r]
 CommitLand(n) ==
     /\ cm[n].on /\ ~cm[n].landed /\ Compares(n)
-    /\ cm[n].to # cm[n].was => CutSince(n) = {} /\ ~PurgedSince(n)
+    /\ cm[n].to # cm[n].was => ~PurgedSince(n)
     /\ cm' = [cm EXCEPT ![n].landed = TRUE]
     /\ LET S == {r \in Regions : cm[n].sn[r] # 0} \ CutSince(n)
            lost == {w.id : w \in {x \in hist.acked : x.id \in hist.failed /\ x.id > tf.pz[x.r]}}
