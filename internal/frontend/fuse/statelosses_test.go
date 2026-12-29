@@ -110,11 +110,11 @@ func TestAnAdoptingDaemonWritesTheLossesOn(t *testing.T) {
 		name      string
 		most, seq uint64
 	}{{"no further than the state", stateSlot + stateEnd(AppendState(nil, d.current())) + 4, 4}, {"whole", limit.Cur, 5}} {
-		d.st.Seq = 4
+		d.st.Seq, d.broken, d.halted = 4, nil, false
 		if err := unix.Setrlimit(unix.RLIMIT_FSIZE, &unix.Rlimit{Cur: c.most, Max: limit.Max}); err != nil {
 			t.Fatal(err)
 		}
-		d.writeState()
+		_ = d.writeState()
 		if err := unix.Setrlimit(unix.RLIMIT_FSIZE, &limit); err != nil {
 			t.Fatal(err)
 		}

@@ -106,7 +106,7 @@ type spy struct {
 	f func()
 }
 
-func (s spy) WriteState() { s.f(); s.area.WriteState() }
+func (s spy) WriteState() error { s.f(); return s.area.WriteState() }
 
 // A raise of the allocation commits the size written so far, which ends the claim the entry holds before the next write is sent.
 func TestARaiseThatCommitsTheSizeEndsItsClaim(t *testing.T) {

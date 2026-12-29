@@ -241,7 +241,9 @@ func (m *Machine) dropKept(es []Entry, ended bool) {
 	if ended {
 		m.newGeneration()
 	}
-	m.tellNow()
+	if m.tellNow(); m.halted {
+		return
+	}
 	for i := range es {
 		e := &es[i]
 		m.cfg.Kept.Clear(e)

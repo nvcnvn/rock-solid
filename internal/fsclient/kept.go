@@ -18,8 +18,9 @@ type Kept interface {
 	Set(e *Entry) bool
 	// Clear ends e's entry, if it has one, and takes back its place.
 	Clear(e *Entry)
-	// WriteState writes the mount's state as it is now, before any reply.
-	WriteState()
+	// WriteState writes the mount's state as it is now, before any reply. After an error a successor finds the state
+	// before it, so the machine makes no more calls that change the area, and the daemon must stop with nothing sent.
+	WriteState() error
 	// NewGeneration has every entry set so far count no more once the next state is written, which names a
 	// generation above every earlier one, as the entries set from here on do.
 	NewGeneration()
@@ -57,7 +58,7 @@ func (m *Machine) keep(n *node) { m.keepTo(n, min(n.written, n.acked)) }
 // keepTo is keep with written for the end of n's writes.
 func (m *Machine) keepTo(n *node, written uint64) {
 	k := m.cfg.Kept
-	if k == nil {
+	if k == nil || m.halted {
 		return
 	}
 	e := Entry{Index: n.entry.Index, Ino: n.entry.Ino}
@@ -89,14 +90,23 @@ func (m *Machine) unkept(n *node, full bool) {
 
 // tellNow writes the mount's state in the middle of a step: one that lost acknowledged writes, once every handle
 // and the file have the loss, as the entry that holds those writes ends after it and their buffer goes to
-// the next file; or one that buffers an append (listFirst).
+// the next file; or one that buffers an append (listFirst). One that failed halts the machine.
 func (m *Machine) tellNow() {
-	if m.cfg.Kept == nil {
+	if m.cfg.Kept == nil || m.halted {
 		return
 	}
-	m.cfg.Kept.WriteState()
+	if m.halted = m.cfg.Kept.WriteState() != nil; m.halted {
+		return
+	}
 	for i := range m.appends {
 		m.appends[i].saved = true
+	}
+}
+
+// freeBuffer gives b back, unless the machine halted: b's entry then still names it.
+func (m *Machine) freeBuffer(b core.IOBuf) {
+	if !m.halted {
+		m.buffers().Free(b)
 	}
 }
 

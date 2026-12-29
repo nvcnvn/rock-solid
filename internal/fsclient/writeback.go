@@ -103,7 +103,7 @@ func (m *Machine) room(n *node, base, hi uint64) bool {
 	if old.buf != core.NoBuf {
 		copy(pool.Bytes(b)[w.base-at:], pool.Bytes(old.buf)[w.base-old.at:w.hi-old.at])
 		m.keep(n)
-		pool.Free(old.buf)
+		m.freeBuffer(old.buf)
 	}
 	return true
 }
@@ -223,7 +223,7 @@ func (m *Machine) unbuffer(n *node) {
 	n.wb = wbuf{}
 	m.keep(n)
 	m.cfg.Grants.Flushed(m.cfg.Pool, w.charged)
-	m.buffers().Free(w.buf)
+	m.freeBuffer(w.buf)
 	m.wbBytes -= w.size
 }
 
