@@ -513,6 +513,17 @@ func attrsDropped(pr *runProc, from core.Tick) bool {
 	return pr.p.AttrDrop() >= max(from, 1)
 }
 
+// copies counts rec in data, where every record starts at a word: the zeros of an append that was lost and half of the
+// word behind them are no record.
+func copies(data, rec []byte) (n int) {
+	for i := 0; i < len(data); i += 8 {
+		if bytes.HasPrefix(data[i:], rec) {
+			n++
+		}
+	}
+	return n
+}
+
 // logRead checks a read of the whole log under the lock: it holds whole and once every append let
 // go of before the lock's grant, and the process's own append in the hold unless an adoption listed
 // its handle Lost, the loss its next fsync or close reports. A read a fault may cut
@@ -528,7 +539,7 @@ func (r *fsRun) logRead(pr *runProc, s *mixProc, i int) {
 		want = append(slices.Clip(want), s.rec)
 	}
 	for _, a := range want {
-		n := bytes.Count(data, words(a.id, 0, a.n))
+		n := copies(data, words(a.id, 0, a.n))
 		if a.at >= s.grant || n == 1 {
 			continue
 		}
@@ -959,5 +970,17 @@ func TestASettlesCommitAcrossAFaultExcusesTheFilesCloses(t *testing.T) {
 		if got := r.excused(pr, r.hist.Ops()[i], int32(EIO)); got != c.excused {
 			t.Errorf("a fault at %d beside a settle's commit from 20 to %d: excused %v, want %v", c.faultAt, c.to, got, c.excused)
 		}
+	}
+}
+
+// A log that holds a record once holds it once beside a lost append's zeros, whatever word follows them, and one that holds it
+// twice holds it twice.
+func TestALostAppendsZerosAreNoCopyOfARecord(t *testing.T) {
+	rec, zeros, next := words(51, 0, 8), make([]byte, 16), words(58, 51*8, 8)
+	if n := copies(slices.Concat(rec, zeros, next), rec); n != 1 {
+		t.Errorf("a log with the record once holds it %d times", n)
+	}
+	if n := copies(slices.Concat(rec, zeros, next, rec), rec); n != 2 {
+		t.Errorf("a log with the record twice holds it %d times", n)
 	}
 }
