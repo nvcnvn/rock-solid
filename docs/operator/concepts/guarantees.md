@@ -69,9 +69,12 @@ line is linked; this page says what to expect.
 - **`sync` and `syncfs` make nothing durable on a mount:** Linux does not pass them to a FUSE filesystem, so
   bytes a node still buffers are lost if it dies. Use `fsync` or `fdatasync` on each file.
   ([Client design](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/file-frontend.md#client-design))
-- **Writes that were not synced can be lost, and the next `fsync` says so.** A daemon crash, a full pool or a
-  node cut off from the cluster can lose writes a program made but had not synced. The program is told at its
+- **Writes that were not synced can be lost, and the next `fsync` says so.** A full pool or a node cut off from
+  the cluster can lose writes a program made but had not synced. The program is told at its
   next `fsync` or `close` (`EIO`, or `ENOSPC` for space). Check the result of both, as on any filesystem.
+    - **A daemon crash alone loses none:** the next daemon takes the mount over with them. They are lost if none
+      does before the mount's session ends, about 10 seconds after the crash, if you went back to a
+      build from before this, or for the files past 8,192 with such writes at once.
     - **The first `fsync` of the file on that node fails,** whichever program calls it, or the first write
       through `O_SYNC` or `O_DSYNC`, whose own bytes are then stored all the same. So a database whose
       checkpoint syncs files other processes wrote, such as PostgreSQL, learns of the loss.
@@ -81,7 +84,7 @@ line is linked; this page says what to expect.
       stored bytes are older than a write the program was told had worked. Cutting the file to 0 bytes ends it too.
     - **A program that reads its file before it syncs it does not start until you run one command.** SQLite in
       WAL mode is one, and restarting it does not help. A log file nobody syncs stays unreadable the same way.
-      [What to run, and what databases need](../how-to/troubleshoot.md#a-files-reads-fail-with-eio-after-a-daemon-crash).
+      [What to run, and what databases need](../how-to/troubleshoot.md#a-files-reads-fail-with-eio-after-lost-writes).
     - **After that `fsync`,** programs that open the file read what reached the disks. One that had it open
       before gets `EIO` until its own `fsync` has failed or it opens the file again.
     - **Rarely, all of this happens though nothing was lost.** A change of the metadata leader or a broken
