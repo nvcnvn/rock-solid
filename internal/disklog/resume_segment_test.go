@@ -352,21 +352,58 @@ func TestAnOlderCheckpointSetsNoSegmentAside(t *testing.T) {
 	}
 }
 
-// The lane went on to the segment set aside while the one before had room. A start that missed the checkpoint does not go back to that one either: the
-// next may begin from the older checkpoint again, whose replay of the lane begins at the segment set aside.
+// The lane went on to the segment set aside while the one before had room. A start that missed the checkpoint, and cannot read that segment's first
+// record, does not go back to the one before either: the next may miss the checkpoint too, and read the record, where its replay of the lane begins.
 func TestALaneDoesNotGoBackBehindASegmentANewerCheckpointSetAside(t *testing.T) {
 	for _, l := range resumeLanes()[:2] {
 		t.Run(l.name, func(t *testing.T) {
 			h, head := movedOn(t, l)
 			h.setAside(head, (*harness).checkpointAll)
+			h.wrong[head+1] = make([]byte, core.BlockSize)
 			if res := h.recover(disklog.ModeOpen); res.err != nil {
 				t.Fatalf("start 2: %v", res)
 			}
+			delete(h.wrong, head+1)
 			l.write(h, 61, 1)
 			h.crashLanding()
 			if res := h.recover(disklog.ModeOpen); res.err != nil || !res.holds(61) {
 				t.Errorf("start 3: an acknowledged write is gone: %v", res)
 			}
 		})
+	}
+}
+
+// The same where the checkpoint is an edit of the one before.
+func TestASetAsideSegmentIsReadFromAnEdit(t *testing.T) {
+	h := slotHarness(t, 64, 200, testConfig(8))
+	for v := range uint32(100) {
+		h.put(disklog.Cold, h.chunkWrite(100+v, 0, 6, 1))
+		h.put(disklog.Hot, h.chunkWrite(300+v, 0, 6, 1))
+	}
+	aside := h.geo.LBA(h.laneOpen("cold"), 0)
+	h.checkpointAll()
+	h.put(disklog.Hot, h.chunkWrite(2, 0, 1, 2))
+	h.crashLanding()
+	h.setAside(aside, func(h *harness) {
+		h.checkpointAll()
+		if n := len(h.readChain(posEvent(h, h.log.Manifest())).bodies); n != 2 {
+			t.Fatalf("the checkpoint is a chain of %d", n)
+		}
+	})
+	h.keepsNext(disklog.Cold)
+}
+
+// With no block misread, a power cut behind a checkpoint costs no segment: every lane goes on where it was.
+func TestAPowerCutBehindACheckpointSetsNoSegmentAside(t *testing.T) {
+	h := slotHarness(t, core.BlocksPerChunk, 24, testConfig(0))
+	for v := range uint32(3) {
+		h.put(disklog.Hot, h.chunkWrite(20+v, 0, 1, 1))
+		h.put(disklog.Cold, h.chunkWrite(30+v, 0, 1, 1))
+		h.checkpointAll()
+	}
+	hot, cold := h.laneOpen("hot"), h.laneOpen("cold")
+	h.crashLanding()
+	if res := h.recover(disklog.ModeOpen); res.err != nil || len(res.quarantined) > 0 || h.laneOpen("hot") != hot || h.laneOpen("cold") != cold {
+		t.Errorf("quarantined %v, lanes in segments %d and %d, not %d and %d: %v", res.quarantined, h.laneOpen("hot"), h.laneOpen("cold"), hot, cold, res)
 	}
 }
