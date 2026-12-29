@@ -752,6 +752,32 @@ func TestAPurgeNoTruncateAskedForFailsTheTruncateRun(t *testing.T) {
 	}
 }
 
+// A cut not purged in time fails the run while its file exists, and not once the file was deleted, though the run knows its name's inode still.
+func TestACutOfADeletedFileIsNotPending(t *testing.T) {
+	r := newTruncRun(t, 0, plants{})
+	for r.files[0].ino == 0 || r.s.Time() <= settleFrom+purgeWait {
+		if !r.s.Step() {
+			t.Fatal("the run ended early")
+		}
+		if r.files[0].ino == 0 {
+			r.tend()
+		}
+	}
+	r.ended = true
+	f := &r.files[0]
+	late := func() error {
+		r.tg.settle, r.tg.cuts = nil, map[uint64][]cut{f.ino: {{at: settleFrom - 1, size: 8}}}
+		return r.settled()
+	}
+	if late() == nil {
+		t.Errorf("a cut of inode %#x pending past purgeWait passed the run", f.ino)
+	}
+	f.ino += 1 << 40
+	if err := late(); err != nil {
+		t.Errorf("a cut of a file that is gone fails the run: %v", err)
+	}
+}
+
 // staleTruncated is a file of r whose every truncate returned, those to its current size each with a
 // cut taken, its purge ended, and that holds no pending purge: a purge entry from its size now is one no truncate asks for.
 func (r *fsRun) staleTruncated() (ino, size uint64, ok bool) {
@@ -833,12 +859,19 @@ func (r *fsRun) lastPurges(ino uint64) []cut {
 }
 
 // settled checks that no purge entry of a file a process or a name holds, cut or settled from
-// settleFrom on, was pending longer than purgeWait after its last cut or settle.
+// settleFrom on, was pending longer than purgeWait after its last cut or settle. A file deleted since, whose name's next create
+// is still to come, has none: observe looks at no file that is gone.
 func (r *fsRun) settled() error {
 	if r.tg.slow != nil || !r.ended {
 		return r.tg.slow
 	}
+	s := r.current()
 	check := func(ino uint64) error {
+		if s != nil {
+			if _, _, pending, ok := r.look(s, ino); !ok && !pending {
+				return nil
+			}
+		}
 		for _, c := range r.lastPurges(ino) {
 			if c.purged == 0 && r.s.Time()-max(c.at, settleFrom) > purgeWait {
 				return r.inodeErrorf(ino, "inode %#x's purge from %d has been pending since %d", ino, c.size, c.at)
