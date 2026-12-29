@@ -24,16 +24,16 @@ sequenceDiagram
     Note over P: keep rule: which version of each chunk survives
     P->>M: missing lists, in parts (the kept versions each member lacks)
     M-->>P: lists persisted
+    P->>L: report: every list of interval k is persisted
+    L->>P: table that records k as the last activated interval
     Note over P: activate: take writes, serve reads under leases
-    P->>L: heartbeat reports interval k activated
-    L->>L: a later table records k as the last activated interval
     P->>M: recovery copies each listed chunk's kept image
     P->>L: heartbeat reports interval k recovered
 ```
 
 1. Every member asked adopts a table with interval `k`, so it refuses any write still tagged with an earlier interval.
 2. The primary decides, chunk by chunk, which version survives ([Peering](#peering)) and gives each member the list of chunks it must receive.
-3. Once each member has persisted its list, the primary *activates*: it takes client writes and, holding leases, serves reads.
+3. Once each member has persisted its list and a table [records the interval active](#a-table-records-the-interval-before-it-serves), the primary *activates*: it takes client writes and, holding leases, serves reads.
 4. Recovery copies each listed chunk onto the members that list it ([Recovery](#recovery)); when no member lists anything the interval is *recovered*, and the leader may start or end a [move](chunkstore.md#data-layer-chunkstore).
 
 **A failure.** Each disk's owner loop heartbeats the control-plane leader every second. A disk silent for `node_down_after` (5 s), or found hung, is marked down in a new table, which starts a new interval of each PG with a member on it; those PGs peer as above and write to their live members, degraded. If the disk returns it is marked up in another interval and receives only what it missed. If it stays down for `refill_after` (10 minutes), the leader adds a member on another disk, which recovery fills, and removes the down one once the PG reports recovered ([Down is not gone](#down-is-not-gone)).
@@ -63,7 +63,23 @@ A primary takes a client's write while its interval number is at least the one i
 **The new primary stops every interval that could have taken writes.** A write tagged with interval `j` completes only when every member live in `j` acknowledges it, and a member whose table has moved the PG past `j` refuses it. So for every interval since the PG's last *activated* one (the last whose primary finished peering), the new primary gets at least one member live in that interval to adopt a table with interval `k`. From then on a write of an earlier interval completes only if `k`'s peering keeps it, so a client may hear of such a write late, but never of one `k` dropped. One interval back is not enough, since a PG can change interval twice before the first new primary peers.
 
 - An interval whose live members, counting `maintenance`, numbered fewer than the `min_live` it ran under, or were all in `maintenance`, accepted no writes and is skipped, as Ceph skips intervals below `min_size`. The table keeps each past interval's `min_live`: judged by the current value, raising it from 1 to 2 would skip an interval that took writes on one member.
-- If no member of an interval to stop can be reached, or all that can are past a lost record, the PG waits, as in Ceph's `down` state, until one that can answer returns or an operator [gives it up](give-up.md). Rejected: Ceph's `up_thru`, which records each activation in the map first so peering can skip intervals that never activated, at a map change per peering; at 3 to 10 nodes waiting is enough.
+- If no member of an interval to stop can be reached, or all that can are past a lost record, the PG waits, as in Ceph's `down` state, until one that can answer returns or an operator [gives it up](give-up.md). Peering does not skip an interval because no table records it active: it waits for that one too, which costs little at 3 to 10 nodes.
+
+### A table records the interval before it serves
+
+**A new interval answers nobody before its primary holds a table that records it active** (`MayServe`, `neg-serve-before-table`). Reads and writes that reach the primary before then wait in it. So an interval no table records served nobody, whatever a disk forgets since. A disk can [lose its newest decision without a word](keep-rule.md#a-disk-whose-newest-decision-is-damaged), and nothing on it tells that from a power cut. Where the interval served, the table says so, and peering takes the disk's older answer as lost, so no acknowledged write goes with the decision (`ci-decision-forgotten`).
+
+What it costs is a round trip to the control plane in each interval change, and nothing per write. The leader puts every report it has into its next table, at most one each 100 ms, so the hundreds of PGs that peer after a node's restart wait for one table. The wait is about 60 ms and seldom over 110 ms. It is about 1.1 s where the report or the table is lost, as the primary reports again every second, and often in the second after a change of control-plane leader: the primary reports at once to a new leader, but that one takes a disk's reports only once it has heard the disk's node. While the control plane has no quorum, a PG whose interval is new waits for it; one already active serves on, as does a kept primary's read of what its last interval had acknowledged, under its leases.
+
+Every storage node must run a build with this rule before that promise holds: a primary of an older build serves first and is recorded after.
+
+Ceph records its `up_thru` in the map first too, there so that peering can skip an interval that never activated. Rejected:
+
+- To keep the decision's parity, or a copy of it, in another 4 KiB block. It takes a new record format, and does nothing for a write that the drive lost or a segment header that reads as zeros.
+- To have a disk answer only once a second record behind the decision is durable. That turns most silent losses into loud ones, but one bad block can then cost the whole disk, two still lose the write, and a disk of an older build says nothing.
+- To have each disk log that the interval activated before it serves. It takes one more round trip to every disk and closes no more than the second record does.
+
+### Lists and answers
 
 **Missing lists.** The primary collects, from each member it reaches, the newest version of every chunk and its *missing list*. That exchange grows with the chunks the PG holds, not with the writes a member missed, which RADOS's per-PG log of recent writes avoids for short outages (Weil et al., "RADOS: A Scalable, Reliable Storage Service for Petabyte-scale Storage Clusters", §3.4.1); whether it fits within a peering's pause is an [open question](roadmap.md#roadmap-and-open-questions). Before the primary activates, every member persists, with the interval number, for each chunk it lacks or holds a dropped version of, the kept version it must receive, as Ceph's members keep a missing set. A member never serves a chunk on its list, and only recovery removes an entry: a later peering may raise it but never clears it, because a write to another block can land on a dropped version's bytes before recovery arrives, and clearing the entry would make those torn bytes a recovery source. A member logs a decision's list once, and only that of the newest peering it heard an ask of (`replica_heard.go`): a list may wait at it for a table while writes go on, and a replay of one logged behind them would drop them (`neg-list-twice`, `neg-older-list` of `models/peerpages`). It refuses a list made from an answer it has taken something back of since, by a restart or by dropping a punch as it was asked again, and asks for a new interval: it would count as whole for what it no longer holds (`neg-old-run-list`, `neg-taken-back`).
 
@@ -103,7 +119,7 @@ Garbage comes on top: at 5 million chunks the heap grew by 2.3 GB and 1.2 GB. Th
 
 **The keep rule** decides which version of each chunk survives: it starts from the newest decision any reached member persisted, and keeps every later version but one a reached member proves was never acknowledged. [What peering keeps](keep-rule.md) has the rule, and what it makes of a version that may have rotted, of a disk that lost a record, and of a chunk no disk that is up can serve.
 
-**Activation.** Once its members have persisted their lists, the primary activates and reports it on its next heartbeat, and the leader records the PG's last activated interval, dropping earlier intervals' member lists, in a later table that starts no interval; only activation guarantees every live member persisted the decision. A primary reports an interval *recovered* only once activated, since before activation a new member may not have persisted its missing list yet, so an empty one proves nothing; once its members, but a leaving one, are all up with empty lists it reports the interval recovered on each heartbeat until a table records it. Every report, and the per-PG state a give-up reads, carries its pool's `pg_count` in the reporter's table, and the leader drops a report, an ask for a new interval or a give-up from before a split, and ignores reports, edits and give-ups in the table that splits the pool, since a report for PG `p` from before it would land on the new PG `p`.
+**Activation.** Once its members have persisted their lists, the primary reports so, and the leader records the interval as the PG's last activated one, dropping earlier intervals' member lists, as every live member persisted the decision by then. The primary activates once it holds that table. A primary reports an interval *recovered* only once activated, since before activation a new member may not have persisted its missing list yet, so an empty one proves nothing; once its members, but a leaving one, are all up with empty lists it reports the interval recovered on each heartbeat until a table records it. Every report, and the per-PG state a give-up reads, carries its pool's `pg_count` in the reporter's table, and the leader drops a report, an ask for a new interval or a give-up from before a split, and ignores reports, edits and give-ups in the table that splits the pool, since a report for PG `p` from before it would land on the new PG `p`.
 
 ## Recovery
 
