@@ -210,6 +210,7 @@ sessions/neg-unlock-over-txn	fsclient.interruptsCalls	TestAnInterruptedTruncateR
 purge/neg-close-late	meta.anyInc	TestALateRegistrationOfAnEarlierStartCountsForNothing
 purge/neg-replayed-cut	fsclient.replayCuts	TestAReplayedCutKeepsWhatAnotherProcessWroteSince
 purge/neg-replayed-cut-shown	fsclient.replayShowsCut	TestACutAnsweredByItsRecordIsSeenOnceItReturns
+purge/neg-replayed-cut-reads	fsclient.replayReadsOnce	TestAWriteMadeBetweenTheReadsAfterAResentCutStays
 purge/neg-extend-over-purge	fsclient.extendOverPurge	TestPlantedTruncateBugsFailTheTruncateRun
 purge/neg-extend-unsettled	fsclient.unsettled	TestARaiseOverADeadClientsUncommittedBytesReadsZeros
 purge/neg-forget-first-only	meta.forgetFirstOnly	TestATruncateEqualToAnOldProgressIsDrained

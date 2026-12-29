@@ -484,6 +484,8 @@ purge/neg-trunc-at-chunk.cfg	1
 purge/neg-unchecked-removal.cfg	3
 purge/neg-unlink-open.cfg	1
 purge/ci-replayed-cut.cfg	75
+purge/ci-replayed-cut-reads.cfg	121
+purge/neg-replayed-cut-reads.cfg	2
 purge/neg-replayed-cut.cfg	4
 purge/neg-replayed-cut-shown.cfg	3
 recall/ci-append-fence.cfg	162

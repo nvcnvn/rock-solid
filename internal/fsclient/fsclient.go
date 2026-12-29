@@ -174,8 +174,9 @@ type plants struct {
 	// replayCuts takes a cut answered from a predecessor's record for one made just now, which ends
 	// the claim of the writes since (neg-replayed-cut), and interruptsCalls answers EINTR to any
 	// interrupted call, though its Txn is on its way (neg-unlock-over-txn). replayShowsCut leaves the
-	// claims made before a cut its record answers to the purge's drain (neg-replayed-cut-shown).
-	replayCuts, interruptsCalls, replayShowsCut bool
+	// claims made before a cut its record answers to the purge's drain (neg-replayed-cut-shown), and
+	// replayReadsOnce ends claims by an entry the node found gone since (neg-replayed-cut-reads).
+	replayCuts, interruptsCalls, replayShowsCut, replayReadsOnce bool
 	// unsettled goes on over a gap that holds bytes (neg-extend-unsettled); lookOnce looks at what the
 	// node held alone (neg-look-held); lookUnread trusts its hole (neg-look-unread); markHeld answers
 	// a drain with the size it holds (neg-mark-held-size); settleCuts drops the claims

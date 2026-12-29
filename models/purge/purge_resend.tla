@@ -12,12 +12,9 @@
 \* Taken as one step, though the code takes several, and why that is safe or what checks it:
 \* - CutReplayed: the call's Txn, its answer from the record, and a read of the attributes. The record
 \*   does not change, and the node may acknowledge writes until the read (fsclient's
-\*   TestAReplayedCutKeepsWhatAnotherProcessWroteSince and TestAReplayedResizeKeepsAWriteSince). It reads
-\*   the purge entry beside the attributes, in any order: the call holds the file since before its Txn,
-\*   so no drain of its node ends in between. A purge drained before may, and a write acknowledged then is
-\*   made under the cut's version, which Doomed spares. In the code another node's chmod may move the ctime past
-\*   that write's too, so a call beside which its node found the entry gone reads both again
-\*   (TestAWriteMadeBetweenTheReadsAfterAResentCutStays).
+\*   TestAReplayedCutKeepsWhatAnotherProcessWroteSince and TestAReplayedResizeKeepsAWriteSince).
+\*   So are its reads of the purge entry and the attributes, unless ReadsApart takes them in steps, the entry's
+\*   first: before the code ends a claim it has read the attributes after the entry.
 \*   A deletion's entry is never met here, as a node acts only while its session lives. In the code a node
 \*   may not have heard of its fence when the owner frees the file, so it takes an entry for a cut's only
 \*   if the attributes, read after it, are there (TestADeletionsPurgeHidesNoWriteMadeAfterAResentCut).
@@ -38,8 +35,19 @@ CONSTANT ReplayedCutRereads \* an answer from the record of a call sent again en
 CONSTANT ReplayedCutShown   \* but those the drain of the cut's purge would end, if it is still to come: of
                             \* writes sent before the cut, which the call's process must not see once it returned
 
+\* The call sent again reads the purge entry and then the attributes, and between the two the purge may end, a
+\* write past the size be acknowledged and another node's chmod move the ctime past that write's: it then looks
+\* like one from before a cut whose entry is there. A call beside which its node found the entry gone reads both
+\* again (ReadsAgain). A configuration replaces ReadsApart with Apart to take the two in steps, with chmods, each
+\* of which counts as a truncate; a negative one replaces ReadsAgain with Not.
+ReadsApart == FALSE
+Apart == TRUE
+ReadsAgain == TRUE
+
 VARIABLE cuts               \* the cuts applied whose answer their node has not taken: at, the attributes
-                            \* the Txn stored; re, that the answer will come from the record
+                            \* the Txn stored; re, that the answer will come from the record; rd, once its call
+                            \* read the purge entry, whether that is a "cut" or "not", or a cut's that its node
+                            \* found "gone" since; "no" before
 
 rvars == <<vars, cuts>>
 
@@ -49,7 +57,8 @@ RInit == Init /\ cuts = {}
 \* memory: it sends no other Txn of the file, answers no drain of it and takes none of its attributes.
 \* Writes inside the size it holds go on. A GETATTR beside it may bring that daemon the smaller size, but a
 \* write past that waits for the lock (fsclient's TestAWriteBesideTheNodesOwnCutWaitsForItsAnswer).
-Own(n, i) == \E c \in cuts : c.n = n /\ c.i = i /\ ~c.re
+\* A call sent again holds it too, from before its first read to its second.
+Own(n, i) == \E c \in cuts : c.n = n /\ c.i = i /\ (~c.re \/ c.rd # "no")
 
 \* A truncate of n's lands. re: a dead daemon sent it, and it lands before or after the successor
 \* starts, or a call sent again did, and the answer to its own Txn was lost.
@@ -57,7 +66,7 @@ CutSend(n, i, s) ==
     /\ Live(n) /\ TruncateDown(i, s)
     /\ \E re \in BOOLEAN :
           /\ ~re => Ready(n) /\ Free(n, i) /\ ~Own(n, i)
-          /\ cuts' = cuts \cup {[n |-> n, i |-> i, at |-> <<size'[i], alloc'[i], aver'[i]>>, re |-> re]}
+          /\ cuts' = cuts \cup {[n |-> n, i |-> i, at |-> <<size'[i], alloc'[i], aver'[i]>>, re |-> re, rd |-> "no"]}
 
 \* The claims a cut made just now ends: every one past its size, whatever its write was sent under.
 Past(c) == {w \in Claims(c.n, c.i) : w.b >= c.at[1]}
@@ -74,31 +83,57 @@ CutAnswer(c) ==
     /\ held' = [held EXCEPT ![c.n][c.i] = c.at]
 
 \* The claims the drain of a cut's purge still to come will end. With no purge left it has ended them.
-Doomed(c) == IF entry[c.i] = None \/ entry[c.i][3] THEN {}
-             ELSE {w \in Claims(c.n, c.i) : w.made < aver[c.i] /\ w.b >= size[c.i]}
+CutsEntry(i) == entry[i] # None /\ ~entry[i][3]
+Doomed(c, cut) == IF cut THEN {w \in Claims(c.n, c.i) : w.made < aver[c.i] /\ w.b >= size[c.i]} ELSE {}
 
 \* The call sent again is answered by the record.
 CutReplayed(c) ==
-    /\ c \in cuts /\ c.re /\ Ready(c.n) /\ Free(c.n, c.i) /\ ~Own(c.n, c.i)
+    /\ ~ReadsApart /\ c \in cuts /\ c.re /\ Ready(c.n) /\ Free(c.n, c.i) /\ ~Own(c.n, c.i)
     /\ cuts' = cuts \ {c}
-    /\ Ends(IF ~ReplayedCutRereads THEN Past(c) ELSE IF ReplayedCutShown THEN Doomed(c) ELSE {})
+    /\ Ends(IF ~ReplayedCutRereads THEN Past(c) ELSE IF ReplayedCutShown THEN Doomed(c, CutsEntry(c.i)) ELSE {})
     /\ Takes({c.n}, c.i)
 
-RCrash(n) == CrashDaemon(n) /\ cuts' = {IF c.n = n THEN [c EXCEPT !.re = TRUE] ELSE c : c \in cuts}
+\* The same with its reads apart: the purge entry's, then the attributes'.
+ReadEntry(c) ==
+    /\ ReadsApart /\ c \in cuts /\ c.re /\ Ready(c.n) /\ Free(c.n, c.i) /\ ~Own(c.n, c.i)
+    /\ cuts' = (cuts \ {c}) \cup {[c EXCEPT !.rd = IF CutsEntry(c.i) THEN "cut" ELSE "not"]}
+    /\ UNCHANGED vars
+ReadAttrs(c) ==
+    /\ c \in cuts /\ c.rd # "no" /\ Ready(c.n)
+    /\ IF c.rd = "gone" /\ ReadsAgain
+       THEN cuts' = (cuts \ {c}) \cup {[c EXCEPT !.rd = "no"]} /\ UNCHANGED vars
+       ELSE /\ cuts' = cuts \ {c}
+            /\ Ends(Doomed(c, c.rd # "not"))
+            /\ Takes({c.n}, c.i)
+
+\* A node finds the entry gone as a write of its own past the size goes on.
+Finds(n, i) == entry[i] = None /\ \E w \in writes' \ writes : w.n = n /\ w.i = i /\ w.st = "land" /\ w.ext
+
+\* Another node, or this one, changes the file's mode: its ctime moves, and no node takes the attributes.
+Chmod(i) ==
+    /\ ReadsApart /\ ~gone[i] /\ budget.t > 0
+    /\ aver' = [aver EXCEPT ![i] = @ + 1]
+    /\ budget' = [budget EXCEPT !.t = @ - 1]
+    /\ UNCHANGED <<size, alloc, linked, orphan, gone, data, exists, seen, entry, writes, punches, opens,
+                   opening, reg, grace, rereg, held, fence, inc, purger, ghost, flags, cuts>>
+
+RCrash(n) == CrashDaemon(n) /\ cuts' = {IF c.n = n THEN [c EXCEPT !.re = TRUE, !.rd = "no"] ELSE c : c \in cuts}
 
 RNext ==
-    \/ /\ Next /\ UNCHANGED cuts /\ ghost'.trunc = ghost.trunc
+    \/ /\ Next /\ ghost'.trunc = ghost.trunc
+       /\ cuts' = {IF c.rd = "cut" /\ Finds(c.n, c.i) THEN [c EXCEPT !.rd = "gone"] ELSE c : c \in cuts}
        /\ \A n \in Nodes, i \in Inodes : Live(n) /\ Own(n, i) =>
               held'[n][i] = held[n][i] /\ inc'[n] = inc[n] /\ purger'.at[n][i] = purger.at[n][i]
     \/ \E n \in Nodes : RCrash(n) \/ \E i \in Inodes, s \in TruncSizes : CutSend(n, i, s)
-    \/ \E c \in cuts : CutAnswer(c) \/ CutReplayed(c)
+    \/ \E c \in cuts : CutAnswer(c) \/ CutReplayed(c) \/ ReadEntry(c) \/ ReadAttrs(c)
+    \/ \E i \in Inodes : Chmod(i)
 
 RSpec == RInit /\ [][RNext]_rvars
 
 \* A cut that returned to its caller leaves its node no claim of a write made before it, whose bytes a stat
 \* and a read there would show.
 ReturnedCutIsSeen ==
-    [][\A c \in cuts \ cuts' : Live(c.n) /\ inc'[c.n] = "ok" =>
+    [][\A c \in cuts : (\A d \in cuts' : d.at # c.at \/ d.i # c.i) /\ Live(c.n) /\ inc'[c.n] = "ok" =>
           ~\E w \in writes' : w.n = c.n /\ w.i = c.i /\ w.st = "size" /\ w.made < c.at[3] /\ w.b >= c.at[1]]_rvars
 
 =============================================================================

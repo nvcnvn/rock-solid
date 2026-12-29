@@ -570,7 +570,7 @@ func (m *Machine) tookLeft(o *op, out *Output) bool {
 		if wait {
 			return false
 		}
-		if cut && n.cleared != o.cleared {
+		if cut && n.cleared != o.cleared && !m.plant.replayReadsOnce {
 			m.readLeft(o, o.left, out)
 			return false
 		}
