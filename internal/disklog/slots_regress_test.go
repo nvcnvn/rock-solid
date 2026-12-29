@@ -207,7 +207,7 @@ func TestAFreedSlotSegmentReadsAsFreeAfterItsTRIM(t *testing.T) {
 	if b := h.disk.Durable(h.geo.LBA(2, 0)); b == nil || !bytes.Equal(b, make([]byte, core.BlockSize)) {
 		t.Fatal("the freed slot segment's first block is not durably zero")
 	}
-	durable := h.log.DurableLSN()
+	durable := h.acked()
 	if res := h.reopen(); h.readsInside(res.trace, 2) || res.durable != durable {
 		t.Fatalf("read in full %v, durable %d; want segment 2 unread and LSN %d", h.readsInside(res.trace, 2), res.durable, durable)
 	}
@@ -220,7 +220,7 @@ func TestAFreedSlotSegmentWhoseTRIMFailedRecovers(t *testing.T) {
 	if b := h.disk.Durable(h.geo.LBA(2, 0)); bytes.Equal(b, make([]byte, core.BlockSize)) {
 		t.Fatal("a failed TRIM zeroed the segment's first block")
 	}
-	durable := h.log.DurableLSN()
+	durable := h.acked()
 	if res := h.reopen(); res.durable != durable {
 		t.Fatalf("recovered LSN %d, want %d", res.durable, durable)
 	}

@@ -59,7 +59,7 @@ func TestABadFreeBlockBesideABadSlotHeadOpens(t *testing.T) {
 				startsLosing(t, h, 1, 5, 4)
 				h.reopen()
 				checkpointAt(t, h, 5)
-				durable := h.log.DurableLSN()
+				durable := h.acked()
 				h.crashLanding()
 				badHead()
 				startsLosing(t, h, 3, durable)
@@ -105,7 +105,7 @@ func TestAPinnedRoundThatFailedOnceStaysLost(t *testing.T) {
 		}
 	}
 	checkpointAt(t, h, h.log.DurableLSN(), disklog.CheckpointIndex{Owner: 9, ReplayLSN: 2})
-	durable := h.log.DurableLSN()
+	durable := h.acked()
 	h.crashLanding()
 	heal := h.failReads(p.blob, free)
 	startsLosing(t, h, 1, durable, 3)
@@ -121,10 +121,10 @@ func TestALossLeavesTheHeadersOfOtherRecordsAlone(t *testing.T) {
 		h.put(laneOf(l), h.chunkWrite(uint32(i), 0, 1, uint64(i+1)))
 	}
 	checkpointAt(t, h, 3)
-	for i := h.log.DurableLSN(); i < 12; i++ {
+	for i := h.acked(); i < 12; i++ {
 		h.put(disklog.Hot, h.chunkWrite(uint32(i), 0, 1, i+1))
 	}
-	at, durable := placesOf(h), h.log.DurableLSN()
+	at, durable := placesOf(h), h.acked()
 	h.crashLanding()
 	disklogtest.RotHeader(h.disk, at[3], 32, 1)
 	first, last := bytes.Clone(h.disk.Durable(at[1])), bytes.Clone(h.disk.Durable(at[3]))

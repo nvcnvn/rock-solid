@@ -57,7 +57,7 @@ func TestARoundInFlightOverAnUnflushedSlotTRIMIsNotCorruption(t *testing.T) {
 	h.nameManifest()
 	h.holdTrims = false
 	h.run()
-	acked := h.log.DurableLSN()
+	acked := h.acked()
 	h.reopenSlotSegment()
 	h.crashLanding(h.geo.LBA(2, 1), h.geo.LBA(2, 2))
 	if res := h.recover(disklog.ModeOpen); res.err != nil || res.durable != acked {

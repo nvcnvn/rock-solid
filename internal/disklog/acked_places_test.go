@@ -37,7 +37,7 @@ func TestAStartWritesOverNoAcknowledgedRecordItDoesNotReportLost(t *testing.T) {
 				h.put(disklog.Hot, h.chunkWrite(5, 0, 1, 5))
 				var lost []uint64
 				if strings.Contains(header, "lost") {
-					lost = []uint64{h.log.DurableLSN()}
+					lost = []uint64{h.acked()}
 				}
 				for i := range uint32(cfg.CommitDepth) { // The newest shows the one in front of them durable.
 					h.put(disklog.Hot, h.chunkWrite(6+i, 0, 1, uint64(6+i)))

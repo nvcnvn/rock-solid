@@ -146,7 +146,7 @@ func oldOverNew(t *testing.T, lane disklog.Stream, newWrite func(h *harness)) {
 	for i := uint32(1); i <= 3; i++ {
 		h.put(lane, h.chunkWrite(i, 0, 1, uint64(i)))
 	}
-	three := placesOf(h)[h.log.DurableLSN()]
+	three := placesOf(h)[h.acked()]
 	if lane == disklog.Cold {
 		checkpointAt(t, h, 2)
 	} else { // the round that names the manifest is a whole chunk's, so chunk 3's record stays the hot lane's newest
@@ -188,7 +188,7 @@ func oldOverNew(t *testing.T, lane disklog.Stream, newWrite func(h *harness)) {
 	}
 	heal()
 	newWrite(h)
-	t.Logf("version 20 of the block acknowledged as LSN %d", h.log.DurableLSN())
+	t.Logf("version 20 of the block acknowledged as LSN %d", h.acked())
 	h.crashLanding()
 	two := h.recover(disklog.ModeOpen)
 	t.Logf("second start: %v", two)
@@ -242,7 +242,7 @@ func TestARecordDroppedBehindAHeaderInUseStaysGone(t *testing.T) {
 				live := placesOf(h)[2]
 				checkpointAt(t, h, 2)
 				h.put(disklog.Cold, h.chunkWrite(4, 0, 120, 4))
-				last := h.log.DurableLSN()
+				last := h.acked()
 				h.crashLanding()
 				h.inUse = []core.LBA{live}
 				was := bytes.Clone(h.disk.Durable(live))
@@ -395,7 +395,7 @@ func TestAnIndexOlderThanTheLaneInFrontKeepsNoRecordInIt(t *testing.T) {
 	h.put(disklog.Cold, h.chunkWrite(2, 0, 120, 2))
 	h.put(disklog.Cold, h.chunkWrite(3, 0, 120, 3))
 	h.put(disklog.Cold, h.chunkWrite(4, 0, 120, 4))
-	lost := h.log.DurableLSN()
+	lost := h.acked()
 	at := placesOf(h)[lost]
 	if at%core.LBA(h.geo.SegmentBlocks) != 1 {
 		t.Fatalf("LSN %d lies at block %d; want the first record of a segment", lost, at)
@@ -446,7 +446,7 @@ func TestTheRecordOfASegmentWhoseStartIsUnreadStaysGone(t *testing.T) {
 		put := func() (uint64, core.LBA) {
 			h.put(disklog.Hot, h.chunkWrite(i, 0, 120, uint64(i)))
 			i++
-			lsn := h.log.DurableLSN()
+			lsn := h.acked()
 			return lsn, placesOf(h)[lsn]
 		}
 		first, head := put()
@@ -541,7 +541,7 @@ func TestALostRecordTheIndexCoversKeepsItsPlace(t *testing.T) {
 			h.put(disklog.Hot, h.chunkWrite(4, 0, 1, 4))
 			checkpointAt(t, h, index, disklog.CheckpointIndex{Owner: runOwner, ReplayLSN: 1})
 			h.put(disklog.Hot, h.chunkWrite(80, 0, 1, 80))
-			last := h.log.DurableLSN()
+			last := h.acked()
 			h.put(disklog.Hot, h.chunkWrite(81, 0, 1, 81))
 			at := placesOf(h)
 			h.crashLanding()
@@ -635,7 +635,7 @@ func TestADeadHeaderInsideAnOlderRecordAloneKeepsItsWord(t *testing.T) {
 		h.put(disklog.Cold, h.chunkWrite(1, 0, 3, 1))
 		checkpointAt(t, h, 1)
 		h.put(disklog.Hot, h.chunkWrite(2, 0, 120, 2))
-		lost := h.log.DurableLSN()
+		lost := h.acked()
 		h.put(disklog.Cold, h.chunkWrite(3, 0, 1, 3))
 		at := placesOf(h)
 		h.crashLanding()

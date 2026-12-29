@@ -12,11 +12,12 @@ import (
 // LSN 2 alone is in the cold lane. The first start cannot read its header nor the block behind the newest record, and leaves a dead header of it at both. At
 // the second its own one reads as zeros. The other stands for it up to four commit_depths of LSNs past it; one further on, that start refuses the disk with
 // nothing written. Every later start opens it. Meanwhile replay holds no more than four commit_depths of records, however many lie behind.
+// The first start is an older release's: one's first record now goes over the dead header behind the newest record, as any later write there does.
 func TestADeadHeaderStandsForItsLSNUpToFourCommitDepthsPastIt(t *testing.T) {
 	for _, depth := range []uint64{1, 2, 4} {
 		for _, past := range []uint64{4*depth - 1, 4 * depth, 4*depth + 1, 12 * depth} {
 			t.Run(fmt.Sprintf("commit_depth %d, %d LSNs past", depth, past), func(t *testing.T) {
-				cfg := testConfig(0)
+				cfg := older(testConfig(0))
 				cfg.CommitDepth = int(depth)
 				h := slotHarness(t, 1024, 12, cfg)
 				h.put(disklog.Hot, h.chunkWrite(1, 0, 1, 1))

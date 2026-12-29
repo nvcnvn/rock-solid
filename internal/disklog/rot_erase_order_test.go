@@ -26,7 +26,7 @@ func TestAnAcknowledgedWriteBehindARottedRaftRoundStaysInDoubtOverACut(t *testin
 			four := h.pending[slices.IndexFunc(h.pending, func(p pendingIO) bool { return p.act.Kind == core.ActDiskWrite })].act.LBA
 			h.submit(disklog.Hot, h.chunkWrite(9, 0, 1, 9))
 			h.run()
-			if got := h.log.DurableLSN(); got != 5 {
+			if got := h.acked(); got != 5 {
 				t.Fatalf("durable up to %d, want both rounds acknowledged", got)
 			}
 			h.crashLanding()
