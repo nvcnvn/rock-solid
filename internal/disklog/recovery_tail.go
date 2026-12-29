@@ -105,6 +105,7 @@ func (r *Recovery) take(ctx *core.Context, d *DecodedRecord, seg, block uint32, 
 		r.learn(d)
 		r.keep(d, seg, block)
 		r.count(d, seg)
+		r.noteAside(d, seg, block)
 		if !merge {
 			r.deliver(d, seg, block, out)
 		}
@@ -120,6 +121,7 @@ func (r *Recovery) take(ctx *core.Context, d *DecodedRecord, seg, block uint32, 
 		r.learn(d)
 		r.keep(d, seg, block)
 		r.count(d, seg)
+		r.noteAside(d, seg, block)
 		if !merge {
 			r.deliver(d, seg, block, out)
 		}
@@ -584,7 +586,7 @@ func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
 	}
 	for s := range r.segs {
 		info := &r.segs[s]
-		if info.state == segSuspect && info.listed {
+		if info.state == segSuspect && info.listed || info.aside {
 			info.state = segQuarantined
 		}
 		switch info.state {
@@ -684,6 +686,9 @@ func (r *Recovery) resumeLanes() {
 	r.resume = make([]cursor, len(r.lanes))
 	for s := range r.lanes {
 		st := &r.lanes[s]
+		if len(st.segs) > 0 && r.segs[st.segs[len(st.segs)-1]].aside {
+			continue // As behind maybeOlder: a later start may begin from the older checkpoint again.
+		}
 		st.segs = slices.DeleteFunc(st.segs, func(seg uint32) bool { return r.segs[seg].state != segUsed })
 		if len(st.segs) == 0 {
 			continue

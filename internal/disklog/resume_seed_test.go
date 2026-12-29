@@ -108,8 +108,7 @@ func runResume(t *testing.T, seed uint64, flying bool, plant func(*disklog.Recov
 	own := map[uint64]bool{}     // the LSNs of starts' own records
 	pieces := map[uint64]bool{}  // the LSNs of a checkpoint's records
 	segOf := map[uint64]uint32{}
-	missed := false                 // whether a start misread a block
-	setAside, since := false, false // whether the last start set a segment aside, and a checkpoint says so
+	missed := false // whether a start misread a block
 	h.onEvent = func(ev disklog.Event) {
 		if ev.Kind == disklog.Durable {
 			segOf[ev.LSN], own[ev.LSN] = ev.Segment, false
@@ -127,7 +126,6 @@ func runResume(t *testing.T, seed uint64, flying bool, plant func(*disklog.Recov
 			}
 			if r.Chance(1, 3) {
 				h.checkpointAll()
-				since = true
 				said += fmt.Sprintf("\ncheckpoint at LSN %d", h.acked())
 				if flying && r.Chance(1, 2) {
 					said += fmt.Sprintf(", segment %d freed", h.freeBehind())
@@ -182,9 +180,6 @@ func runResume(t *testing.T, seed uint64, flying bool, plant func(*disklog.Recov
 		}
 		seen.outranked += len(res.outranked)
 		missed = missed || misread || bad != ""
-		if flying && len(records) > 0 && setAside && since {
-			return nil // Unseen, a round names the checkpoint that set a segment aside, and this start, from the one before it, may go on in that segment.
-		}
 		if len(res.lostRecords) > 0 && (len(records) > 0 || !slices.ContainsFunc(res.lostRecords, func(l disklog.LostRecord) bool { return !own[l.LSN] && !pieces[l.LSN] })) {
 			seen.lost++
 			heal()
@@ -230,8 +225,7 @@ func runResume(t *testing.T, seed uint64, flying bool, plant func(*disklog.Recov
 				acked[idx] = res.replayed[i].LSN
 			}
 		}
-		setAside, since = len(res.quarantined) > 0, false
-		if misread && setAside {
+		if misread && len(res.quarantined) > 0 {
 			seen.aside++
 		}
 		for s := uint32(1); s < h.geo.SegmentCount; s++ {

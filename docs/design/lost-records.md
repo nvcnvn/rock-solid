@@ -55,6 +55,14 @@ A record from before a start that reads whole is *outranked*. The start that did
 
 Rejected: only a line in the node's log, which repairs nothing; and reporting only a record that a later one names durable, as the newest write acknowledged is the one no record names.
 
+### A segment that a newer checkpoint set aside
+
+A start may begin from a checkpoint older than the newest one, where it misreads the only round that names the newest. The start before may have set a segment aside by a misread, with the newest checkpoint saying so. This start reads that segment well. If it wrote there, the next start that begins from the newest checkpoint would pass over the segment, and acknowledged writes would go with no word ([#604](https://github.com/nvcnvn/rock-solid/issues/604)).
+
+But this start replays the record of the newest checkpoint. So it sets aside each segment which that one lists as quarantined (`noteAside`): no lane goes on there, and none opens it if it was free. A lane whose newest segment it was opens a new one, as [behind a segment this start set aside](disk-recovery.md#disk-recovery). After a power cut with no misread nothing is listed, and nothing changes.
+
+Rejected: letting no lane go on in a segment opened before such a checkpoint. It needs no look into the checkpoint, but costs each lane a segment after every power cut right behind one. On a control-plane voter's disk of 4 MiB restarted 60 times, all 36 write schedules tried ended with no free segment, against 12 without it and 12 with the rule above.
+
 ### Alternatives rejected
 
 One empty record for each LSN a round in flight may have had, which costs more and misses the rounds above a `commit_depth` lowered since; writing it in recovery, before the owner has said it takes the log; the number of the start in every header, which needs no write but is a new disk format; a gap in the LSNs, which every release takes for a lost record; and zeros over block 1 of each free segment, thousands of writes a start, which leaves the rounds behind a torn one.
@@ -111,6 +119,6 @@ A lost record that lies where [no start can tell of it](#the-rule) may read well
 
 The empty record holds off what was in flight, not what it cannot outrank. Where one start misreads the newest acknowledged rounds and ends the log before them, a later start that reads them well has the first of them lost, but a round behind it may name as much durable as the new records do: it comes back, or the disk is refused once both are read. An empty record can be misread too, in a segment with no other record of the log and with a round behind it. So a start puts it behind a record of the hot, cold or metadata lane where one has room, and in a new segment only else, or where it has to name the checkpoint.
 
-A start may go on from a checkpoint older than the newest one, where it misreads the only round that names the newest. If the start before had set a segment aside by a misread, and the newest checkpoint says so, this one, which reads that segment well, may append to it. The next start that reads the round takes the newest checkpoint and passes over that segment: the disk is refused, or, where no later record shows the gap, the writes there go with no word. It takes a misread at each of two starts, a checkpoint between, and a power cut right behind that. 1 of 20,000 seeds of `TestARoundThatAStartOpenedWithoutNeverComesBack` met it.
+Once a checkpoint lists a lane's newest segment as set aside, the lane goes on in the one before. If a later start misreads the newest round acknowledged, and that round alone names the checkpoint, it loads an older one and begins the lane at the segment set aside. It then misses what the lane wrote in the one before since, though those blocks read well, and says nothing. The next start that reads the round finds both again.
 
 Two bad places at once can still bring a lost record back, and nothing reports it ([#491](https://github.com/nvcnvn/rock-solid/issues/491)). A header next to an unreadable block, damaged where it names its place, is passed without a word if it is more than one block long. Not covered by a rule that replay takes no record whose LSN a dead header names: after more faults the log can end before that LSN and give it out again, and the rule would then hide an acknowledged write (`TestANewRecordIsReplayedBesideADeadHeaderOfItsLSN`).

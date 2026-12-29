@@ -217,3 +217,232 @@ func TestALaneBehindASegmentSetAsideNeedsAFreeOne(t *testing.T) {
 		t.Errorf("acknowledged to LSN %d: %v", acked, res)
 	}
 }
+
+// One start misreads a segment's header, sets the segment aside, and a checkpoint says so. The next misreads the one round that names that
+// checkpoint, so it begins from the checkpoint before and reads the segment well. What it acknowledges is there at the start after, which reads all.
+func TestAWriteAfterAStartThatMissedTheCheckpointOfASetAsideSegmentIsKept(t *testing.T) {
+	for writes := uint32(1); writes <= 2; writes++ {
+		h := pastSetAside(t, testConfig(0), (*harness).checkpointAll)
+		if res := h.recover(disklog.ModeOpen); res.err != nil || res.holds(3) {
+			t.Fatalf("start 2: %v", res)
+		}
+		for v := range writes {
+			h.put(disklog.Cold, h.chunkWrite(10+v, 0, 1, 10))
+		}
+		h.crashLanding()
+		clear(h.wrong)
+		if res := h.recover(disklog.ModeOpen); res.err != nil || !res.holds(9+writes) {
+			t.Errorf("%d acknowledged writes, the last is gone: %v", writes, res)
+		}
+	}
+}
+
+// pastSetAside is the disk before start 2: the cold lane's segment, which reads well again, is set aside by a checkpoint only one round names, and that
+// round, the start of a new segment, reads as zeros.
+func pastSetAside(t *testing.T, cfg disklog.Config, checkpoint func(h *harness)) *harness {
+	t.Helper()
+	h := slotHarness(t, core.BlocksPerChunk, 24, cfg)
+	h.put(disklog.Cold, h.chunkWrite(1, 0, 1, 1))
+	aside := h.geo.LBA(h.laneOpen("cold"), 0)
+	h.checkpointAll()
+	h.put(disklog.Hot, h.chunkWrite(2, 0, 1, 2))
+	h.crashLanding()
+	h.setAside(aside, checkpoint)
+	return h
+}
+
+// setAside starts the disk with the segment header at head misread, takes a checkpoint, and has the one round that names it land and read as zeros.
+func (h *harness) setAside(head core.LBA, checkpoint func(h *harness)) {
+	h.t.Helper()
+	h.wrong = map[core.LBA][]byte{head: rotted(h.disk.Durable(head), 8, 1)}
+	if res := h.recover(disklog.ModeOpen); res.err != nil || len(res.quarantined) != 1 {
+		h.t.Fatalf("start 1: %v", res)
+	}
+	checkpoint(h)
+	h.submit(disklog.Hot, h.chunkWrite(3, 0, 1, 3))
+	h.stepWrites()
+	round := h.geo.LBA(h.laneOpen("hot"), 0)
+	h.disk.CrashSectors(func(int, core.LBA, int) bool { return true })
+	h.wrong = map[core.LBA][]byte{round: make([]byte, core.BlockSize), round + 1: make([]byte, core.BlockSize)}
+}
+
+// keepsNext starts the disk without the round that names the newest checkpoint, and again with it: a write between the two is kept.
+func (h *harness) keepsNext(s disklog.Stream) {
+	h.t.Helper()
+	if res := h.recover(disklog.ModeOpen); res.err != nil || res.holds(3) {
+		h.t.Fatalf("start 2: %v", res)
+	}
+	h.put(s, h.chunkWrite(10, 0, 1, 10))
+	h.crashLanding()
+	clear(h.wrong)
+	if res := h.recover(disklog.ModeOpen); res.err != nil || !res.holds(10) {
+		h.t.Errorf("an acknowledged write is gone: %v", res)
+	}
+}
+
+// The same where the checkpoint takes more than one record.
+func TestASetAsideSegmentIsReadFromEachPieceOfItsCheckpoint(t *testing.T) {
+	h := pastSetAside(t, testConfig(3), func(h *harness) {
+		var indexes []disklog.CheckpointIndex
+		for i := range uint32(200) {
+			indexes = append(indexes, disklog.CheckpointIndex{Owner: indexOwner + i, ReplayLSN: h.acked()})
+		}
+		before := h.acked()
+		if err := h.log.BeginCheckpoint(indexes); err != nil {
+			t.Fatal(err)
+		}
+		if err := h.log.EndCheckpoint(&h.ctx, &h.out); err != nil {
+			t.Fatal(err)
+		}
+		h.absorb()
+		h.run()
+		h.log.NameNewest()
+		if h.log.DurableLSN() < before+3 {
+			t.Fatalf("the checkpoint took %d records", h.log.DurableLSN()-before)
+		}
+	})
+	h.keepsNext(disklog.Cold)
+}
+
+// The segment was free, with old records in it, when a start misread its header and set it aside: no lane opens it either.
+func TestAFreeSegmentANewerCheckpointSetAsideIsNotOpened(t *testing.T) {
+	h := slotHarness(t, core.BlocksPerChunk, 24, testConfig(0))
+	h.put(disklog.Hot, h.chunkWrite(1, 0, 1, 1))
+	for v := uint32(20); v < 23; v++ {
+		h.checkpointAll()
+		h.put(disklog.Hot, h.chunkWrite(v, 0, 1, uint64(v)))
+	}
+	reopened, free := h.freeBehind(), h.freeBehind()
+	h.checkpointAll()
+	h.put(disklog.Hot, h.chunkWrite(24, 0, 1, 24))
+	h.crashLanding()
+	if h.laneOpen("hot") != reopened || free == 0 {
+		t.Fatalf("segment %d is not free, or the hot lane is not in %d", free, reopened)
+	}
+	h.setAside(h.geo.LBA(free, 0), (*harness).checkpointAll)
+	h.keepsNext(disklog.Cold)
+}
+
+// Replay may read a checkpoint older than the loaded one that lists a segment as set aside. The loaded one lists it free, and a lane that opened it since goes on in it.
+func TestAnOlderCheckpointSetsNoSegmentAside(t *testing.T) {
+	h := slotHarness(t, core.BlocksPerChunk, 24, testConfig(0))
+	h.put(disklog.Hot, h.chunkWrite(1, 0, 1, 1))
+	aside, floor := h.laneOpen("hot"), h.acked()
+	next := func(v uint32) {
+		h.checkpointAt(floor)
+		h.put(disklog.Hot, h.chunkWrite(v, 0, 1, uint64(v)))
+	}
+	next(2)
+	if err := h.log.Quarantine(aside); err != nil {
+		t.Fatal(err)
+	}
+	next(3)
+	if u, _ := h.log.Usage(aside); h.log.AddLive(aside, -int(u.Live)) != nil || h.log.Free(&h.ctx, aside, &h.out) != nil {
+		t.Fatal("the segment set aside is not freed")
+	}
+	h.absorb()
+	next(4)
+	h.put(disklog.Cold, h.chunkWrite(5, 0, 1, 5))
+	if h.laneOpen("cold") != aside {
+		t.Fatalf("the cold lane opened segment %d, not %d", h.laneOpen("cold"), aside)
+	}
+	h.crashLanding()
+	if res := h.recover(disklog.ModeOpen); res.err != nil || len(res.quarantined) > 0 || !res.holds(3) || h.laneOpen("cold") != aside {
+		t.Errorf("quarantined %v, the cold lane in segment %d, not %d: %v", res.quarantined, h.laneOpen("cold"), aside, res)
+	}
+}
+
+// The lane went on to the segment set aside while the one before had room. A start that missed the checkpoint, and cannot read that segment's first
+// record, does not go back to the one before either: the next may miss the checkpoint too, and read the record, where its replay of the lane begins.
+func TestALaneDoesNotGoBackBehindASegmentANewerCheckpointSetAside(t *testing.T) {
+	for _, l := range resumeLanes()[:2] {
+		t.Run(l.name, func(t *testing.T) {
+			h, head := movedOn(t, l)
+			h.setAside(head, (*harness).checkpointAll)
+			h.wrong[head+1] = make([]byte, core.BlockSize)
+			if res := h.recover(disklog.ModeOpen); res.err != nil {
+				t.Fatalf("start 2: %v", res)
+			}
+			delete(h.wrong, head+1)
+			l.write(h, 61, 1)
+			h.crashLanding()
+			if res := h.recover(disklog.ModeOpen); res.err != nil || !res.holds(61) {
+				t.Errorf("start 3: an acknowledged write is gone: %v", res)
+			}
+		})
+	}
+}
+
+// The same where the checkpoint is an edit of the one before.
+func TestASetAsideSegmentIsReadFromAnEdit(t *testing.T) {
+	h := slotHarness(t, 64, 200, testConfig(8))
+	for v := range uint32(100) {
+		h.put(disklog.Cold, h.chunkWrite(100+v, 0, 6, 1))
+		h.put(disklog.Hot, h.chunkWrite(300+v, 0, 6, 1))
+	}
+	aside := h.geo.LBA(h.laneOpen("cold"), 0)
+	h.checkpointAll()
+	h.put(disklog.Hot, h.chunkWrite(2, 0, 1, 2))
+	h.crashLanding()
+	h.setAside(aside, func(h *harness) {
+		h.checkpointAll()
+		if n := len(h.readChain(posEvent(h, h.log.Manifest())).bodies); n != 2 {
+			t.Fatalf("the checkpoint is a chain of %d", n)
+		}
+	})
+	h.keepsNext(disklog.Cold)
+}
+
+// With no block misread, a power cut behind a checkpoint costs no segment: every lane goes on where it was.
+func TestAPowerCutBehindACheckpointSetsNoSegmentAside(t *testing.T) {
+	h := slotHarness(t, core.BlocksPerChunk, 24, testConfig(0))
+	for v := range uint32(3) {
+		h.put(disklog.Hot, h.chunkWrite(20+v, 0, 1, 1))
+		h.put(disklog.Cold, h.chunkWrite(30+v, 0, 1, 1))
+		h.checkpointAll()
+	}
+	hot, cold := h.laneOpen("hot"), h.laneOpen("cold")
+	h.crashLanding()
+	if res := h.recover(disklog.ModeOpen); res.err != nil || len(res.quarantined) > 0 || h.laneOpen("hot") != hot || h.laneOpen("cold") != cold {
+		t.Errorf("quarantined %v, lanes in segments %d and %d, not %d and %d: %v", res.quarantined, h.laneOpen("hot"), h.laneOpen("cold"), hot, cold, res)
+	}
+}
+
+// As TestAWriteAfterAStartThatMissedTheCheckpointOfASetAsideSegmentIsKept, with a second checkpoint that ended, or never did, or before which the segment was freed.
+func TestASegmentStaysSetAsideBehindASecondCheckpoint(t *testing.T) {
+	begin := func(h *harness) {
+		if err := h.log.BeginCheckpoint([]disklog.CheckpointIndex{{Owner: indexOwner, ReplayLSN: h.acked()}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	t.Run("ended", func(t *testing.T) {
+		pastSetAside(t, testConfig(0), func(h *harness) { h.checkpointAll(); h.checkpointAll() }).keepsNext(disklog.Cold)
+	})
+	t.Run("never ended", func(t *testing.T) {
+		pastSetAside(t, testConfig(0), func(h *harness) { h.checkpointAll(); begin(h) }).keepsNext(disklog.Cold)
+	})
+	t.Run("freed before", func(t *testing.T) {
+		h := pastSetAside(t, testConfig(0), func(h *harness) {
+			h.checkpointAll()
+			for s := uint32(1); s < h.geo.SegmentCount; s++ {
+				if u, _ := h.log.Usage(s); u.State == disklog.SegmentQuarantined {
+					h.put(disklog.Hot, h.chunkWrite(5, 0, 1, 5)) // names the first checkpoint
+					if h.log.AddLive(s, -int(u.Live)) != nil || h.log.Free(&h.ctx, s, &h.out) != nil {
+						t.Fatal("not freed")
+					}
+					h.absorb()
+				}
+			}
+			h.checkpointAll()
+		})
+		if res := h.recover(disklog.ModeOpen); res.err != nil || !res.holds(5) && res.replayLSN < 4 {
+			t.Fatalf("start 2: %v", res)
+		}
+		h.put(disklog.Cold, h.chunkWrite(10, 0, 1, 10))
+		h.crashLanding()
+		clear(h.wrong)
+		if res := h.recover(disklog.ModeOpen); res.err != nil || !res.holds(10) {
+			t.Errorf("an acknowledged write is gone: %v", res)
+		}
+	})
+}

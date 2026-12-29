@@ -72,8 +72,10 @@ type segInfo struct {
 	names           uint64 // the LSN of the manifest its header names
 	first           firstRecord
 	listed, foreign bool
-	live            uint32
-	newest          uint64
+	// aside is set for a segment that a checkpoint newer than the loaded one, by a record replayed, lists as quarantined.
+	aside  bool
+	live   uint32
+	newest uint64
 	// slots is a slot segment's slots in use; marks those the records replayed past the manifest's base name.
 	slots      uint16
 	marks      uint16
@@ -219,6 +221,7 @@ type Recovery struct {
 	asideOld    bool          // what window 0 was read for is read
 	asked       uint32        // how many blocks need was last asked for
 	headerless  []headerlessMark
+	newerPieces map[BlobRef][]byte // the pieces replayed of a checkpoint newer than the loaded one
 	baseLSN     uint64
 	replayFrom  uint64
 	replayBytes uint64
