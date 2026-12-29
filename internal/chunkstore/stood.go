@@ -45,7 +45,7 @@ func (s *Store) Stood(pool core.PoolID, pg, pgs uint32) bool {
 }
 
 // stands has the store log that its node stood still through the restore session table t tells of, and notes the intervals
-// this disk leads then: it knows of every punch it ordered in them whether anyone was answered.
+// this disk leads then: it knows of every punch it ordered in them whether anyone was answered. What it answered peering before says nothing of this.
 func (r *Replica) stands(ctx *core.Context, t *SessionTable) {
 	if !r.st.standsThrough(t) {
 		return
@@ -58,6 +58,26 @@ func (r *Replica) stands(ctx *core.Context, t *SessionTable) {
 	}
 	r.peerID++
 	r.st.Stand(ctx, persistBit|r.peerID, &r.sout)
+	if !r.plant.standsSilent {
+		r.answerAnew()
+	}
+}
+
+// answerAnew takes back what this disk answered its own undecided peerings before it heard of the restore, and has it answer again. A list another
+// primary made from such an answer it takes: that primary's disk has persisted the decision by then, which a refusal would not undo.
+func (r *Replica) answerAnew() {
+	for i := range r.leads {
+		l := &r.leads[i]
+		if l.peer == nil || l.peer.decided {
+			continue
+		}
+		if j := slices.IndexFunc(l.peer.replies, func(p peerReply) bool { return p.disk == r.cfg.Disk }); j >= 0 {
+			l.peer.replies = slices.Delete(l.peer.replies, j, j+1)
+			l.peer.gathers = append(l.peer.gathers, gather{disk: r.cfg.Disk})
+			r.judge(l)
+			r.pager.due = true
+		}
+	}
 }
 
 // stood is what this disk answers peering of pg, among pgs PGs, whose newest persisted decision is of interval decided.
@@ -71,11 +91,10 @@ func (r *Replica) stood(pg core.PGID, pgs, decided uint32) stood {
 	return stoodDoubt
 }
 
-// held is the disks peering of e's interval waits for beside those it asks anyway: a disk that answered stood still through a
-// metadata restore and may hold a punch the restore ended, so each up member of the interval it decided last has to say
-// whether it logged that too. None once the disk that led that interval says it dropped what it ordered, or a decision made
-// since, or a give-up, settles it.
-func (r *Replica) held(e *PGEntry, replies []peerReply, dst []uint32) []uint32 {
+// inDoubt is the interval whose punches peering of e's interval cannot tell apart yet, 0 for none: a disk that answered decided it
+// last, stood still through a metadata restore since and may hold a punch the restore ended. None once the disk that led that interval
+// says it dropped what it ordered, or a decision made since, or a give-up, settles it.
+func (r *Replica) inDoubt(e *PGEntry, replies []peerReply) uint32 {
 	var k uint32
 	for i := range replies {
 		if vouches(&replies[i], r.plant) {
@@ -86,14 +105,39 @@ func (r *Replica) held(e *PGEntry, replies []peerReply, dst []uint32) []uint32 {
 		return slices.ContainsFunc(replies, func(p peerReply) bool { return p.stood == s && p.decided == k })
 	}
 	if k != e.Interval && !r.peers(e, k) || !says(stoodDoubt) || says(stoodLed) || r.plant.stoodUnheld {
-		return dst
+		return 0
 	}
-	for _, m := range membersIn(e, k) {
+	return k
+}
+
+// held appends the disks peering of e's interval waits for as an interval is in doubt (inDoubt): each up member of it has to say whether it
+// logged the punch too.
+func (r *Replica) held(e *PGEntry, replies []peerReply, dst []uint32) []uint32 {
+	for _, m := range membersIn(e, r.inDoubt(e, replies)) {
 		if m.Mark == MarkUp && !slices.ContainsFunc(replies, func(p peerReply) bool { return p.disk == m.Disk }) {
 			dst = append(dst, m.Disk)
 		}
 	}
 	return dst
+}
+
+// speechless is the disks that answered the lead's undecided peering and cannot say what the PG keeps, in ascending order: those answering
+// lost and, while it waits for a member of an interval in doubt, the members of that which answered. The leader takes a give-up
+// once each up member of an interval is one of them or gone (stopped), so a wait for a disk that is lost for good ends as any other does.
+func (r *Replica) speechless(l *lead) []uint32 {
+	ds := l.peer.lost()
+	if len(r.PeeringHeld(l.pg, l.interval)) == 0 || r.plant.heldForEver {
+		return ds
+	}
+	_, e := r.table.entry(l.pg)
+	k := r.inDoubt(e, l.peer.replies)
+	for i := range l.peer.replies {
+		if d := l.peer.replies[i].disk; upIn(e, d, k) && !slices.Contains(ds, d) {
+			ds = append(ds, d)
+		}
+	}
+	slices.Sort(ds)
+	return ds
 }
 
 // doubted reports whether version v may be, or rest on, a punch that a metadata restore ended before anyone was answered: a disk

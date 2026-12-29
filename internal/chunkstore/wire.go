@@ -238,7 +238,7 @@ const MaxDiskPools = 256
 // MaxReportUnfound is the most unfound chunks a primary names in a report of a PG; an operator's give-up records those named, and another gives up the rest.
 const MaxReportUnfound = 64
 
-// LeadState is what a primary reports of a PG it leads: its pool's pg_count, since a split renumbers the pool's PGs, its interval, whether it leads it active and, when active, how many chunks its last peering left unfound, the first MaxReportUnfound of them in ascending order, and the copies its members still lack, which recovery counts down, with Short's bit p set for the member at place p of the interval's members while it lacks any. While its peering has not decided, Lost is the disks that answered it as lost, in ascending order (Peering.Lost).
+// LeadState is what a primary reports of a PG it leads: its pool's pg_count, since a split renumbers the pool's PGs, its interval, whether it leads it active and, when active, how many chunks its last peering left unfound, the first MaxReportUnfound of them in ascending order, and the copies its members still lack, which recovery counts down, with Short's bit p set for the member at place p of the interval's members while it lacks any. While its peering has not decided, Lost is the disks that answered it and cannot say what the PG keeps, in ascending order: as lost (Peering.Lost), or as a metadata restore left it in doubt and the member that can say is silent (Peering.Stood).
 type LeadState struct {
 	PG       core.PGID
 	PGCount  uint32

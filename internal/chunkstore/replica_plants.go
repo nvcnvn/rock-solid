@@ -63,6 +63,10 @@ type replicaPlants struct {
 	keepDoubted, writeOnUnfound, neverUnfound bool
 	// stoodUnheld decides without the members that say what a disk whose node stood still through a metadata restore logged alone.
 	stoodUnheld bool
+	// heldForEver reports no disk as unable to say what the PG keeps while such a member is silent, so no give-up ends the wait.
+	heldForEver bool
+	// standsSilent lets an answer given before the disk heard of a metadata restore its node stood still through count.
+	standsSilent bool
 	giveUpPlants
 	unservedPlants
 	listPlants

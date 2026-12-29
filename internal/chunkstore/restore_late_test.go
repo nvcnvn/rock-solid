@@ -1,0 +1,45 @@
+package chunkstore
+
+import (
+	"testing"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
+)
+
+// Disk 1 ordered the punch and restarted before it heard of the restore, disk 2 logged it, and disk 3, which lacks it, is away. Disk 2 leads, has answered its own
+// peering and waits for disk 1's answer as it hears of the restore: what it answered says nothing of the doubt, so it answers again, and the group waits for
+// disk 3. The chunk keeps its bytes. Planted, the old answer counts and the chunk is freed.
+func TestAPrimaryThatHearsOfARestoreWhilePeeringAnswersItselfAgain(t *testing.T) {
+	t.Parallel()
+	for _, planted := range []bool{false, true} {
+		c, ch, _ := orderedBefore(t, 3, 1, PurgerSession(3), SessionTable{}, false, nil)
+		if c.s.CrashRandom(0); !c.s.Node(0).Up() {
+			c.s.Restart(0)
+		}
+		c.runFor(1_000_000)
+		c.reps[1].plant.standsSilent = planted
+		next := c.next(func(t *Table) { ledBy(2)(t); mark(t, pg0, 3, MarkDown) })
+		c.noteTable(&next)
+		c.drop = func(d int, a *core.Action) bool { return d == 0 && a.Peer == c.loops[1] }
+		c.hand(next, 0, 1)
+		c.runFor(5_000_000)
+		_, e := c.table.entry(pg0)
+		if l := c.reps[1].leadIn(pg0, e.Interval); l == nil || l.peer == nil || len(l.peer.replies) != 1 {
+			t.Fatalf("the primary has not answered itself alone: %+v", l)
+		}
+		c.setSessions(SessionTable{Version: 6, Next: 2, Live: []uint64{1}, Purgers: 4}, 0, 1)
+		c.runFor(1_000_000)
+		c.drop = nil
+		c.runFor(5_000_000)
+		if c.active() != planted {
+			t.Errorf("planted %v: the group serves before disk 3 answered: %v", planted, c.active())
+		}
+		c.back(2)
+		c.handUp(func(t *Table) { _, e := t.entry(pg0); setInterval(t, pg0, e.Interval+1); mark(t, pg0, 3, MarkUp) })
+		for d := range 3 {
+			if got := c.diskBlock(d, ch, 0); (got[0] == 0x11) == planted {
+				t.Errorf("planted %v: disk %d holds %#x", planted, d+1, got[0])
+			}
+		}
+	}
+}
