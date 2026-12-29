@@ -59,13 +59,20 @@ func (r *Replica) stands(ctx *core.Context, t *SessionTable) {
 	r.led, r.ledRun = r.led[:0], r.run
 	for i := range r.leads {
 		if l := &r.leads[i]; l.active {
-			r.led = append(r.led, pgInterval{l.pg, l.interval})
+			p, _ := r.table.entry(l.pg)
+			r.led = append(r.led, ledPG{pgInterval{l.pg, l.interval}, uint32(len(p.PGs))})
 		}
 	}
 	r.stand(ctx)
 	if !r.plant.standsSilent {
 		r.answerAnew()
 	}
+}
+
+// ledPG is a PG's interval this disk led and its pool's PG count then: after a split its number is another PG's.
+type ledPG struct {
+	pgInterval
+	pgs uint32
 }
 
 // standing is the record that this disk's node stood still through a metadata restore, until the store logged it: the store's request, 0 for
@@ -125,7 +132,7 @@ func (r *Replica) stood(pg core.PGID, pgs, decided uint32) stood {
 	switch {
 	case !r.st.Stood(pg.Pool, pg.Index, pgs):
 		return 0
-	case r.ledRun == r.run && slices.Contains(r.led, pgInterval{pg, decided}):
+	case r.ledRun == r.run && slices.Contains(r.led, ledPG{pgInterval{pg, decided}, pgs}):
 		return stoodLed
 	}
 	return stoodDoubt

@@ -275,7 +275,7 @@ type Replica struct {
 	drops    []giveUpDrop
 	// run names the store's run in its answers to peering, one more as it rebuilds its index, and joined is the newest interval of each PG whose list it persisted in it, by PG; heard is the peerings it heard asks of; led is the intervals it led as it heard, in run ledRun, of a metadata restore its node stood still through.
 	run, ledRun uint64
-	led         []pgInterval
+	led         []ledPG
 	standing    standing
 	joined      []joined
 	heard       []heardPeerings

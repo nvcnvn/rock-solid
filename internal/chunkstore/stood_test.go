@@ -119,3 +119,29 @@ func TestADiskKeepsItsDoubtAfterARestore(t *testing.T) {
 		})
 	}
 }
+
+// Only the disk that led the interval it last decided, in the run that heard of the restore, vouches for its punches: not after its store's index was
+// rebuilt, nor for the PG that has the number after a split.
+func TestOnlyTheRunThatLedAnIntervalVouchesForItsPunches(t *testing.T) {
+	t.Parallel()
+	c := clusterOf(t, 3, 2)
+	c.handUp(func(t *Table) { setInterval(t, pg0, 2) })
+	c.setSessions(SessionTable{Version: 5, Next: 2, Live: []uint64{1}, Purgers: 3}, 0, 1)
+	c.setSessions(SessionTable{Version: 6, Next: 2, Live: []uint64{1}, Purgers: 4}, 0, 1)
+	c.runFor(1_000_000)
+	lead, other := c.reps[0], c.reps[1]
+	for _, x := range []struct {
+		name         string
+		r            *Replica
+		pgs, decided uint32
+		want         stood
+	}{{"the primary", lead, 1, 2, stoodLed}, {"a member", other, 1, 2, stoodDoubt}, {"the primary of another interval", lead, 1, 1, stoodDoubt}, {"after a split", lead, 2, 2, stoodDoubt}} {
+		if got := x.r.stood(pg0, x.pgs, x.decided); got != x.want {
+			t.Errorf("%s says %d, want %d", x.name, got, x.want)
+		}
+	}
+	lead.run++
+	if got := lead.stood(pg0, 1, 2); got != stoodDoubt {
+		t.Errorf("a later run says %d, want %d", got, stoodDoubt)
+	}
+}
