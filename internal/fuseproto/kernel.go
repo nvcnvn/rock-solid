@@ -136,6 +136,10 @@ func AppendRequest(dst []byte, r *Request) []byte {
 		for _, v := range [...]uint64{r.Fh, r.Offset, r.OutNodeID, r.OutFh, r.OutOffset, r.Length, 0} {
 			dst = le.AppendUint64(dst, v)
 		}
+	case OpFallocate:
+		for _, v := range [...]uint64{r.Fh, r.Offset, r.Length, uint64(r.OpFlags)} {
+			dst = le.AppendUint64(dst, v)
+		}
 	default:
 		panic(fmt.Sprintf("fuseproto: no request encoder for opcode %d", r.Opcode))
 	}

@@ -42,6 +42,8 @@ const (
 	FileCreate
 	FileUnlink
 	FileRename
+	FilePunch
+	FileLink
 )
 
 const (

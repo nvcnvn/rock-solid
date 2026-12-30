@@ -207,7 +207,7 @@ func (m *swarmMount) left(from core.Tick) bool {
 // mount had left: until that process's unlock or close, the mount answers every process's changes EIO.
 func (m *swarmMount) refuses(op sim.Op) bool {
 	switch op.Input[0] & 0xff {
-	case sim.FileCreate, sim.FileUnlink, sim.FileRename, sim.FileWrite, sim.FileAppend:
+	case sim.FileCreate, sim.FileUnlink, sim.FileRename, sim.FileLink, sim.FileWrite, sim.FileAppend, sim.FileTruncate, sim.FilePunch:
 	default:
 		return false
 	}

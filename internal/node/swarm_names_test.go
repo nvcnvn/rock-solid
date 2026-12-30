@@ -19,10 +19,12 @@ const (
 	swarmShared     = 2
 	swarmOwnName    = "t"
 	swarmSharedName = "s"
+	// swarmLinkName is of the names a link alone makes and nothing renames: a rename of one name of a file over another leaves both.
+	swarmLinkName = "n"
 )
 
 // nameNext makes the names job's next call: it creates its own name or a shared one, renames its own
-// over a shared one, unlinks and opens either, closing what it opened first.
+// over a shared one, links either to a third, unlinks and opens any, closing what it opened first.
 func (p *swarmProc) nameNext() {
 	if p.p.Fh() != 0 {
 		p.p.Close()
@@ -37,7 +39,14 @@ func (p *swarmProc) nameNext() {
 	if p.rng.Chance(1, 2) {
 		name = shared
 	}
-	switch p.rng.Below(5) {
+	link := fmt.Sprintf("%s%d", swarmLinkName, p.rng.Below(swarmShared))
+	switch p.rng.Below(8) {
+	case 5:
+		p.p.Link(name, link)
+	case 6:
+		p.p.Unlink(link)
+	case 7:
+		p.p.Open(link, flagsRead)
 	case 0, 1:
 		p.p.Create(name, flagsCreate)
 	case 2:
@@ -134,6 +143,21 @@ func (w *swarmRun) namesChecked() (int, error) {
 			add(name, i, nameOp{kind: nameTaken})
 		case kind == sim.FileCreate:
 			add(name, i, nameOp{kind: nameSet, ino: ino, fresh: true, maybe: maybe})
+		case kind == sim.FileLink && op.Output[1] == 0:
+			// The file's own name was missing, or its lookup failed.
+			if e == fsclient.ENOENT {
+				add(name, i, nameOp{kind: nameMissing})
+			}
+		case kind == sim.FileLink && e == fsclient.EEXIST:
+			add(sim.UnpackName(op.Input[3]), i, nameOp{kind: nameTaken})
+		case kind == sim.FileLink && e == fsclient.ENOENT:
+			// The name was there, and its file gone by the LINK.
+		case kind == sim.FileLink:
+			if !maybe {
+				add(name, i, nameOp{kind: nameSeen, ino: ino})
+				w.links++
+			}
+			add(sim.UnpackName(op.Input[3]), i, nameOp{kind: nameSet, ino: ino, fresh: true, maybe: maybe})
 		case e == fsclient.ENOENT && (kind == sim.FileOpen || kind == sim.FileUnlink || kind == sim.FileRename):
 			add(name, i, nameOp{kind: nameMissing})
 		case kind == sim.FileUnlink:
@@ -167,7 +191,7 @@ func (w *swarmRun) namesChecked() (int, error) {
 			}
 			return placed, fmt.Errorf("the calls on name %q that returned by %d fit no order; the last of them:%s", name, at, b.String())
 		}
-		if name[:1] == swarmOwnName || name[:1] == swarmSharedName {
+		if name[:1] == swarmOwnName || name[:1] == swarmSharedName || name[:1] == swarmLinkName {
 			placed += len(byName[name])
 		}
 	}

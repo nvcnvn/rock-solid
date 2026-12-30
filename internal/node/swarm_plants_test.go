@@ -24,6 +24,10 @@ var swarmPlants = []struct {
 }{
 	{"frees-first", eachMount((*fsclient.Mount).PlantFreesFirst), 2, 10, 25, invSwarmCalls},
 	{"carries-once", eachMount((*fsclient.Mount).PlantCarriesOnce), 0, 5, 25, invSwarmCalls},
+	{"cuts-nothing", eachMount((*fsclient.Mount).PlantNoCut), 0, 5, 25, invSwarmCalls},
+	{"extends-over-purge", eachMount((*fsclient.Mount).PlantExtendOverPurge), 0, 5, 25, invSwarmCalls},
+	{"lock-keeps-size", eachMount((*fsclient.Mount).PlantLockKeepsSize), 0, 5, 25, invSwarmCalls},
+	{"own-end-as-size", eachMount((*fsclient.Mount).PlantSizeOwn), 0, 5, 25, invSwarmCalls},
 	{"commits-on-own-log", eachReplica((*chunkstore.Replica).PlantCommitOnOwnLog), 4, 5, 25, invSwarmCalls},
 	{"recovers-nothing", eachReplica((*chunkstore.Replica).PlantNoRecovery), 4, 5, 25, invSwarmCalls},
 	{"activates-early", eachReplica((*chunkstore.Replica).PlantActivateEarly), 0, 24, 25, invSwarmDecided},
