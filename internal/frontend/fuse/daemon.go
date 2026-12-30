@@ -186,12 +186,17 @@ func (d *Daemon) Fd() int { return d.dev.Fd }
 // Volume is the mount's volume.
 func (d *Daemon) Volume() uint32 { return d.cfg.Volume }
 
-// Attach makes dev the device the daemon serves, taking the buffer it reads requests into.
+// Attach makes dev the device the daemon serves, taking the buffer it reads requests into. Its pages are
+// mapped, and locked where the limit allows: the kernel fails a request with EIO, resending it to no
+// successor, when the daemon is killed as the copy to its buffer takes a page fault (fuse_dev_do_read).
 func (d *Daemon) Attach(ctx *core.Context, dev Device) error {
 	b, err := ctx.Pool.Alloc(ReadBuffer)
 	if err != nil {
 		return fmt.Errorf("fuse: a buffer to read requests into: %w", err)
 	}
+	buf := ctx.Pool.Bytes(b)
+	clear(buf)
+	_ = unix.Mlock(buf)
 	d.dev, d.buf = dev, b
 	return nil
 }

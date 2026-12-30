@@ -173,7 +173,8 @@ line is linked; this page says what to expect.
 - **A `read` in progress while its node sleeps can fail with `EIO`:** a laptop's suspend or a VM paused for a
   second or more, when another program on that node opens or looks at the same file at that moment. Nothing is
   lost: read again. Without this the read could return what the file held before the pause. An `lseek` to the
-  file's end can fail the same way.
+  file's end can fail the same way, and so can an `ftruncate` of a set-user-ID or set-group-ID file. A `write` or an
+  `fsync` does not, unless the pause outlasted the node's session.
 - **After a node lost its session, a change that failed with `EIO` there can still appear** a moment later,
   as on an NFS soft mount, where a call that timed out can still run on the server. A program that takes the
   file's lock never sees that: once it holds the lock and has looked at the file, nothing the earlier holder
