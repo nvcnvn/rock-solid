@@ -41,7 +41,7 @@ lists every check.
 | Down | The cluster map marks the disk or node down. Nothing else makes it down |
 | Can't reach | This machine got no answer from the node: may be your network, not the cluster. A CSI mount's daemon has no admin port and is never asked: its mount reads `not read` instead |
 | Cut off | A mount whose session the cluster fenced; files opened before it fail with `EIO` |
-| Halted | A metadata replica stopped at an entry it can't apply, usually a node on an older build |
+| Halted | A metadata replica stopped, at an entry it can't apply, usually on an older build, or as its copy differs from the others' ([Two copies differ](../how-to/upgrade.md#two-copies-differ)) |
 | Rebuild | Copying a down disk's data to a new member; *recovering* while it runs |
 
 Times are absolute, in UTC; sizes are binary (GiB).

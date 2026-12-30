@@ -84,8 +84,9 @@ csi:
   resizer: registry.k8s.io/sig-storage/csi-resizer:v1.13.2
   registrar: registry.k8s.io/sig-storage/csi-node-driver-registrar:v2.13.0
   # A node's mounts outlive a restart of its mounter pod, whose new daemons adopt them from the node
-  # plugin's holder; deleting the node plugin pod drops what the holder keeps, so after that a daemon
-  # crash or a mounter restart ends the node's mounts. The pod has no memory limit. One set on it needs 34 MiB for each busy
+  # plugin's holder, and one of the node plugin pod, whose new holder the daemons hand them to again within about a
+  # second. With both down at once they end: never delete a node's two pods together, and wait for one to run before
+  # the other. The mounter pod has no memory limit. One set on it needs 34 MiB for each busy
   # mount on top of what its daemons use: the writes a crashed daemon had buffered stay on the pod's bill for the next.
   # nodeSelector picks the nodes that mount volumes: every node a pod using one may run on.
   nodeSelector: {}

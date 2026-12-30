@@ -130,9 +130,9 @@ setups](../concepts/guarantees.md#small-or-unusual-setups).
 
 ## Replace a control-plane voter
 
-**When:** a voter's disk is lost, or `status` says its copy of the control record is damaged. Call its node ID F.
+**When:** a voter's disk is lost, or `status` says its copy of the control record is damaged or halted. Call its node ID F.
 
-1. Start F again on an empty disk: its pod, or `rock-solid ctl -node F -voters $CTL -disk <an empty file>
+1. Start F again on an empty disk: on Kubernetes remove `/var/lib/rock-solid/ctl-F.disk` on its host and delete its pod; or `rock-solid ctl -node F -voters $CTL -disk <an empty file>
    -format` on any host if F's machine is gone (point its entry's `name` at another Kubernetes node and
    `helm upgrade`). The group refuses it for good, since its lost log may have voted; `status` says it
    never starts under its node ID.

@@ -22,10 +22,11 @@ not of older ones.
 3. Walk the nodes:
 
     ```sh
+    mkdir -p /var/backups/rock-solid
     rock-solid upgrade --export-to /var/backups/rock-solid -ctl $CTL -peers $PEERS
     ```
 
-    It takes a metadata export and checks it, then for each node: checks it is safe to stop, marks it in
+    The directory must exist. The walk takes a metadata export into it and checks it, then for each node: checks it is safe to stop, marks it in
     maintenance, waits for it to hand the metadata groups it leads to other nodes (up to 30 seconds,
     printing where each went), deletes its pod, waits until the new pod answers, ends the mark, waits
     for HEALTHY, and waits until the node's copy of each metadata group it holds matches the other
@@ -54,6 +55,7 @@ The same walk, with the command that restarts one node's process on the new bina
 node's name or host, `{id}` its ID:
 
 ```sh
+mkdir -p /var/backups/rock-solid
 rock-solid upgrade --restart 'ssh {node} sudo systemctl restart rock-solid@{id}' \
   --export-to /var/backups/rock-solid -ctl $CTL -peers $PEERS
 ```
@@ -90,10 +92,28 @@ at a node, 3 paused, 4 refused before restarting anything.
 
 1. Fix what it names. If it stopped at a node that did not come back, that node is still in
    maintenance, so status can't read HEALTHY: the mark ends once the node is back.
-   If it says that two nodes' copies differ, don't resume: put that node back on the old build
-   ([Going back](#going-back)) and collect a `rock-solid support-bundle` before you try the new one again.
+   If it says that two nodes' copies differ, don't resume: the new build changed the metadata wrongly on that node. See
+   [Two copies differ](#two-copies-differ).
 2. `rock-solid upgrade --resume` continues from that node. A plain run starts over and says what the
    earlier walk did.
+
+If the walk's own process ended (a closed terminal, a lost SSH session, a reboot of the machine it ran on), the node it was at
+restarts by itself but may stay in maintenance, and `status` reads DEGRADED. Run `rock-solid upgrade --resume` on the same machine, under the
+same user, which kept the walk's progress: it ends that mark, waits for HEALTHY, and restarts that node again.
+
+### Two copies differ
+
+The cluster goes on serving from the other nodes' copies. The copy that differs is halted, `status` reads DEGRADED
+(`halted_replica`), and it stays so on the old build too:
+
+1. Collect a `rock-solid support-bundle`.
+2. Upgrade the chart back to the old version (or put the old binary back) and restart that node alone:
+   `kubectl -n rock-solid delete pod -l rock-solid.io/node=<id>`.
+3. If `status` names the control-plane group, replace that voter: [Replace a control-plane
+   voter](nodes.md#replace-a-control-plane-voter), with F the node's ID. In place of its step 4's restarts by hand, put the new
+   voter in `$CTL` and run `rock-solid upgrade` as above, which restarts every daemon one at a time. If it names a
+   numbered group, the control plane makes a new copy 10 minutes later on a metadata node that holds none of the group: with three, add one
+   ([Add or replace a storage node](nodes.md#add-or-replace-a-storage-node)).
 
 `rock-solid upgrade --pause` from another terminal stops a running walk before its next node.
 

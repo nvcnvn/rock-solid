@@ -11,6 +11,7 @@ checked before it counts.
 (k3s's `local-path`, most cloud classes) binds it at the first export. Off Kubernetes, run it from cron.
 
 ```console
+$ mkdir -p /var/backups/rock-solid
 $ rock-solid meta export -to /var/backups/rock-solid -ctl $CTL -peers $PEERS
 ```
 
