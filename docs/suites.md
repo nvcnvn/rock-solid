@@ -4,7 +4,8 @@ Well-known test suites that were not written by us, run on a real rock-solid mou
 from top to bottom:
 
 1. It builds rock-solid and starts a cluster on one machine with the operator's own commands: one control-plane voter,
-   three storage nodes, three copies of the data, and a mount.
+   three storage nodes, three copies of the data, and a mount. Jepsen has five nodes instead, each a container with a
+   storage node and a mount, three of them with a voter.
 2. It fetches the suite at a pinned commit and builds it.
 3. It runs the suite by the suite's own command and exits with its result.
 
@@ -16,6 +17,10 @@ What a file leaves out stands in that file, each with its reason. Nothing else t
 | [Connectathon, cthon04](https://github.com/linux-nfs/cthon04) `86a4501a` | What NFS clients are tested with: basic calls, builds and small programs, special cases, locks | [`scripts/suites/cthon.sh`](../scripts/suites/cthon.sh) | nothing | [![suite-cthon](https://github.com/nvcnvn/rock-solid/actions/workflows/suite-cthon.yml/badge.svg?branch=main)](https://github.com/nvcnvn/rock-solid/actions/workflows/suite-cthon.yml?query=branch%3Amain) |
 | [fsx, from xfstests](https://github.com/kdave/xfstests) `d07dca72` | Every byte read back is the byte last written, through random reads, writes, mappings, truncates and hole punches; four at once on two clients, 30 minutes | [`scripts/suites/fsx.sh`](../scripts/suites/fsx.sh) | nothing | [![suite-fsx](https://github.com/nvcnvn/rock-solid/actions/workflows/suite-fsx.yml/badge.svg?branch=main)](https://github.com/nvcnvn/rock-solid/actions/workflows/suite-fsx.yml?query=branch%3Amain) |
 | [xfstests](https://github.com/kdave/xfstests) `d07dca72` | What Linux's own file systems are tested with: all 809 generic cases, of which 217 pass, 12 are left out and 580 are skipped by xfstests itself ([below](#what-xfstests-skips)) | [`scripts/suites/xfstests.sh`](../scripts/suites/xfstests.sh) | 12 cases, listed in the file: ACLs (5), access times (2), `fallocate`'s promise of space (2), lock lists in `/proc`, overlayfs on top of a mount, and unsynced writes in the kernel's cache | [![suite-xfstests](https://github.com/nvcnvn/rock-solid/actions/workflows/suite-xfstests.yml/badge.svg?branch=main)](https://github.com/nvcnvn/rock-solid/actions/workflows/suite-xfstests.yml?query=branch%3Amain) |
+| [The Linux Test Project](https://github.com/linux-test-project/ltp) `2279d708` | Linux's own tests of system calls, and of files under load: appends, direct and asynchronous I/O, permissions, bind mounts, locks | [`scripts/suites/ltp.sh`](../scripts/suites/ltp.sh) | listed in the file, each with its reason: `/proc` and `/sys` readers that never touch the mount, tests that need a block device or an immutable flag, two `renameat2` flags ([#657](https://github.com/nvcnvn/rock-solid/issues/657)), and four lock tests ([#658](https://github.com/nvcnvn/rock-solid/issues/658)) | [![suite-ltp](https://github.com/nvcnvn/rock-solid/actions/workflows/suite-ltp.yml/badge.svg?branch=main)](https://github.com/nvcnvn/rock-solid/actions/workflows/suite-ltp.yml?query=branch%3Amain) |
+| [stress-ng](https://github.com/ColinIanKing/stress-ng) `a1730eb8` | Its file-system class: about 60 stressors, one after another, each checking what it reads back | [`scripts/suites/stress-ng.sh`](../scripts/suites/stress-ng.sh) | nothing; stress-ng itself skips the ones for features a mount lacks | [![suite-stress-ng](https://github.com/nvcnvn/rock-solid/actions/workflows/suite-stress-ng.yml/badge.svg?branch=main)](https://github.com/nvcnvn/rock-solid/actions/workflows/suite-stress-ng.yml?query=branch%3Amain) |
+| [Jepsen's local-fs](https://github.com/jepsen-io/local-fs) `0921306e` | Jepsen's test of a file system on one machine: about 100,000 random file operations in ten minutes, each answer compared with a model | [`scripts/suites/jepsen-local-fs.sh`](../scripts/suites/jepsen-local-fs.sh) | losing writes not yet synced, which only its own file system can do | [![suite-jepsen-local-fs](https://github.com/nvcnvn/rock-solid/actions/workflows/suite-jepsen-local-fs.yml/badge.svg?branch=main)](https://github.com/nvcnvn/rock-solid/actions/workflows/suite-jepsen-local-fs.yml?query=branch%3Amain) |
+| [Jepsen](https://github.com/jepsen-io/jepsen) 0.3.17 | The test distributed databases are judged by, on five nodes: transactions on shared files under `flock` from every node, while daemons are killed and paused and the network is cut. Its checker, Elle, looks for an acknowledged write that is gone, a stale read, or any result that no one-at-a-time order explains. A second run also drops what a killed node's disks had not synced, as when its power goes | [`scripts/suites/jepsen.sh`](../scripts/suites/jepsen.sh), and [the test](../scripts/suites/jepsen/src/rock_solid.clj) | nothing of Jepsen's; the workload is ours, as it is for every system Jepsen tests | [![suite-jepsen](https://github.com/nvcnvn/rock-solid/actions/workflows/suite-jepsen.yml/badge.svg?branch=main)](https://github.com/nvcnvn/rock-solid/actions/workflows/suite-jepsen.yml?query=branch%3Amain) |
 
 Two more workflows show what those results are worth:
 
@@ -50,8 +55,8 @@ suite exited with success.
 the file names the packages it needs. It installs `/usr/local/bin/rock-solid` and works in `/var/lib/rs-suite`. On GitHub,
 start the suite's workflow by hand.
 
-**What this does not show.** One machine holds the whole cluster, and nothing fails while a suite runs: crashes, cut
-networks and bad disks are the work of [our other tests](design/testing.md). The suites run in three copies, but no two
-clients write one file at the same time.
+**What this does not show.** One machine holds the whole cluster. Only Jepsen kills, pauses and cuts off nodes, and only
+Jepsen has several clients write one file, always under a lock. Bad disks, and writers without locks, are the work of
+[our other tests](design/testing.md). Jepsen's authors have not reviewed our test.
 
-**Still to come:** the Linux Test Project's file-system tests, Jepsen, and disks that fail under a suite.
+**Still to come:** disks that fail under a suite.
