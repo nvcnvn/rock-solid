@@ -53,7 +53,7 @@ func TestTheSwarmRunDrawsEveryFeature(t *testing.T) {
 		}
 		for name, first := range map[string]bool{
 			"replicas": d.disk.replicas == 2, "write_limit": d.disk.writeLimit == 0, "replay window": d.disk.replay == 0,
-			"write-back": d.writeBack == 0, "jitter": d.disk.jitter == 0, "slow messages": d.disk.slow == slowNet{}, "every": d.every == 5_000_000,
+			"write-back": d.writeBack == 0, "merge step": d.disk.step == 0, "clean_free": d.disk.cleanFree == 0, "disks": d.devs[1] == 2 && d.devs[0] == 1, "disk size": d.disk.blocks[0][0] == runBlocks, "jitter": d.disk.jitter == 0, "slow messages": d.disk.slow == slowNet{}, "every": d.every == 5_000_000,
 		} {
 			if first {
 				settings[name]++

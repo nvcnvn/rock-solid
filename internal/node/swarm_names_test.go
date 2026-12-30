@@ -114,12 +114,8 @@ func setName(at uint64, o nameOp) uint64 {
 // resent reports whether op's daemon died before it answered, so that the kernel sent op again: a link its first send made answers ENOENT then
 // if the file is gone (namespace-operations.md).
 func (w *swarmRun) resent(op sim.Op) bool {
-	for _, m := range w.mounts {
-		if slices.ContainsFunc(m.procs, func(p *swarmProc) bool { return p.client == op.Client }) {
-			return slices.ContainsFunc(m.adopted, func(t core.Tick) bool { return t >= op.Invoke && t <= op.Complete })
-		}
-	}
-	return false
+	m := w.mountOf[op.Client]
+	return m != nil && slices.ContainsFunc(m.adopted, func(t core.Tick) bool { return t >= op.Invoke && t <= op.Complete })
 }
 
 // namesChecked checks every call on names in the run's history: each name's calls fit one order in

@@ -58,13 +58,17 @@ type swarmRun struct {
 	err               error
 	// acked is each version a device answered a mount's chunk write OK with.
 	acked map[chunkstore.ChunkVersion]bool
+	// mountOf is each client's mount, also once its kernel is gone.
+	mountOf map[uint32]*swarmMount
 	// activeIn is the newest interval checkDecided saw each disk lead each PG active in, checkAt when it next looks.
 	activeIn   map[[2]uint32]uint32
 	checkAt    core.Tick
 	decidedErr error
 	// begun is when the faults began, next the plan's next fault, dueAt when an aimed one comes.
-	begun  core.Tick
-	next   int
+	begun core.Tick
+	next  int
+	// bad are the disks with a fault, each until when.
+	bad    []badDisk
 	dueAt  core.Tick
 	lastAt core.Tick
 	lastK  int
@@ -88,8 +92,16 @@ type swarmCounts struct {
 }
 
 func newSwarmRun(t testing.TB, seed uint64, d swarmDraw, plant func(w *swarmRun)) *swarmRun {
-	w := &swarmRun{purgeRun: newPurgeRunOf(t, seed, purgePlants{}, d.disk), seed: seed, draw: d, lastK: -1, acked: map[chunkstore.ChunkVersion]bool{}, inos: map[string]uint64{}, activeIn: map[[2]uint32]uint32{}, swarmCounts: swarmCounts{skipped: map[int]int{}}}
+	if d.devs != nil {
+		was := devicesOn
+		devicesOn = d.devs
+		t.Cleanup(func() { devicesOn = was })
+	}
+	w := &swarmRun{purgeRun: newPurgeRunOf(t, seed, purgePlants{}, d.disk), seed: seed, draw: d, lastK: -1, acked: map[chunkstore.ChunkVersion]bool{}, mountOf: map[uint32]*swarmMount{}, inos: map[string]uint64{}, activeIn: map[[2]uint32]uint32{}, swarmCounts: swarmCounts{skipped: map[int]int{}}}
 	w.slowDown = true
+	for _, issue := range d.skipped {
+		w.skipped[issue]++
+	}
 	w.planted = func() {
 		if plant != nil {
 			plant(w)
@@ -132,6 +144,7 @@ func (w *swarmRun) newProcs(m *swarmMount) []*swarmProc {
 		} else if p.job != jobLog {
 			p.pace = max(p.pace, swarmPaces[1])
 		}
+		w.mountOf[p.client] = m
 		w.clients++
 		ps = append(ps, p)
 	}
@@ -234,6 +247,12 @@ func (w *swarmRun) inactive() error {
 	return nil
 }
 
+// active waits for every PG to be active: a failed disk whose minute of normal heartbeats ends once the run settled rejoins, and its PGs peer again.
+func (w *swarmRun) active() error {
+	w.until(callsWithin, func() bool { return w.inactive() == nil })
+	return w.inactive()
+}
+
 // run plays the seed's run and checks every invariant again at its end: what comes once the run settled can break one too.
 func (w *swarmRun) run() error {
 	err := w.play()
@@ -253,7 +272,8 @@ func (w *swarmRun) play() error {
 	}
 	w.started, w.begun = true, w.s.Time()
 	failed := func() bool { return w.err != nil }
-	w.until(swarmFor, func() bool { w.strike(); return failed() })
+	w.until(swarmFor, func() bool { w.mend(false); w.strike(); return failed() })
+	w.until(swarmQuiet, func() bool { return failed() || w.mend(true) })
 	for i := range w.cuts {
 		w.cuts[i].healAt = 0
 	}
@@ -274,7 +294,7 @@ func (w *swarmRun) play() error {
 		return fmt.Errorf("%s: %w", invWbHeld, err)
 	}
 	// One that fails may leave its process with a file open.
-	for _, check := range []func() error{w.inactive, w.probe, w.closeToOpen, w.readSynced, w.readCut} {
+	for _, check := range []func() error{w.active, w.probe, w.closeToOpen, w.readSynced, w.readCut} {
 		if err := check(); err != nil {
 			return err
 		}

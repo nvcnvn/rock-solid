@@ -8,6 +8,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/fsclient"
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
+	"github.com/nvcnvn/rock-solid/internal/meta"
 	"github.com/nvcnvn/rock-solid/internal/sim"
 )
 
@@ -42,7 +43,9 @@ type swarmMount struct {
 	// still runs, and leaves each time the mount left a session or its lease ran out.
 	session  uint64
 	leaseEnd core.Tick
-	leaves   []core.Tick
+	// leaseReal is leaseEnd in the run's time, which passes while a stopped node's clock stands.
+	leaseReal core.Tick
+	leaves    []core.Tick
 	// took is each time the mount took a session after one it left, whose locks its processes may still rely on.
 	took []core.Tick
 	// adoptions counts the starts that adopted the mount, and lapsed those of them that took a new
@@ -191,17 +194,22 @@ func (m *swarmMount) noteSession(ctx *core.Context, id uint64, left core.Tick) {
 		m.session = id
 	}
 	if left > 0 {
-		m.leaseEnd, m.resumed = ctx.Now+left/4*3, false
+		m.leaseEnd, m.leaseReal, m.resumed = ctx.Now+left/4*3, m.w.s.Time()+left/4*3, false
 	}
 }
 
 // relies reports whether the mount held its session, its lease running, from from until now.
 func (m *swarmMount) relies(from core.Tick) bool {
-	return !m.left(from) && m.w.s.Node(m.node).Clock().Read(m.w.s.Time()).Boot < m.leaseEnd
+	now := m.w.s.Time()
+	return !m.left(from) && m.w.s.Node(m.node).Clock().Read(now).Boot < m.leaseEnd
 }
 
-// left reports whether the mount left a session or its lease ran out since from.
+// left reports whether the mount left a session or its lease ran out since from. A node that stands still or whose daemon is
+// down says so only once it goes on, and its clock may stand too, so there the run's time counts the lease.
 func (m *swarmMount) left(from core.Tick) bool {
+	if m.leaseEnd != 0 && !m.w.awake(m.node) && m.w.s.Time() >= m.leaseReal {
+		return true
+	}
 	return len(m.leaves) > 0 && m.leaves[len(m.leaves)-1] >= from
 }
 
@@ -231,6 +239,40 @@ func (m *swarmMount) refuses(op sim.Op) bool {
 		}
 	}
 	return false
+}
+
+// unfoundDown reports whether read op touches a chunk its primary left unfound at a version no disk up at the leader holds whole,
+// while one is down: the copy on that disk may be newer and acknowledged, so the read fails EIO until it is back. A version
+// lost for good fails the run at its end.
+func (w *swarmRun) unfoundDown(op sim.Op) bool {
+	l := w.nodesRun.leader()
+	if op.Input[0]&0xff != sim.FileRead || l < 0 {
+		return false
+	}
+	disks := w.vs[l].h.Control().Disks()
+	if !slices.ContainsFunc(disks, func(d meta.DiskEntry) bool { return !d.Up }) {
+		return false
+	}
+	var kept []chunkstore.ChunkVersion
+	var up []*Device
+	for _, sr := range w.ns {
+		for _, dm := range sr.dms {
+			d := dm.dl.D
+			if d == nil || d.Replica() == nil || !slices.ContainsFunc(disks, func(e meta.DiskEntry) bool { return e.Log == d.log && e.Up }) {
+				continue
+			}
+			up = append(up, d)
+			for pg := range w.pgs {
+				kept = d.Replica().UnfoundKept(core.PGID{Pool: runPool, Index: pg}, kept)
+			}
+		}
+	}
+	ino, first, last := op.Input[0]>>8, op.Input[1]/core.ChunkSize, (op.Input[1]+max(op.Input[2], 1)-1)/core.ChunkSize
+	return slices.ContainsFunc(kept, func(k chunkstore.ChunkVersion) bool {
+		at := uint64(k.Chunk.Index)
+		return uint64(k.Chunk.Inode) == ino && first <= at && at <= last &&
+			!slices.ContainsFunc(up, func(d *Device) bool { return d.Store().Whole(runPool, k.Chunk) >= k.Version })
+	})
 }
 
 // calling reports whether a process of the mount waits for a call.

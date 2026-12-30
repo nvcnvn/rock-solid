@@ -2,8 +2,11 @@ package node
 
 import (
 	"fmt"
+	"slices"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/sim"
+	"github.com/nvcnvn/rock-solid/internal/sim/clock"
 )
 
 // The fault kinds a swarm run draws.
@@ -15,10 +18,12 @@ const (
 	faultLink
 	faultPart
 	faultRestart
+	faultStop
+	faultDisk
 	swarmFaults
 )
 
-var faultNames = [swarmFaults]string{"daemon killed", "machine dies", "storage node crashes", "voter crashes", "link lost", "voter cut off", "everything restarts"}
+var faultNames = [swarmFaults]string{"daemon killed", "machine dies", "storage node crashes", "voter crashes", "link lost", "voter cut off", "everything restarts", "node stopped", "disk fails"}
 
 // fault is one fault of a plan: at at of the run's faults, or at the first moment a process of a
 // mount's waits for a call after it, up to a second on. Its target is a mount of the first two kinds,
@@ -30,7 +35,12 @@ type fault struct {
 	target, peer int
 	power        bool
 	// down is how long the target is away, and after how long into the call an aimed fault comes.
-	down  core.Tick
+	down core.Tick
+	// stop is how a stopped node's clocks stand and lost whether what is sent to it meanwhile is lost; a disk of the target fails op, hung if diskHangs.
+	stop  clock.Stop
+	lost  bool
+	disk  int
+	op    diskOp
 	aimed bool
 	after core.Tick
 }
@@ -57,6 +67,12 @@ func (f fault) String() string {
 		if f.power {
 			s += " after a power loss"
 		}
+	}
+	switch f.kind {
+	case faultStop:
+		s += fmt.Sprintf(", node %d, stop %d, messages lost %t", linkEnds[f.target], f.stop, f.lost)
+	case faultDisk:
+		s += fmt.Sprintf(", node %d disk %d, %s", f.target, f.disk, diskOpNames[f.op])
 	}
 	if f.kind != faultMachine && !f.power {
 		s += fmt.Sprintf(", for %.3f s", float64(f.down)/1e6)
@@ -93,6 +109,14 @@ func drawFault(rng *core.Rand, kind int, at core.Tick) fault {
 		f.down = core.Tick(rng.Range(500_000, 15_000_000))
 	case faultRestart:
 		f.down, f.power = core.Tick(rng.Range(100_000, uint64(longestShort))), rng.Chance(1, 2)
+	case faultStop:
+		f.target, f.lost = int(rng.Below(uint64(len(linkEnds)))), rng.Chance(1, 2)
+		// Not PauseFrozen, which keeps a lease past its successor's: an open question that the nodes run leaves out too.
+		f.stop = []clock.Stop{clock.PauseCounted, clock.Restore, clock.HeldMigration, clock.Suspend}[rng.Below(4)]
+		f.down = core.Tick(rng.Range(300_000, 15_000_000))
+	case faultDisk:
+		f.target, f.disk, f.op = firstStore+int(rng.Below(3)), int(rng.Below(2)), diskOp(rng.Below(uint64(diskOps)))
+		f.down = core.Tick(rng.Range(100_000, 12_000_000))
 	}
 	return f
 }
@@ -154,6 +178,16 @@ func (w *swarmRun) hit(f fault) bool {
 	case faultLink:
 		return w.cutLink(linkEnds[f.target], linkEnds[f.peer], f.down)
 	}
+	switch f.kind {
+	case faultStop:
+		if !w.awake(linkEnds[f.target]) {
+			return false
+		}
+		w.s.Pause(linkEnds[f.target], f.stop, f.down, f.lost)
+		return true
+	case faultDisk:
+		return w.failDisk(uint32(f.target), f.disk%w.draw.devs[f.target-firstStore], f.op, f.down)
+	}
 	hit := false
 	for _, id := range linkEnds {
 		if f.power {
@@ -164,6 +198,68 @@ func (w *swarmRun) hit(f fault) bool {
 	}
 	return hit
 }
+
+// diskOp is what a failing disk fails.
+type diskOp int
+
+const (
+	diskReads diskOp = iota
+	diskWrites
+	diskSyncs
+	diskAll
+	diskHangs
+	diskOps
+)
+
+var diskOpNames = [diskOps]string{"reads fail", "writes fail", "syncs fail", "every call fails", "hangs"}
+
+// badDisk is a disk with a fault until until, hung or failing.
+type badDisk struct {
+	node  uint32
+	k     int
+	hangs bool
+	until core.Tick
+}
+
+// failDisk has disk k of node id fail op for d, false if it fails already or the node is not running.
+func (w *swarmRun) failDisk(id uint32, k int, op diskOp, d core.Tick) bool {
+	if !w.awake(id) || slices.ContainsFunc(w.bad, func(b badDisk) bool { return b.node == id && b.k == k }) {
+		return false
+	}
+	disk := w.s.Node(id).Disk(k)
+	switch op {
+	case diskHangs:
+		disk.Hang(true)
+	case diskAll:
+		disk.Inject(sim.Fault{Effect: sim.FailIO, When: func(sim.DiskOp, *core.Rand) bool { return true }})
+	default:
+		disk.Inject(sim.Fault{Effect: sim.FailIO, When: sim.OnKind([...]core.ActionKind{core.ActDiskRead, core.ActDiskWrite, core.ActDiskFsync}[op])})
+	}
+	w.bad = append(w.bad, badDisk{id, k, op == diskHangs, w.s.Time() + d})
+	return true
+}
+
+// mend ends each disk fault once its time is over, or with all every one, and reports whether none is left. The node of a failing disk restarts then, as
+// an operator restarts it.
+func (w *swarmRun) mend(all bool) bool {
+	w.bad = slices.DeleteFunc(w.bad, func(b badDisk) bool {
+		n := w.s.Node(b.node)
+		if !all && w.s.Time() < b.until || n.Paused() {
+			return false
+		}
+		if b.hangs {
+			n.Disk(b.k).Hang(false)
+			return true
+		}
+		n.Disk(b.k).ClearFaults()
+		w.down(b.node, 100_000)
+		return true
+	})
+	return len(w.bad) == 0
+}
+
+// awake reports whether node id is up and not stopped.
+func (w *swarmRun) awake(id uint32) bool { return w.s.Node(id).Up() && !w.s.Node(id).Paused() }
 
 // voter is the voter f is aimed at, -1 for a leader when there is none.
 func (w *swarmRun) voter(f fault) int {
@@ -190,7 +286,7 @@ func (w *swarmRun) cutLink(a, b uint32, d core.Tick) bool {
 
 // down kills node id's daemon for d, false if it is down.
 func (w *swarmRun) down(id uint32, d core.Tick) bool {
-	if !w.s.Node(id).Up() {
+	if !w.awake(id) {
 		return false
 	}
 	w.crash(id, d, w.s.Time()+d)
@@ -199,7 +295,7 @@ func (w *swarmRun) down(id uint32, d core.Tick) bool {
 
 // reboot has node id's machine die, false if its daemon is down.
 func (w *swarmRun) reboot(id uint32) bool {
-	if !w.s.Node(id).Up() {
+	if !w.awake(id) {
 		return false
 	}
 	if id < firstStore {

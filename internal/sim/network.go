@@ -48,6 +48,16 @@ func (s *Scheduler) Detach(id uint32, b core.IOBuf) {
 	}
 }
 
+// DetachPeer copies out what loop from has on its way to loop peer on any connection, freeing its reply buffers, as Detach does for one buffer: from takes a
+// PeerLost of an older connection now, at which it may free what it sent on a newer one.
+func (s *Scheduler) DetachPeer(from, peer core.NodeID) {
+	for i := range s.conns {
+		if c := &s.conns[i]; c.end(from) >= 0 && c.end(peer) >= 0 {
+			s.keepSent(c, c.end(from))
+		}
+	}
+}
+
 // Partition loses every message node a sends to node b from now, and every one b sends to a unless oneWay, until Heal.
 func (s *Scheduler) Partition(a, b uint32, oneWay bool) {
 	if s.faults != nil {

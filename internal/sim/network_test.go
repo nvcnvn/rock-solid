@@ -923,3 +923,18 @@ func TestABufferSentOnResumedMayBeFreedByTheEventAfterIt(t *testing.T) {
 		t.Fatalf("the peer got %q", got)
 	}
 }
+
+// A machine whose events wait in a queue may take one connection's PeerLost after it sent on the next, and free what it sent: with DetachPeer that arrives whole.
+func TestABufferDetachedFromItsPeerMayBeFreed(t *testing.T) {
+	set := sim.DefaultSettings()
+	set.NetDelay = 5000
+	c := newCluster(1, set, nodes(2)...)
+	c.ping(0, 1)
+	from, to := core.NodeID{Node: 0}, core.NodeID{Node: 1}
+	c.s.DetachPeer(from, to)
+	c.m[0].early = true
+	c.settle(t)
+	if err := c.s.DriverContract(); err != nil || len(c.m[1].received(msgRequest)) != 1 {
+		t.Fatalf("%d requests arrived, contract %v", len(c.m[1].received(msgRequest)), err)
+	}
+}
