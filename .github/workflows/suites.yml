@@ -1,0 +1,54 @@
+# The known file-system suites on a rock-solid cluster, started by hand: each job runs one file of scripts/suites/, which
+# sets the cluster up, runs the suite by its own command and exits with its result (docs/suites.md).
+# Only GitHub's hosted runners; a gate that needs the runner cancels a run (scripts/dev/preempt.py), and it is started again.
+name: suites
+run-name: suites ${{ inputs.suite }}
+
+on:
+  workflow_dispatch:
+    inputs:
+      suite:
+        description: The suite to run
+        type: choice
+        options: [all, pjdfstest, cthon, fsx]
+        default: all
+
+permissions:
+  contents: read
+
+jobs:
+  pjdfstest:
+    if: inputs.suite == 'all' || inputs.suite == 'pjdfstest'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      - run: sudo apt-get update -q && sudo apt-get install -yq autoconf automake gcc make perl
+      - run: scripts/suites/pjdfstest.sh
+
+  cthon:
+    if: inputs.suite == 'all' || inputs.suite == 'cthon'
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      - run: sudo apt-get update -q && sudo apt-get install -yq gcc make pkg-config libtirpc-dev time groff-base
+      - run: scripts/suites/cthon.sh
+
+  fsx:
+    if: inputs.suite == 'all' || inputs.suite == 'fsx'
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      - run: sudo apt-get update -q && sudo apt-get install -yq autoconf automake libtool-bin gcc make xfslibs-dev uuid-dev libattr1-dev libacl1-dev libaio-dev liburing-dev libcap-dev
+      - run: scripts/suites/fsx.sh
