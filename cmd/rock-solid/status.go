@@ -35,6 +35,8 @@ type collector struct {
 	// leaderless when it first read each metadata group without one while a majority of its voters was up.
 	noLeader   time.Time
 	leaderless map[uint64]time.Time
+	// unanswered is when each node that should be up and does not answer first did not.
+	unanswered map[uint32]core.Tick
 	// clock and sleep stand in for time.Now and time.Sleep, nil for those; clockMu serializes the
 	// clock's calls from the reads at once.
 	clock   func() time.Time
@@ -369,7 +371,19 @@ func (c *collector) collect() *ops.Status {
 			in.Leaderless = append(in.Leaderless, ops.Leaderless{Group: g.Group, For: in.At.Sub(t)})
 		}
 	}
-	if c.noLeader.IsZero() && len(in.Leaderless) == 0 {
+	last := c.unanswered
+	c.unanswered = map[uint32]core.Tick{}
+	if !in.Saved {
+		for _, node := range st.Silent() {
+			t, ok := last[node]
+			if !ok {
+				t = c.tick(in.At)
+			}
+			c.unanswered[node] = t
+			in.Unanswered = append(in.Unanswered, ops.Unanswered{Node: node, Since: t})
+		}
+	}
+	if c.noLeader.IsZero() && len(in.Leaderless)+len(in.Unanswered) == 0 {
 		return st
 	}
 	if !c.noLeader.IsZero() {
@@ -431,10 +445,11 @@ func (c *collector) discover(k *ops.Kube) []ops.Read {
 }
 
 // collectOnce is a one-shot read: a control plane, or a metadata group with a majority up, read
-// without a leader is read again after a failover, since no node reports how long its group has had none.
+// without a leader is read again after a failover, since no node reports how long its group has had none; so is a cluster
+// that only a node's missing answer keeps from Healthy, since by then the leader hears the node or counts it down.
 func (c *collector) collectOnce() *ops.Status {
 	st := c.collect()
-	if !c.noLeader.IsZero() || len(c.leaderless) > 0 {
+	if !c.noLeader.IsZero() || len(c.leaderless) > 0 || st.OnlySilent() {
 		c.wait(ops.Failover)
 		st = c.collect()
 	}

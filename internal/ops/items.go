@@ -103,7 +103,12 @@ func (v *view) items(st *Status) {
 					text += "; the session table lists " + count(mounts, "mount") + " on it"
 				}
 			}
-			st.Now = append(st.Now, item("node_unreached", text, explainNode(n.Node)))
+			rule := "node_unreached"
+			if v.unheard(st, n.Node) {
+				rule = "node_silent"
+				text += "; the control plane's leader has not reported hearing from it since, so it may have just stopped"
+			}
+			st.Now = append(st.Now, item(rule, text, explainNode(n.Node)))
 		case n.Formatting.Of != 0:
 			f := n.Formatting
 			st.Now = append(st.Now, item("disk_formatting", fmt.Sprintf("%s is formatting its disk file %s before it serves: %s of %s written", NodeName(n.Node), f.Path, mib(f.Bytes), mib(f.Of)), explainNode(n.Node)))

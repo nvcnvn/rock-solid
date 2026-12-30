@@ -234,7 +234,7 @@ func TestUpgradeWaitsForTheNodeAWalkLeftMarked(t *testing.T) {
 	read := w.read
 	w.read = func() (*ops.Status, map[uint32]uint64) {
 		st, runs := read()
-		delete(runs, 3)
+		unanswer(st, runs, 3)
 		return st, runs
 	}
 	var no walkRefusal
@@ -254,7 +254,7 @@ func TestUpgradeStopsNoNodeWhileAnotherIsSilent(t *testing.T) {
 			st, runs := read()
 			if left > 0 {
 				left--
-				delete(runs, 4)
+				unanswer(st, runs, 4)
 			}
 			return st, runs
 		}

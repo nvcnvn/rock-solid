@@ -59,6 +59,8 @@ type Input struct {
 	// majority of its voters up.
 	Leaderless []Leaderless
 	Violations []Violation
+	// Unanswered are the nodes that should be up and do not answer this collector, none for saved answers.
+	Unanswered []Unanswered
 	// Upgrading reports a walk of rock-solid upgrade unfinished on the collector's host.
 	Upgrading bool
 	Saved     bool

@@ -1,0 +1,70 @@
+package main
+
+import (
+	"encoding/json"
+	"net/http"
+	"net/http/httptest"
+	"testing"
+	"time"
+
+	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/ops"
+)
+
+// The marked node is still down while the cluster map has it up: a walk started over takes no other node.
+func TestAWalkStartedOverWaitsForTheMarkedNode(t *testing.T) {
+	for _, marked := range []uint32{3, 0} { // 0: a voter restarted under errNoMark
+		c := newUpgradeCluster(t, 1)
+		c.state = upgradeState{Done: []uint32{2}, Marked: marked, Walking: true}
+		w := c.walk()
+		read := w.read
+		w.read = func() (*ops.Status, map[uint32]uint64) {
+			st, runs := read()
+			unanswer(st, runs, 3)
+			return st, runs
+		}
+		err := w.run()
+		if err == nil || len(c.restarted) != 0 {
+			t.Errorf("state marked %d, node 3 down: the walk restarted %v (%v), and its progress is %+v", marked, c.restarted, err, c.state)
+		}
+	}
+}
+
+// Node 1 stops answering and the cluster map has it up still. If the leader goes on hearing from it, a one-shot status reads
+// again and says Healthy; if not, it does not, whether the map has it down by then or not. A watch says the same of its reads.
+func TestStatusIsHealthyWithoutANodeOnlyIfTheLeaderHearsIt(t *testing.T) {
+	for _, runs := range []bool{true, false} {
+		at := time.Date(2026, 12, 30, 0, 0, 0, 0, time.UTC)
+		stopped := at
+		srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+			age := core.Tick(400_000)
+			if !runs {
+				age += core.Tick(at.Sub(stopped) / time.Microsecond)
+			}
+			b, err := json.Marshal(ops.Facts{Schema: ops.FactsV1, Node: ops.Node{ID: 10, Release: 7, Roles: []string{"control-plane"}},
+				Replicas: []ops.Replica{{Group: 1, ID: 1, Leader: 1, Lease: true, Applied: 9}},
+				Leader:   &ops.Leader{Disks: []ops.LeaderDisk{{Disk: 1, Mark: "up", HeardAgeUs: age}}},
+				Ctl:      &ops.Ctl{Groups: []ops.Group{{Group: 1}}, Disks: []ops.RecordedDisk{{Disk: 1, Node: 1, Up: true}}}})
+			if err != nil {
+				t.Error(err)
+			}
+			_, _ = w.Write(b)
+		}))
+		defer srv.Close()
+		slept := time.Duration(0)
+		c := collector{cluster: "test", nodes: srv.Listener.Addr().String(), kubectl: "/nonexistent", timeout: time.Second, config: t.TempDir(),
+			clock: func() time.Time { return at },
+			sleep: func(d time.Duration) { slept += d; at = at.Add(d) }}
+		if st := c.collectOnce(); (st.State == ops.Healthy) != runs || slept != ops.Failover {
+			t.Errorf("node 1 runs %v: %s after %v, now %+v", runs, st.Name, slept, st.Now)
+		}
+		c.unanswered = nil
+		for i := range 4 {
+			st := c.collect()
+			if healthy := st.State == ops.Healthy; healthy != (runs && i > 0) {
+				t.Errorf("node 1 runs %v: read %d of a watch is %s, now %+v", runs, i, st.Name, st.Now)
+			}
+			at = at.Add(2 * time.Second)
+		}
+	}
+}

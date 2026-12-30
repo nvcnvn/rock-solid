@@ -139,6 +139,7 @@ var scenarios = map[string]func(c *cluster){
 	"safety_check_failed":   func(c *cluster) { c.violate = []Violation{{"OneWriter", "two writers of volume 3"}} },
 	"not_enough_read":       func(c *cluster) { c.unread = append(c.unread, 10, 2, 3) },
 	"node_unreached":        func(c *cluster) { c.unread = append(c.unread, 2) },
+	"node_silent":           func(c *cluster) { c.unread, c.unanswered = append(c.unread, 2), []Unanswered{{Node: 2}} },
 	"loops_unanswered":      func(c *cluster) { c.node(1).Unanswered = []uint32{1} },
 	"recorder_not_writing":  func(c *cluster) { c.node(1).Recorder.Error = "no space left on device" },
 	"disk_formatting":       formatting,

@@ -33,6 +33,7 @@ type cluster struct {
 	// leaderless is how long each metadata group has been read without a leader.
 	leaderless []Leaderless
 	violate    []Violation
+	unanswered []Unanswered
 }
 
 func admin(node uint32) string { return fmt.Sprintf("10.0.0.%d:9400", node) }
@@ -182,7 +183,7 @@ func (c *cluster) discover(seeds ...string) *Discovery {
 
 func (c *cluster) status() *Status {
 	d := c.discover(admin(1), admin(2), admin(3), admin(10))
-	return Assess(&Input{Cluster: "homelab", At: at, Reads: d.Reads(), Kube: c.kube, NoLeaderFor: c.noLead, Leaderless: c.leaderless, Violations: c.violate})
+	return Assess(&Input{Cluster: "homelab", At: at, Reads: d.Reads(), Kube: c.kube, NoLeaderFor: c.noLead, Leaderless: c.leaderless, Violations: c.violate, Unanswered: c.unanswered})
 }
 
 func TestDiscoveryFromOneNode(t *testing.T) {

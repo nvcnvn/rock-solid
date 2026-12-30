@@ -5,7 +5,7 @@
 
 | Exit | State | Means | What to do |
 | --- | --- | --- | --- |
-| 0 | HEALTHY | Every PG has all its copies, every metadata group all its voters, and no rule fires | Nothing |
+| 0 | HEALTHY | Every PG has all its copies, every metadata group all its voters, no rule fires, and every node that should be up either answered this machine or was heard by the control plane since it didn't | Nothing |
 | 1 | DEGRADED | Fewer copies or voters than wanted somewhere, or a warning rule fires; every chunk still has two clean copies, or the one its pool keeps by choice | Follow the items; a down node's copies rebuild by themselves after `refill_after` |
 | 2 | AT RISK | One more failure can lose acknowledged writes: a chunk with one clean copy in a pool of two or more, a copy or voter still needed on a failing disk, or the newest metadata export failed or is overdue | Stop nothing, drain nothing; restore the missing copies first |
 | 3 | UNAVAILABLE | Some data can't be read or written: a PG below `min_live` or stopped, unfound chunks, a metadata group without a majority, the control plane without a leader past a failover (every mount's writes pause), a metadata restore still loading or unfinished, or a pool full | Bring the missing disks or nodes back; see [Read why the cluster is not healthy](../how-to/troubleshoot.md#other-states) |
@@ -15,6 +15,11 @@
 
 A PG this machine has no report for, from its primary or the leader, is *unknown*: it is rated by what the
 cluster map shows of its members and never counted healthy.
+
+A node that stopped counts as up for about 5 more seconds. `status` doesn't read HEALTHY in that time: it says
+DEGRADED, `node_silent`, for a node that doesn't answer. If only this machine can't reach the node, a firewall say,
+`status` reads HEALTHY again once the control plane has heard from it, and lists it as *can't reach*. For that it waits
+7.5 seconds and reads again, so each `status` takes that long until this machine reaches the node's admin port.
 
 ## Rules
 

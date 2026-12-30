@@ -49,6 +49,16 @@ type upgradeCluster struct {
 	unsafe uint32
 }
 
+// unanswer takes node's answer out of a read.
+func unanswer(st *ops.Status, runs map[uint32]uint64, node uint32) {
+	delete(runs, node)
+	for i := range st.Nodes {
+		if st.Nodes[i].Node == node {
+			st.Nodes[i].Read = false
+		}
+	}
+}
+
 func newUpgradeCluster(t *testing.T, seed uint64) *upgradeCluster {
 	return &upgradeCluster{t: t, rng: rand.New(rand.NewPCG(seed, seed)), runs: map[uint32]uint64{1: 10, 2: 20, 3: 30, 4: 40}, healthyAfter: true, at: time.Unix(0, 0), leader: 1}
 }
@@ -87,7 +97,7 @@ func (c *upgradeCluster) walk() *walk {
 			switch {
 			case c.down > 0:
 				c.down--
-				delete(runs, c.restarted[len(c.restarted)-1])
+				unanswer(st, runs, c.restarted[len(c.restarted)-1])
 				st.State, st.Name = ops.Degraded, "Degraded"
 			case c.degraded > 0, c.marked != 0:
 				c.degraded = max(c.degraded-1, 0)

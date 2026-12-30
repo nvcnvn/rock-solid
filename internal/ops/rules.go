@@ -83,6 +83,7 @@ var Rules = []Rule{
 	{"safety_check_failed", SafetyFailed, "the auditor's violations", "#the-auditor", "collect a support bundle before changing anything"},
 	{"not_enough_read", NotEnoughRead, "no control-plane voter read, and the disks of the newest table the nodes read hold", "#health-states", "reach a control-plane voter or more nodes"},
 	{"no_control_plane_read", Degraded, "whether a control-plane voter that can read the control record answered", "#the-collector", "reach a control-plane voter"},
+	{"node_silent", Degraded, "which nodes that should be up gave this collector no answer, and whether the control-plane leader heard from each since", "#the-collector", "wait a few seconds and run status again: by then the leader hears the node or counts it down"},
 	{"node_unreached", Healthy, "which nodes this collector read, and their ports", "#the-collector", "check the node's admin port"},
 	{"disk_formatting", Healthy, "a control-plane voter's answer while -format writes its disk file", "#node-facts", "wait for the format to finish"},
 	{"voter_asking", Healthy, "a control-plane voter's answer while it has no log and asks the voters", "#node-facts", "start the voters it waits on"},

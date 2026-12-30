@@ -32,6 +32,10 @@ Why these, and what the cluster does meanwhile: [Metadata exports and safe opera
     node-6: safe to stop
     ```
 
+    If it says that another node `did not answer`, that node may be down too. Ask again in a few seconds. If it still
+    doesn't answer, `rock-solid explain node <that node>` says whether it is down or this machine can't reach it: bring it
+    back first, or run the command from a machine that reaches every node.
+
 2. Mark it for as long as you expect to be away. The command prints the leader's preview, the PGs left on
    the fewest copies first, and asks you to confirm (`-yes` skips it, `-dry-run` only prints):
 
