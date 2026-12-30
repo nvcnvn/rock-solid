@@ -14,7 +14,7 @@
 # special and lock tests on one mount.
 # FSX_OPS sets each fsx run's operations, FSX_SEED their first seed (default 1) and FSX_ARGS the
 # one-client run's output flags (default -q). `eof` is scripts/posix-eof.c. `tools` is
-# scripts/posix-tools.py: cp, install, rsync, tar, touch, a truncate and a locked read over one volume's two
+# scripts/posix-tools.py: cp, install, rsync, tar, touch, setfacl, a truncate and a locked read over one volume's two
 # mounts, and first over a local directory; a tool that is missing fails it.
 # `sqlite` runs SQLite's own Tcl suite as this user, RS_SQLITE_JOBS (4) test files at a time: `veryquick`
 # from one node, then the test files that start a second process in rollback-journal mode, each second
@@ -443,6 +443,7 @@ run_tools() {
 		if [ $on = local ]; then set -- "$t/local" "$t/local" && key=tools:local; else set -- "$t/a/tools" "$t/b/tools" && key=tools; fi
 		sudo python3 "$root/scripts/posix-tools.py" "$@" "$t/scratch-$on" >"$t/$on.out" 2>&1 || true
 		while read -r r k why; do case_result "$key:$k" "$r" "$why"; done < <(grep -E '^(pass|fail) ' "$t/$on.out")
+		grep '^said ' "$t/$on.out" || true
 		tail -1 "$t/$on.out" | grep -E '^done [1-9]' || { tail -20 "$t/$on.out"; case_result "$key:done" fail "ended early"; }
 	done
 	sudo umount "$t/a" "$t/b"

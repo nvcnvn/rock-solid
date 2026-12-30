@@ -179,6 +179,13 @@ line is linked; this page says what to expect.
   file's lock never sees that: once it holds the lock and has looked at the file, nothing the earlier holder
   sent can land. It matters only to programs that tell each other of the error some other way, without a lock.
   ([How a session ends](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/sessions.md#how-a-session-ends))
+- **Access control lists (ACLs) are refused:** `setfacl` fails with "Operation not supported", as on an NFS 4.2
+  mount. Share files through `chmod` and groups instead, or a pod's `fsGroup`.
+    - **Copying a file that has an ACL** with `cp -p`, `cp -a` or `rsync -A` copies its bytes and mode, then fails
+      with the same words; `tar --acls` only warns, for every file it unpacks. Check the copy's mode: its group bits
+      are what the ACL gave the users it named, so `chmod g=` a file its group must not read.
+    - **ACLs set under a build from before 2026-12-31** were never enforced and are no longer shown. The upgrade
+      changes nobody's access, but check the modes of files you meant to close that way.
 - **`fallocate` reserves no space.** It sets a file's size, punches holes and zeroes ranges, but a later write
   to the file can still fail with `ENOSPC` when the pool is full.
 - **Quotas are checked against a sum up to 5 s old** on each node, so writers on several nodes can

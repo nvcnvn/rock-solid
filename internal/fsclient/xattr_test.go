@@ -390,3 +390,74 @@ func TestAGetxattrPastTheFetchedHeadsReadsOnlyNamesAfterThem(t *testing.T) {
 		t.Fatalf("%d reads answered %q for %s", n, v, last)
 	}
 }
+
+// A caller who sets, reads or removes a POSIX ACL is told ACLs are not supported, whether or not an older build
+// stored one, and nothing of the file changes: neither its mode nor the bytes stored. A list names no ACL.
+func TestAPosixACLIsRefusedAndAStoredOneIsNotListed(t *testing.T) {
+	h := newMount(t, Config{})
+	f, _ := h.create(meta.RootInode, "f")
+	d := h.mkdir(meta.RootInode, "d")
+	names := []string{"system.posix_acl_access", "system.posix_acl_default"}
+	list := func(ino uint64) string {
+		return string(h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpListxattr, NodeID: ino, Size: 1000})))
+	}
+	refused := func(ino uint64) {
+		t.Helper()
+		before := h.attr(ino)
+		for _, name := range names {
+			for _, flags := range []uint32{0, xattrCreate, xattrReplace} {
+				h.errno(h.setxattr(ino, name, []byte("new"), flags), EOPNOTSUPP)
+			}
+			h.errno(h.getxattr(ino, name, 0), EOPNOTSUPP)
+			h.errno(h.getxattr(ino, name, 100), EOPNOTSUPP)
+			h.errno(h.send(fuseproto.Request{Opcode: fuseproto.OpRemovexattr, NodeID: ino, Name: []byte(name)}), EOPNOTSUPP)
+		}
+		if a := h.attr(ino); a != before {
+			t.Errorf("inode %#x is %+v after refused ACLs, want %+v", ino, a, before)
+		}
+	}
+	for _, ino := range []uint64{f, d} {
+		refused(ino)
+		if n := h.keys(ino, meta.InodeXattr); n != 0 {
+			t.Errorf("inode %#x holds %d xattrs after refused ACLs", ino, n)
+		}
+		h.ok(h.setxattr(ino, "user.a", []byte("1"), 0))
+		var up uint64
+		if ino == d {
+			up = meta.RootInode
+		}
+		for _, name := range names {
+			a := h.attr(ino)
+			fs := meta.FS{Volume: vol}
+			if err := fs.SetXattr(ino, &a, up, []byte(name), []byte("old build's"), nil, true, a.Ctime+1); err != nil {
+				t.Fatal(err)
+			}
+			h.apply(&fs.Txn)
+		}
+	}
+	h.ctx.Now += cacheTime
+	for i, ino := range []uint64{f, d} {
+		if got := list(ino); got != "user.a\x00" {
+			t.Errorf("scanned list of %#x is %q", ino, got)
+		}
+		h.entry(h.lookup(meta.RootInode, []string{"f", "d"}[i]))
+		h.held = true
+		u := h.send(fuseproto.Request{Opcode: fuseproto.OpListxattr, NodeID: ino, Size: 1000})
+		if len(h.reads) != 0 {
+			t.Fatalf("the list of %#x is not answered from the cache", ino)
+		}
+		h.held = false
+		if got := string(h.ok(u)); got != "user.a\x00" {
+			t.Errorf("cached list of %#x is %q", ino, got)
+		}
+		refused(ino)
+		for _, name := range names {
+			if got := h.xhead(ino, name); !bytes.Contains(got, []byte("old build's")) {
+				t.Errorf("%s stored on %#x is now %q", name, ino, got)
+			}
+		}
+		if got := string(h.ok(h.getxattr(ino, "user.a", 10))); got != "1" {
+			t.Errorf("user.a of %#x is %q", ino, got)
+		}
+	}
+}

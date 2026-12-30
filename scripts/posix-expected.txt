@@ -13,7 +13,7 @@ rock-solid xfstests:generic/021 not run: xfs_io fiemap failed (old kernel/wrong 
 rock-solid xfstests:generic/022 not run: xfs_io fiemap failed (old kernel/wrong fs?)
 rock-solid xfstests:generic/024 not run: kernel doesn't support renameat2 syscall
 rock-solid xfstests:generic/025 not run: kernel doesn't support renameat2 syscall
-rock-solid xfstests:generic/026 not run: fuse does not define maximum ACL count
+rock-solid xfstests:generic/026 not run: ACLs not supported by this filesystem type: fuse
 rock-solid xfstests:generic/031 not run: xfs_io fcollapse failed (old kernel/wrong fs?)
 rock-solid xfstests:generic/032 not run: xfs_io fiemap failed (old kernel/wrong fs?)
 rock-solid xfstests:generic/034 not run: require rock-solid:3 to be valid block disk
@@ -23,6 +23,7 @@ rock-solid xfstests:generic/041 not run: require rock-solid:3 to be valid block 
 rock-solid xfstests:generic/042 not run: fuse does not support shutdown
 rock-solid xfstests:generic/050 not run: fuse does not support shutdown
 rock-solid xfstests:generic/052 not run: fuse does not support shutdown
+rock-solid xfstests:generic/053 not run: ACLs not supported by this filesystem type: fuse
 rock-solid xfstests:generic/056 not run: require rock-solid:3 to be valid block disk
 rock-solid xfstests:generic/057 not run: require rock-solid:3 to be valid block disk
 rock-solid xfstests:generic/058 not run: xfs_io fiemap failed (old kernel/wrong fs?)
@@ -44,9 +45,10 @@ rock-solid xfstests:generic/090 not run: require rock-solid:3 to be valid block 
 rock-solid xfstests:generic/092 not run: xfs_io fiemap failed (old kernel/wrong fs?)
 rock-solid xfstests:generic/094 not run: xfs_io fiemap failed (old kernel/wrong fs?)
 rock-solid xfstests:generic/096 not run: Filesystem fuse not supported in _scratch_mkfs_sized
-rock-solid xfstests:generic/099 fails: - output mismatch | -rwxrw-r--+ id1 id2 file1
+rock-solid xfstests:generic/099 not run: ACLs not supported by this filesystem type: fuse
 rock-solid xfstests:generic/101 not run: require rock-solid:3 to be valid block disk
 rock-solid xfstests:generic/104 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/105 not run: ACLs not supported by this filesystem type: fuse
 rock-solid xfstests:generic/106 not run: require rock-solid:3 to be valid block disk
 rock-solid xfstests:generic/107 not run: require rock-solid:3 to be valid block disk
 rock-solid xfstests:generic/108 not run: require rock-solid:3 to be valid block disk
@@ -131,6 +133,7 @@ rock-solid xfstests:generic/227 not run: Reflink not supported by scratch filesy
 rock-solid xfstests:generic/229 not run: Reflink not supported by scratch filesystem type: fuse
 rock-solid xfstests:generic/230 not run: Quota user tools not installed
 rock-solid xfstests:generic/235 not run: Quota user tools not installed
+rock-solid xfstests:generic/237 not run: ACLs not supported by this filesystem type: fuse
 rock-solid xfstests:generic/238 not run: Reflink not supported by scratch filesystem type: fuse
 rock-solid xfstests:generic/240 #209: st_blocks counts a written 4 MiB chunk whole (not run: sparse files do not work as expected)
 rock-solid xfstests:generic/244 not run: Quota user tools not installed
@@ -174,9 +177,11 @@ rock-solid xfstests:generic/302 not run: Reflink not supported by scratch filesy
 rock-solid xfstests:generic/303 not run: Reflink not supported by test filesystem type: fuse
 rock-solid xfstests:generic/304 not run: Dedupe not supported by test filesystem type: fuse
 rock-solid xfstests:generic/305 not run: Reflink not supported by scratch filesystem type: fuse
+rock-solid xfstests:generic/307 not run: ACLs not supported by this filesystem type: fuse
 rock-solid xfstests:generic/312 not run: Filesystem fuse not supported in _scratch_mkfs_sized
 rock-solid xfstests:generic/316 not run: xfs_io fiemap failed (old kernel/wrong fs?)
-rock-solid xfstests:generic/319 fails: - output mismatch
+rock-solid xfstests:generic/318 not run: ACLs not supported by this filesystem type: fuse
+rock-solid xfstests:generic/319 not run: ACLs not supported by this filesystem type: fuse
 rock-solid xfstests:generic/321 not run: require rock-solid:3 to be valid block disk
 rock-solid xfstests:generic/322 not run: require rock-solid:3 to be valid block disk
 rock-solid xfstests:generic/324 not run: defragmentation not supported for fstype "fuse"
@@ -211,7 +216,7 @@ rock-solid xfstests:generic/371 not run: Filesystem fuse not supported in _scrat
 rock-solid xfstests:generic/372 not run: Reflink not supported by scratch filesystem type: fuse
 rock-solid xfstests:generic/373 not run: Reflink not supported by scratch filesystem type: fuse
 rock-solid xfstests:generic/374 not run: Dedupe not supported by scratch filesystem type: fuse
-rock-solid xfstests:generic/375 fails: - output mismatch | -rwxr-sr-x
+rock-solid xfstests:generic/375 not run: ACLs not supported by this filesystem type: fuse
 rock-solid xfstests:generic/376 not run: require rock-solid:3 to be valid block disk
 rock-solid xfstests:generic/379 not run: Quota user tools not installed
 rock-solid xfstests:generic/380 not run: Quota user tools not installed
@@ -246,8 +251,8 @@ rock-solid xfstests:generic/427 not run: Filesystem fuse not supported in _scrat
 rock-solid xfstests:generic/434 known issue: the mount is nodev (MS_NODEV, internal/frontend/fuse/mount_linux.go), so a device node on it does not open
 rock-solid xfstests:generic/440 not run: No encryption support for fuse
 rock-solid xfstests:generic/441 not run: require rock-solid:3 to be valid block disk
-rock-solid xfstests:generic/444 fails: - output mismatch | drwxr-sr-x
-rock-solid xfstests:generic/449 not run: Filesystem fuse not supported in _scratch_mkfs_sized
+rock-solid xfstests:generic/444 not run: ACLs not supported by this filesystem type: fuse
+rock-solid xfstests:generic/449 not run: ACLs not supported by this filesystem type: fuse
 rock-solid xfstests:generic/450 known issue: FUSE reports no direct I/O alignment (STATX_DIOALIGN), so xfstests takes the page size where NFS reports 512 (not run)
 rock-solid xfstests:generic/453 not run: fuse does not allow unrestricted byte streams for names
 rock-solid xfstests:generic/454 not run: fuse does not allow unrestricted byte streams for names
@@ -300,6 +305,7 @@ rock-solid xfstests:generic/520 not run: require rock-solid:3 to be valid block 
 rock-solid xfstests:generic/525 not run: filesystem does not support huge file size
 rock-solid xfstests:generic/526 not run: require rock-solid:3 to be valid block disk
 rock-solid xfstests:generic/527 not run: require rock-solid:3 to be valid block disk
+rock-solid xfstests:generic/529 not run: ACLs not supported by this filesystem type: fuse
 rock-solid xfstests:generic/530 not run: fuse does not support shutdown
 rock-solid xfstests:generic/531 not run: O_TMPFILE is not supported
 rock-solid xfstests:generic/534 not run: require rock-solid:3 to be valid block disk
@@ -369,7 +375,7 @@ rock-solid xfstests:generic/626 not run: kernel doesn't support renameat2 syscal
 rock-solid xfstests:generic/628 not run: Reflink not supported by scratch filesystem type: fuse
 rock-solid xfstests:generic/629 not run: require rock-solid:3 to be valid block disk
 rock-solid xfstests:generic/630 not run: Dedupe not supported by scratch filesystem type: fuse
-rock-solid xfstests:generic/633 fails: [failed, exit status 1]- output mismatch | vfstest.c: 2418: run_test - Success - failure: setid binaries on regular mounts
+rock-solid xfstests:generic/633 not run: ACLs not supported by this filesystem type: fuse
 rock-solid xfstests:generic/634 fails: - output mismatch | touch: Unable to parse date: Dec 31 23:59:59 UTC 2147483647
 rock-solid xfstests:generic/635 not run: fuse does not support shutdown
 rock-solid xfstests:generic/636 known issue: the kernel's FUSE cannot hold a swap file (not run: swapfiles are not supported)
@@ -410,7 +416,7 @@ rock-solid xfstests:generic/690 not run: require rock-solid:3 to be valid block 
 rock-solid xfstests:generic/692 not run: fsverity utility required, skipped this test
 rock-solid xfstests:generic/693 not run: No encryption support for fuse
 rock-solid xfstests:generic/695 not run: require rock-solid:3 to be valid block disk
-rock-solid xfstests:generic/697 fails: - output mismatch | vfstest.c: 2142: setgid_create_acl - Success - failure: is_ixgrp
+rock-solid xfstests:generic/697 not run: ACLs not supported by this filesystem type: fuse
 rock-solid xfstests:generic/698 not run: idmapped mounts not support by fuse
 rock-solid xfstests:generic/699 not run: idmapped mounts not support by fuse
 rock-solid xfstests:generic/700 not run: kernel doesn't support renameat2 syscall

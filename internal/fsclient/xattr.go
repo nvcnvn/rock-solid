@@ -20,6 +20,10 @@ const (
 // the cache: another node's write may have removed it.
 var capability = []byte("security.capability")
 
+// posixACL begins the names of a file's POSIX ACLs, which are refused: no FUSE_POSIX_ACL is
+// negotiated, so the kernel would never apply one. An older build stored them, and they are not listed.
+var posixACL = []byte("system.posix_acl_")
+
 // attrSlot is the token slot of an attribute fetch, which tookScan takes.
 const attrSlot = -2
 
@@ -68,6 +72,14 @@ func (m *Machine) cachedXattr(ino uint64, name []byte) (head []byte, ok, known b
 	return nil, false, n.xall || len(n.xattrs) > 0 && bytes.Compare(name, n.xattrs[len(n.xattrs)-1].Key) < 0
 }
 
+// listed appends name to a LISTXATTR's reply, unless it is a POSIX ACL.
+func listed(reply, name []byte) []byte {
+	if bytes.HasPrefix(name, posixACL) {
+		return reply
+	}
+	return append(append(reply, name...), 0)
+}
+
 // sized answers a GETXATTR or LISTXATTR with v, or with its length when the request asks for that.
 func (m *Machine) sized(o *op, v []byte, out *Output) {
 	switch {
@@ -90,6 +102,10 @@ func (m *Machine) getxattr(o *op, out *Output) {
 	ino := o.req.NodeID
 	switch o.step {
 	case 0, 3:
+		if bytes.HasPrefix(o.req.Name, posixACL) {
+			m.fail(o, EOPNOTSUPP, out)
+			return
+		}
 		if o.step == 3 {
 			if m.older(o, ino) {
 				m.fetch(o, ino, false, out)
@@ -138,7 +154,7 @@ func (m *Machine) listxattr(o *op, out *Output) {
 		if n := m.nodes[ino]; n != nil && m.tick < n.xUntil && n.xall {
 			o.reply = o.reply[:0]
 			for _, kv := range n.xattrs {
-				o.reply = append(append(o.reply, kv.Key...), 0)
+				o.reply = listed(o.reply, kv.Key)
 			}
 			m.sized(o, o.reply, out)
 			return
@@ -159,7 +175,7 @@ func (m *Machine) listxattr(o *op, out *Output) {
 	for _, kv := range o.scan {
 		var k meta.Key
 		if meta.DecodeKey(kv.Key, &k) == nil {
-			o.reply = append(append(o.reply, k.Name...), 0)
+			o.reply = listed(o.reply, k.Name)
 		}
 	}
 	m.sized(o, o.reply, out)
@@ -173,6 +189,9 @@ func (m *Machine) setxattr(o *op, out *Output) {
 	switch o.step {
 	case 0:
 		switch {
+		case bytes.HasPrefix(o.req.Name, posixACL):
+			m.fail(o, EOPNOTSUPP, out)
+			return
 		case len(o.req.Name) > NameMax:
 			m.fail(o, ERANGE, out)
 			return
