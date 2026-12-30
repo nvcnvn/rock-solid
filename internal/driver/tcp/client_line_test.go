@@ -3,7 +3,9 @@ package tcp
 import (
 	"encoding/binary"
 	"fmt"
+	"os"
 	"slices"
+	"strconv"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
@@ -28,6 +30,7 @@ type slowDisk struct {
 	// the asks answered.
 	longWrite, silence, longAsk core.Tick
 	asks                        int
+	quiet, ticks                int
 }
 
 type waits struct {
@@ -260,6 +263,10 @@ func (r *slowDisk) run(d core.Tick) {
 					}
 				})
 			}
+			r.ticks++
+			if !r.store.d.Unread(m.id) {
+				r.quiet++
+			}
 			if m.asked == 0 {
 				m.asked, m.silent = now, 0
 			} else if !r.store.d.Unread(m.id) {
@@ -291,13 +298,14 @@ func (r *slowDisk) run(d core.Tick) {
 // reads, and the metadata requests of a shard whose owner is there. None is silent for as long as an owner waits before it has a
 // mount evicted.
 func TestMountsSmallRequestsAreTakenWhileTheirWritesWaitInLine(t *testing.T) {
-	for _, c := range []struct{ mounts, depth int }{{48, 2}, {80, 2}, {80, 6}} {
+	for _, c := range []struct{ mounts, depth int }{{48, 2}, {80, 2}, {80, 6}, {160, 2}} {
 		t.Run(fmt.Sprintf("%d mounts, %d writes each", c.mounts, c.depth), func(t *testing.T) {
 			t.Parallel()
 			r := newSlowDisk(t, c.mounts, c.depth)
-			r.run(120_000_000)
-			t.Logf("reads %d of %d, longest %d ms; metadata %d of %d, longest %d ms; %d writes, longest %d ms, %d taken twice; %d asks, longest %d ms, silent %d ms at most",
-				r.reads.taken, r.reads.sent, r.reads.worst/1000, r.metas.taken, r.metas.sent, r.metas.worst/1000, r.writes, r.longWrite/1000, r.repeats, r.asks, r.longAsk/1000, r.silence/1000)
+			mins, _ := strconv.Atoi(os.Getenv("SLOW_MINUTES"))
+			r.run(core.Tick(max(mins, 2)) * 60_000_000)
+			t.Logf("reads %d of %d, longest %d ms; metadata %d of %d, longest %d ms; %d writes, longest %d ms, %d taken twice; %d asks, longest %d ms, silent %d ms at most; counted %.2f%% of the time",
+				r.reads.taken, r.reads.sent, r.reads.worst/1000, r.metas.taken, r.metas.sent, r.metas.worst/1000, r.writes, r.longWrite/1000, r.repeats, r.asks, r.longAsk/1000, r.silence/1000, 100*float64(r.quiet)/float64(r.ticks))
 			if r.reads.taken < r.reads.sent/2 || r.metas.taken < r.metas.sent/2 {
 				t.Errorf("%d of %d chunk reads and %d of %d metadata requests were taken in two minutes", r.reads.taken, r.reads.sent, r.metas.taken, r.metas.sent)
 			}
