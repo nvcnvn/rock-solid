@@ -503,8 +503,20 @@ func groupName(g ops.GroupStatus) string {
 	return fmt.Sprintf("group %d", g.Group)
 }
 
-// rollPod restarts app's pod on Kubernetes node k and waits for its new pod and Healthy.
+// rollPod restarts app's pod on Kubernetes node k and waits for its new pod and Healthy. The node's other client pod must
+// run, and for a poll, longer than a daemon takes to hand its mounts to a new holder (node.HoldRetry): a walk killed after
+// it deleted that pod leaves it starting, and with neither pod up nothing holds the node's mounts.
 func (w *walk) rollPod(k, app string) error {
+	other := csiNodeApp
+	if app == csiNodeApp {
+		other = mounterApp
+	}
+	if !w.rolled(k, other) {
+		if err := w.settle(other+" on "+k, w.now().Add(w.limit), func(map[uint32]uint64) (bool, error) { return w.rolled(k, other), nil }); err != nil {
+			return err
+		}
+	}
+	w.sleep(w.poll)
 	what := app + " on " + k
 	fmt.Fprintf(w.out, "restarting %s\n", what)
 	if err := w.roll(k, app); err != nil {

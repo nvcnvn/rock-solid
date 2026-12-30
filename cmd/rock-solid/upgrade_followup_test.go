@@ -4,6 +4,7 @@ import (
 	"errors"
 	"slices"
 	"testing"
+	"time"
 
 	"github.com/nvcnvn/rock-solid/internal/ops"
 )
@@ -73,5 +74,35 @@ func TestAWalkKilledUnderItsMarkIsFollowedByAnother(t *testing.T) {
 		if err := next.run(); err != nil || !slices.Equal(c.restarted, want) || c.marked != 0 {
 			t.Fatalf("resume %v: %v, restarted %v, node %d marked", resume, err, c.restarted, c.marked)
 		}
+	}
+}
+
+// A walk killed once it deleted a node plugin pod leaves that pod starting: the resumed walk deletes the node's mounter pod
+// only once the plugin runs again, or neither would hold the node's mounts.
+func TestAResumedWalkNeverRestartsANodesTwoClientPodsTogether(t *testing.T) {
+	c := newUpgradeCluster(t, 1)
+	c.clients, c.state = []string{"worker-a"}, upgradeState{Done: []uint32{1, 2, 3, 4}, Walking: true}
+	w := c.walk()
+	starting, up := 5, time.Time{}
+	w.resume = true
+	w.rolled = func(k, app string) bool {
+		if app == csiNodeApp && starting > 0 {
+			starting--
+			return false
+		}
+		if app == csiNodeApp && up.IsZero() {
+			up = c.at
+		}
+		return c.pending == 0
+	}
+	roll := w.roll
+	w.roll = func(k, app string) error {
+		if app == mounterApp && (up.IsZero() || c.at.Sub(up) < w.poll) {
+			t.Fatalf("the mounter restarted at %v, the plugin was first seen running at %v", c.at, up)
+		}
+		return roll(k, app)
+	}
+	if err := w.run(); err != nil || !slices.Equal(c.events, []string{"rock-solid-mounter worker-a", "rock-solid-csi-node worker-a"}) {
+		t.Fatalf("resumed: %v, events %q", err, c.events)
 	}
 }
