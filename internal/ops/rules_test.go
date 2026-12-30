@@ -235,15 +235,18 @@ func TestMixedBuildsAreDegradedOutsideAnUpgrade(t *testing.T) {
 }
 
 // A node the collector cannot reach whose last report to the leader ran a release below the format
-// level is named as stopping for it.
+// level is named as stopping for it, before the leader marks it down and after.
 func TestAnUnreachedNodeBelowTheFormatLevelIsNamed(t *testing.T) {
-	c := newCluster(1)
-	c.unread = append(c.unread, 2)
-	c.node(10).Leader.Nodes = append(c.node(10).Leader.Nodes, LeaderNode{Node: 2, Release: 6})
-	st := c.status()
-	i := slices.IndexFunc(st.Now, func(it Item) bool { return it.Rule == "node_unreached" })
-	if i < 0 || !strings.Contains(st.Now[i].Text, "release 6, below the cluster's format level 7") {
-		t.Fatalf("now %+v", st.Now)
+	for rule, set := range map[string]func(c *cluster){"node_unreached": func(*cluster) {}, "member_down": func(c *cluster) { c.down(2, 0) }} {
+		c := newCluster(1)
+		set(c)
+		c.unread = append(c.unread, 2)
+		c.node(10).Leader.Nodes = append(c.node(10).Leader.Nodes, LeaderNode{Node: 2, Release: 6})
+		st := c.status()
+		i := slices.IndexFunc(st.Now, func(it Item) bool { return it.Rule == rule })
+		if i < 0 || !strings.Contains(st.Now[i].Text, "release 6, below the cluster's format level 7") {
+			t.Fatalf("%s: now %+v", rule, st.Now)
+		}
 	}
 }
 

@@ -369,7 +369,15 @@ func newView(in *Input) *view {
 	return v
 }
 
-// diskNode is the node of disk id: the disk record's, or the read node reporting it.
+// tooOld is why n, unread, stops at each start: the release it last reported is below the format level; "" when it is not.
+func (v *view) tooOld(st *Status, n NodeStatus) string {
+	r := v.leaderRelease(n.Node)
+	if n.Read || r == 0 || r >= st.Format {
+		return ""
+	}
+	return fmt.Sprintf("; its last report ran release %d, below the cluster's format level %d, so it stops at its first answer until it runs release %d or later", r, st.Format, st.Format)
+}
+
 // leaderRelease is the release of node's last report to the leader read, 0 for none.
 func (v *view) leaderRelease(node uint32) uint32 {
 	if v.leader == nil {
@@ -381,6 +389,7 @@ func (v *view) leaderRelease(node uint32) uint32 {
 	return 0
 }
 
+// diskNode is the node of disk id: the disk record's, or the read node reporting it.
 func (v *view) diskNode(id uint32) uint32 {
 	if v.ctl != nil {
 		for _, d := range v.ctl.Disks {

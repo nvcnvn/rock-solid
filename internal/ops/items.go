@@ -95,12 +95,9 @@ func (v *view) items(st *Status) {
 				}
 				target = fmt.Sprintf("rock-solid explain disk %d", st.Disks[i].Disk)
 			}
-			st.Now = append(st.Now, item("member_down", text, target))
+			st.Now = append(st.Now, item("member_down", text+v.tooOld(st, n), target))
 		case !n.Read && n.Node != 0:
-			text := n.CantReach()
-			if r := v.leaderRelease(n.Node); r != 0 && r < st.Format {
-				text += fmt.Sprintf("; its last report ran release %d, below the cluster's format level %d, so it stops at its first answer until it runs release %d or later", r, st.Format, st.Format)
-			}
+			text := n.CantReach() + v.tooOld(st, n)
 			if n.Mark == "" {
 				if mounts := countMounts(st.Mounts, n.Node); mounts > 0 {
 					text += "; the session table lists " + count(mounts, "mount") + " on it"
