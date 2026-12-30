@@ -34,7 +34,7 @@ docker build -q -t rs-jepsen .
 docker network create --subnet 172.31.99.0/24 rs-jepsen
 trap 'docker rm -f -v n1 n2 n3 n4 n5; docker network rm rs-jepsen' EXIT
 for n in 1 2 3 4 5; do
-	docker run -d --privileged --name n$n --hostname n$n --network rs-jepsen --ip 172.31.99.1$n -v /var/lib/rs rs-jepsen
+	docker run -d --init --privileged --name n$n --hostname n$n --network rs-jepsen --ip 172.31.99.1$n -v /var/lib/rs rs-jepsen
 	echo "172.31.99.1$n n$n" | sudo tee -a /etc/hosts
 done
 
