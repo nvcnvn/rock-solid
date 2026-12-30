@@ -78,7 +78,7 @@
   every branch once it lands. `sweep` (hosted, half-hourly, yields to gates) and the fleet on idle machines widen
   the seed sweep; `models` runs every deep configuration and the sims nightly, `conform` the
   conformance check on `sys2`.
-- Order of claim on runners: gates, then an agent's runs, then sweep, soak and fleet.
+- Order of claim on runners: gates, then suites started by hand (at most 15 jobs), then an agent's runs, then sweep, soak and fleet.
 - Agents' runs go through the tools in `scripts/dev/` (its README is the map): `pregate.sh` once before
   review, `round.sh` once before the gate of a Go change (every seeded test it reaches over random seeds, which
   the gate does not run; `lane.py` asks for its record), `boxrun.sh` for a package, seed or ci TLC run (placed on a
