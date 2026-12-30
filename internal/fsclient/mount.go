@@ -442,7 +442,7 @@ func (g *Mount) take(ctx *core.Context, session uint64) {
 		g.m.dropKept(dropped, session != g.resumed)
 		g.resumedKept = false
 	}
-	if first && (ctx.Slept-g.slept.Slept >= core.ResumeThreshold || ctx.Marker != g.slept.Marker || g.plant.dropEveryTake) {
+	if first && (int64(ctx.Slept-g.slept.Slept) >= int64(core.ResumeThreshold) || ctx.Marker != g.slept.Marker || g.plant.dropEveryTake) {
 		g.dropFiles(g.out)
 	}
 	n := len(g.held)

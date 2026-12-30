@@ -828,10 +828,11 @@ func (n *Node) Fork() *core.Rand { return n.rand.Fork() }
 // Disk returns the node's i-th disk.
 func (n *Node) Disk(i int) *Disk { return n.disks[i] }
 
-// Context is the node's context now: its two clocks and its pool.
+// Context is the node's context now: its two clocks and its pool. Slept jitters by a microsecond, up and
+// down, as a loop reads its two clocks one after the other.
 func (n *Node) Context() core.Context {
 	c := n.clock.Read(n.s.now)
-	return core.Context{Now: c.Boot, Raw: c.Raw, Pool: n.pool, Stood: n.stood, Slept: c.Boot - c.Mono, Marker: c.Marker}
+	return core.Context{Now: c.Boot, Raw: c.Raw, Pool: n.pool, Stood: n.stood, Slept: c.Boot - c.Mono + c.Boot&1, Marker: c.Marker}
 }
 
 // Start runs m on the node's next loop, its disk actions going to disk, and returns the loop's ID.

@@ -16,8 +16,8 @@ import (
 // revalidation (GETATTR_FH) to the daemon, which resumes, spares the file as it holds that fresh
 // request, and crashes before answering it. The successor under session asks the kernel to resend,
 // holds the resent revalidation as it takes the state, writes its first pass to the kernel, and its
-// machine serves the rest.
-func resentAcrossCrashedResume(t *testing.T, session uint64) (p *sim.Process, old, fresh []byte) {
+// machine serves the rest. The state carries the time slept was, and the successor reads is.
+func resentAcrossCrashedResume(t *testing.T, session uint64, was, is core.Tick) (p *sim.Process, old, fresh []byte) {
 	old, fresh = bytes.Repeat([]byte{1}, sim.PageSize), bytes.Repeat([]byte{2}, sim.PageSize)
 	h := newMount(t, Config{})
 	ino, fh := h.create(meta.RootInode, "f")
@@ -49,10 +49,10 @@ func resentAcrossCrashedResume(t *testing.T, session uint64) (p *sim.Process, ol
 	if err := k.Write(fuseproto.AppendResend(nil)); err != nil {
 		t.Fatal(err)
 	}
-	ctx := &core.Context{Now: 1, Pool: sim.NewPool(64<<20, 1<<16), Slept: core.ResumeThreshold}
+	ctx := &core.Context{Now: 1, Pool: sim.NewPool(64<<20, 1<<16), Slept: is}
 	g := NewMount(Config{Volume: vol, Pool: 1, Mount: 1, SlotLimit: 1 << 20}, 1)
 	g.Resume(7, 9, fuseproto.Params{}, handles, nil, 0)
-	g.ResumeSleep(Sleep{Known: true})
+	g.ResumeSleep(Sleep{Slept: was, Known: true})
 	var out MountOutput
 	var sent [][]byte
 	for fr, ok := k.Read(); ok; fr, ok = k.Read() {
@@ -65,7 +65,7 @@ func resentAcrossCrashedResume(t *testing.T, session uint64) (p *sim.Process, ol
 		}
 	}
 	g.SetSession(ctx, session, meta.SessionLease, &out)
-	if len(out.Replies) == 0 {
+	if is > was && len(out.Replies) == 0 {
 		t.Fatal("the successor dropped nothing")
 	}
 	for b := out.Replies; len(b) > 0; b = b[binary.LittleEndian.Uint32(b):] {
@@ -89,7 +89,7 @@ func resentAcrossCrashedResume(t *testing.T, session uint64) (p *sim.Process, ol
 // A successor under the session it resumed fails the resent revalidation its drop makes the
 // kernel discard: the read never serves the page from before the close.
 func TestAResentRevalidationAtASuccessorsDropServesNoStalePage(t *testing.T) {
-	p, old, fresh := resentAcrossCrashedResume(t, 7)
+	p, old, fresh := resentAcrossCrashedResume(t, 7, 0, core.ResumeThreshold)
 	if p.Busy() || p.Errno == 0 && !bytes.Equal(p.Data, fresh) {
 		t.Fatalf("the read served the old page: %v, errno %d, busy %v", bytes.Equal(p.Data, old), p.Errno, p.Busy())
 	}
@@ -98,9 +98,18 @@ func TestAResentRevalidationAtASuccessorsDropServesNoStalePage(t *testing.T) {
 // The same with the session fenced over the suspend: the successor drops the fenced handle's file,
 // so the kernel discards the resent revalidation's answer, and must fail that revalidation too.
 func TestAFencedSuccessorsResentRevalidationServesNoStalePage(t *testing.T) {
-	p, old, fresh := resentAcrossCrashedResume(t, 8)
+	p, old, fresh := resentAcrossCrashedResume(t, 8, 0, core.ResumeThreshold)
 	if p.Busy() || p.Errno == 0 && !bytes.Equal(p.Data, fresh) {
 		t.Fatalf("the read served the old page: %v, errno %d, busy %v", bytes.Equal(p.Data, old), p.Errno, p.Busy())
+	}
+}
+
+// A daemon killed and adopted on a host that never slept fails no call, though its successor reads the time
+// slept a microsecond below what the state carries: it is the difference of two clocks read one after the other.
+func TestAnAdoptionWithNoSuspendFailsNoRead(t *testing.T) {
+	p, _, fresh := resentAcrossCrashedResume(t, 7, 501, 500)
+	if p.Busy() || p.Errno != 0 || !bytes.Equal(p.Data, fresh) {
+		t.Fatalf("the read failed with errno %d, or gave another page than the last close's; busy %v", p.Errno, p.Busy())
 	}
 }
 

@@ -738,12 +738,12 @@ func pauseNode(t *testing.T, stop clock.Stop, d core.Tick) (c *cluster, before, 
 }
 
 // A suspend grows the context's Slept by what BOOTTIME gained, and a pause every clock counts
-// leaves it, as a successor tells a suspend it slept through by it (fsclient.Sleep).
+// leaves it, each to the microsecond two readings differ by, as a successor tells a suspend it slept through by it (fsclient.Sleep).
 func TestASuspendGrowsTheContextsSlept(t *testing.T) {
-	if _, before, after := pauseNode(t, clock.Suspend, 2*second+500_000); after.Slept-before.Slept != 2*second {
+	if _, before, after := pauseNode(t, clock.Suspend, 2*second+500_000); after.Slept-before.Slept-(2*second-1) > 2 {
 		t.Fatalf("a 2 s suspend grew Slept from %d to %d", before.Slept, after.Slept)
 	}
-	if _, before, after := pauseNode(t, clock.PauseCounted, 2*second); after.Slept != before.Slept {
+	if _, before, after := pauseNode(t, clock.PauseCounted, 2*second); after.Slept-before.Slept+1 > 2 {
 		t.Fatalf("a pause every clock counts moved Slept from %d to %d", before.Slept, after.Slept)
 	}
 }

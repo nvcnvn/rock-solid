@@ -237,7 +237,7 @@ func (r *fsRun) resume(d, old *daemon) {
 	d.g.ResumeFirstSent(old.stSent)
 	d.g.ResumeAppends(old.stAppends)
 	d.g.ResumeUnreported(old.stUnreported)
-	if c := d.n.Context(); old.stSleep.Known && (c.Slept-old.stSleep.Slept >= core.ResumeThreshold || c.Marker != old.stSleep.Marker) {
+	if c := d.n.Context(); old.stSleep.Known && (int64(c.Slept-old.stSleep.Slept) >= int64(core.ResumeThreshold) || c.Marker != old.stSleep.Marker) {
 		r.adopt.woke[d.k] = append(r.adopt.woke[d.k], r.s.Time())
 	}
 	r.adopt.adoptions++
