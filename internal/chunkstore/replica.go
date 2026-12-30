@@ -101,6 +101,7 @@ func (r *Replica) retry(ctx *core.Context, out *ReplicaOutput) {
 	r.reportRecovered(true, out)
 	r.retryReads(ctx, out)
 	r.askArrived(out)
+	r.askBasesAnew(ctx, out)
 	for i := range r.leads {
 		if l := &r.leads[i]; l.asked {
 			out.Asks = append(out.Asks, PGFields{Epoch: r.table.Epoch, PG: l.pg, Interval: l.interval})
@@ -113,7 +114,7 @@ func (r *Replica) retry(ctx *core.Context, out *ReplicaOutput) {
 
 // armRetry arms RetryTimer while a table or an interval is asked for.
 func (r *Replica) armRetry(ctx *core.Context, out *ReplicaOutput) {
-	if r.retryAt != 0 || r.want == 0 && !r.wantSessions && len(r.asks) == 0 && !slices.ContainsFunc(r.leads, func(l lead) bool { return l.asked }) && !r.peering() && !r.unrecorded() && !r.waits && !r.kept && !slices.ContainsFunc(r.recs, func(rc recovery) bool { return rc.rid != 0 }) {
+	if r.retryAt != 0 || r.want == 0 && !r.wantSessions && len(r.asks) == 0 && !slices.ContainsFunc(r.leads, func(l lead) bool { return l.asked }) && !r.peering() && !r.unrecorded() && !r.waits && !r.kept && len(r.bases) == 0 && !slices.ContainsFunc(r.recs, func(rc recovery) bool { return rc.rid != 0 }) {
 		return
 	}
 	r.retryAt = ctx.Now + RetryAfter
