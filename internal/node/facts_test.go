@@ -233,6 +233,36 @@ func TestAWriteAgesFromTheEndOfALoopStop(t *testing.T) {
 	}
 }
 
+// A leader handing its leadership on, as one whose node is to stop does, says in its facts to which replica.
+func TestALeaderHandingItsLeadershipOnSaysToWhom(t *testing.T) {
+	r := newNodesRun(t, 0, loopPlants{})
+	if err := r.setup(); err != nil {
+		t.Fatal(err)
+	}
+	r.until(5*Interval, func() bool { return false })
+	l := r.leader()
+	if l < 0 {
+		t.Fatal("no voter leads")
+	}
+	id := uint32(l) + firstVoter
+	ctx := r.s.Node(id).Context()
+	handing := func() uint64 {
+		var rep CtlReport
+		var f ops.Facts
+		rep.Facts(&ctx, r.vs[l].h, id, 1, &f)
+		return f.Replicas[0].HandingTo
+	}
+	if to := handing(); to != 0 {
+		t.Fatalf("a leader that hands nothing on is handing to %d", to)
+	}
+	if !r.until(2*Interval, func() bool {
+		r.vs[l].h.Shard().Raft().SetMaintenance([]uint32{id})
+		return handing() != 0
+	}) {
+		t.Fatal("a leader whose node is marked for maintenance never says it hands its leadership on")
+	}
+}
+
 // The leading voter's facts, its soft state among them, reuse the arrays of its last answer, the
 // placement stalls of two pools a drain leaves outside their margins included.
 func TestLeaderFactsAllocateNothing(t *testing.T) {

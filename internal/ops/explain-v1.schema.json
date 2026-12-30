@@ -793,6 +793,10 @@
               "halted": {
                 "type": "boolean"
               },
+              "handing_to": {
+                "minimum": 0,
+                "type": "integer"
+              },
               "id": {
                 "minimum": 0,
                 "type": "integer"

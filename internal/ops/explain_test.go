@@ -29,7 +29,7 @@ func TestExplainPGSaysWhyEachMemberIsOrIsNotARecoverySource(t *testing.T) {
 		"copy                   mark         data          recovery source\n",
 		"disk 1 (node-1)        up, primary  clean         yes: up, holds every kept version clean\n",
 		"disk 2 (node-2)        up, copy     lacks copies  for what it holds: not of the copies it lacks, which recovery writes to it\n",
-		"disk 3 (node-3)        down, copy   -             no: down, failed; recovery reads only up members and those down for a full log\n",
+		"disk 3 (node-3)        down, copy   -             no: down, failed; recovery reads only up members and those down for a full log; it rejoins after slow_disk_window (1m0s) of normal heartbeats, which have not started; sooner while a PG it belongs to cannot serve without it\n",
 	} {
 		if err != nil || !strings.Contains(s, want) {
 			t.Fatalf("explain pg lacks %q: %v\n%s", want, err, s)
@@ -196,6 +196,16 @@ func TestExplainGroupNamesEachReplicasAppliedConfiguration(t *testing.T) {
 	c.node(2).Replicas[0].Voters = []uint64{1, 2}
 	const want = "voter    node-2 replica 2 on disk 2, term 2, commit 10, follows replica 1, applied configuration's voters [1 2], up to date\n"
 	if s, err := c.status().Explain("group", "2"); err != nil || !strings.Contains(s, want) {
+		t.Fatalf("explain group lacks %q: %v\n%s", want, err, s)
+	}
+}
+
+// Explain group says that a leader is handing its leadership on, and to which replica.
+func TestExplainGroupSaysALeaderHandsOn(t *testing.T) {
+	c := newCluster(1)
+	c.node(1).Replicas[0].HandingTo = 3
+	const want = ", handing its leadership to replica 3 and taking no change until that ends"
+	if s, err := c.status().Explain("group", "2"); err != nil || strings.Count(s, want) != 1 {
 		t.Fatalf("explain group lacks %q: %v\n%s", want, err, s)
 	}
 }
