@@ -1,6 +1,7 @@
 package fsclient
 
 import (
+	"cmp"
 	"slices"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -40,7 +41,7 @@ func (m *Machine) wroteUnsynced(n *node, ino, fh uint64) {
 
 // look has f looked at in syncAfter.
 func (m *Machine) look(n *node, f unsyncedFile) {
-	n.syncs, f.due = true, m.tick+syncAfter
+	n.syncs, f.due = true, m.tick+cmp.Or(m.cfg.syncAfter, syncAfter)
 	m.unsyncedFiles = append(m.unsyncedFiles, f)
 }
 

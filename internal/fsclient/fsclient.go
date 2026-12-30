@@ -73,6 +73,8 @@ type Config struct {
 	Exported bool
 	// Trace takes the machine's records, trace.OutFile's; nil records none.
 	Trace func(trace.Record)
+	// syncAfter is what a run of tests shortens the wait of the same name to.
+	syncAfter core.Tick
 }
 
 // Read asks for the keys of [Start, End), at most Limit, from the shard leader's lease reads; Reg
