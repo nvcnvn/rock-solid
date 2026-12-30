@@ -60,9 +60,15 @@ type replicaPlants struct {
 	listerVetoes, giveWayUnclean, forgetDoubt, doubtReachedOnly, lostCounts, gapVouches, judgedOnArrival bool
 	keepPastMember                                                                                       bool
 	// keepDoubted keeps a version every up member holds only in doubt though another disk proves it unacknowledged.
-	keepDoubted    bool
-	writeOnUnfound bool
-	neverUnfound   bool
+	keepDoubted, writeOnUnfound, neverUnfound bool
+	// stoodUnheld decides without the members that say what a disk whose node stood still through a metadata restore logged alone.
+	stoodUnheld bool
+	// heldForEver reports no disk as unable to say what the PG keeps while such a member is silent, so no give-up ends the wait.
+	heldForEver bool
+	// standsSilent lets an answer given before the disk heard of a metadata restore its node stood still through count.
+	standsSilent bool
+	// standForgotten takes a refused record of such a restore for one logged.
+	standForgotten bool
 	giveUpPlants
 	unservedPlants
 	listPlants

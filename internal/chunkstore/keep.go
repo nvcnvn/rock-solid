@@ -25,13 +25,14 @@ type giveUpPlants struct {
 	choiceForgotten, lostKeepsChoice, givenUpForEver, sourceForgetsChoice bool
 }
 
-// peerReply is a member's answer to peering: its disk, the newest interval whose decision it persisted for the PG, whether it answers lost (Peering.Lost), the run of its store (Peering.Run) and the number of its answer (Peering.Answer), its chunks and the versions their copies are images of (Peering.Images), and, for an up member of the interval peered, the missing list the decision gives it the chunks it persists image entries of, the part of both to send it next whether one is under way and whether that went unanswered before.
+// peerReply is a member's answer to peering: its disk, the newest interval whose decision it persisted for the PG, whether it answers lost (Peering.Lost), what it says of a restore its node stood still through (Peering.Stood), the run of its store (Peering.Run) and the number of its answer (Peering.Answer), its chunks and the versions their copies are images of (Peering.Images), and, for an up member of the interval peered, the missing list the decision gives it the chunks it persists image entries of, the part of both to send it next whether one is under way and whether that went unanswered before.
 type peerReply struct {
 	disk    uint32
 	decided uint32
 	run     uint64
 	answer  uint64
 	lost    bool
+	stood   stood
 	chunks  []ChunkPeer
 	images  []ChunkVersion
 	list    []ChunkVersion
@@ -388,11 +389,12 @@ func sourced(e *PGEntry, replies []peerReply, g []replyChunk, v uint64, plant re
 	})
 }
 
-// keeps reports whether peering keeps v: every reached member up in its interval holds v or later, whole or listed. A member lacking it gives way when dropping v would leave a source listing the chunk: when an up member of e's interval holds v clean and the one lacking it lists the chunk or, up in e's interval, logged part of a version above its newest whole one, its say worth no more than the part, or when every up member of e's interval holds v, one of them it or a later version whole, so the one lacking it is a disk recovery cannot read. A version they all hold only in doubt goes: the one lacking it proves no client heard OK for it.
+// keeps reports whether peering keeps v: every reached member up in its interval holds v or later, whole or listed. A member lacking it gives way when dropping v would leave a source listing the chunk: when an up member of e's interval holds v clean and the one lacking it lists the chunk or, up in e's interval, logged part of a version above its newest whole one, its say worth no more than the part, or when every up member of e's interval holds v, one of them it or a later version whole, so the one lacking it is a disk recovery cannot read. A version they all hold only in doubt goes: the one lacking it proves no client heard OK for it. Nor does one that logged nothing of it, so nobody was answered, give way to a version left in doubt by a restore a disk's node stood still through (doubted).
 func keeps(e *PGEntry, replies []peerReply, g []replyChunk, v uint64, plant replicaPlants) bool {
-	lister, other := false, false
+	lister, other, unlogged := false, false, false
 	for i, r := range replies {
 		if vouches(&r, plant) && upAt(e, &replies[i], intervalOf(v)) && !holds(g, i, v) {
+			unlogged = unlogged || !logged(g, i, v)
 			if lists(g, i) || upIn(e, r.disk, e.Interval) && torn(g, i) {
 				lister = true
 			} else {
@@ -402,6 +404,9 @@ func keeps(e *PGEntry, replies []peerReply, g []replyChunk, v uint64, plant repl
 	}
 	if !lister && !other {
 		return true
+	}
+	if unlogged && doubted(replies, v) && !plant.stoodUnheld {
+		return false
 	}
 	if !other && !plant.listerVetoes && (plant.giveWayUnclean || hasSource(e, replies, g, func(c *replyChunk) bool { return clean(&c.ChunkPeer, v) })) {
 		return true
@@ -423,6 +428,11 @@ func keeps(e *PGEntry, replies []peerReply, g []replyChunk, v uint64, plant repl
 func holds(g []replyChunk, i int, v uint64) bool {
 	j := slices.IndexFunc(g, func(c replyChunk) bool { return c.reply == i })
 	return j >= 0 && (g[j].Whole >= v || g[j].Listed && g[j].Kept >= v || g[j].Doubt >= v)
+}
+
+// logged reports whether reply i of the chunk's group logged a record of v or later.
+func logged(g []replyChunk, i int, v uint64) bool {
+	return slices.ContainsFunc(g, func(c replyChunk) bool { return c.reply == i && c.Logged >= v })
 }
 
 // lists reports whether reply i of the chunk's group lists it.

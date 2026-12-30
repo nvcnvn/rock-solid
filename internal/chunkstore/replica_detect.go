@@ -124,7 +124,7 @@ func (r *Replica) leadStates(dst []LeadState) []LeadState {
 // leadState is what the replica reports of lead l, its unfound chunks left out.
 func (r *Replica) leadState(l *lead) LeadState {
 	p, _ := r.table.entry(l.pg)
-	s := LeadState{PG: l.pg, PGCount: uint32(len(p.PGs)), Interval: l.interval, Active: l.active, Lost: l.peer.lost()}
+	s := LeadState{PG: l.pg, PGCount: uint32(len(p.PGs)), Interval: l.interval, Active: l.active, Lost: r.speechless(l)}
 	if l.active {
 		// ponytail: counts the lead's decisions on every heartbeat; count once per decision if it shows in a profile.
 		s.Unfound, _ = r.Unfound(l.pg)

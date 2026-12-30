@@ -51,6 +51,8 @@ func (st *Status) peeringLine(p *PGStatus) string {
 	case p.PeerPersist:
 	case p.PeerGivenUp:
 		next = "; " + p.givenUpNext()
+	case len(p.PeerHeld) > 0:
+		next = "; " + st.heldNext(p)
 	case len(p.PeerLost) > 0:
 		next = "; " + st.lostNext(p)
 	}
@@ -71,6 +73,21 @@ func (p *PGStatus) waits() bool { return p.From == "primary" && !p.Known }
 // givenUpNext is why PG p, given up, still waits, and what an operator does about it.
 func (p *PGStatus) givenUpNext() string {
 	return fmt.Sprintf("it was given up, and each disk left may hold the only copy of a write: bring back each of these, or if one is lost for good run rock-solid disk lost with its number, then rock-solid pg give-up %d %d again", p.Pool, p.PG)
+}
+
+// heldNext is why PG p's peering waits for a disk after a metadata restore, and what an operator does about it.
+func (st *Status) heldNext(p *PGStatus) string {
+	return fmt.Sprintf("a storage machine was paused through the metadata restore, not stopped, and may have logged a purge of data the restore brought back; only %s can say whether it was carried out: bring it back, and the data stays if it was not. If the disk is lost for good run rock-solid disk lost with its number, then rock-solid pg give-up %d %d, which may free that data", st.disksText(p.PeerHeld), p.Pool, p.PG)
+}
+
+// heldWait says what the first PG among pgs that waits so needs, "" when none does.
+func (st *Status) heldWait(pgs []string) string {
+	for i := range st.PGs {
+		if p := &st.PGs[i]; p.waits() && !p.PeerPersist && !p.PeerGivenUp && len(p.PeerHeld) > 0 && slices.Contains(pgs, fmt.Sprintf("%d.%d", p.Pool, p.PG)) {
+			return fmt.Sprintf("; PG %d.%d: %s", p.Pool, p.PG, st.heldNext(p))
+		}
+	}
+	return ""
 }
 
 // lostNext is why PG p's peering waits though disks answered it, those past a lost record, and what an operator does about

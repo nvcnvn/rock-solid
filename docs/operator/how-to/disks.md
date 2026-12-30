@@ -178,6 +178,10 @@ belong to from your own backups if those writes matter.
 answered, because any of them may hold the only copy of a write; `status` and `explain pg` name the ones still
 silent. Bring them back, or [declare one lost](#replace-a-dead-disk) if it is off and will never return and run `pg give-up` again.
 
+**If the PG waits since a metadata restore**, for a disk that can say whether a purge was carried out: a storage machine was paused
+through the restore rather than stopped. Bring the disk back if you can. A give-up without it can free data the restore brought back, which
+then reads as zeros.
+
 **Check all files of a `Blocked` PG after its give-up.** A chunk may read old data with no error. This happens
 when a disk that is left found a record of its log lost (`disk_lost_record`): it cannot say which chunk the
 record was about. If it was the chunk's last write, the chunk reads as it was before that write, or as zeros

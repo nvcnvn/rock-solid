@@ -587,7 +587,7 @@ func TestATrimHoldsWhenReplayHoldsOrDropsItsVersion(t *testing.T) {
 }
 
 // A purger's entries and watermark in a PG are forgotten once a punch of a newer term of its
-// shard is logged there, on the live index and after a rebuild replays the punches: an older
+// shard is logged there in a later interval, on the live index and after a rebuild replays the punches: an older
 // term's punches are fenced or never resent, so its records only take room, and a purger
 // session is never fenced by the session table, which would forget them.
 func TestANewerPurgerTermForgetsTheOlderTermsRecords(t *testing.T) {
@@ -601,7 +601,7 @@ func TestANewerPurgerTermForgetsTheOlderTermsRecords(t *testing.T) {
 		id := h.change(chunkC)
 		h.send(id, change{c: chunkC, off: core.BlockSize, n: core.BlockSize})
 		h.s.Punch(&h.ctx, Request{Pool: testPool, ID: id, Chunk: chunkC, Off: core.BlockSize, Len: core.BlockSize, Session: purger, Incarnation: term,
-			Request: 5, Oldest: 5, PGs: 1}, &h.out)
+			Request: 5, Oldest: 5, PGs: 1, Interval: uint32(term)}, &h.out)
 		h.take()
 		h.sync(id)
 	}

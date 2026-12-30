@@ -196,7 +196,7 @@ func printLoss(stdout io.Writer, a *meta.Admin, unfound uint32, says []uint32) {
 	}
 	p("- Afterwards a chunk may read old data, or zeros, with no error, and nothing can name that chunk: check all files of the PG.")
 	if len(says) > 0 {
-		p("- These disks could not read a record of their own log, so they cannot say what the PG keeps: %s. If no other disk can, the PG goes on with what they hold.", diskList(says))
+		p("- These disks cannot say what the PG keeps: %s. Either a record of their own log is unreadable, or a storage machine was paused through a metadata restore and they may have logged a purge of data it brought back. If no other disk can say, the PG goes on with what they hold: a chunk the restore brought back may then be gone and read as zeros, or be an older version.", diskList(says))
 	}
 	p("- A write that only disks declared lost held is gone. A write that no client was ever told was safe, and that the PG had dropped, may show again.")
 	p("- A second pg give-up may be needed: a chunk that a disk holds but cannot prove complete reads as an error until then.")

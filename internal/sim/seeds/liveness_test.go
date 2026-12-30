@@ -77,6 +77,7 @@ var noCalls = map[string]string{
 	"TestTheSwarmRunKeepsItsInvariants":                                "its processes' system calls, each returned within a bound of the last fault, which fails the run otherwise",
 	"TestARestartedProcessAdoptsOrMountsAnew":                          "one process fed events, a mount not held within a bound of its holder's start failing the run",
 	"TestWriteAdmissionHoldsAt90And95PercentFull":                      "one store fed writes, each awaited by its writer, the run failing if it stops with one outstanding",
+	"TestNoOrderOfFailuresAfterAHeardRestoreFreesTheChunk":             "one client's writes, any of which a crash may leave without an answer, the group serving within a bound of the last start, which fails the run otherwise",
 	"TestReplayPastPendingWrites":                                      "one index fed records",
 	"TestAClientKeepsItsRequestIDRules":                                "one client fed answers, every byte written counted completed at the run's end, which fails it otherwise",
 	"TestAMountsWritesLandOnceAcrossSplits":                            "one mount's writes, each awaited whenever the run looks and at its end, which fails it without an answer",

@@ -29,7 +29,7 @@ func (v *view) items(st *Status) {
 			if r.id == "pg_peering" {
 				what += st.logFull(pgs)
 			}
-			what += st.givenUpWait(pgs) + st.lostWait(pgs)
+			what += st.givenUpWait(pgs) + st.heldWait(pgs) + st.lostWait(pgs)
 			st.Now = append(st.Now, item(r.id, fmt.Sprintf("%s %s", count(len(pgs), "PG"), what), "rock-solid explain pg "+pgs[0]))
 		}
 	}

@@ -238,7 +238,7 @@ const MaxDiskPools = 256
 // MaxReportUnfound is the most unfound chunks a primary names in a report of a PG; an operator's give-up records those named, and another gives up the rest.
 const MaxReportUnfound = 64
 
-// LeadState is what a primary reports of a PG it leads: its pool's pg_count, since a split renumbers the pool's PGs, its interval, whether it leads it active and, when active, how many chunks its last peering left unfound, the first MaxReportUnfound of them in ascending order, and the copies its members still lack, which recovery counts down, with Short's bit p set for the member at place p of the interval's members while it lacks any. While its peering has not decided, Lost is the disks that answered it as lost, in ascending order (Peering.Lost).
+// LeadState is what a primary reports of a PG it leads: its pool's pg_count, since a split renumbers the pool's PGs, its interval, whether it leads it active and, when active, how many chunks its last peering left unfound, the first MaxReportUnfound of them in ascending order, and the copies its members still lack, which recovery counts down, with Short's bit p set for the member at place p of the interval's members while it lacks any. While its peering has not decided, Lost is the disks that answered it and cannot say what the PG keeps, in ascending order: as lost (Peering.Lost), or as a metadata restore left it in doubt and the member that can say is silent (Peering.Stood).
 type LeadState struct {
 	PG       core.PGID
 	PGCount  uint32
@@ -300,7 +300,7 @@ type ChunkPeer struct {
 	Empty  bool
 }
 
-// Peering asks member disk Disk to adopt the interval in PG and for page Page of what it holds, the chunks behind After in the index's key order, or the first (KindPeer). The member answers, naming its disk, with the newest interval whose decision it persisted for the PG, 0 for none, the page's chunks of the PG it logged or lists, in Images each version a chunk's copy is an image of, Last on the last page, in Run the run of its store that says so, never 0, in Answer a number that differs once what it holds of the PG changed without a new run, and in After the chunk the page goes on behind, as asked (KindPeerReply). The primary then hands it part Page of its missing list, Last on the last, each chunk's kept version, in Images the chunks its copy is the kept version's image of, and in Run that of the reply it made them from (KindPersist). A KindPersistAck asks for part Page if More, answers the whole list once durable with the interval in Decided, or refuses it with Decided 0 and the member's own PG fields, as a member does whose store runs anew.
+// Peering asks member disk Disk to adopt the interval in PG and for page Page of what it holds, the chunks behind After in the index's key order, or the first (KindPeer). The member answers, naming its disk, with the newest interval whose decision it persisted for the PG, 0 for none, the page's chunks of the PG it logged or lists, in Images each version a chunk's copy is an image of, Last on the last page, in Run the run of its store that says so, never 0, in Answer a number that differs once what it holds of the PG changed without a new run, in Stood what a metadata restore its node stood still through left it, and in After the chunk the page goes on behind, as asked (KindPeerReply). The primary then hands it part Page of its missing list, Last on the last, each chunk's kept version, in Images the chunks its copy is the kept version's image of, and in Run that of the reply it made them from (KindPersist). A KindPersistAck asks for part Page if More, answers the whole list once durable with the interval in Decided, or refuses it with Decided 0 and the member's own PG fields, as a member does whose store runs anew.
 type Peering struct {
 	Kind    Kind
 	ID      core.RequestID
@@ -312,6 +312,7 @@ type Peering struct {
 	Page    uint32
 	After   core.ChunkID
 	Lost    bool
+	Stood   stood
 	Last    bool
 	More    bool
 	Chunks  []ChunkPeer

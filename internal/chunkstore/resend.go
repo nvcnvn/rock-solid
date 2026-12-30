@@ -139,19 +139,31 @@ func (x *Index) writer(e *disklog.Entry) {
 	x.trim(e, wm)
 }
 
-// forgetOlderTerms removes purger entry e's session's entries and watermarks of older
-// incarnations, its shard's older terms, in e's PG and its ancestors: their punches are fenced or
-// never resent, and no session table fences a purger's session, which would forget them.
+// forgetOlderTerms removes purger entry e's session's watermarks of older incarnations, its shard's older terms, in e's PG and its
+// ancestors, and their entries of e's PG from intervals before e's: their punches are fenced or never resent, and no session table fences a
+// purger's session, which would forget them. An entry of e's interval, or of a PG that split from the same one, may be of a punch nobody was answered for (holdsEnded).
 func (x *Index) forgetOlderTerms(e *disklog.Entry) {
-	x.ancestors(e.Pool, e.Chunk, uint32(e.Length), func(level uint8, pg uint32) bool {
+	pgs := uint32(e.Length)
+	own := core.PGIndexOf(e.Chunk.Hash(), pgs)
+	var gone [][]byte
+	x.ancestors(e.Pool, e.Chunk, pgs, func(level uint8, pg uint32) bool {
 		x.lo = append(x.lo[:0], x.watermarkKey(e.Pool, level, pg, e.Session, 0)...)
 		x.hi = append(x.hi[:0], x.watermarkKey(e.Pool, level, pg, e.Session, e.Incarnation)...)
 		x.tree.Iter(&x.it)
-		if x.it.SeekGE(x.lo) && bytes.Compare(x.it.Key(), x.hi) < 0 {
-			x.must(x.tree.DeleteRange(x.lo, x.hi))
+		for ok := x.it.SeekGE(x.lo); ok && bytes.Compare(x.it.Key(), x.hi) < 0; ok = x.it.Next() {
+			if v := x.it.Value(); len(v) == resendValueSize && !(x.plant != nil && x.plant.termForgetsDoubt) {
+				c, ver := core.ChunkIDFromBytes([core.ChunkIDSize]byte(v)), binary.LittleEndian.Uint64(v[core.ChunkIDSize:])
+				if core.PGIndexOf(c.Hash(), pgs) != own || intervalOf(ver) >= intervalOf(e.Version) {
+					continue
+				}
+			}
+			gone = append(gone, bytes.Clone(x.it.Key()))
 		}
 		return true
 	})
+	for _, k := range gone {
+		x.must(x.tree.Delete(k))
+	}
 }
 
 // trim removes writer entry e's session's entries in its PG and its ancestors below its oldest
@@ -355,5 +367,5 @@ func (x *Index) dropCopies(pool core.PoolID, c core.ChunkID) {
 
 // Reserved reports whether pool is one the index keeps its own entries under, which no chunk may use.
 func Reserved(pool core.PoolID) bool {
-	return pool == RecordPool || pool == DecisionPool || pool == ResendPool || pool == DoubtPool || pool == LostPool
+	return pool == RecordPool || pool == DecisionPool || pool == ResendPool || pool == DoubtPool || pool == LostPool || pool == StoodPool
 }
