@@ -1,0 +1,22 @@
+# stress-ng's file-system stressors on a rock-solid mount: scripts/suites/stress-ng.sh, started by hand (docs/suites.md).
+name: suite-stress-ng
+
+on: workflow_dispatch
+
+# One run at a time, so that all the suites together hold at most 15 runners.
+concurrency: suite-stress-ng
+
+permissions:
+  contents: read
+
+jobs:
+  stress-ng:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      - run: sudo apt-get update -q && sudo apt-get install -yq gcc make libacl1-dev libaio-dev libattr1-dev libbsd-dev libcap-dev libkeyutils-dev libmd-dev libxxhash-dev zlib1g-dev
+      - run: scripts/suites/stress-ng.sh
