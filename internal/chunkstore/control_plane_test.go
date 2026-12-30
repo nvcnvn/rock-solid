@@ -12,6 +12,12 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
 
+// PoolAsk is what a daemon's heartbeat says of a pool, in blocks: what it asks, holds and has buffered.
+type PoolAsk struct {
+	Pool                core.PoolID
+	Ask, Held, Buffered uint64
+}
+
 // ControlPlane is the real control plane a seeded run's authority stands on in place of Next: the
 // leader's machine of a real three-replica control-plane group. Package chunkstore_test supplies it
 // (ctlgroup_test.go), since the machine's package imports this one.
@@ -42,9 +48,9 @@ type ControlPlane interface {
 	// of every disk holding a member of it.
 	Conditions(id core.PoolID) (*Conditions, bool)
 	// Renew is a daemon's session heartbeat at now and raw, starting its session the first time,
-	// naming pool with what it asks, holds, has buffered and has flushed in all, in blocks; it
-	// returns the grant the answer carries, false if unanswered.
-	Renew(now, raw core.Tick, pool core.PoolID, ask, held, buffered, flushed uint64) (uint64, bool)
+	// naming every pool the daemon ever used, as GrantClient does; it returns the grants the answer
+	// carries, in the same order, false if unanswered.
+	Renew(now, raw core.Tick, pools ...PoolAsk) ([]uint64, bool)
 	// Granted is the grants the leader counts outstanding on pool, which its answers to node reports carry.
 	Granted(pool core.PoolID) uint64
 	// Membership writes into msg the leader's answer at now and raw to a node's report, as its host sends it.

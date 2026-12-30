@@ -133,8 +133,8 @@ func (c *Control) Granted(id core.PoolID) uint64 { return c.counted(id, 0) }
 // Unheard is how many sessions the leader has not heard from about pool id, and how much of Granted
 // stands for what they may hold of an earlier leader's grants, not for anything they said they hold
 // or this leader gave. A primary has a write that only this part makes too much sent again, rather
-// than refuse it for space. A session is heard from once it echoed a grant of this leader lease, or
-// said that it names no such pool, and is counted no more once it leaves the table.
+// than refuse it for space. A session is heard from once a heartbeat that took an answer of this
+// leader lease echoed its grant or named no such pool, and is counted no more once it leaves the table.
 func (c *Control) Unheard(id core.PoolID) (mounts int, blocks uint64) {
 	c.each(id, func(s *SessionEntry, e *grantEntry) {
 		if n := c.assumed(s, e); n > 0 {
@@ -144,11 +144,13 @@ func (c *Control) Unheard(id core.PoolID) (mounts int, blocks uint64) {
 	return mounts, blocks
 }
 
-// WritesWait reports whether, as of the last Step, pool id has room but for the unheard part of its
-// grants, so writes that add data to a disk at its limit are sent again until those mounts are heard from.
+// WritesWait reports whether pool id, as of the last Step, had room but for the unheard part of its
+// grants, and some of it is left: writes that add data to a disk at its limit are sent again until those
+// mounts are heard from.
 func (c *Control) WritesWait(id core.PoolID) bool {
 	pg := c.poolGrant(id)
-	return pg != nil && pg.ready && pg.waits
+	mounts, _ := c.Unheard(id)
+	return pg != nil && pg.ready && pg.waits && mounts > 0
 }
 
 // Capacity is pool id's capacity figures and conditions as of the last Step, false before the
@@ -383,8 +385,9 @@ func (c *Control) limit(pg *poolGrants) uint64 {
 // buffered if more; a new grant is divided by water-filling at the last step's level, never past
 // the room the others leave under the pool's limit, nor past its old value while the pool may
 // copy or until fills cover the end of its copying, and counted at the larger of it and the old
-// count until echoed. Only a renewed session is granted anything.
-func (c *Control) grant(t core.Tick, b *SessionBeat, live, renewed bool, a *SessionAnswer) {
+// count until echoed. Only a renewed session is granted anything. latest is whether b is the last
+// heartbeat its session's newest incarnation is known to have sent.
+func (c *Control) grant(t core.Tick, b *SessionBeat, live, renewed, latest bool, a *SessionAnswer) {
 	if c.stale {
 		c.countPools()
 	}
@@ -396,8 +399,32 @@ func (c *Control) grant(t core.Tick, b *SessionBeat, live, renewed bool, a *Sess
 		}
 		a.Grants = append(a.Grants, PoolGrant{Pool: pb.Pool, Grant: g})
 	}
-	if live {
-		c.hear(b.Session)
+	if !live || b.Issuer != c.issuer {
+		// An earlier lease's late answer may still grant it space, in a pool this heartbeat does not name too.
+		return
+	}
+	c.hear(b.Session)
+	if latest {
+		c.dropUnnamed(t, b)
+	}
+}
+
+// dropUnnamed ends what b's session counts in each pool b does not name. A daemon names every pool it
+// ever used, so its predecessor used this one, and it holds nothing there. What the predecessor
+// landed counts in F until fills cover it.
+func (c *Control) dropUnnamed(t core.Tick, b *SessionBeat) {
+	i, _ := slices.BinarySearchFunc(c.grants, grantEntry{session: b.Session}, cmpGrant)
+	for i < len(c.grants) && c.grants[i].session == b.Session {
+		e := &c.grants[i]
+		if slices.ContainsFunc(b.Pools, func(pb PoolBeat) bool { return pb.Pool == e.pool }) {
+			i++
+			continue
+		}
+		if pg := c.poolGrant(e.pool); pg != nil {
+			pg.flush(t, (1+ReuseBudget)*e.count)
+			pg.total -= e.count
+		}
+		c.grants = slices.Delete(c.grants, i, i+1)
 	}
 }
 

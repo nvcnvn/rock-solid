@@ -90,12 +90,17 @@ type grantDaemon struct {
 	writeRate, flushRate uint64
 	// served is the last time it held a grant or sent a heartbeat asking for none.
 	served core.Tick
+	// inc is the session's incarnation, one more for each daemon killed, and first the living one's first request.
+	inc, first uint64
 }
 
 // landable is the most g can still land under its grant: what it holds buffered, or what its
 // reuse budget leaves.
 func (g *grantDaemon) landable() uint64 {
-	c := g.gc.of(g.pool)
+	c := clientGrant{}
+	if i := slices.IndexFunc(g.gc.pools, func(c clientGrant) bool { return c.pool == g.pool }); i >= 0 {
+		c = g.gc.pools[i]
+	}
 	used, budget := c.flushed-c.since, (1+ReuseBudget)*c.grant
 	return max(c.buffered, budget-min(used, budget))
 }
@@ -120,7 +125,7 @@ const (
 // grantsRun runs 6 to 10 daemons buffering, flushing and heartbeating against pools 1 to pools
 // on 1 to 3 small disks for 60 s, tight with heavier writers, 8 GiB disks and more deaths, through leader failovers with the old leader answering a while, lost and
 // delayed heartbeats and fills, primaries reporting each table's PGs recovered at its next step, daemons cut off from the leader that stream under their grants
-// until fenced, and space freed, checking the invariants after every 10 ms step.
+// until fenced, daemons killed whose successors write on or nothing, and space freed, checking the invariants after every 10 ms step.
 func grantsRun(t *testing.T, seed uint64, tight bool, pools int, pl grantPlants, dp grantClientPlants, only ...string) error {
 	return grantsRunCalls(t, seed, tight, pools, pl, dp, &sim.Calls{}, only...)
 }
@@ -216,6 +221,8 @@ func grantsRunCalls(t *testing.T, seed uint64, tight bool, pools int, pl grantPl
 	var held [5]uint64
 	var refused, capErr error
 	deaths := 0
+	kills := rand.New(rand.NewPCG(sim.Salted(seed), 637))
+	killAt := core.Tick(0)
 
 	var inv sim.Invariants
 	inv.Register(invGrantFlush, func() error { return refused })
@@ -268,12 +275,17 @@ func grantsRunCalls(t *testing.T, seed uint64, tight bool, pools int, pl grantPl
 			for _, g := range gs {
 				g.learn = now + ticks(300)
 			}
+			killAt = leaseFrom + core.Tick(kills.IntN(300))*step
 		}
 		if faults && deaths < 4 && rng.IntN(deathOdds) == 0 {
 			g := gs[rng.IntN(len(gs))]
 			g.dead, g.idle = true, rng.IntN(2) == 0
 			calls.Forget(uint64(slices.Index(gs, g)))
 			deaths++
+		}
+		if g := gs[kills.IntN(len(gs))]; (now == killAt || faults && kills.IntN(1000) == 0) && !g.dead && !g.fenced {
+			g.gc, g.idle = GrantClient{plant: dp}, g.idle || kills.IntN(2) == 0
+			g.inc, g.first, g.answered, g.arrived, g.served = g.inc+1, g.req+1, 0, 0, now
 		}
 
 		due, msgs = append(due[:0], msgs...), msgs[:0]
@@ -288,7 +300,7 @@ func grantsRunCalls(t *testing.T, seed uint64, tight bool, pools int, pl grantPl
 			case grantReply:
 				g := gs[m.daemon]
 				calls.Answer(uint64(m.daemon))
-				if g.dead || g.fenced || !g.gc.Answer(&m.ans) {
+				if g.dead || g.fenced || m.ans.Request < g.first || !g.gc.Answer(&m.ans) {
 					continue
 				}
 				g.answered, g.arrived = m.ans.Request, now
@@ -299,7 +311,7 @@ func grantsRunCalls(t *testing.T, seed uint64, tight bool, pools int, pl grantPl
 				switch m.node {
 				case r.l:
 					ok = r.ctl.Renew(r.at(), now >= leaseFrom, &m.beat, &a)
-					if ok && a.Grants[0].Grant > 0 && capErr == nil {
+					if ok && len(a.Grants) > 0 && a.Grants[0].Grant > 0 && capErr == nil {
 						capErr = r.ctl.overCap(m.beat.Pools[0].Pool, m.beat.Session, a.Grants[0].Grant, now)
 					}
 				case oldNode:
@@ -346,7 +358,7 @@ func grantsRunCalls(t *testing.T, seed uint64, tight bool, pools int, pl grantPl
 				g.next = now + sec
 			}
 			g.req++
-			b := SessionBeat{Session: g.id, Request: g.req, Sent: now, Answered: g.answered, Arrived: g.arrived}
+			b := SessionBeat{Session: g.id, Incarnation: g.inc, Request: g.req, Sent: now, Answered: g.answered, Arrived: g.arrived}
 			g.gc.Beat(&b)
 			if len(b.Pools) == 0 || b.Pools[0].Ask == 0 {
 				g.served = now
@@ -401,6 +413,13 @@ func grantsRunCalls(t *testing.T, seed uint64, tight bool, pools int, pl grantPl
 	}
 	if i := waiting(); i >= 0 {
 		return fmt.Errorf("seed %d: daemon %d asks and holds no grant from %v to %v", seed, i, gs[i].served, now)
+	}
+	for i, g := range gs {
+		for _, e := range r.ctl.grants {
+			if e.session == g.id && !g.dead && !g.fenced && len(g.gc.pools) == 0 && e.count > 0 {
+				return fmt.Errorf("seed %d: the leader counts %d blocks at %v for daemon %d, which holds nothing", seed, e.count, now, i)
+			}
+		}
 	}
 	if n := unheard(); n > 0 {
 		return fmt.Errorf("seed %d: the leader counts %d mounts as not heard from at %v, %v after the last fault", seed, n, now, now-faultsEnd)

@@ -147,7 +147,7 @@ type SessionStart struct {
 
 // sessTimer is the leader's count for a live session: when it last renewed it, or started counting
 // it; its wait, 0 until measured; the newest incarnation it heard, the highest request of that one it
-// answered and the raw time of its first answer to it; whether its daemon left; an eviction, with the
+// answered and the raw time of its first answer to it, 0 once the leader stood still since; whether its daemon left; an eviction, with the
 // node that first asked for it and when; the last ask refused, likewise; the table version of its
 // incarnation that waits to be acknowledged, 0 while none does; until when such a wait keeps it from
 // being evicted; and its restarts in a row.
@@ -220,7 +220,7 @@ func (c *Control) Renew(t lease.Time, leased bool, b *SessionBeat, a *SessionAns
 	*a = SessionAnswer{Request: b.Request, Raw: t.Raw, Status: SessionFenced, Issuer: c.issuer, Grants: a.Grants[:0]}
 	if !c.live(b.Session) {
 		if _, inTable := slices.BinarySearchFunc(c.sess.Sessions, b.Session, cmpSession); !inTable || !c.plant.fencedRenews {
-			c.grant(t.Boot, b, inTable, c.plant.fencedGrants, a)
+			c.grant(t.Boot, b, inTable, c.plant.fencedGrants, false, a)
 			return true
 		}
 	}
@@ -237,7 +237,7 @@ func (c *Control) Renew(t lease.Time, leased bool, b *SessionBeat, a *SessionAns
 	}
 	tm := c.timer(b.Session, t)
 	wait := core.Tick(0)
-	if b.Answered != 0 && b.Answered == tm.req && b.Sent > b.Arrived && t.Raw > tm.aRaw {
+	if b.Answered != 0 && b.Answered == tm.req && tm.aRaw != 0 && b.Sent > b.Arrived && t.Raw > tm.aRaw {
 		wait = stretch(t.Raw-tm.aRaw, b.Sent-b.Arrived)
 	}
 	if b.Incarnation > tm.inc || b.Incarnation == tm.inc && b.Request > tm.req {
@@ -247,7 +247,7 @@ func (c *Control) Renew(t lease.Time, leased bool, b *SessionBeat, a *SessionAns
 	if !tm.evict && !tm.left || c.plant.evictedRenews {
 		tm.at, tm.wait, a.Status = t, wait, SessionRenewed
 	}
-	c.grant(t.Boot, b, true, !tm.evict && !tm.left || c.plant.evictedGrants, a)
+	c.grant(t.Boot, b, true, !tm.evict && !tm.left || c.plant.evictedGrants, b.Incarnation == tm.inc && b.Request == tm.req, a)
 	return true
 }
 
@@ -390,12 +390,13 @@ func (c *Control) restart(t lease.Time) {
 	}
 }
 
-// resume restarts every count at t and forgets every session's last answer, since a pair across
-// the leader's own stop leaves the stop out of its time and measures its rate too low.
+// resume restarts every count at t and forgets when it gave every session's last answer, since a pair across
+// the leader's own stop leaves the stop out of its time and measures its rate too low. It keeps each session's
+// newest request, as a late heartbeat that passed for the newest would end the grants of the pools it leaves out.
 func (c *Control) resume(t lease.Time) {
 	c.restart(t)
 	for i := range c.timers {
-		c.timers[i].req = 0
+		c.timers[i].aRaw = 0
 	}
 }
 

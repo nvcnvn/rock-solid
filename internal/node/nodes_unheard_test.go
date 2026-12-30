@@ -6,6 +6,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/lease"
 	"github.com/nvcnvn/rock-solid/internal/meta"
 	"github.com/nvcnvn/rock-solid/internal/ops"
 	"github.com/nvcnvn/rock-solid/internal/sim"
@@ -170,8 +171,8 @@ func TestAWriteWaitsFromTheLastLeaseTheLeaderTook(t *testing.T) {
 	}
 }
 
-// crashLeaderAfterADeadMount has a mount that never speaks again take a session, and then crashes the control plane's leader for 30 s.
-func (w *wbRun) crashLeaderAfterADeadMount(t *testing.T) {
+// crashLeaderAfterADeadMount has a mount that never speaks again take a session, and then crashes the control plane's leader for 30 s. It gives the session.
+func (w *wbRun) crashLeaderAfterADeadMount(t *testing.T) (session uint64) {
 	t.Helper()
 	sessions := func() (n int) {
 		w.onCtl(func(_ *core.Context, c *meta.Control) { n = len(c.SessionTable().Sessions) })
@@ -186,7 +187,52 @@ func (w *wbRun) crashLeaderAfterADeadMount(t *testing.T) {
 	if !w.until(setupWithin, func() bool { return sessions() > started }) {
 		t.Fatal("the session did not commit")
 	}
+	w.onCtl(func(_ *core.Context, c *meta.Control) { session = c.SessionTable().Next - 1 })
 	w.s.CrashFor(uint32(w.nodesRun.leader())+firstVoter, 30*Interval)
+	return session
+}
+
+// #637: a mount that may write back is heard from by the new leader once, and then its daemon is killed. The successor
+// renews the session every second and writes nothing, so it names no pool. A program's write on another mount waits no
+// longer than a failover and status's 35 s allow, though the mount never says again what its first daemon held.
+func TestAWriteWaitsNotForADaemonKilledSinceTheLeaderHeardIt(t *testing.T) {
+	const promised = 35 * Interval
+	w := newWbRun(t, 0)
+	w.sr.nl.WriteBack = 0
+	session, renewed := uint64(0), 0
+	b := meta.SessionBeat{Incarnation: 1, Request: 1, Pools: []meta.PoolBeat{{Pool: runPool, Ask: 1, Held: 1}}}
+	var next core.Tick
+	write := w.writer(t, func() {
+		if session == 0 || w.s.Time() < next {
+			return
+		}
+		next = w.s.Time() + Interval
+		w.onCtl(func(ctx *core.Context, c *meta.Control) {
+			var a meta.SessionAnswer
+			b.Session, b.Sent = session, ctx.Raw
+			at := lease.Time{Boot: ctx.Now, Raw: ctx.Raw}
+			if !c.Serves(at, true) || !c.Renew(at, true, &b, &a) || a.Status != meta.SessionRenewed {
+				return
+			}
+			renewed++
+			b = meta.SessionBeat{Incarnation: 2, Request: a.Request + 1, Answered: a.Request, Arrived: ctx.Raw, Issuer: a.Issuer}
+		})
+	})
+	if e, _ := write(); e != 0 {
+		t.Fatalf("a write before the fault failed with errno %d", e)
+	}
+	session = w.crashLeaderAfterADeadMount(t)
+	var longest core.Tick
+	for end := w.s.Time() + promised; w.s.Time() < end; {
+		e, d := write()
+		if e != 0 {
+			t.Fatalf("at %d a write to a pool with room failed with errno %d", w.s.Time(), e)
+		}
+		longest = max(longest, d)
+	}
+	if longest > promised || longest < Interval/2 || renewed < 20 || w.unheard() {
+		t.Errorf("a write waited %d ms, of at most %d; the mount renewed %d times, and a node still counts it as not heard from: %v", longest/1000, promised/1000, renewed, w.unheard())
+	}
 }
 
 // While a write to a pool with room waits for a mount that died with the control plane's leader, status says so, from the
