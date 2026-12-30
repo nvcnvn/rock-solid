@@ -18,7 +18,7 @@ const invWbResumed = "node 4's mount is handed no time left of the session lease
 // wbResume is the write-back run's stops of node 4: with pauses, a fault restores node 4 from a
 // snapshot, every clock frozen, for longer than the session lease. paused is set from the stop to
 // the resume's pass, stale from then until an answer to a heartbeat after lastBeat, the last sent
-// before the resume, renews the session, and resumes counts the resumes.
+// before the resume, renews the session, resumes counts the resumes and woke is when each was.
 type wbResume struct {
 	pauses, paused, stale bool
 	// pauseStores stops storage node 5 or 6 instead, in any of the ways clocks stand still.
@@ -32,6 +32,7 @@ type wbResume struct {
 	endPause              core.Tick
 	lastBeat, staleFrom   uint64
 	resumes               int
+	woke                  []core.Tick
 	resumeErr, newBeatErr error
 	// locker is node 4's process relying on a lock across a new session, with its own file
 	// (lockFile 1), if the run has one.
@@ -69,6 +70,7 @@ func (w *wbRun) resumed(ev *core.Event) {
 	}
 	w.paused, w.stale, w.staleFrom = false, true, w.lastBeat
 	w.resumes++
+	w.woke = append(w.woke, w.s.Time())
 }
 
 // renewed ends the stale lease on a renewal of a heartbeat sent since the resume.
@@ -122,8 +124,8 @@ func TestAStopOutlastingTheFaultsEndsBeforeTheQuietTime(t *testing.T) {
 	if _, err := w.run(); err != nil {
 		t.Fatal(err)
 	}
-	if w.resumes != 1 {
-		t.Fatalf("node 4 resumed %d times, not once from the stop at the faults' end", w.resumes)
+	if w.resumes != 1 || len(w.woke) != 1 {
+		t.Fatalf("node 4 resumed %d times, at %v, not once from the stop at the faults' end", w.resumes, w.woke)
 	}
 }
 
