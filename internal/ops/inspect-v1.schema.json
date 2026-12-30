@@ -78,6 +78,10 @@
             },
             "stalled": {
               "type": "boolean"
+            },
+            "stalled_us": {
+              "minimum": 0,
+              "type": "integer"
             }
           },
           "type": "object"

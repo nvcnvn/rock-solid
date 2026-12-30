@@ -54,6 +54,29 @@ func (d *Device) oldestJob(ctx *core.Context) core.Tick {
 	return ctx.Now - min(d.jobsOut[0].at, ctx.Now)
 }
 
+// stall is since when a device's log has had items waiting for room and made nothing durable, 0 for not, as the node's heartbeats
+// find it: at is the newest durable record then.
+type stall struct {
+	since core.Tick
+	at    uint64
+}
+
+// note takes the log at now: whether items wait for room in it, and its newest durable record.
+func (s *stall) note(now core.Tick, stalled bool, durable uint64) {
+	if !stalled {
+		*s = stall{}
+	} else if s.since == 0 || s.at != durable {
+		*s = stall{since: max(now, 1), at: durable}
+	}
+}
+
+// noteStall takes the log's stall as a heartbeat finds it.
+func (d *Device) noteStall(ctx *core.Context) {
+	if d.st != nil && d.st.Log() != nil {
+		d.stall.note(ctx.Now, d.st.Log().Stalled(), d.st.Log().DurableLSN())
+	}
+}
+
 // Install takes back a job Due returned once its Run has finished. A job of a store that has
 // failed since is dropped, a cleaner job's buffers left unfreed in the device's pool: a failed
 // device takes no more work, and its pool is unmapped whole when the node stops.

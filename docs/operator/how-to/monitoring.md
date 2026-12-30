@@ -82,7 +82,7 @@ What it shows:
   mounts it serves and what happens next.
 - **A disk:** its state, never worse than the overview's on the same facts, with each concern: down,
   failing, near or at its write limit, past its rated endurance, outside its temperature thresholds, its
-  merges or cleaner stopped (`disk_work_stuck`), in maintenance, or a PG its loss would leave with fewer clean copies than its pool keeps; and, only
+  merges or cleaner stopped, or writes waiting 30 seconds for room in its log (`disk_work_stuck`), in maintenance, or a PG its loss would leave with fewer clean copies than its pool keeps; and, only
   informing, not reported by its node (shown grey, healthy as far as reported), wearing fast, reaching its
   rated endurance within a year, or draining. Then the status items behind those concerns, the PGs left
   with one copy if it fails (while it is down, the PGs short now and when the rebuild starts), its fill,

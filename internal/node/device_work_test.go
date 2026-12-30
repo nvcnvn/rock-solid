@@ -6,6 +6,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/meta"
 	"github.com/nvcnvn/rock-solid/internal/ops"
 	"github.com/nvcnvn/rock-solid/internal/sim"
 )
@@ -17,7 +18,7 @@ const workBlocks = 1 << 16
 // runs it, keeps acknowledging every write: its cleaner copies the live blocks of its victims, and
 // its index's merges keep its runs few across a checkpoint every 256 KiB of log. While its jobs are
 // held, as the daemon held them before it ran any, the writes stop with the facts showing a cleaner
-// pass waiting on its job, and go on once they run.
+// pass waiting on its job and, past ops.StuckLog, the log stalled that long, and go on once they run.
 func TestADeviceKeepsWritingPastItsFreeSegments(t *testing.T) {
 	r := newDevRun(t, sim.NewDisk(workBlocks))
 	r.blocks = workBlocks
@@ -32,6 +33,7 @@ func TestADeviceKeepsWritingPastItsFreeSegments(t *testing.T) {
 		}
 	}
 	r.hold = true
+	released := false
 	for i := range workBlocks * 3 / 2 {
 		r.ctx.Now, r.ctx.Raw = r.ctx.Now+100, r.ctx.Raw+100
 		inode, off := inodes[rng.IntN(len(inodes))], uint32(rng.IntN(core.BlocksPerChunk))*core.BlockSize
@@ -42,11 +44,29 @@ func TestADeviceKeepsWritingPastItsFreeSegments(t *testing.T) {
 			if k := facts(r); k.CleanerWaiting == 0 {
 				t.Fatalf("write %d was held with no cleaner pass waiting on its job in the facts", i)
 			}
-			r.hold = false
+			for range ops.StuckLog / 1_000_000 {
+				if us := stalledAtBeat(r); us >= ops.StuckLog {
+					t.Fatalf("the facts time the log's stall at %d before the bound", us)
+				}
+			}
+			if us := stalledAtBeat(r); us < ops.StuckLog {
+				t.Fatalf("past the bound the facts time the log's stall at %d: %+v", us, facts(r).Space)
+			}
+			r.d.stall.at--
+			if us := facts(r).Space.StalledUs; us != 0 {
+				t.Fatalf("with a record made durable since the last heartbeat the facts time the stall at %d", us)
+			}
+			r.hold, released = false, true
 		}
 		if !r.admitted() {
 			t.Fatalf("write %d was not acknowledged: %d segments free, %d cleaner passes waiting on their job, cleaner %+v, %d index runs",
 				i, st.Log().FreeSegments(), st.CleanWaiting(), st.CleanStats(), st.Index().Tree().Runs())
+		}
+		if released {
+			if us := stalledAtBeat(r); us != 0 {
+				t.Fatalf("with its jobs run and the write acknowledged, the facts time a stall at %d", us)
+			}
+			released = false
 		}
 	}
 	if runs, k := st.Index().Tree().Runs(), facts(r); runs > 8 || k.IndexRuns != uint32(runs) || k.CleanerWaiting != 0 || r.hold {
@@ -55,6 +75,15 @@ func TestADeviceKeepsWritingPastItsFreeSegments(t *testing.T) {
 	if cs := st.CleanStats(); cs.Copied == 0 || cs.Freed == 0 {
 		t.Errorf("the cleaner %+v", cs)
 	}
+}
+
+// stalledAtBeat is how long r's facts say its log has stalled, a second and a heartbeat later.
+func stalledAtBeat(r *devRun) core.Tick {
+	r.ctx.Now, r.ctx.Raw = r.ctx.Now+1_000_000, r.ctx.Raw+1_000_000
+	r.d.Take(&r.ctx, &Output{Member: true, Disks: []meta.DiskAddr{{Disk: 5, Log: r.opened.Log, At: core.NodeID{Node: 4, Loop: 3}}, {Disk: 6, Log: 66, At: core.NodeID{Node: 9, Loop: 1}}}}, &r.out)
+	r.take()
+	r.settle()
+	return facts(r).Space.StalledUs
 }
 
 // admitted lets a second pass, then a second more, until the store admits the write it held, and
@@ -110,6 +139,34 @@ func TestHeldJobsAndAnIndexOverItsLimitShowInTheFacts(t *testing.T) {
 	if k = facts(r); k.OldestJobUs != 0 || len(r.jobs) != 0 || k.IndexOverUs != 0 {
 		t.Fatalf("with every job installed the oldest job out is %d µs old, %d left, the index %d runs over the %d it keeps for %d µs",
 			k.OldestJobUs, len(r.jobs), k.IndexRuns, k.IndexRunLimit, k.IndexOverUs)
+	}
+}
+
+// A log's stall is timed from the first heartbeat that finds items waiting for room, over those that find the same with nothing made
+// durable since, and anew once a record became durable or no item waits.
+func TestALogsStallIsTimedWhileNothingIsWritten(t *testing.T) {
+	var s stall
+	for _, c := range []struct {
+		now     core.Tick
+		stalled bool
+		durable uint64
+		since   core.Tick
+	}{{10, false, 5, 0}, {20, true, 5, 20}, {30, true, 5, 20}, {40, true, 6, 40}, {50, true, 6, 40}, {60, false, 6, 0}, {70, true, 6, 70}} {
+		if s.note(c.now, c.stalled, c.durable); s.since != c.since {
+			t.Fatalf("at %d the stall is timed from %d, not %d", c.now, s.since, c.since)
+		}
+	}
+	r := newDevRun(t, sim.NewDisk(workBlocks))
+	r.blocks = workBlocks
+	writing(r)
+	r.d.stall = stall{since: 1, at: r.d.st.Log().DurableLSN()}
+	r.ctx.Now += ops.StuckWork
+	if k := facts(r); k.Space.StalledUs != 0 {
+		t.Fatalf("a log no item waits in gives %+v", k.Space)
+	}
+	r.d.Take(&r.ctx, &Output{Member: true}, &r.out)
+	if r.d.stall != (stall{}) {
+		t.Fatalf("a heartbeat that finds no item waiting leaves %+v", r.d.stall)
 	}
 }
 

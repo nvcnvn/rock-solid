@@ -313,7 +313,8 @@
           "newest_replay_lsn": 0,
           "full": false,
           "decision_room": false,
-          "queued_items": 0
+          "queued_items": 0,
+          "stalled_us": 0
         },
         "blocks": 0,
         "room_blocks": 0,
@@ -567,7 +568,8 @@
           "newest_replay_lsn": 0,
           "full": false,
           "decision_room": false,
-          "queued_items": 0
+          "queued_items": 0,
+          "stalled_us": 0
         },
         "blocks": 0,
         "room_blocks": 0,
@@ -813,7 +815,8 @@
           "newest_replay_lsn": 0,
           "full": false,
           "decision_room": false,
-          "queued_items": 0
+          "queued_items": 0,
+          "stalled_us": 0
         },
         "blocks": 0,
         "room_blocks": 0,
@@ -998,7 +1001,8 @@
           "newest_replay_lsn": 0,
           "full": false,
           "decision_room": false,
-          "queued_items": 0
+          "queued_items": 0,
+          "stalled_us": 0
         },
         "blocks": 0,
         "room_blocks": 0,
@@ -1233,7 +1237,8 @@
           "newest_replay_lsn": 0,
           "full": false,
           "decision_room": false,
-          "queued_items": 0
+          "queued_items": 0,
+          "stalled_us": 0
         },
         "blocks": 0,
         "room_blocks": 0,

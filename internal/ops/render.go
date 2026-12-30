@@ -567,6 +567,9 @@ func (st *Status) Explain(kind, name string) (string, error) {
 			}
 			if s.Stalled {
 				b.WriteString("; items wait for room")
+				if s.StalledUs != 0 {
+					b.WriteString(fmt.Sprintf(", nothing written for %s", us(s.StalledUs).Round(time.Second)))
+				}
 				if s.Persisting > 0 {
 					b.WriteString(fmt.Sprintf(", while it persists %s, which peering waits on", count(int(s.Persisting), "missing list")))
 				}
