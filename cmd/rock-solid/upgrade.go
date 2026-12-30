@@ -352,7 +352,10 @@ func (w *walk) node(st *ops.Status, runs map[uint32]uint64, n ops.NodeStatus) er
 	case st.State != ops.Healthy:
 		return fmt.Errorf("status reads %s (%s) before %s", st.Name, st.Summary, ops.NodeName(n.Node))
 	case !ok:
-		return fmt.Errorf("%s did not answer the read before its restart, so the walk could not tell its new run", ops.NodeName(n.Node))
+		return fmt.Errorf("%s did not answer the read before its restart, so the walk could not tell its new run: if it is down, bring it back; if it runs, walk from a machine that reaches its admin port; then rock-solid upgrade --resume", ops.NodeName(n.Node))
+	}
+	if away := slices.DeleteFunc(st.Silent(), func(id uint32) bool { return !slices.Contains(w.skip, id) }); len(away) > 0 {
+		return fmt.Errorf("%s did not answer: --skip only keeps the walk from restarting a node, which must still answer before another stops, since it may be down; if it runs, walk from a machine that reaches its admin port, else bring it back; then rock-solid upgrade --resume with the same --skip", nodeNames(away))
 	}
 	if stop := st.SafeToStop(n.Node); !stop.Safe {
 		return fmt.Errorf("%s is not safe to stop: %s; the walk stops here, and rock-solid upgrade --resume continues it", ops.NodeName(n.Node), strings.Join(stop.Reasons, "; "))

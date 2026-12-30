@@ -92,6 +92,10 @@ at a node, 3 paused, 4 refused before restarting anything.
 
 1. Fix what it names. If it stopped at a node that did not come back, that node is still in
    maintenance, so status can't read HEALTHY: the mark ends once the node is back.
+   If it says that a node `did not answer`, that node may be down: `rock-solid explain node <id>` tells. Bring it back or, if only
+   this machine can't reach it, walk from one that reaches every node's admin port. `--skip` doesn't change that: it keeps the walk
+   from restarting a node, but the node must still answer before another one stops. The new machine knows nothing of the walk so
+   far, so name the nodes already restarted with `--skip`, besides those you skipped before.
    If it says that two nodes' copies differ, don't resume: the new build changed the metadata wrongly on that node. See
    [Two copies differ](#two-copies-differ).
 2. `rock-solid upgrade --resume` continues from that node. A plain run starts over and says what the

@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -77,5 +78,27 @@ func TestUpgradeLeavesAnOperatorsMarkOnADisklessVoter(t *testing.T) {
 	var no walkRefusal
 	if err := c.walk().run(); !errors.As(err, &no) || len(c.restarted) != 0 || c.marked != 4 {
 		t.Fatalf("%v, restarted %v, node %d marked", err, c.restarted, c.marked)
+	}
+}
+
+// A node --skip names must still answer, as it may be down: the walk stops no other node, and says so and what to do.
+func TestASkippedNodeThatDoesNotAnswerStopsTheWalkAndSaysWhatToDo(t *testing.T) {
+	c := newUpgradeCluster(t, 1)
+	w := c.walk()
+	w.skip = []uint32{4}
+	read := w.read
+	w.read = func() (*ops.Status, map[uint32]uint64) {
+		st, runs := read()
+		unanswer(st, runs, 4)
+		return st, runs
+	}
+	err := w.run()
+	if err == nil || len(c.restarted) != 0 {
+		t.Fatalf("%v, restarted %v", err, c.restarted)
+	}
+	for _, want := range []string{"node-4 did not answer", "--skip only keeps the walk from restarting", "a machine that reaches its admin port", "--resume with the same --skip"} {
+		if !strings.Contains(err.Error(), want) {
+			t.Errorf("%q lacks %q", err, want)
+		}
 	}
 }
