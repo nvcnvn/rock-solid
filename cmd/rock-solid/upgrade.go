@@ -328,7 +328,7 @@ func (w *walk) take(node uint32, end bool) error {
 		}
 	}
 	err := w.mark(node, end)
-	unknown := err != nil && strings.Contains(err.Error(), meta.ErrUnknownNode.Error())
+	unknown := err != nil && (strings.Contains(err.Error(), oldNoDisk) || strings.Contains(err.Error(), meta.ErrUnknownNode.Error()))
 	if err != nil && !unknown || err == nil && !end {
 		return err
 	}
@@ -340,6 +340,10 @@ func (w *walk) take(node uint32, end bool) error {
 	}
 	return nil
 }
+
+// oldNoDisk is how every build so far refuses a mark on a node with no disk, which the first walk from an old build goes by: it
+// stays as those builds say it, whatever meta.ErrUnknownNode says now.
+const oldNoDisk = "meta: the record holds no disk of the node"
 
 // errNoMark is a node the control-plane leader keeps no mark of: a voter with no disk, asked of a leader on a build from
 // before it took one, as every leader is in the first walk to a build that does.

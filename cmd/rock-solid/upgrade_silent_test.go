@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -132,5 +133,29 @@ func TestTheWalkWaitsBetweenClientPodsOnlyWhereNoProbeTells(t *testing.T) {
 		if ready, probed := podReady(out); ready != want[0] || ready && probed != want[1] {
 			t.Errorf("%q: ready %v, probed %v", out, ready, probed)
 		}
+	}
+}
+
+// The first walk from an old build knows its leader's refusal of a mark on a voter with no disk by the text that build has, copied
+// here from it: whatever today's error says, the walk restarts the voter without a mark.
+func TestTheWalkKnowsAnOldLeadersRefusalByItsOwnWords(t *testing.T) {
+	c := newUpgradeCluster(t, 1)
+	w := c.walk()
+	mark, restart := w.mark, w.restart
+	w.mark = func(node uint32, end bool) error {
+		if node == 4 {
+			return errors.New("meta: the record holds no disk of the node") // f2f35acd9 to fc1d86817, and since
+		}
+		return mark(node, end)
+	}
+	w.restart = func(n ops.NodeStatus) error {
+		if n.Node == 4 {
+			c.marked = 4
+			defer func() { c.marked = 0 }()
+		}
+		return restart(n)
+	}
+	if err := w.run(); err != nil || !slices.Equal(c.restarted, []uint32{2, 3, 4, 1}) {
+		t.Fatalf("%v, restarted %v", err, c.restarted)
 	}
 }
