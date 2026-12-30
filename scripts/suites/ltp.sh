@@ -51,8 +51,10 @@ cat >../left-out <<'END'
 ^renameat20[12]$
 # expects epoll to refuse a regular file, which Linux does not do on any FUSE mount
 ^epoll_ctl06$
-# LTP finds no block device under a file of a FUSE mount, and stops there
+# they look up the block device under a file of the mount, which a network file system does not have, and stop there; AD are the 140
+# tests of the list ltp-aiodio.part1, one program with other sizes
 ^ioctl_loop05$
+^AD[0-9]+$
 END
 [ $# -gt 0 ] || set -- fs fs_bind fs_perms_simple dio ltp-aiodio.part1 ltp-aiodio.part2 ltp-aiodio.part3 ltp-aiodio.part4 fcntl-locktests
 cd ../ltp
