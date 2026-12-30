@@ -116,11 +116,22 @@
                       (let [[before [a & after]] (split-with #(not= :append (first %)) ops)]
                         (vec (concat before (when a [a]) (for [[_ k] after] [:r k nil])))))))
 
+(defn work-under-faults
+  "A cluster that answers nothing also never answers wrongly; so transactions must succeed between the first fault and the
+  last: one a second or more."
+  []
+  (reify checker/Checker
+    (check [_ test history _]
+      (let [end   (* 1000000000 (:time-limit test))
+            start (or (:time (first (filter #(= :nemesis (:process %)) history))) end)
+            n     (count (filter #(and (= :ok (:type %)) (< start (:time %) end)) history))]
+        {:valid? (<= (/ (- end start) 1000000000) n), :ok-count n}))))
+
 (defn rock-solid-test [opts]
   (let [db       (cluster (:power-cuts opts))
         workload (append/test {:key-count 8, :min-txn-length 1, :max-txn-length 4, :max-writes-per-key 64
                                :consistency-models [:strict-serializable]})
-        nemesis  (let [faults {:db db, :interval 20, :faults #{:kill :pause :partition}}]
+        nemesis  (let [faults {:db db, :interval (:interval opts), :faults #{:kill :pause :partition}}]
                    (nc/compose-packages [(nc/partition-package faults) (nc/db-package faults)]))]
     (merge tests/noop-test
            opts
@@ -129,6 +140,7 @@
             :client    (Client. (:no-locks opts) nil)
             :nemesis   (:nemesis nemesis)
             :checker   (checker/compose {:elle       (:checker workload)
+                                         :work-under-faults (work-under-faults)
                                          :stats      (checker/stats)
                                          :exceptions (checker/unhandled-exceptions)
                                          :perf       (checker/perf {:nemeses (:perf nemesis)})})
@@ -146,6 +158,7 @@
 
 (def options
   [[nil "--power-cuts" "A killed node also loses what its disks were not asked to sync, as when its power goes."]
+   [nil "--interval SECONDS" "Between one fault and the next, on average." :default 45, :parse-fn parse-long, :validate [pos? "must be positive"]]
    [nil "--rate HZ" "Transactions a second." :default 40, :parse-fn parse-long, :validate [pos? "must be positive"]]
    [nil "--no-locks" "Take no locks: the test must then fail."]])
 
