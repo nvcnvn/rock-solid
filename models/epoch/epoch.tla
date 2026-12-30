@@ -1358,23 +1358,29 @@ CouldServe(d, c, v) ==
     /\ rcv[d][c].v <= v
 
 \* The version peering over V keeps in place of v, a version of LS or later
-\* that no member of V holds whole nor any up member of k as its image, as
-\* when the one member that held it whole lost its last record to rot and
-\* holds it in doubt while the others hold it only below a later version they
-\* mapped: the oldest version of v's interval above it that a member of V
-\* holds whole. It rests on v, so its holder is a source; keeping a version
-\* later than any acknowledged is safe, and a member lacking it is listed and
-\* refilled. An image counts with no Bug flag: those list or skip a holder
-\* this should take as v's image.
+\* that no up member of k could serve: v would be unfound, and stay so for as
+\* long as the disk that holds it is down, though an up member may hold it
+\* below a later version it mapped. The oldest version of v's interval above it
+\* that an up member holds whole, listing nothing, is kept then: it rests on v,
+\* so its holder is a source. No client heard OK for it, as a disk proved, but
+\* keeping it is what peering does when that disk does not answer, and a member
+\* lacking it is listed and refilled. Where no up member holds one, v stays if
+\* a disk that answered holds it whole, to be found once that disk is up; if
+\* none does, as when the one that held it lost its last record to rot, the
+\* oldest one any member of V holds takes its place. An image counts with no
+\* Bug flag: those list or skip a holder this should take as v's image. With
+\* DownHolderKeeps v stays wherever a disk that answered holds it, up or not.
 HeldAbove(p, k, L, V, c, v) ==
     LET LS == Max({Reply(d, c).decided : d \in V} \cup {L})
-        above == {w \in {Reply(d, c).whole : d \in V} : w > v /\ IvOfV(w) = IvOfV(v)}
-    IN IF /\ v # 0
-          /\ IvOfV(v) >= LS
-          /\ above # {}
-          /\ \A d \in V : Reply(d, c).whole # v
-          /\ \A d \in UpIn(p, k) : ~CouldServe(d, c, v)
-       THEN Min(above) ELSE v
+        held == \E d \in V : Reply(d, c).whole = v
+        above(S) == {w \in {Reply(d, c).whole : d \in S} : w > v /\ IvOfV(w) = IvOfV(v)}
+        near == above({d \in V \cap UpIn(p, k) : Reply(d, c).list = NoMiss})
+        served == \/ \E d \in V \cap UpIn(p, k) : Reply(d, c).whole = v /\ Reply(d, c).list = NoMiss
+                  \/ \E d \in UpIn(p, k) : CouldServe(d, c, v)
+    IN IF v = 0 \/ IvOfV(v) < LS \/ served \/ (held /\ Bug("DownHolderKeeps")) THEN v
+       ELSE IF near # {} THEN Min(near)
+       ELSE IF ~held /\ above(V) # {} THEN Min(above(V))
+       ELSE v
 
 \* A member's entry as a decision with image members I persists it: the
 \* missing list's (Lists) and the version its store settles at (Settles).

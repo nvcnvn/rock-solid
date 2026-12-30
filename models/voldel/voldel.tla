@@ -93,6 +93,7 @@ Two == 2
 Yes == TRUE
 Not == FALSE
 HoldDoubt == FALSE
+HeldTakesDoubt == FALSE
 CrashUnheard == TRUE
 
 VARIABLES
@@ -345,12 +346,16 @@ Ended(g) == IF g.purge THEN DroppedRefused ELSE SweepListed /\ record # "deletin
 \* (CrashUnheard) cannot be told from that one, and ends it too.
 InDoubt(g, in) == HoldDoubt /\ Ended(g) /\ in \subseteq g.told /\ g.by \cap in = {}
 
+\* Peering may keep a punch that a disk answering it lacks, where no up member could serve the version below it (epoch's
+\* HeldAbove, taken here wherever one holds the punch), but none that a disk is in doubt about. With HeldTakesDoubt it keeps those too.
+HeldAbove(g, in) == HoldDoubt /\ in \cap g.on # {} /\ (in \cap g.told = {} \/ HeldTakesDoubt)
+
 Decide(g) ==
     LET in == up \ old
     IN /\ in # {} /\ Cardinality(in) >= Cardinality(Disks \ lost) - MayBeAway
        /\ InDoubt(g, in) => g.mem \ lost \subseteq in
        /\ gated' = gated \ {g}
-       /\ IF in \subseteq g.on /\ ~(EndedDropped /\ Ended(g) /\ g.by \cap in # {})
+       /\ IF (in \subseteq g.on \/ HeldAbove(g, in)) /\ ~(EndedDropped /\ Ended(g) /\ g.by \cap in # {})
           THEN /\ ver' = [d \in Disks |-> IF d \in in THEN [ver[d] EXCEPT ![g.c] = g.v] ELSE ver[d]]
                /\ live' = [d \in Disks |-> IF d \in in THEN [live[d] EXCEPT ![g.c] = FALSE] ELSE live[d]]
           ELSE UNCHANGED <<ver, live>>

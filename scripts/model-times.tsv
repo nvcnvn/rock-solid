@@ -227,6 +227,11 @@ epoch/neg-judged-on-arrival.cfg	5
 epoch/neg-decision-unlisted.cfg	2
 epoch/neg-decision-gap-vouches.cfg	1
 epoch/ci-decision-late.cfg	101
+epoch/ci-down-holder.cfg	81
+epoch/ci-down-holder-reissue.cfg	225
+epoch/ci-down-holder-resend.cfg	82
+epoch/neg-down-holder-keeps.cfg	2
+voldel/neg-restore-doubt-held-above.cfg	2
 epoch/neg-decision-late.cfg	22
 epoch/neg-decision-skipped.cfg	10
 epoch/ci-doubt-back.cfg	172
