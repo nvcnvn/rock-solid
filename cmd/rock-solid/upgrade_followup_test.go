@@ -199,3 +199,45 @@ func TestUpgradeProgressKeepsBothWritersChanges(t *testing.T) {
 		t.Fatalf("%d of 200 changes are kept", n)
 	}
 }
+
+// The next walk ends the mark an earlier one left only while the audit log's newest maintenance entry of that node is that walk's:
+// never an operator's, after a mark the leader refused, one that ran out, or one the operator took over.
+func TestUpgradeNeverEndsAnOperatorsMark(t *testing.T) {
+	own := ops.AuditRecord{At: 7, Command: "upgrade", Args: "maintenance node-3"}
+	for name, x := range map[string]struct {
+		log  []ops.AuditRecord
+		ends bool
+	}{
+		"its own":           {[]ops.AuditRecord{own}, true},
+		"another node's":    {[]ops.AuditRecord{own, {At: 9, Command: "node maintenance", Args: "2 -for 30m"}}, true},
+		"refused":           {nil, false},
+		"another walk's":    {[]ops.AuditRecord{own, {At: 9, Command: "upgrade", Args: "maintenance node-3"}}, false},
+		"ended":             {[]ops.AuditRecord{own, {At: 8, Command: "upgrade", Args: "maintenance -end node-3"}}, false},
+		"the operator's":    {[]ops.AuditRecord{own, {At: 9, Command: "node maintenance", Args: "3 -for 8h"}}, false},
+		"the operator's -f": {[]ops.AuditRecord{own, {At: 9, Command: "node maintenance", Args: "-for 8h 3"}}, false},
+	} {
+		c := newUpgradeCluster(t, 1)
+		c.state, c.marked, c.audit = upgradeState{Done: []uint32{2}, Marked: 3, MarkedAt: 7, Walking: true}, 3, x.log
+		err := c.walk().run()
+		if ended := c.marked != 3; ended != x.ends || x.ends != (err == nil) || !x.ends && len(c.restarted) != 0 {
+			t.Errorf("%s: the mark ended: %v, want %v; restarted %v: %v", name, ended, x.ends, c.restarted, err)
+		}
+	}
+}
+
+// A marked node that is still down keeps its mark and stops the next walk, although status reads Healthy for seconds after a stop.
+func TestUpgradeWaitsForTheNodeAWalkLeftMarked(t *testing.T) {
+	c := newUpgradeCluster(t, 1)
+	c.state, c.audit = upgradeState{Marked: 3, MarkedAt: 7, Walking: true}, []ops.AuditRecord{{At: 7, Command: "upgrade", Args: "maintenance node-3"}}
+	w := c.walk()
+	read := w.read
+	w.read = func() (*ops.Status, map[uint32]uint64) {
+		st, runs := read()
+		delete(runs, 3)
+		return st, runs
+	}
+	var no walkRefusal
+	if err := w.run(); !errors.As(err, &no) || len(c.restarted) != 0 || c.state.Marked != 3 {
+		t.Fatalf("%v, restarted %v, state %+v", err, c.restarted, c.state)
+	}
+}

@@ -37,6 +37,7 @@ type upgradeCluster struct {
 	// marked is the node under the maintenance mark, 0 for none; events the marks, restarts and
 	// client pod restarts in order.
 	marked  uint32
+	audit   []ops.AuditRecord
 	events  []string
 	clients []string
 	pending int
@@ -70,6 +71,7 @@ func (c *upgradeCluster) walk() *walk {
 						CheckReplayed: len(c.restarted) > 0 && v.Node == c.restarted[len(c.restarted)-1] && c.checked <= c.held})
 				}
 			}
+			st.Groups[0].AuditLog = slices.Clone(c.audit)
 			runs := map[uint32]uint64{}
 			for id, run := range c.runs {
 				n := ops.NodeStatus{Node: id, Read: true, Mark: "up"}
@@ -134,6 +136,7 @@ func (c *upgradeCluster) walk() *walk {
 				c.marked = node
 				c.events = append(c.events, fmt.Sprintf("mark %d", node))
 			}
+			c.audit = append(c.audit, ops.AuditRecord{At: c.state.MarkedAt, Command: "upgrade", Args: markArgs(node, end)})
 			return nil
 		},
 		clients: func() ([]string, error) { return c.clients, nil },

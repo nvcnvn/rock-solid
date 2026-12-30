@@ -70,9 +70,36 @@ type upgradeState struct {
 	// Rolled are the Kubernetes nodes whose client pods the walk restarted.
 	Rolled []string `json:"rolled,omitempty"`
 	// Marked is the node under the walk's maintenance mark, 0 for none, which a walk killed there leaves to the next.
-	Marked  uint32 `json:"marked,omitempty"`
-	Paused  bool   `json:"paused"`
-	Walking bool   `json:"walking"`
+	// MarkedAt is the time its audit entry carries, which tells the walk's mark from an operator's.
+	Marked   uint32 `json:"marked,omitempty"`
+	MarkedAt uint64 `json:"marked_at,omitempty"`
+	Paused   bool   `json:"paused"`
+	Walking  bool   `json:"walking"`
+}
+
+// markArgs is the arguments of the audit entry of the walk's mark on node, or with end of its end.
+func markArgs(node uint32, end bool) string {
+	if end {
+		return "maintenance -end " + ops.NodeName(node)
+	}
+	return "maintenance " + ops.NodeName(node)
+}
+
+// owns reports whether the newest maintenance entry of s.Marked in the audit log st read is the walk's own mark: not one the
+// leader refused, one that ended, or an operator's after it.
+func (s upgradeState) owns(st *ops.Status) bool {
+	for _, g := range st.Groups {
+		for _, a := range slices.Backward(g.AuditLog) {
+			switch {
+			case a.Command == "node maintenance" && slices.Contains(strings.Fields(a.Args), strconv.FormatUint(uint64(s.Marked), 10)),
+				a.Command == "upgrade" && a.Args == markArgs(s.Marked, true):
+				return false
+			case a.Command == "upgrade" && a.Args == markArgs(s.Marked, false):
+				return a.At == s.MarkedAt
+			}
+		}
+	}
+	return false
 }
 
 // upgradePath is where the walk keeps its progress, which status on this host reads as an upgrade
@@ -194,8 +221,16 @@ func (w *walk) run() error {
 		}
 	}
 	st, runs := w.read()
-	if _, answers := runs[s.Marked]; answers && s.Marked != 0 && !w.dry {
+	if s.Marked != 0 && !w.dry && !s.owns(st) {
+		// A mark taken just before the walk was killed may be younger than the facts a node serves.
+		w.sleep(w.poll)
+		st, runs = w.read()
+	}
+	if s.Marked != 0 && !w.dry && s.owns(st) {
 		what := ops.NodeName(s.Marked)
+		if _, answers := runs[s.Marked]; !answers {
+			return refuse(what + ", which an earlier walk left in maintenance, does not answer: bring it back first")
+		}
 		fmt.Fprintf(w.out, "an earlier walk ended with %s in maintenance; ending the mark\n", what)
 		if err := w.take(s.Marked, true); err != nil {
 			return refuse(fmt.Sprintf("ending the maintenance mark on %s: %v", what, err))
@@ -287,7 +322,8 @@ func (w *walk) run() error {
 // take is mark, kept in the walk's progress from before the mark is taken until it ended.
 func (w *walk) take(node uint32, end bool) error {
 	if !end {
-		if err := w.update(func(s *upgradeState) { s.Marked = node }); err != nil {
+		at := uint64(w.now().Unix())
+		if err := w.update(func(s *upgradeState) { s.Marked, s.MarkedAt = node, at }); err != nil {
 			return err
 		}
 	}
@@ -296,7 +332,7 @@ func (w *walk) take(node uint32, end bool) error {
 	if err != nil && !unknown || err == nil && !end {
 		return err
 	}
-	if err := w.update(func(s *upgradeState) { s.Marked = 0 }); err != nil {
+	if err := w.update(func(s *upgradeState) { s.Marked, s.MarkedAt = 0, 0 }); err != nil {
 		return err
 	}
 	if unknown && !end {
@@ -729,12 +765,16 @@ func runUpgrade(args []string, stdout, stderr io.Writer) int {
 	}
 	w.mark = func(node uint32, end bool) error {
 		cfg := adminConfig{Group: *group, Timeout: 30 * time.Second}
+		at := uint64(time.Now().Unix())
+		if !end {
+			at = files.state().MarkedAt
+		}
 		var err error
 		if cfg.Ctls, err = upgradeVoters(&c, *ctls); err != nil {
 			return err
 		}
 		an, err := sendAdmin(cfg, &meta.Admin{Op: meta.AdminMaintenance, Node: node, For: core.Tick((*wait + markMargin) / time.Microsecond), End: end,
-			Audit: meta.AuditInfo{At: uint64(time.Now().Unix()), Command: "upgrade", Args: map[bool]string{false: "maintenance", true: "maintenance -end"}[end] + " " + ops.NodeName(node), Operator: operator(c.kubectl)}}, nil)
+			Audit: meta.AuditInfo{At: at, Command: "upgrade", Args: markArgs(node, end), Operator: operator(c.kubectl)}}, nil)
 		if err == nil && an.Refused != "" {
 			err = errors.New(an.Refused)
 		}
