@@ -74,7 +74,7 @@ CONSTANTS
 \* A disk that heard the restore keeps that over a restart, and a punch it logged waits for the other members
 \* (HoldDoubt; InDoubt below). ci-restore-doubt and ci-restore-doubt-alone switch it on, with two disks failing: one that
 \* restarts, and one that goes away from a placement group that serves with one copy (MayBeAway replaced with
-\* Two). It is off elsewhere, as it only delays a decision and tracks more state.
+\* Two). ci-restore-stopped has it with every disk answering, one of which crashed before it heard. It is off elsewhere, as it only delays a decision and tracks more state.
 \* What the rules leave (#546) two negative configurations show. In neg-restore-open-restart the disk that ordered the
 \* punch crashes before it hears of the restore (CrashUnheard). In neg-restore-open-all every member was on a machine
 \* that stood still (AllStood), so a punch is answered in the interval of before and lands as any other does. That
@@ -89,10 +89,12 @@ OldOrders == TRUE
 AllStood == FALSE
 SomeHeard == FALSE
 MayBeAway == 1
+Nobody == 0
 Two == 2
 Yes == TRUE
 Not == FALSE
 HoldDoubt == FALSE
+HeldTakesEnded == FALSE
 CrashUnheard == TRUE
 
 VARIABLES
@@ -345,12 +347,18 @@ Ended(g) == IF g.purge THEN DroppedRefused ELSE SweepListed /\ record # "deletin
 \* (CrashUnheard) cannot be told from that one, and ends it too.
 InDoubt(g, in) == HoldDoubt /\ Ended(g) /\ in \subseteq g.told /\ g.by \cap in = {}
 
+\* Peering may keep a punch that a disk answering it lacks, where no up member could serve the version below it (epoch's
+\* HeldAbove, taken here wherever one holds the punch), but none of a purger or sweeper the tables ended: a disk that logged
+\* one knows its sender, whether it stood still through the restore, crashed before it heard or was stopped, and says that
+\* its version may take no other's place. With HeldTakesEnded peering keeps those too.
+HeldAbove(g, in) == HoldDoubt /\ in \cap g.on # {} /\ (~Ended(g) \/ HeldTakesEnded)
+
 Decide(g) ==
     LET in == up \ old
     IN /\ in # {} /\ Cardinality(in) >= Cardinality(Disks \ lost) - MayBeAway
        /\ InDoubt(g, in) => g.mem \ lost \subseteq in
        /\ gated' = gated \ {g}
-       /\ IF in \subseteq g.on /\ ~(EndedDropped /\ Ended(g) /\ g.by \cap in # {})
+       /\ IF (in \subseteq g.on \/ HeldAbove(g, in)) /\ ~(EndedDropped /\ Ended(g) /\ g.by \cap in # {})
           THEN /\ ver' = [d \in Disks |-> IF d \in in THEN [ver[d] EXCEPT ![g.c] = g.v] ELSE ver[d]]
                /\ live' = [d \in Disks |-> IF d \in in THEN [live[d] EXCEPT ![g.c] = FALSE] ELSE live[d]]
           ELSE UNCHANGED <<ver, live>>
