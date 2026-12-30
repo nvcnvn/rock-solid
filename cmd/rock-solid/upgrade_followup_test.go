@@ -270,3 +270,32 @@ func TestUpgradeStopsNoNodeWhileAnotherIsSilent(t *testing.T) {
 		}
 	}
 }
+
+// A walk refused before its first node keeps a pause that came meanwhile, as during its export.
+func TestARefusedWalkKeepsAPauseMadeMeanwhile(t *testing.T) {
+	c := newUpgradeCluster(t, 1)
+	w := c.walk()
+	w.export = func() error { c.state.Paused = true; return errors.New("no room") }
+	var no walkRefusal
+	if err := w.run(); !errors.As(err, &no) || !c.state.Paused {
+		t.Fatalf("%v, state %+v", err, c.state)
+	}
+}
+
+// The facts a node serves may be older than the mark a walk took just before it was killed: the next walk reads once more.
+func TestUpgradeReadsAgainForAYoungMark(t *testing.T) {
+	c := newUpgradeCluster(t, 1)
+	c.state, c.marked, c.audit = upgradeState{Marked: 3, MarkedAt: 7, Walking: true}, 3, []ops.AuditRecord{{At: 7, Command: "upgrade", Args: "maintenance node-3"}}
+	w := c.walk()
+	read, first := w.read, true
+	w.read = func() (*ops.Status, map[uint32]uint64) {
+		st, runs := read()
+		if first {
+			first, st.Groups[0].AuditLog = false, nil
+		}
+		return st, runs
+	}
+	if err := w.run(); err != nil || c.marked != 0 {
+		t.Fatalf("%v, node %d marked", err, c.marked)
+	}
+}
