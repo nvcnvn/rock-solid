@@ -34,7 +34,9 @@ import (
 // it forgot since then, past the 65,536 it keeps, so that no fsync reports it, UnreadableFiles the inodes a read failed of in the last 10 minutes
 // because they lost writes no fsync has failed with (at most MaxMountLines), ForgottenCalls the calls it failed because a metadata shard took
 // them for late copies of answered ones, which only a bug brings about, and Latency the times it took to answer the
-// requests it finished in the same window as AnsweredPerSec, by bucket of half an octave (core.LatHist).
+// requests it finished in the same window as AnsweredPerSec, by bucket of half an octave (core.LatHist); Failed the requests it failed with an
+// input/output error since its daemon started, by reason, Resume the last suspend its host came back from while the daemon ran, and Takeover
+// its daemon's take of the mount from one before it, each absent for none and from a release before them.
 type Mount struct {
 	Volume       uint32   `json:"volume"`
 	Pool         uint32   `json:"pool,omitempty"`
@@ -69,6 +71,9 @@ type Mount struct {
 	UnreadableFiles []uint64       `json:"unreadable_files,omitempty"`
 	ForgottenCalls  uint64         `json:"forgotten_calls,omitempty"`
 	Latency         []LatencyCount `json:"latency_us"`
+	Failed          []MountFailed  `json:"failed,omitempty"`
+	Resume          *MountResume   `json:"resume,omitempty"`
+	Takeover        *MountTakeover `json:"takeover,omitempty"`
 }
 
 // LatencyCount is the requests answered in a latency bucket, by its lower bound.
@@ -139,7 +144,12 @@ type MountStatus struct {
 	ForgottenCalls  uint64    `json:"forgotten_calls,omitempty"`
 	LatencyP99Us    core.Tick `json:"latency_p99_us"`
 	LatencyRequests uint32    `json:"latency_requests"`
-	Health          State     `json:"health"`
+
+	Failed   []MountFailed  `json:"failed,omitempty"`
+	Resume   *MountResume   `json:"resume,omitempty"`
+	Takeover *MountTakeover `json:"takeover,omitempty"`
+
+	Health State `json:"health"`
 }
 
 // MountOp is a request a mount has in hand: its opcode, inode and handle, the step it is at
@@ -178,7 +188,8 @@ func (v *view) mounts(nodes []NodeStatus) []MountStatus {
 				SessionAgeUs: m.SessionAgeUs, Previous: m.Previous, PreviousFencedAgeUs: m.PreviousFencedAgeUs,
 				Oldest: m.Oldest, OldestAgeUs: m.OldestAgeUs, Ops: m.Ops, Handles: m.Handles, Answered: m.Answered,
 				AnsweredPerSec: m.AnsweredPerSec, CacheUs: m.CacheUs, Strict: m.Strict, RateKnown: m.RateKnown, CacheKnown: m.CacheKnown,
-				Pods: []string{}, OpenHandles: m.OpenHandles, BufferedBytes: m.BufferedBytes, PendingErrors: m.PendingErrors, LostFiles: m.LostFiles, ForgottenLosses: m.ForgottenLosses, UnreadableFiles: m.UnreadableFiles, ForgottenCalls: m.ForgottenCalls}
+				Pods: []string{}, OpenHandles: m.OpenHandles, BufferedBytes: m.BufferedBytes, PendingErrors: m.PendingErrors, LostFiles: m.LostFiles, ForgottenLosses: m.ForgottenLosses, UnreadableFiles: m.UnreadableFiles, ForgottenCalls: m.ForgottenCalls,
+				Failed: m.Failed, Resume: m.Resume, Takeover: m.Takeover}
 			s.LatencyP99Us, s.LatencyRequests = p99(m.Latency)
 			switch {
 			case v.fenced(f.Session.ID):
@@ -493,6 +504,7 @@ func (st *Status) mountLines(m *MountStatus) string {
 	if m.ForgottenCalls > 0 {
 		b.WriteString(fmt.Sprintf("bug      %s failed with EIO, taken for late copies of answered ones; please report it\n", count(int(m.ForgottenCalls), "call")))
 	}
+	b.WriteString(FailedLines(m.Failed, m.Resume, m.Takeover))
 	if m.LatencyRequests > 0 {
 		b.WriteString(fmt.Sprintf("latency  p99 %s over the %d requests it finished in the rate's window\n", us(m.LatencyP99Us), m.LatencyRequests))
 	}

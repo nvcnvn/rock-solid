@@ -7,6 +7,7 @@ import (
 	"math/rand/v2"
 	"os"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
@@ -44,6 +45,7 @@ type mount struct {
 	missing, waiting, logged string
 	since, loggedAt          core.Tick
 	losses                   []fsclient.Loss
+	news                     ops.Mount
 	forgotten                uint64
 	detached                 bool
 	callersLogged            bool
@@ -140,6 +142,7 @@ func (m *mount) do(ctx *core.Context, p *node.Process) {
 	p.Steps = p.Steps[:0]
 	m.logRefused()
 	m.logLosses()
+	m.logFailed(ctx)
 	m.logCallers()
 	m.logUnordered()
 	m.logWaiting(ctx)
@@ -220,6 +223,15 @@ func (m *mount) logUnordered() {
 	if m.Unordered() && !m.unorderedLogged {
 		m.unorderedLogged = true
 		log.Printf("mount %s: this kernel does not number its FUSE requests in order, which rock-solid relies on: a call may have failed with EIO, and the metadata store now keeps a record of every change this mount makes; please report the kernel's version", m.path)
+	}
+}
+
+// logFailed logs the calls the mount failed with an input/output error, by reason, and the stops of the host it came back from.
+func (m *mount) logFailed(ctx *core.Context) {
+	if m.News(ctx.Now, &m.news) {
+		for l := range strings.Lines(ops.FailedLines(m.news.Failed, m.news.Resume, m.news.Takeover)) {
+			log.Printf("mount %s: volume %d: %s", m.path, m.Volume(), strings.Join(strings.Fields(l), " "))
+		}
 	}
 }
 

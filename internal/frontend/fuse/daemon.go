@@ -164,6 +164,9 @@ func (d *Daemon) Fact(now core.Tick, f *ops.Mount) {
 // Losses appends to dst the writes the mount lost with no process left to be told since its last call.
 func (d *Daemon) Losses(dst []fsclient.Loss) []fsclient.Loss { return d.g.Losses(dst) }
 
+// News fills f with the requests failed, a resume and a take that the daemon's log has yet to name (fsclient.Mount.News).
+func (d *Daemon) News(now core.Tick, f *ops.Mount) bool { return d.g.News(now, f) }
+
 // Forgotten is how many losses no fsync reported the mount let go of (fsclient.Mount.Forgotten).
 func (d *Daemon) Forgotten() uint64 { return d.g.Forgotten() }
 
@@ -251,7 +254,7 @@ func (d *Daemon) Resumed(ctx *core.Context, acts []core.Action) []core.Action {
 	d.g.SetSession(ctx, 0, 0, &d.out)
 	acts, _ = d.serve(ctx, acts, -1)
 	d.out.Reset()
-	d.g.Resumed(&d.out)
+	d.g.Resumed(ctx, &d.out)
 	return d.flush(ctx, acts)
 }
 

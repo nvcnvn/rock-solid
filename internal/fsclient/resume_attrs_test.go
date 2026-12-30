@@ -3,6 +3,7 @@ package fsclient
 import (
 	"bytes"
 	"encoding/binary"
+	"github.com/nvcnvn/rock-solid/internal/core"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
@@ -49,7 +50,7 @@ func TestAReadThatMakesAForgottenFilesNodeAnewKeepsNoStalePageAcrossAResume(t *t
 	h.replies = h.replies[:0]
 	closes()
 	var out MountOutput
-	(&Mount{m: h.m}).Resumed(&out)
+	(&Mount{m: h.m}).Resumed(&core.Context{}, &out)
 	for b := out.Replies; len(b) > 0; b = b[binary.LittleEndian.Uint32(b):] {
 		if err := k.Write(b[:binary.LittleEndian.Uint32(b)]); err != nil {
 			t.Fatal(err)
@@ -99,7 +100,7 @@ func TestAGetattrUnreadAtACrashAndBegunKeepsNoStalePageAcrossAResume(t *testing.
 	h.reads = nil
 	closes()
 	var out MountOutput
-	(&Mount{m: h.m, queued: binary.LittleEndian.Uint64(unread[8:])}).Resumed(&out)
+	(&Mount{m: h.m, queued: binary.LittleEndian.Uint64(unread[8:])}).Resumed(&core.Context{}, &out)
 	for b := out.Replies; len(b) > 0; b = b[binary.LittleEndian.Uint32(b):] {
 		if err := k.Write(b[:binary.LittleEndian.Uint32(b)]); err != nil {
 			t.Fatal(err)
@@ -129,7 +130,7 @@ func lostRevalidation(t *testing.T) (h *mount, ino, fh, u uint64) {
 	h.reads = nil
 	h.lookup(meta.RootInode, "f")
 	var out MountOutput
-	(&Mount{m: h.m}).Resumed(&out)
+	(&Mount{m: h.m}).Resumed(&core.Context{}, &out)
 	for _, rd := range rs {
 		h.answerRead(rd)
 	}

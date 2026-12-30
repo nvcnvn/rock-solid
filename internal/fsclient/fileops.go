@@ -119,7 +119,7 @@ func (m *Machine) fallocate(o *op, out *Output) {
 func (m *Machine) lseek(o *op, out *Output) {
 	ino := o.req.NodeID
 	if e := m.sizeless(ino, o.req.Fh); e != 0 {
-		m.fail(o, e, out)
+		m.failFor(o, causeLost, e, out)
 		return
 	}
 	if o.step == 0 || m.older(o, ino) {
@@ -150,7 +150,7 @@ func (m *Machine) lseek(o *op, out *Output) {
 // then writes what it read to the destination as a WRITE, whose answer is the copy's.
 func (m *Machine) copyRange(o *op, out *Output) {
 	if m.fenced(&fuseproto.Request{Opcode: fuseproto.OpWrite, Fh: o.req.OutFh}) {
-		m.fail(o, EIO, out)
+		m.failFor(o, causeSession, EIO, out)
 		return
 	}
 	m.node(o.req.OutNodeID).last = m.seq

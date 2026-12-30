@@ -2017,6 +2017,35 @@
             "type": "string",
             "x-rock-solid-name": false
           },
+          "failed": {
+            "items": {
+              "properties": {
+                "age_us": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "count": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "inode": {
+                  "pattern": "^[0-9]+$",
+                  "type": "string",
+                  "x-rock-solid-name": false
+                },
+                "op": {
+                  "type": "string",
+                  "x-rock-solid-name": false
+                },
+                "why": {
+                  "type": "string",
+                  "x-rock-solid-name": false
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
           "forgotten_calls": {
             "minimum": 0,
             "type": "integer"
@@ -2154,6 +2183,26 @@
             "minimum": 0,
             "type": "integer"
           },
+          "resume": {
+            "properties": {
+              "age_us": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "dropped_files": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "moved": {
+                "type": "boolean"
+              },
+              "slept_us": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "type": "object"
+          },
           "session_age_us": {
             "minimum": 0,
             "type": "integer"
@@ -2164,6 +2213,39 @@
           },
           "strict": {
             "type": "boolean"
+          },
+          "takeover": {
+            "properties": {
+              "host": {
+                "properties": {
+                  "age_us": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "dropped_files": {
+                    "minimum": 0,
+                    "type": "integer"
+                  },
+                  "moved": {
+                    "type": "boolean"
+                  },
+                  "slept_us": {
+                    "minimum": 0,
+                    "type": "integer"
+                  }
+                },
+                "type": "object"
+              },
+              "read_slept_us": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "saved_slept_us": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "type": "object"
           },
           "unreadable_files": {
             "items": {

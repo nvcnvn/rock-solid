@@ -630,7 +630,7 @@ func TestAResumeDropsAFileWhoseHeldGetattrWasResent(t *testing.T) {
 	}
 	out.Reset()
 	g.m.changed = false
-	g.Resumed(out)
+	g.Resumed(&core.Context{}, out)
 	if want := fuseproto.AppendInvalInode(nil, 6, -1, 0); len(g.waiting) != 4 || !bytes.Equal(out.Replies, want) {
 		t.Fatalf("%d held, replies %x, want %x", len(g.waiting), out.Replies, want)
 	}

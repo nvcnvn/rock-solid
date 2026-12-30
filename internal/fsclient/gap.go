@@ -169,7 +169,7 @@ func (m *Machine) peeked(o *op, c *chunkstore.Completion, out *Output) {
 	l := &o.look
 	l.answered(uint32(c.Off / core.ChunkSize))
 	if c.Status != chunkstore.StatusOK {
-		o.errno = errnoOf(c.Status)
+		o.errno, o.cause = errnoOf(c.Status), causeOf(c.Status)
 	} else if c.Buf != core.NoBuf {
 		b := m.pool.Bytes(c.Buf)[c.Off%core.BlockSize:]
 		if k := lastSet(b[:min(len(b), int(c.Len))]); k > 0 {
@@ -245,7 +245,7 @@ func (m *Machine) settle(o *op, n *node, ino uint64, out *Output) {
 func (m *Machine) settleDone(o *op, r *meta.Result, err error, out *Output) {
 	o.look.settling = false
 	if err != nil {
-		m.fail(o, EIO, out)
+		m.failFor(o, causeOfMeta(err), EIO, out)
 		return
 	}
 	if r.FailedCheck >= 0 {

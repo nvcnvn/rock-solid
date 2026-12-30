@@ -190,6 +190,15 @@ func steady(doc, last []byte) []byte {
 	for i := range f.Mounts {
 		m := &f.Mounts[i]
 		m.SessionAgeUs, m.PreviousFencedAgeUs, m.Answered, m.AnsweredPerSec, m.InHand = 0, 0, 0, 0, nil
+		for j := range m.Failed {
+			m.Failed[j].AgeUs = 0
+		}
+		if m.Resume != nil {
+			m.Resume.AgeUs = 0
+		}
+		if m.Takeover != nil {
+			m.Takeover.Host.AgeUs = 0
+		}
 		m.OldestAgeUs = core.Tick(stickBand(uint64(at(was.Mounts, i).OldestAgeUs), uint64(m.OldestAgeUs)>>12))
 		for j := range m.Ops {
 			m.Ops[j].AgeUs = 0

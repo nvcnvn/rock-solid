@@ -731,7 +731,7 @@ func (d *daemon) renew(resumed bool) {
 		if before {
 			r.resumeHeld += len(d.g.waiting) - n
 		}
-		d.g.Resumed(&d.out)
+		d.g.Resumed(d.ctx, &d.out)
 		d.resumed = d.g.m != nil
 	}
 }

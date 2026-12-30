@@ -123,7 +123,7 @@ func (m *simMount) Resumed(ctx *core.Context, acts []core.Action) []core.Action 
 	c := m.ctx(ctx)
 	acts = m.serve(c, acts, -1)
 	m.out.Reset()
-	m.g.Resumed(&m.out)
+	m.g.Resumed(c, &m.out)
 	return m.flush(c, acts)
 }
 

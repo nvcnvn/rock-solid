@@ -32,7 +32,7 @@ func (m *Machine) appending(o *op, data []byte, out *Output) bool {
 	o.from = o.req.Offset
 	if m.placedBefore(o) {
 		if o.outOfTurn() {
-			m.fail(o, EIO, out)
+			m.failFor(o, causeHandover, EIO, out)
 			return true
 		}
 		return false

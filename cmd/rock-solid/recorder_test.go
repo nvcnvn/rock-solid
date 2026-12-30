@@ -191,7 +191,8 @@ func TestRecorderFactsSteadyKeepsABandOnItsEdge(t *testing.T) {
 // writes a facts snapshot each minute.
 func TestRecorderFactsSteadyLeavesOutAMountsCountersAndAges(t *testing.T) {
 	doc := func(age core.Tick, answered uint64) []byte {
-		b, err := json.Marshal(ops.Facts{Mounts: []ops.Mount{{Volume: 3, State: "mounted", SessionAgeUs: age, Answered: answered, AnsweredPerSec: answered / 60}}})
+		b, err := json.Marshal(ops.Facts{Mounts: []ops.Mount{{Volume: 3, State: "mounted", SessionAgeUs: age, Answered: answered, AnsweredPerSec: answered / 60,
+			Failed: []ops.MountFailed{{Why: ops.FailedLost, Count: 1, AgeUs: age}}, Resume: &ops.MountResume{AgeUs: age}, Takeover: &ops.MountTakeover{Host: ops.MountResume{AgeUs: age}}}}})
 		if err != nil {
 			t.Fatal(err)
 		}
