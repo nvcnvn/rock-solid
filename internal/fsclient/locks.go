@@ -498,7 +498,12 @@ func (m *Machine) setlk(o *op, out *Output) {
 		default:
 			err = o.fs.Lock(o.req.NodeID, fl.kind|o.lmode, o.lsess, hs, m.writer(), m.sessions.Acked, 0)
 		}
-		lets := errors.Is(err, meta.ErrLocked) && m.lets(fl, &o.req, foreign)
+		if errors.Is(err, meta.ErrLocked) && foreign {
+			// A key beside the one that refuses is shared, and stays so, but must name this daemon before a lock relies on it.
+			o.lmode = fl.key
+			err = o.fs.Lock(o.req.NodeID, fl.kind|fl.key, o.lsess, hs, m.writer(), m.sessions.Acked, 0)
+		}
+		lets := errors.Is(err, meta.ErrLocked) && m.lets(fl, &o.req)
 		if errors.Is(err, meta.ErrLocked) && !lets {
 			m.locksRefused++
 			m.refusedWeaker(o, fl)
@@ -530,6 +535,12 @@ func (m *Machine) setlk(o *op, out *Output) {
 	case -1:
 		if o.lsess != m.cfg.Session {
 			m.fail(o, EIO, out)
+			return
+		}
+		if _, need := fl.after(o.req.LockOwner, &o.req); o.lmode < need {
+			// The dead daemon's key names this one now, and is as weak as it was: o reads the keys again, and once it ends the key is settled.
+			o.step, o.dropped = 0, true
+			m.run(o, out)
 			return
 		}
 		switch {
