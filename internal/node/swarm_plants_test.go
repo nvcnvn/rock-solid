@@ -6,14 +6,15 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/fsclient"
+	"github.com/nvcnvn/rock-solid/internal/meta"
 	"github.com/nvcnvn/rock-solid/internal/sim/seeds"
 )
 
 var swarmPlantName = flag.String("swarm.plant", "", "the swarmPlants bug to plant in TestTheSwarmRunKeepsItsInvariants")
 
 // swarmPlants are bugs of one layer that a swarm run finds, each set before every
-// step and as a mount starts. The rate of each scan was measured over its seeds; one that catches at 0 is for -swarm.plant alone: about 1 run in 25
-// forgets a lock another process misses, which fsclient's TestASuccessorKeepsItsPredecessorsLocks and TestPlantedLockBugsFailTheLockRun show each time.
+// step and as a mount starts. The rate of each scan was measured over its seeds; one that catches at 0 is for -swarm.plant alone, from the seed given, as too few
+// seeds find it: fsclient's TestASuccessorKeepsItsPredecessorsLocks and TestPlantedLockBugsFailTheLockRun show a forgotten lock each time.
 var swarmPlants = []struct {
 	name    string
 	set     func(w *swarmRun)
@@ -22,15 +23,16 @@ var swarmPlants = []struct {
 	of      int
 	inv     string
 }{
-	{"frees-first", eachMount((*fsclient.Mount).PlantFreesFirst), 2, 10, 25, invSwarmCalls},
-	{"extends-over-purge", eachMount((*fsclient.Mount).PlantExtendOverPurge), 0, 14, 40, invSwarmCalls},
-	{"own-end-as-size", eachMount((*fsclient.Mount).PlantSizeOwn), 0, 30, 40, invSwarmCalls},
-	{"commits-on-own-log", eachReplica((*chunkstore.Replica).PlantCommitOnOwnLog), 4, 5, 25, invSwarmCalls},
-	{"recovers-nothing", eachReplica((*chunkstore.Replica).PlantNoRecovery), 4, 5, 25, invSwarmCalls},
-	{"activates-early", eachReplica((*chunkstore.Replica).PlantActivateEarly), 0, 24, 25, invSwarmDecided},
-	{"reads-stop-short", stopReadsShort, 0, 20, 25, invSwarmCalls},
-	{"forgets-locks", eachMount((*fsclient.Mount).PlantLocksDropped), 103, 0, 25, invSwarmCalls},
-	{"keeps-left-locks", eachMount((*fsclient.Mount).PlantLeftLocksKept), 10, 4, 45, invSwarmCalls},
+	{"frees-first", eachMount((*fsclient.Mount).PlantFreesFirst), 3, 28, 37, invSwarmCalls},
+	{"extends-over-purge", eachMount((*fsclient.Mount).PlantExtendOverPurge), 1, 19, 39, invSwarmCalls},
+	{"own-end-as-size", eachMount((*fsclient.Mount).PlantSizeOwn), 0, 28, 40, invSwarmCalls},
+	{"commits-on-own-log", eachReplica((*chunkstore.Replica).PlantCommitOnOwnLog), 8, 5, 32, invSwarmCalls},
+	{"recovers-nothing", eachReplica((*chunkstore.Replica).PlantNoRecovery), 1, 14, 39, invSwarmCalls},
+	{"activates-early", eachReplica((*chunkstore.Replica).PlantActivateEarly), 4, 14, 36, invSwarmDecided},
+	{"reads-stop-short", stopReadsShort, 0, 37, 40, invSwarmCalls},
+	{"forgets-locks", eachMount((*fsclient.Mount).PlantLocksDropped), 108, 0, 10, invSwarmCalls},
+	{"rejoins-never", eachControl(func(c *meta.Control) { c.Detector().PlantNormalAnew() }), 1, 24, 199, invSwarmRejoins},
+	{"keeps-left-locks", eachMount((*fsclient.Mount).PlantLeftLocksKept), 10, 5, 30, invSwarmCalls},
 }
 
 func eachMount(plant func(*fsclient.Mount)) func(*swarmRun) {
@@ -49,6 +51,16 @@ func stopReadsShort(w *swarmRun) {
 	for _, m := range w.mounts {
 		if n := 0; m.asked == nil {
 			m.failLaterReads(func() bool { n++; return w.started && !w.draining && n%20 == 0 })
+		}
+	}
+}
+
+func eachControl(plant func(*meta.Control)) func(*swarmRun) {
+	return func(w *swarmRun) {
+		for _, v := range w.vs {
+			if v.h != nil && v.h.Control() != nil {
+				plant(v.h.Control())
+			}
 		}
 	}
 }

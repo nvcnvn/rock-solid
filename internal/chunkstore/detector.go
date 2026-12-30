@@ -92,6 +92,8 @@ type Detector struct {
 	rep      Report
 	// noFullFail plants a detector that takes a heartbeat saying full as normal.
 	noFullFail bool
+	// normalAnew plants a detector that starts slow_disk_window anew at every heartbeat.
+	normalAnew bool
 	undecoded  Undecoded
 }
 
@@ -104,6 +106,9 @@ func NewDetector(rec *DiskRecord, start core.Tick, probes *uint64) *Detector {
 	d.sync(start)
 	return d
 }
+
+// PlantNormalAnew plants a detector that starts the wait for normal heartbeats anew at each one, for the runs of other packages.
+func (d *Detector) PlantNormalAnew() { d.normalAnew = true }
 
 // Grace is how long a new control-plane leader, which its nodes may reach only late, waits for a
 // disk it has not heard from: until its boot clock passes Boot and its raw clock Raw. A zero Raw
@@ -596,6 +601,9 @@ func (d *Detector) rejoin(id uint32, w *watched, now core.Tick) {
 	}
 	if w.cause.flickers() && !w.judged {
 		d.weigh(id, w, now)
+	}
+	if d.normalAnew && w.waits() {
+		w.normalFrom = now
 	}
 	stopped, unrefilled := d.Held(id, now)
 	if !stopped || !w.needed {
