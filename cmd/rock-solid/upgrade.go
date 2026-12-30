@@ -496,7 +496,7 @@ func differ(st *ops.Status) error {
 		for i, a := range g.Replicas {
 			for _, b := range g.Replicas[:i] {
 				if a.CheckIndex == b.CheckIndex && a.CheckHash != b.CheckHash {
-					return fmt.Errorf("the replicas of %s on %s and %s differ at entry %d, so one of their releases misapplied an entry; the walk stops here: restart no other node, put the last one restarted back on its old build (\"Going back\" in the upgrade guide), and see what rock-solid status says of the group", groupName(g), ops.NodeName(b.Node), ops.NodeName(a.Node), a.CheckIndex)
+					return fmt.Errorf("the replicas of %s on %s and %s differ at entry %d, so one of their releases misapplied an entry; the walk stops here: restart no node and delete no copy yet, as the halted one can be the good one, and follow \"Two copies differ\" in the upgrade guide", groupName(g), ops.NodeName(b.Node), ops.NodeName(a.Node), a.CheckIndex)
 				}
 			}
 		}

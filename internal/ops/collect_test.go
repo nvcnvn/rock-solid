@@ -327,6 +327,8 @@ func TestAHaltedVoterSaysWhyItHalted(t *testing.T) {
 		st := c.status()
 		if i := slices.IndexFunc(st.Now, func(it Item) bool { return strings.HasPrefix(it.Text, "metadata group") }); i < 0 || !strings.Contains(st.Now[i].Text, want) {
 			t.Errorf("%s: items %+v, want one saying %q", cause, st.Now, want)
+		} else if !strings.Contains(st.Now[i].Action, "delete no copy yet") {
+			t.Errorf("%s: its action is %q", cause, st.Now[i].Action)
 		}
 	}
 }
