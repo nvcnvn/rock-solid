@@ -102,9 +102,9 @@ type walk struct {
 	clients func() ([]string, error)
 	roll    func(kubeNode, app string) error
 	rolled  func(kubeNode, app string) bool
-	// state loads the walk's progress and save stores it.
+	// state loads the walk's progress; update changes it as it stands then, since --pause writes it too.
 	state  func() upgradeState
-	save   func(upgradeState) error
+	update func(func(*upgradeState)) error
 	sleep  func(time.Duration)
 	now    func() time.Time
 	out    io.Writer
@@ -169,7 +169,9 @@ func (w *walk) run() error {
 	found := s
 	refuse := func(why string) error {
 		if !w.dry {
-			if err := w.save(found); err != nil {
+			if err := w.update(func(s *upgradeState) {
+				s.Done, s.Rolled, s.Paused, s.Walking = found.Done, found.Rolled, s.Paused || found.Paused, found.Walking
+			}); err != nil {
 				return err
 			}
 		}
@@ -180,13 +182,14 @@ func (w *walk) run() error {
 		return walkRefusal(fmt.Sprintf("the walk is paused after %s; rock-solid upgrade --resume continues it", nodeNames(s.Done)))
 	case len(s.Done) > 0 && !w.resume:
 		fmt.Fprintf(w.out, "an earlier walk restarted %s and stopped; this walk starts over (--resume continues it instead)\n", nodeNames(s.Done))
-		s = upgradeState{Marked: s.Marked}
+		s.Done, s.Rolled = nil, nil
 	case len(s.Done) > 0:
 		fmt.Fprintf(w.out, "continuing the walk that restarted %s\n", nodeNames(s.Done))
 	}
-	s.Paused, s.Walking = false, true
 	if !w.dry {
-		if err := w.save(s); err != nil {
+		if err := w.update(func(now *upgradeState) {
+			now.Done, now.Rolled, now.Paused, now.Walking = s.Done, s.Rolled, now.Paused && !found.Paused, true
+		}); err != nil {
 			return err
 		}
 	}
@@ -197,7 +200,6 @@ func (w *walk) run() error {
 		if err := w.take(s.Marked, true); err != nil {
 			return refuse(fmt.Sprintf("ending the maintenance mark on %s: %v", what, err))
 		}
-		found.Marked = 0
 		if err := w.settle(what, w.now().Add(w.limit), func(runs map[uint32]uint64) (bool, error) {
 			_, ok := runs[s.Marked]
 			return ok, nil
@@ -230,7 +232,7 @@ func (w *walk) run() error {
 		return nil
 	}
 	if len(plan)+len(clients) == 0 {
-		return w.save(upgradeState{})
+		return w.update(func(s *upgradeState) { *s = upgradeState{} })
 	}
 	if len(s.Done)+len(s.Rolled) == 0 {
 		if err := w.export(); err != nil {
@@ -257,9 +259,8 @@ func (w *walk) run() error {
 		if err := w.node(st, runs, left[0]); err != nil {
 			return err
 		}
-		s = w.state()
 		s.Done = append(s.Done, left[0].Node)
-		if err := w.save(s); err != nil {
+		if err := w.update(func(now *upgradeState) { now.Done = s.Done }); err != nil {
 			return err
 		}
 	}
@@ -272,9 +273,7 @@ func (w *walk) run() error {
 				return err
 			}
 		}
-		s = w.state()
-		s.Rolled = append(s.Rolled, k)
-		if err := w.save(s); err != nil {
+		if err := w.update(func(s *upgradeState) { s.Rolled = append(s.Rolled, k) }); err != nil {
 			return err
 		}
 	}
@@ -282,15 +281,13 @@ func (w *walk) run() error {
 		fmt.Fprintln(w.out, "the pause came during the last node, so nothing was left to pause")
 	}
 	fmt.Fprintln(w.out, "every node restarted")
-	return w.save(upgradeState{})
+	return w.update(func(s *upgradeState) { *s = upgradeState{} })
 }
 
 // take is mark, kept in the walk's progress from before the mark is taken until it ended.
 func (w *walk) take(node uint32, end bool) error {
-	s := w.state()
 	if !end {
-		s.Marked = node
-		if err := w.save(s); err != nil {
+		if err := w.update(func(s *upgradeState) { s.Marked = node }); err != nil {
 			return err
 		}
 	}
@@ -299,8 +296,7 @@ func (w *walk) take(node uint32, end bool) error {
 	if err != nil && !unknown || err == nil && !end {
 		return err
 	}
-	s.Marked = 0
-	if err := w.save(s); err != nil {
+	if err := w.update(func(s *upgradeState) { s.Marked = 0 }); err != nil {
 		return err
 	}
 	if unknown && !end {
@@ -612,16 +608,30 @@ func (f upgradeFiles) save(s upgradeState) error {
 	return os.Rename(f.path+".tmp", f.path)
 }
 
+// update changes the state as it stands, under a lock of its own: a walk and a --pause beside it both write it.
+func (f upgradeFiles) update(change func(*upgradeState)) error {
+	l, err := flock(f.path+".update", 0)
+	if err != nil {
+		return err
+	}
+	defer l.Close()
+	s := f.state()
+	change(&s)
+	return f.save(s)
+}
+
 // lock takes the running walk's lock, nil and no error when another walk holds it.
-func (f upgradeFiles) lock() (*os.File, error) {
-	if err := os.MkdirAll(filepath.Dir(f.path), 0o755); err != nil {
+func (f upgradeFiles) lock() (*os.File, error) { return flock(f.path+".lock", unix.LOCK_NB) }
+
+func flock(path string, how int) (*os.File, error) {
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
 		return nil, err
 	}
-	l, err := os.OpenFile(f.path+".lock", os.O_CREATE|os.O_RDWR, 0o644)
+	l, err := os.OpenFile(path, os.O_CREATE|os.O_RDWR, 0o644)
 	if err != nil {
 		return nil, err
 	}
-	if err := unix.Flock(int(l.Fd()), unix.LOCK_EX|unix.LOCK_NB); err != nil {
+	if err := unix.Flock(int(l.Fd()), unix.LOCK_EX|how); err != nil {
 		l.Close()
 		if errors.Is(err, unix.EWOULDBLOCK) {
 			return nil, nil
@@ -676,7 +686,7 @@ func runUpgrade(args []string, stdout, stderr io.Writer) int {
 		return ops.ExitUsage
 	}
 	files := upgradeFiles{path: c.upgradePath()}
-	w.state, w.save = files.state, files.save
+	w.state, w.update = files.state, files.update
 	fail := func(code int, err error) int {
 		fmt.Fprintln(stderr, "rock-solid upgrade:", err)
 		return code
@@ -686,9 +696,7 @@ func runUpgrade(args []string, stdout, stderr io.Writer) int {
 		return fail(1, err)
 	}
 	if *pause {
-		s := files.state()
-		s.Paused = true
-		if err := files.save(s); err != nil {
+		if err := files.update(func(s *upgradeState) { s.Paused = true }); err != nil {
 			return fail(1, err)
 		}
 		if lock == nil {

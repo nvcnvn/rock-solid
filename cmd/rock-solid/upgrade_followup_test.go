@@ -3,7 +3,9 @@ package main
 import (
 	"errors"
 	"fmt"
+	"path/filepath"
 	"slices"
+	"sync"
 	"testing"
 	"time"
 
@@ -162,5 +164,38 @@ func TestUpgradeWaitsOutAVoterReadShortAfterHealthy(t *testing.T) {
 		if short == 3 && (err != nil || len(c.restarted) != 4) || short == 1000 && (err == nil || len(c.restarted) != 1) {
 			t.Fatalf("short for %d reads: %v, restarted %v", short, err, c.restarted)
 		}
+	}
+}
+
+// --pause from another terminal may land while the walk asks the leader to end a mark: the walk stops before its next node.
+func TestAPauseWhileAMarkEndsStopsTheWalk(t *testing.T) {
+	c := newUpgradeCluster(t, 1)
+	w := c.walk()
+	mark := w.mark
+	w.mark = func(node uint32, end bool) error {
+		c.state.Paused = c.state.Paused || end
+		return mark(node, end)
+	}
+	if err := w.run(); !errors.Is(err, errPaused) || !slices.Equal(c.restarted, []uint32{2}) {
+		t.Fatalf("paused as node 2's mark ended: %v, restarted %v", err, c.restarted)
+	}
+}
+
+// Two writers of the progress file, as a walk and a --pause are, never undo each other's change.
+func TestUpgradeProgressKeepsBothWritersChanges(t *testing.T) {
+	f := upgradeFiles{path: filepath.Join(t.TempDir(), "c.upgrade.json")}
+	var g sync.WaitGroup
+	for i := range uint32(2) {
+		g.Go(func() {
+			for n := range uint32(100) {
+				if err := f.update(func(s *upgradeState) { s.Walking, s.Done = true, append(s.Done, 2*n+i) }); err != nil {
+					t.Error(err)
+				}
+			}
+		})
+	}
+	g.Wait()
+	if n := len(f.state().Done); n != 200 {
+		t.Fatalf("%d of 200 changes are kept", n)
 	}
 }

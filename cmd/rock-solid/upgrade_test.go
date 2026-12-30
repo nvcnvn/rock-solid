@@ -150,13 +150,13 @@ func (c *upgradeCluster) walk() *walk {
 			c.exports = append(c.exports, uint32(len(c.restarted)))
 			return nil
 		},
-		state: func() upgradeState { return c.state },
-		save:  func(s upgradeState) error { c.state = s; return nil },
-		sleep: func(d time.Duration) { c.at = c.at.Add(d) },
-		now:   func() time.Time { return c.at },
-		out:   io.Discard,
-		poll:  time.Second,
-		limit: time.Hour,
+		state:  func() upgradeState { return c.state },
+		update: func(change func(*upgradeState)) error { change(&c.state); return nil },
+		sleep:  func(d time.Duration) { c.at = c.at.Add(d) },
+		now:    func() time.Time { return c.at },
+		out:    io.Discard,
+		poll:   time.Second,
+		limit:  time.Hour,
 	}
 }
 
