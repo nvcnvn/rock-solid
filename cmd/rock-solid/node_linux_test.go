@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"fmt"
+	"io"
 	"math/rand/v2"
 	"net/netip"
 	"os"
@@ -38,6 +39,9 @@ func TestNodeProcess(t *testing.T) {
 	}
 	if os.Getenv("RS_NO_WRITE_BACK") != "" {
 		mountWriteBack = 0
+	}
+	if os.Getenv("RS_NODE_HELD") != "" {
+		_, _ = io.Copy(io.Discard, os.Stdin)
 	}
 	cfg, err := parseNode(strings.Fields(args))
 	if err != nil {
@@ -90,12 +94,15 @@ func (o *output) String() string {
 }
 
 // startNode starts the node process with args, its output going to out, with no recorder files
-// unless args name a -recorder.
-func startNode(t *testing.T, args string, out *output) *exec.Cmd {
+// unless args name a -recorder. Given held, the node does nothing until held's other end is closed.
+func startNode(t *testing.T, args string, out *output, held ...*os.File) *exec.Cmd {
 	t.Helper()
 	cmd := exec.Command(os.Args[0], "-test.run=^TestNodeProcess$", "-test.v")
 	cmd.Env = append(os.Environ(), "RS_NODE_ARGS=-recorder= "+args)
 	cmd.Stdout, cmd.Stderr = out, out
+	if len(held) > 0 {
+		cmd.Env, cmd.Stdin = append(cmd.Env, "RS_NODE_HELD=1"), held[0]
+	}
 	cmd.SysProcAttr = &syscall.SysProcAttr{Pdeathsig: syscall.SIGKILL}
 	if err := cmd.Start(); err != nil {
 		t.Fatal(err)

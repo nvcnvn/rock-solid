@@ -34,6 +34,11 @@ type restoreRun struct {
 	client   *exec.Cmd
 	out      *output
 	cfg      metaConfig
+	// next, when set, is the held node that restore lets go of instead of starting one, its output nextOut. A process started while
+	// this one has files of a mount open flushes them at its exec, which can wait for that very node.
+	next    *exec.Cmd
+	nextOut *output
+	letGo   *os.File
 }
 
 func newRestoreRun(t *testing.T) *restoreRun {
@@ -166,7 +171,7 @@ func (r *restoreRun) restore(path string) string {
 	done := make(chan error, 1)
 	go func() { done <- restoreMeta(cfg, strings.NewReader("y\n"), &said) }()
 	var failed error
-	if !within(2*time.Minute, func() bool {
+	if !within(cfg.Timeout+time.Minute, func() bool {
 		select {
 		case failed = <-done:
 			return true
@@ -180,7 +185,12 @@ func (r *restoreRun) restore(path string) string {
 		r.t.Fatalf("restore: %v; it said:\n%s", failed, said.String())
 	}
 	out := &output{}
-	r.node = startNode(r.t, r.nodeArgs(), out)
+	if r.next != nil {
+		out, r.node, r.next = r.nextOut, r.next, nil
+		_ = r.letGo.Close()
+	} else {
+		r.node = startNode(r.t, r.nodeArgs(), out)
+	}
 	if err := <-done; err != nil {
 		r.t.Fatalf("restore: %v; it said:\n%s\nthe node said:\n%s", err, said.String(), out.String())
 	}
@@ -393,6 +403,13 @@ func TestARestoreUnderAPausedClientAndVolumeCreatesHandsOutNoExportedID(t *testi
 	if !within(60*time.Second, func() bool { return mounted(other) }) {
 		t.Fatalf("the client never mounted; it said:\n%s", out.String())
 	}
+	gate, letGo, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	r.letGo, r.nextOut = letGo, &output{}
+	r.next = startNode(t, r.nodeArgs(), r.nextOut, gate)
+	_ = gate.Close()
 	kept, inos := map[string][]byte{}, map[uint64]string{meta.RootInode: "the root"}
 	create := func(name string) (*os.File, uint64, error) {
 		f, err := os.OpenFile(filepath.Join(other, name), os.O_CREATE|os.O_EXCL|os.O_RDWR, 0o600)
