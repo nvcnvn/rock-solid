@@ -610,7 +610,7 @@ func (c *Client) recv(ctx *core.Context, ev *core.Event, out *ClientOutput) {
 	// ponytail: a linear scan per answer, fine while a client keeps a few dozen requests in flight;
 	// a map from ID if it keeps thousands.
 	i := slices.IndexFunc(*slots, func(s int32) bool { return c.ops[s].id == rp.ID })
-	if l := c.linkTo(ev.Peer); l != nil && (i < 0 || !c.ops[(*slots)[i]].again) && l.arrived(rp.ID, i < 0) {
+	if l := c.linkTo(ev.Peer); l != nil && (i < 0 || !c.ops[(*slots)[i]].again) && len(l.arrived(rp.ID, i < 0)) > 0 {
 		l.one = false
 	}
 	if i < 0 {
@@ -842,7 +842,7 @@ func (c *Client) send(ctx *core.Context, op *clientOp, out *ClientOutput) sendRe
 		op.asked = true
 		l.asked += int(op.n)
 	case n > 0:
-		l.add(op.id, n)
+		l.add(linkSend{id: op.id, n: n})
 	}
 	op.again, op.untaken = op.sent && !op.untaken, false
 	op.sent, op.peer, op.interval, op.last, op.at = true, to, e.Interval, ctx.Now, ctx.Now+ClientResendAfter

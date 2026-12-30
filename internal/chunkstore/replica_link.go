@@ -27,9 +27,63 @@ func (r *Replica) linkTo(peer core.NodeID) *memberLink {
 // that wait. A member may leave copies unanswered, as those it parks for a newer table, but answers each lease request at once.
 func (r *Replica) arrived(ctx *core.Context, peer core.NodeID, id core.RequestID, probe bool, out *ReplicaOutput) {
 	l := r.linkTo(peer)
-	if l.linkSends.arrived(id, probe); l.full && l.bytes <= l.room/2 && !slices.Contains(r.lost, peer) {
+	for _, s := range l.linkSends.arrived(id, probe) {
+		r.landed(ctx, s)
+	}
+	if l.full && l.bytes <= l.room/2 && !slices.Contains(r.lost, peer) {
 		l.full = false
 		r.sendWaiting(ctx, out)
+	}
+}
+
+// landed takes the end of send s, which arrived, answered or not, or was lost with its link.
+func (r *Replica) landed(ctx *core.Context, s linkSend) {
+	if i := r.sentIn(s); i >= 0 {
+		r.vers[i].landed |= 1 << s.k
+		r.release(ctx, i)
+	}
+}
+
+// sentIn is the version that send s carries a copy of, or -1.
+func (r *Replica) sentIn(s linkSend) int {
+	if s.n == 0 {
+		return -1
+	}
+	return r.versionOf(uint64(s.id & (1<<sendShift - 1)))
+}
+
+// release drops a finished version once every member's send of its buffer was answered, arrived or was lost.
+func (r *Replica) release(ctx *core.Context, i int) {
+	v := &r.vers[i]
+	if !v.done {
+		return
+	}
+	if v.out&^v.landed != 0 {
+		r.kept = true
+		return
+	}
+	if v.ordered && !v.recover && !v.logged {
+		r.unlogged = append(r.unlogged, [2]uint64{v.req, v.u.Chunk.Hash()})
+	}
+	freeBuf(ctx, v.buf)
+	r.vers = slices.Delete(r.vers, i, i+1)
+}
+
+// askArrived asks each member that a finished version's copy may still be on its way to for an answer at once, which shows that the
+// copy arrived: a member whose replica had yet to start dropped it, one whose disk hangs keeps it, and neither answers. A lease
+// request at epoch 0 is refused.
+func (r *Replica) askArrived(out *ReplicaOutput) {
+	r.kept = false
+	for i := range r.links {
+		l := &r.links[i]
+		if !slices.ContainsFunc(l.sends[l.head:], func(s linkSend) bool { i := r.sentIn(s); return i >= 0 && r.vers[i].done }) {
+			continue
+		}
+		r.kept = true
+		r.leaseID++
+		r.frame = AppendLeaseRequest(r.frame[:0], &LeaseRequest{ID: core.RequestID(r.leaseID)})
+		r.sendFrame(l.peer, out)
+		l.add(linkSend{id: core.RequestID(r.leaseID)})
 	}
 }
 
@@ -66,15 +120,23 @@ func (r *Replica) send(ctx *core.Context, v *version, k int, out *ReplicaOutput)
 	a.Msg.Len, a.Msg.Buf = uint16(copy(a.Msg.Body[:], r.frame)), v.buf
 	out.Actions = append(out.Actions, a)
 	v.out |= 1 << k
+	v.landed |= 1 << k
 	if n > 0 {
-		l.add(u.ID, n)
+		v.landed &^= 1 << k
+		l.add(linkSend{u.ID, n, k})
 	}
 	return true
 }
 
 // peerLost ends every send to the peer and has the writes it left unacknowledged sent again after ResendAfter, new writes to it waiting behind them; a base asked of it is asked of the next member.
 func (r *Replica) peerLost(ctx *core.Context, peer core.NodeID, out *ReplicaOutput) {
-	r.links = slices.DeleteFunc(r.links, func(l memberLink) bool { return l.peer == peer })
+	if i := slices.IndexFunc(r.links, func(l memberLink) bool { return l.peer == peer }); i >= 0 {
+		l := r.links[i].linkSends
+		r.links = slices.Delete(r.links, i, i+1)
+		for _, s := range l.sends[l.head:] {
+			r.landed(ctx, s)
+		}
+	}
 	r.recoverLost(ctx, peer, out)
 	for i := len(r.bases) - 1; i >= 0; i-- {
 		if r.bases[i].asked == peer {

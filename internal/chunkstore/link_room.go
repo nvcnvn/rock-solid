@@ -13,9 +13,11 @@ import (
 const LinkRoom = 12 << 20
 
 // linkSend is a message on its way by its request ID, of n bytes in its buffer, 0 for a probe: one its receiver answers at once.
+// A primary's copy names its version's member k.
 type linkSend struct {
 	id core.RequestID
 	n  int
+	k  int
 }
 
 // linkSends is what one side sent on a connection and does not know to have arrived, in order, from sends[head] on, and its bytes,
@@ -30,25 +32,26 @@ type linkSends struct {
 // fits reports whether n bytes more have room, as any do on a link with nothing else on its way.
 func (l *linkSends) fits(n int) bool { return l.bytes == 0 || l.bytes+n <= l.room }
 
-func (l *linkSends) add(id core.RequestID, n int) {
+func (l *linkSends) add(s linkSend) {
 	if l.head > 0 && len(l.sends) == cap(l.sends) {
 		l.sends, l.head = l.sends[:copy(l.sends, l.sends[l.head:])], 0
 	}
-	l.sends = append(l.sends, linkSend{id, n})
-	l.bytes += n
+	l.sends = append(l.sends, s)
+	l.bytes += s.n
 }
 
 // arrived takes the answer to send id, a probe or not: a connection keeps order, so what went before id has arrived too.
-// It reports whether id was on its way.
-func (l *linkSends) arrived(id core.RequestID, probe bool) bool {
+// It returns those and id, until the next add, or nothing if id was not on its way.
+func (l *linkSends) arrived(id core.RequestID, probe bool) []linkSend {
 	i := slices.IndexFunc(l.sends[l.head:], func(s linkSend) bool { return s.id == id && (s.n == 0) == probe })
-	for _, s := range l.sends[l.head : l.head+i+1] {
+	came := l.sends[l.head : l.head+i+1]
+	for _, s := range came {
 		l.bytes -= s.n
 	}
 	if l.head += i + 1; l.head == len(l.sends) {
 		l.sends, l.head = l.sends[:0], 0
 	}
-	return i >= 0
+	return came
 }
 
 func (l *linkSends) probing() bool {
