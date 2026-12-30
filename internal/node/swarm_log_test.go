@@ -61,8 +61,7 @@ func (p *swarmProc) logNext() {
 	if l.granted == 0 && p.step != logLock {
 		p.step = logLock
 	}
-	if l.granted != 0 && !l.letGo && p.trusted() && !slices.ContainsFunc(p.m.g.Locks(nil), func(k fsclient.Lock) bool { return k.Owner == uint64(p.client)+1 }) {
-		w.fail(fmt.Errorf("client %d holds the log's lock since %d, and the daemon of mount %d, adopted %d times, knows no lock of it", p.client, l.granted, p.m.k, p.m.adoptions))
+	if !p.lockKnown() {
 		return
 	}
 	switch p.step {
@@ -112,6 +111,43 @@ func (p *swarmProc) logNext() {
 	}
 }
 
+// lockKnown reports that the process's daemon knows the lock the process relies on, and fails the run if not.
+func (p *swarmProc) lockKnown() bool {
+	l := &p.log
+	if l.granted == 0 || l.letGo || !p.trusted() || slices.ContainsFunc(p.m.g.Locks(nil), func(k fsclient.Lock) bool { return k.Owner == uint64(p.client)+1 }) {
+		return true
+	}
+	p.w.fail(fmt.Errorf("client %d holds the lock of %s since %d, and the daemon of mount %d, adopted %d times, knows no lock of it", p.client, p.fileName(), l.granted, p.m.k, p.m.adoptions))
+	return false
+}
+
+// swarmLock is the lock of a file a job shares: the process that relies on it and the last one that did.
+type swarmLock struct {
+	holder, last *swarmProc
+}
+
+// grant takes p's lock, op, granted: no other process may rely on it.
+func (k *swarmLock) grant(p *swarmProc, op sim.Op) {
+	w, l := p.w, &p.log
+	*l, p.quick = logProc{granted: op.Complete, quick: p.quick}, false
+	if !p.trusted() {
+		l.lost = true
+		return
+	}
+	w.locks++
+	if h := k.holder; h != nil && h != p && h.trusted() {
+		w.fail(fmt.Errorf("client %d on mount %d is granted the lock of %s at %d, which client %d on mount %d holds since %d", p.client, p.m.k, p.fileName(), op.Complete, h.client, h.m.k, h.log.granted))
+		return
+	}
+	if k.last != nil && k.last.m != p.m {
+		w.handed++
+		if p.job == jobHand {
+			w.handOns++
+		}
+	}
+	k.holder, k.last = p, p
+}
+
 // trusted reports whether the process relies on its lock: no call of the hold failed, its mount held
 // one session since the grant, and no daemon died with a write of its handle.
 func (p *swarmProc) trusted() bool {
@@ -131,30 +167,14 @@ func (p *swarmProc) logTook(op sim.Op) {
 	if op.Output[0] != 0 {
 		l.lost, p.failed = true, true
 	}
-	lg.heard(p.m, p.fh, kind, op.Output[0] == 0)
+	lg.heard(p, kind, op.Output[0] == 0)
 	switch {
 	case kind == sim.FileLock && op.Input[1] == 1:
 		if op.Output[0] != 0 {
 			p.step = logLock
 			return
 		}
-		*l, p.quick = logProc{granted: op.Complete, quick: p.quick}, false
-		if !p.trusted() {
-			l.lost = true
-			return
-		}
-		w.locks++
-		if h := lg.holder; h != nil && h != p && h.trusted() {
-			w.fail(fmt.Errorf("client %d on mount %d is granted the log's lock at %d, which client %d on mount %d holds since %d", p.client, p.m.k, op.Complete, h.client, h.m.k, h.log.granted))
-			return
-		}
-		if lg.last != nil && lg.last.m != p.m {
-			w.handed++
-			if p.job == jobHand {
-				w.handOns++
-			}
-		}
-		lg.holder, lg.last = p, p
+		lg.grant(p, op)
 	case kind == sim.FileRead && p.trusted():
 		if p.p.AttrDrop() >= l.granted {
 			w.dropped++
@@ -187,51 +207,66 @@ func (p *swarmProc) logTook(op sim.Op) {
 // that its writer was told is lost, or whose writer died, may leave a hole, id 0, before a later one: the daemon that
 // died with it had placed that one behind it.
 type swarmLog struct {
-	done         []uint64
-	pend         []logRec
-	ids          uint64
-	holder, last *swarmProc
-	holes        int
+	swarmLock
+	done  []uint64
+	pend  []logRec
+	ids   uint64
+	holes int
 }
 
-// logRec is a record appended through handle fh of mount m in a hold granted at granted. The first word its writer had of it
-// stands: failed is set by a call of the handle that failed, but for a read, and synced by an fsync or a close that succeeded.
+// logRec is a record of the log, certain once its writer let go of it.
 type logRec struct {
-	id                      uint64
-	m                       *swarmMount
-	fh                      uint64
-	granted                 core.Tick
-	certain, failed, synced bool
+	id      uint64
+	certain bool
+	lockedChange
 }
 
-// lost reports whether the record may be lost for good: its writer was told so, or, with no word yet, its daemon died with
+// lockedChange is a change process by made through its handle fh in a hold granted at granted. The first word its writer had of it
+// stands: failed is set by a call of the handle that failed, but for a read, and synced by an fsync or a close that succeeded.
+type lockedChange struct {
+	by             *swarmProc
+	fh             uint64
+	granted        core.Tick
+	failed, synced bool
+}
+
+// heard takes the answer to a call of p on its file, after the change. A kernel mounted anew gives handles of the same numbers.
+func (r *lockedChange) heard(p *swarmProc, kind uint64, ok bool) {
+	switch {
+	case r.by != p || r.fh != p.fh || r.failed || r.synced:
+	case !ok:
+		r.failed = kind != sim.FileRead
+	case kind == sim.FileFsync || kind == sim.FileClose:
+		r.synced = true
+	}
+}
+
+// lost reports whether the change may be lost for good: its writer was told so, or, with no word yet, its daemon died with
 // writes of its handle or its mount left the session. One whose fsync or close succeeded is not.
-func (r *logRec) lost() bool {
-	return r.failed || !r.synced && (r.m.lost[r.fh] || r.m.left(r.granted))
+func (r *lockedChange) lost() bool {
+	return r.failed || !r.synced && (r.by.m.lost[r.fh] || r.by.m.left(r.granted))
 }
 
 func (r logRec) String() string {
-	return fmt.Sprintf("{%#x of mount %d, certain %t, lost %t}", r.id, r.m.k, r.certain, r.lost())
+	return fmt.Sprintf("{%#x of mount %d, certain %t, lost %t}", r.id, r.by.m.k, r.certain, r.lost())
+}
+
+// change is one the process makes now, holding its file's lock.
+func (p *swarmProc) change() lockedChange {
+	return lockedChange{by: p, fh: p.fh, granted: p.log.granted}
 }
 
 func (lg *swarmLog) append(p *swarmProc) uint64 {
 	lg.ids++
 	id := lg.ids<<16 | uint64(p.client)
-	lg.pend = append(lg.pend, logRec{id: id, m: p.m, fh: p.fh, granted: p.log.granted})
+	lg.pend = append(lg.pend, logRec{id: id, lockedChange: p.change()})
 	return id
 }
 
-// heard takes the answer to a call through handle fh of mount m, after the records appended through it.
-func (lg *swarmLog) heard(m *swarmMount, fh, kind uint64, ok bool) {
+// heard takes the answer to a call of p, after the records it appended.
+func (lg *swarmLog) heard(p *swarmProc, kind uint64, ok bool) {
 	for i := range lg.pend {
-		r := &lg.pend[i]
-		switch {
-		case r.m != m || r.fh != fh || r.failed || r.synced:
-		case !ok:
-			r.failed = kind != sim.FileRead
-		case kind == sim.FileFsync || kind == sim.FileClose:
-			r.synced = true
-		}
+		lg.pend[i].heard(p, kind, ok)
 	}
 }
 
@@ -271,7 +306,7 @@ func (lg *swarmLog) read(from int, data []byte, own uint64, mount int) error {
 	for _, r := range lg.pend {
 		switch {
 		case i < len(found) && found[i] == r.id:
-			if i++; len(open) == 0 && (r.certain || r.m.k != mount) {
+			if i++; len(open) == 0 && (r.certain || r.by.m.k != mount) {
 				settled = i
 			} else {
 				open = append(append(open, holes...), r)

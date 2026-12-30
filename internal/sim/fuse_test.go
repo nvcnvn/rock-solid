@@ -183,6 +183,13 @@ func (d *daemon) reply(r *fuseproto.Request) []byte {
 		out := append(make([]byte, fuseproto.OutHeaderSize), f.data[lo:min(r.Offset+uint64(r.Size), uint64(len(f.data)))]...)
 		fuseproto.PutDataReply(out, r.Unique)
 		return out
+	case fuseproto.OpFallocate:
+		clear(f.data[r.Offset : r.Offset+r.Length])
+		f.version++
+	case fuseproto.OpLink:
+		f = d.st.inos[r.OldNodeID]
+		d.st.names[string(r.Name)] = f
+		return fuseproto.AppendEntry(nil, r.Unique, &fuseproto.Entry{NodeID: f.ino, EntryValid: d.entryTTL, AttrValid: d.attrTTL, Attr: d.attr(f)})
 	case fuseproto.OpWrite:
 		if d.seen[f.ino] == f.version {
 			d.seen[f.ino]++
