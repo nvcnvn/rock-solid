@@ -89,6 +89,12 @@ func (pr *wbProc) mayEIO(op sim.Op) bool {
 	return pr.w.relied(op) || slices.ContainsFunc(pr.w.takenAt[1:], func(t core.Tick) bool { return t >= pr.openAt && t <= op.Complete })
 }
 
+// dropsAttrs reports whether op's attribute request failed EIO as node 4 resumed from a stop during op and its file's attributes were
+// dropped: the mount drops the kernel's then, and an older request's answer would have the kernel read on with old pages (Mount.Resumed).
+func (pr *wbProc) dropsAttrs(op sim.Op) bool {
+	return pr.p.AttrErrno == int32(fsclient.EIO) && pr.p.AttrDropped && slices.ContainsFunc(pr.w.woke, func(t core.Tick) bool { return t >= op.Invoke && t <= op.Complete })
+}
+
 // seeRead notes request fr if it is a READ failReads fails.
 func (w *wbRun) seeRead(fr []byte) {
 	ws := w.lossIn[binary.LittleEndian.Uint64(fr[16:])]

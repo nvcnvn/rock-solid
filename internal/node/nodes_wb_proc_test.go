@@ -147,13 +147,13 @@ func (pr *wbProc) took(op sim.Op) bool {
 
 // excused reports whether op of kind may fail as it did: a write ENOSPC while a device refused a
 // write through for space, any call EIO once the node took a new session since the handle opened,
-// a read EIO of a chunk lost unheard (#226), a read or fsync EIO beside a loss no fsync reported (lossHeld), and an fsync or close once a flush of its file failed since the handle opened or last failed.
+// a read EIO of a chunk lost unheard (#226) or whose attribute request the mount failed over a resume (dropsAttrs), a read or fsync EIO beside a loss no fsync reported (lossHeld), and an fsync or close once a flush of its file failed since the handle opened or last failed.
 func (pr *wbProc) excused(op sim.Op, kind uint64) bool {
 	w, e := pr.w, pr.p.Errno
 	if kind == sim.FileWrite && e == int32(fsclient.ENOSPC) && slices.ContainsFunc(w.noSpaceAt, func(t core.Tick) bool { return t >= op.Invoke && t <= op.Complete }) {
 		return true
 	}
-	if e == int32(fsclient.EIO) && (pr.mayEIO(op) || (kind == sim.FileRead || kind == sim.FileFsync) && w.lossHeld(pr.ino, op) || kind == sim.FileRead && w.lostUnheard(pr.ino, op.Input[1], op.Input[2])) {
+	if e == int32(fsclient.EIO) && (pr.mayEIO(op) || kind == sim.FileRead && pr.dropsAttrs(op) || (kind == sim.FileRead || kind == sim.FileFsync) && w.lossHeld(pr.ino, op) || kind == sim.FileRead && w.lostUnheard(pr.ino, op.Input[1], op.Input[2])) {
 		return true
 	}
 	since := max(pr.openAt, pr.reported)

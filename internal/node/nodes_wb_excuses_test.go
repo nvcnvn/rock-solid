@@ -5,6 +5,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/fsclient"
 	"github.com/nvcnvn/rock-solid/internal/sim"
 )
 
@@ -110,6 +111,34 @@ func TestAChunkLeftOnlyUnderAWriteTakenBackIsExcused(t *testing.T) {
 		acked := map[chunkstore.ChunkVersion]bool{{Chunk: c, Version: tc.acked}: true, {Chunk: core.ChunkID{Volume: 1, Inode: 3}, Version: over + 9}: true}
 		if got := underTakenBack(chunkstore.ChunkVersion{Chunk: c, Version: kept}, tc.wiped, tc.copies, acked); got != tc.want {
 			t.Errorf("%s: excused %v, want %v", tc.name, got, tc.want)
+		}
+	}
+}
+
+// A read fails EIO for its attribute request only if its node resumed from a stop during it (#650), and nothing else does.
+func TestAWriteBackReadFailsForItsAttributesOnlyOverAResume(t *testing.T) {
+	w := newWbRun(t, 1)
+	pr := w.procs[0]
+	pr.ino, pr.openAt = 5, 50
+	w.takenAt, w.woke = []core.Tick{1}, []core.Tick{300}
+	for _, c := range []struct {
+		name             string
+		kind             uint64
+		invoke, complete core.Tick
+		attrErrno        int32
+		dropped, want    bool
+	}{
+		{"over the resume", sim.FileRead, 100, 500, int32(fsclient.EIO), true, true},
+		{"its file's attributes kept", sim.FileRead, 100, 500, int32(fsclient.EIO), false, false},
+		{"its attributes came", sim.FileRead, 100, 500, 0, true, false},
+		{"begun after it", sim.FileRead, 301, 500, int32(fsclient.EIO), true, false},
+		{"ended before it", sim.FileRead, 100, 299, int32(fsclient.EIO), true, false},
+		{"a write", sim.FileWrite, 100, 500, int32(fsclient.EIO), true, false},
+	} {
+		pr.p.Errno, pr.p.AttrErrno, pr.p.AttrDropped = int32(fsclient.EIO), c.attrErrno, c.dropped
+		op := sim.Op{Input: [sim.OpWords]uint64{c.kind | 5<<8, 0, 4096}, Invoke: c.invoke, Complete: c.complete, Done: true}
+		if got := pr.excused(op, c.kind); got != c.want {
+			t.Errorf("%s: excused %v, want %v", c.name, got, c.want)
 		}
 	}
 }
