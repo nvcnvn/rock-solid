@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"path/filepath"
 	"slices"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -239,5 +240,33 @@ func TestUpgradeWaitsForTheNodeAWalkLeftMarked(t *testing.T) {
 	var no walkRefusal
 	if err := w.run(); !errors.As(err, &no) || len(c.restarted) != 0 || c.state.Marked != 3 {
 		t.Fatalf("%v, restarted %v, state %+v", err, c.restarted, c.state)
+	}
+}
+
+// A voter that stopped by itself still reads up, and status Healthy, for seconds: the walk stops no other node meanwhile, goes on
+// once it answers, and else stops, naming it.
+func TestUpgradeStopsNoNodeWhileAnotherIsSilent(t *testing.T) {
+	for _, reads := range []int{5, 1000} {
+		c := newUpgradeCluster(t, 1)
+		w := c.walk()
+		read, left := w.read, reads
+		w.read = func() (*ops.Status, map[uint32]uint64) {
+			st, runs := read()
+			if left > 0 {
+				left--
+				delete(runs, 4)
+			}
+			return st, runs
+		}
+		restart := w.restart
+		w.restart = func(n ops.NodeStatus) error {
+			if left > 0 {
+				t.Errorf("node %d restarted while node 4 is silent", n.Node)
+			}
+			return restart(n)
+		}
+		if err := w.run(); (reads == 5) != (err == nil) || err != nil && !strings.Contains(err.Error(), "node-4 did not answer") {
+			t.Errorf("silent for %d reads: %v, restarted %v", reads, err, c.restarted)
+		}
 	}
 }

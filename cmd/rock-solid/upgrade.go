@@ -172,6 +172,18 @@ func (w *walk) plan(st *ops.Status, done []uint32) []ops.NodeStatus {
 	return ns
 }
 
+// silent is each voter and each node the cluster map marks up that runs, a read's answers, lacks: a node that stopped reads up,
+// and status Healthy, until the leader counts it silent, node_down_after later.
+func silent(st *ops.Status, runs map[uint32]uint64) []uint32 {
+	var away []uint32
+	for _, n := range st.Nodes {
+		if _, ok := runs[n.Node]; !ok && n.Node != 0 && (n.Mark == "up" || ctlVoter(st, n.Node)) {
+			away = append(away, n.Node)
+		}
+	}
+	return away
+}
+
 // ctlVoter reports whether st names node a voter of the control-plane group.
 func ctlVoter(st *ops.Status, node uint32) bool {
 	return slices.ContainsFunc(st.Groups, func(g ops.GroupStatus) bool {
@@ -281,7 +293,7 @@ func (w *walk) run() error {
 		for end := w.now().Add(steadyWait); ; w.sleep(w.poll) {
 			st, runs = w.read()
 			left = w.plan(st, s.Done)
-			if len(left) == 0 || st.State == ops.Healthy && st.SafeToStop(left[0].Node).Safe || !w.now().Before(end) {
+			if len(left) == 0 || st.State == ops.Healthy && len(silent(st, runs)) == 0 && st.SafeToStop(left[0].Node).Safe || !w.now().Before(end) {
 				break
 			}
 		}
@@ -349,11 +361,14 @@ var errNoMark = errors.New("the control-plane leader's build keeps no mark on a 
 // a maintenance mark the settle ends.
 func (w *walk) node(st *ops.Status, runs map[uint32]uint64, n ops.NodeStatus) error {
 	was, ok := runs[n.Node]
+	away := silent(st, runs)
 	switch {
 	case st.State != ops.Healthy:
 		return fmt.Errorf("status reads %s (%s) before %s", st.Name, st.Summary, ops.NodeName(n.Node))
 	case !ok:
 		return fmt.Errorf("%s did not answer the read before its restart, so the walk could not tell its new run", ops.NodeName(n.Node))
+	case len(away) > 0:
+		return fmt.Errorf("%s did not answer the read before %s, whatever status reads; the walk stops here, and rock-solid upgrade --resume continues it", nodeNames(away), ops.NodeName(n.Node))
 	}
 	if stop := st.SafeToStop(n.Node); !stop.Safe {
 		return fmt.Errorf("%s is not safe to stop: %s; the walk stops here, and rock-solid upgrade --resume continues it", ops.NodeName(n.Node), strings.Join(stop.Reasons, "; "))
