@@ -243,7 +243,7 @@ func (v *view) groups() []GroupStatus {
 			if up && !halted && !blank {
 				live++
 			}
-			seats = append(seats, seat{vt.ID, vt.Node, up && !halted && !blank && heard(vt.ID) && (lead != nil || seen)})
+			seats = append(seats, seat{vt.ID, vt.Node, up && !halted && !blank && heard(vt.ID) && (seen || lead != nil && !v.answeredWhole(vt.Node))})
 		}
 		s.seats = [][]seat{seats}
 		switch {
@@ -508,7 +508,9 @@ func (v *view) controlGroup() GroupStatus {
 				if j := slices.IndexFunc(s.Voters, func(x Voter) bool { return x.ID == id }); j >= 0 {
 					node = s.Voters[j].Node
 				}
-				seats = append(seats, seat{id, node, up})
+				// One that restarted answers before it has a replica, or never has one, its log lost.
+				runs := !v.answeredWhole(node) || slices.ContainsFunc(s.Replicas, func(r GroupReplica) bool { return r.ID == id })
+				seats = append(seats, seat{id, node, up && runs})
 			}
 			s.seats = append(s.seats, seats)
 			h := s

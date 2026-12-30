@@ -98,7 +98,7 @@ func (st *Status) CtlVoter(node uint32) bool {
 }
 
 // Unanswered is a node that gives this collector no answer, and Clock the clock of the control-plane leader on node Leader as it
-// was first read since; Leader is 0 until one was.
+// was as the first read since ended; Leader is 0 until one was.
 type Unanswered struct {
 	Node, Leader uint32
 	Clock        core.Tick
@@ -107,6 +107,13 @@ type Unanswered struct {
 // StillUnanswered is the Unanswered of nodes, which gave no answer in reads, after last, the read before's.
 func StillUnanswered(last []Unanswered, nodes []uint32, reads []Read) []Unanswered {
 	f := newView(&Input{Reads: reads}).leaderRead()
+	// A node asked after the leader, once another address timed out say, may have stopped since the leader answered.
+	var sent, got core.Tick
+	for _, r := range reads {
+		if got = max(got, r.Got); r.Facts == f {
+			sent = r.Sent
+		}
+	}
 	var us []Unanswered
 	for _, node := range nodes {
 		u := Unanswered{Node: node}
@@ -114,7 +121,7 @@ func StillUnanswered(last []Unanswered, nodes []uint32, reads []Read) []Unanswer
 			u = last[i]
 		}
 		if f != nil && (u.Leader != f.Node.ID || f.Node.BootUs < u.Clock) {
-			u.Leader, u.Clock = f.Node.ID, f.Node.BootUs
+			u.Leader, u.Clock = f.Node.ID, f.Node.BootUs+got-sent
 		}
 		us = append(us, u)
 	}

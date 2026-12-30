@@ -24,6 +24,11 @@ func TestSafeToStopCountsNoUnreadNode(t *testing.T) {
 	c = newCluster(3)
 	c.unread = append(c.unread, 12)
 	safe(t, c.status(), 12, true)
+	c = newCluster(3)
+	k := c.node(10).Ctl
+	k.Disks = append(k.Disks, RecordedDisk{Disk: 4, Node: 2, Device: 4})
+	c.unread = append(c.unread, 2)
+	safe(t, c.status(), 1, false, "node-2 did not answer")
 }
 
 // A node that does not answer keeps status from Healthy until the control-plane leader is read to have heard from it since: a
@@ -95,4 +100,63 @@ func TestANodesSilenceIsTimedByOneLeadersClock(t *testing.T) {
 	if us = StillUnanswered(us, nil, reads(11, 30)); len(us) != 0 {
 		t.Fatalf("a node that answers is still unanswered: %+v", us)
 	}
+}
+
+// A node asked late in the first read, after a dead address timed out, may have been heard after the leader's answer and stopped
+// before its own: the leader's clock counts from that read's end.
+func TestANodeThatStoppedDuringTheFirstReadIsNotHeardSince(t *testing.T) {
+	const s = 1_000_000
+	c := newCluster(3)
+	c.unread = append(c.unread, 2)
+	read := func(clock, sent, got, age core.Tick) []Read {
+		c.node(10).Node.BootUs, c.node(10).Leader.Disks[1].HeardAgeUs = clock, age
+		reads := c.discover(admin(1), admin(2), admin(3), admin(10)).Reads()
+		for i := range reads {
+			if reads[i].Sent, reads[i].Got = sent, sent; reads[i].Facts == nil {
+				reads[i].Got = got
+			}
+		}
+		return reads
+	}
+	// Node 2 stops 3 s into the first read, which ends at 4 s; the next is at 6 s.
+	us := StillUnanswered(nil, []uint32{2}, read(100*s, 0, 4*s, s/10))
+	for _, x := range []struct {
+		age     core.Tick
+		healthy bool
+	}{{3 * s, false}, {s / 10, true}} {
+		reads := read(106*s, 6*s, 6*s, x.age)
+		st := Assess(&Input{Cluster: "homelab", At: at, Reads: reads, Unanswered: StillUnanswered(us, []uint32{2}, reads)})
+		if (st.State == Healthy) != x.healthy {
+			t.Errorf("last heard %d s before the second read: %s", x.age/s, st.Name)
+		}
+	}
+}
+
+// A node restarted within node_down_after answers again before the leader misses it: a voter with no log to vote from counts
+// for no majority, whatever the leader's last heartbeat from before says.
+func TestSafeToStopCountsNoVoterThatAnswersWithoutItsLog(t *testing.T) {
+	for name, v := range map[string]CtlVoter{"asks": {Asking: true}, "fenced": {Fenced: true}, "format failed": {FormatError: "EIO"}} {
+		c := newCluster(3)
+		c.node(12).Replicas, c.node(12).Ctl, c.node(12).CtlVoter = nil, nil, &v
+		st := c.status()
+		if s := st.SafeToStop(11); s.Safe {
+			t.Errorf("voter 12 %s: node-11 is safe to stop, status %s", name, st.Name)
+		}
+		safe(t, st, 12, true)
+	}
+}
+
+// The same for a metadata group: a storage node that restarted and leads no PG has no replica until its disk recovered.
+func TestSafeToStopCountsNoVoterWhoseDiskStillRecovers(t *testing.T) {
+	c := newCluster(3)
+	tb := &c.node(10).Ctl.Table
+	for j := range tb.Pools[0].PGs {
+		if g := &tb.Pools[0].PGs[j]; g.Members[0].Disk == 3 {
+			g.Members[0], g.Members[1] = g.Members[1], g.Members[0]
+			c.node(1).Members = append(c.node(1).Members, Member{Disk: 1, Pool: 1, PG: uint32(j), Interval: 2, Role: "primary", Active: true, State: "recovered"})
+		}
+	}
+	safe(t, c.status(), 2, true)
+	c.node(3).Replicas, c.node(3).Disks[0].State, c.node(3).Members = nil, "recovering", nil
+	safe(t, c.status(), 2, false, "metadata group 2: stopping node-2 leaves 1 of 3 voters up, no majority")
 }

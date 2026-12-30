@@ -202,8 +202,8 @@ func (n nodeAct) run(args []string, stdin io.Reader, stdout, stderr io.Writer) i
 const stopUsage = `usage: rock-solid node safe-to-stop <node> [-o text|json] [status flags]
   Answers from the facts the collector reads, with or without a leader, whether the node may stop:
   no when it holds a chunk's last clean copy, when stopping it leaves a metadata group, the
-  control-plane group included, without a majority of up voters, or when a fact either needs was not
-  read. It changes nothing. Exit codes: 0 yes, 1 no with the reasons, 64 a command line it cannot parse.`
+  control-plane group included, without a majority of up voters, when another node that should be
+  up does not answer, or when a fact it needs was not read. It changes nothing. Exit codes: 0 yes, 1 no with the reasons, 64 a command line it cannot parse.`
 
 // runSafeToStop is `rock-solid node safe-to-stop <node> [flags]`.
 func runSafeToStop(args []string, stdout, stderr io.Writer) int {
