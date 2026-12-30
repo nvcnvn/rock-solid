@@ -66,7 +66,7 @@ state    active; min_live 2, 2 members up
 primary  acting: disk 3 (node-5), the first member up
 copy                   mark         data          recovery source
 disk 3 (node-5)        up, primary  clean         yes: up, holds every kept version clean
-disk 4 (node-6)        down, copy   -             no: down, silent; recovery reads only up members and those down for a full log
+disk 4 (node-6)        down, copy   -             no: down, silent; recovery reads only up members and those down for a full log; it rejoins at its next normal heartbeat
 disk 1 (node-4)        up, copy     clean         yes: up, holds every kept version clean
 next     rebuild of 6 PGs on disk 4 (node-6) starts 2026-12-01 09:10:21 UTC unless it returns
 raw      interval 3
