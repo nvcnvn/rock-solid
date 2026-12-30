@@ -55,8 +55,6 @@ cat >../left-out <<'END'
 ^ioctl_loop05$
 # it sets a file's immutable flag, which our mounts do not offer
 ^setxattr03$
-# it checks a file on a small ext4 of its own, not on the mount, and fails there
-^swapon04$
 END
 # Not in the lists below: ltp-aiodio.part1, whose 140 tests all look up the block device as ioctl_loop05 does.
 [ $# -gt 0 ] || set -- fs fs_bind fs_perms_simple dio ltp-aiodio.part2 ltp-aiodio.part3 ltp-aiodio.part4 fcntl-locktests
