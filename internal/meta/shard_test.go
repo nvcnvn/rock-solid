@@ -41,6 +41,8 @@ type node struct {
 	// holder and grantor are its node's node-pair leases, which renewLeases renews.
 	holder  *lease.Holder
 	grantor *lease.Grantor
+	// starts counts the replica's starts, each of which draws another run ID.
+	starts uint64
 }
 
 type envelope struct {
@@ -127,7 +129,8 @@ func (c *group) start(i int) {
 	for j := range c.n {
 		cfg.Raft.Peers = append(cfg.Raft.Peers, raftshard.Peer{ID: uint64(j) + 1, Node: core.NodeID{Node: uint32(j)}})
 	}
-	r.holder, r.grantor = lease.NewHolder(lease.DefaultConfig), lease.NewGrantor(lease.DefaultConfig, uint64(i)+1, lease.Time{})
+	r.holder, r.grantor = lease.NewHolder(lease.DefaultConfig), lease.NewGrantor(lease.DefaultConfig, uint64(i)+1+r.starts*100, lease.Time{})
+	r.starts++
 	cfg.Raft.Holder, cfg.Raft.Grantor = r.holder, r.grantor
 	var err error
 	if c.late {

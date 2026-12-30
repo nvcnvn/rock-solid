@@ -374,6 +374,33 @@ func TestAVoterThatCannotReadTheRecordAnswersWithNone(t *testing.T) {
 	}
 }
 
+// Each voter's facts give the hash of its last check and the marker it took it at, which the
+// upgrade's walk compares.
+func TestReplicaFactsGiveTheLastCheck(t *testing.T) {
+	r := newNodesRun(t, 0, loopPlants{})
+	if err := r.setup(); err != nil {
+		t.Fatal(err)
+	}
+	facts := func(i int) ops.Replica {
+		id := uint32(i) + firstVoter
+		ctx := r.s.Node(id).Context()
+		var rep CtlReport
+		var f ops.Facts
+		rep.Facts(&ctx, r.vs[i].h, id, 1, &f)
+		return f.Replicas[0]
+	}
+	if !r.until(10*Interval, func() bool {
+		for i := range r.vs {
+			if k, first := facts(i), facts(0); !k.Checks || k.CheckIndex == 0 || k.CheckIndex != first.CheckIndex || k.CheckHash == 0 || k.CheckHash != first.CheckHash {
+				return false
+			}
+		}
+		return true
+	}) {
+		t.Fatalf("the voters' facts give %+v, %+v", facts(0), facts(1))
+	}
+}
+
 // A storage node down past node_down_after while every other disk drains leaves its disk's members
 // nowhere to go, and the leader's facts name the first PG placement finds no disk for.
 func TestLeaderFactsNameAPGWithNowhereToGo(t *testing.T) {

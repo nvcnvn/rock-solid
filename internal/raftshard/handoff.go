@@ -106,6 +106,44 @@ func (s *Shard) handOff(ctx *core.Context) {
 // leadership to a voter on another.
 func (s *Shard) SetMaintenance(nodes []uint32) { s.maint = append(s.maint[:0], nodes...) }
 
+// VoterRestarted reports whether a voter's node grants this replica's node leases under another run than at the last call,
+// as after its process restarted, or for the first time.
+func (s *Shard) VoterRestarted() bool {
+	found := false
+	for i := range s.cfg.Peers {
+		p := &s.cfg.Peers[i]
+		if !slices.Contains(s.conf.Voters, p.ID) {
+			continue
+		}
+		if run := s.cfg.Holder.Run(p.Node); run != p.run {
+			p.run, found = run, true
+		}
+	}
+	return found
+}
+
+// LastIndex is the index of the last entry of this replica's log, the round in flight's included.
+func (s *Shard) LastIndex() uint64 {
+	if n := len(s.rd.Entries); n > 0 {
+		return s.rd.Entries[n-1].Index
+	}
+	last, _ := s.cfg.Storage.LastIndex()
+	return last
+}
+
+// CaughtUp reports whether every other voter fortifies this leader's term and holds its log to
+// index, so an entry proposed now reaches each as an entry, not inside a snapshot, unless one falls behind again.
+func (s *Shard) CaughtUp(ctx *core.Context, index uint64) bool {
+	term, t := s.Term(), lease.Now(ctx)
+	all := true
+	s.rn.WithProgress(func(id uint64, _ raft.ProgressType, pr tracker.Progress) {
+		if id != s.cfg.ID && !pr.IsLearner {
+			all = all && pr.Match >= index && s.fortifies(s.peer(id), term, t)
+		}
+	})
+	return all
+}
+
 // moveOff has a leader whose node is in maintenance, with no transfer pending, hand its leadership
 // to the next replicating voter of its configuration's incoming half on a node that is not, and
 // whose lease it holds, so the node leads nothing once it stops; etcd-raft sends the MsgTimeoutNow

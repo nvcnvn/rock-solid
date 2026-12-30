@@ -30,6 +30,9 @@ func (s *Shard) SetCheck(index, hash uint64) {
 	s.cmp.version++
 }
 
+// Check is this replica's last check, its Index 0 while it took none since it started.
+func (s *Shard) Check() Check { return s.cmp.own }
+
 // Want has this replica, while it leads, ask each peer once a heartbeat for its check at index
 // until the peer reports one.
 func (s *Shard) Want(index uint64) { s.cmp.want = index }

@@ -31,10 +31,11 @@ const upgradeUsage = `usage: rock-solid upgrade [--restart 'command {node} {id}'
   Restarts the nodes one at a time, the control-plane leader of each read last, starting only from
   Healthy. Before each node it asks safe-to-stop and takes the node's maintenance mark, under which
   the node's Raft leaders hand their groups to voters on other nodes, and waits up to 30s for the
-  node to lead no group; it ends the mark once the node answers under a new run, and takes the next node once status reads Healthy
-  again. --restart is run once per node through sh, {node} replaced by its name (else its host) and
-  {id} by its ID; it must restart only node {id}'s process, not every node on its host, and return
-  once the new binary runs. Without it, on Kubernetes, the walk deletes the node's pod (label
+  node to lead no group; it ends the mark once the node answers under a new run, and takes the next
+  node once status reads Healthy again and the replica comparison found every voter of each metadata
+  group on the node alike. --restart is run once per node through sh, {node} replaced by its name
+  (else its host) and {id} by its ID; it must restart only node {id}'s process, not every node on its
+  host, and return once the new binary runs. Without it, on Kubernetes, the walk deletes the node's pod (label
   rock-solid.io/node), and its OnDelete DaemonSet starts it on the new spec. On Kubernetes it then
   restarts each node's client pods, the mounter and then the CSI node plugin, each once the one before
   runs again and status reads Healthy. A verified metadata export is taken before the first node.
@@ -292,7 +293,7 @@ func (w *walk) node(st *ops.Status, runs map[uint32]uint64, n ops.NodeStatus) er
 		}
 		return err
 	}
-	return w.settle(ops.NodeName(n.Node), end, func(runs map[uint32]uint64) (bool, error) {
+	if err := w.settle(ops.NodeName(n.Node), end, func(runs map[uint32]uint64) (bool, error) {
 		run, ok := runs[n.Node]
 		if !ok || run == was {
 			return false, nil
@@ -304,7 +305,108 @@ func (w *walk) node(st *ops.Status, runs map[uint32]uint64, n ops.NodeStatus) er
 			}
 		}
 		return true, nil
-	})
+	}); err != nil {
+		return err
+	}
+	return w.compared(n.Node)
+}
+
+// compared waits, for the walk's limit, until the voters of every group with a voter on node have
+// hashed their states alike at one marker, which node's new process took as a new entry, not out of
+// the log it started with: what it applied since then left the state the group's others hold. It says what it waits for.
+// A group with a voter on a build that reports no hash is named and left out.
+func (w *walk) compared(node uint32) error {
+	said := ""
+	for end := w.now().Add(w.limit); ; w.sleep(w.poll) {
+		st, _ := w.read()
+		if err := differ(st); err != nil {
+			return err
+		}
+		n := 0
+		var waits, skips []string
+		if st.Map.From != "leader" && st.Map.From != "voter" {
+			waits = append(waits, "every group (this read reached no control-plane voter, which names them)")
+		}
+		for _, g := range st.Groups {
+			if !slices.ContainsFunc(g.Voters, func(v ops.Voter) bool { return v.Node == node }) {
+				continue
+			}
+			if old := silentOn(g); len(old) > 0 {
+				skips = append(skips, fmt.Sprintf("%s (%s)", groupName(g), nodeNames(old)))
+				continue
+			}
+			n++
+			if away := unchecked(g, node); len(away) > 0 {
+				waits = append(waits, fmt.Sprintf("%s (%s)", groupName(g), nodeNames(away)))
+			}
+		}
+		if len(waits) == 0 {
+			if len(skips) > 0 {
+				fmt.Fprintf(w.out, "not compared, since a voter's build reports no hash: %s\n", strings.Join(skips, ", "))
+			}
+			if n > 0 {
+				fmt.Fprintf(w.out, "the replicas of each metadata group compared on %s agree\n", ops.NodeName(node))
+			}
+			return nil
+		}
+		why := "the replica comparison waits for these voters' hashes: " + strings.Join(waits, ", ")
+		if !w.now().Before(end) {
+			return fmt.Errorf("%s after %v: %s; the walk stops here, and rock-solid upgrade --resume continues it", ops.NodeName(node), w.limit, why)
+		}
+		if why != said {
+			said = why
+			fmt.Fprintln(w.out, why)
+		}
+	}
+}
+
+// silentOn is the nodes of g's replicas read whose build reports no check and marks at consistency_interval alone.
+func silentOn(g ops.GroupStatus) []uint32 {
+	var old []uint32
+	for _, r := range g.Replicas {
+		if !r.Checks {
+			old = append(old, r.Node)
+		}
+	}
+	return old
+}
+
+// checkOf is what st read of g's replica id's last check.
+func checkOf(g ops.GroupStatus, id uint64) ops.GroupReplica {
+	if i := slices.IndexFunc(g.Replicas, func(r ops.GroupReplica) bool { return r.ID == id }); i >= 0 {
+		return g.Replicas[i]
+	}
+	return ops.GroupReplica{}
+}
+
+// unchecked is the nodes of g's voters that have not hashed their state at the newest marker any of
+// them did, nor node's while the log it started with held that marker.
+func unchecked(g ops.GroupStatus, node uint32) []uint32 {
+	at := uint64(1)
+	for _, v := range g.Voters {
+		at = max(at, checkOf(g, v.ID).CheckIndex)
+	}
+	var away []uint32
+	for _, v := range g.Voters {
+		if k := checkOf(g, v.ID); k.CheckIndex != at || v.Node == node && k.CheckReplayed {
+			away = append(away, v.Node)
+		}
+	}
+	return away
+}
+
+// differ is an error naming the first group two of whose replicas hashed one entry's state differently.
+func differ(st *ops.Status) error {
+	for _, g := range st.Groups {
+		for i, a := range g.Replicas {
+			for _, b := range g.Replicas[:i] {
+				if a.CheckIndex == b.CheckIndex && a.CheckHash != b.CheckHash {
+					return fmt.Errorf("the replicas of %s on %s and %s differ at entry %d, so one of their releases misapplied an entry; the walk stops here: restart no other node, put the last one restarted back on its old build (\"Going back\" in the upgrade guide), and see what rock-solid status says of the group", groupName(g), ops.NodeName(b.Node), ops.NodeName(a.Node), a.CheckIndex)
+				}
+			}
+		}
+	}
+	return nil
 }
 
 // moveOffWait bounds how long the walk waits for a marked node's Raft leaders to hand their
@@ -378,11 +480,15 @@ func (w *walk) rollPod(k, app string) error {
 	return w.settle(what, w.now().Add(w.limit), func(map[uint32]uint64) (bool, error) { return w.rolled(k, app), nil })
 }
 
-// settle waits until back reports what came back, then until status reads Healthy, giving up at end.
+// settle waits until back reports what came back, then until status reads Healthy, giving up at end, or
+// at once when a group's replicas differ: the control plane replaces the one a comparison halts, after which status reads Healthy again.
 func (w *walk) settle(what string, end time.Time, back func(runs map[uint32]uint64) (bool, error)) error {
 	came := false
 	for {
 		st, runs := w.read()
+		if err := differ(st); err != nil {
+			return err
+		}
 		if !came {
 			var err error
 			if came, err = back(runs); err != nil {
@@ -464,7 +570,7 @@ func runUpgrade(args []string, stdout, stderr io.Writer) int {
 	dry := fs.Bool("dry-run", false, "print the plan and change nothing")
 	pause := fs.Bool("pause", false, "stop the running walk before its next node")
 	resume := fs.Bool("resume", false, "continue a paused or stopped walk")
-	wait := fs.Duration("wait", 30*time.Minute, "how long to wait for a node to come back and status to read Healthy")
+	wait := fs.Duration("wait", 30*time.Minute, "how long to wait for a node to come back and status to read Healthy, and then for its groups' replica comparison")
 	exportTo := fs.String("export-to", "", "the directory the export before the first node goes to")
 	ctls := fs.String("ctl", "", "the control-plane voters as node=host:port, for the export, the maintenance marks and --finalize")
 	peers := fs.String("peers", "", "the storage nodes as node=host:port of their first loop, for the export")

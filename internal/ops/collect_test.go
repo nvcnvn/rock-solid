@@ -640,6 +640,28 @@ func degraded() *cluster {
 	return c
 }
 
+// A group's replicas carry their last checks from the facts, the control plane's too.
+func TestAGroupsReplicasCarryTheirChecks(t *testing.T) {
+	c := newCluster(1)
+	n := 0
+	for _, f := range c.facts {
+		for j := range f.Replicas {
+			n++
+			f.Replicas[j].Checks, f.Replicas[j].CheckIndex, f.Replicas[j].CheckHash, f.Replicas[j].CheckReplayed = true, 9, 77, true
+		}
+	}
+	for _, g := range c.status().Groups {
+		for _, r := range g.Replicas {
+			if n--; !r.Checks || r.CheckIndex != 9 || r.CheckHash != 77 || !r.CheckReplayed {
+				t.Errorf("group %d, control plane %v: replica %+v", g.Group, g.Control, r)
+			}
+		}
+	}
+	if n != 0 {
+		t.Errorf("%d replicas of the facts are in no group", n)
+	}
+}
+
 func TestStatusGolden(t *testing.T) {
 	st := degraded().status()
 	golden(t, "status.golden", []byte(st.Text()+"\n"+st.MountsText()))

@@ -2274,6 +2274,20 @@
             "minimum": 0,
             "type": "integer"
           },
+          "check_hash": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "check_index": {
+            "minimum": 0,
+            "type": "integer"
+          },
+          "check_replayed": {
+            "type": "boolean"
+          },
+          "checks": {
+            "type": "boolean"
+          },
           "closed": {
             "type": "boolean"
           },

@@ -40,6 +40,10 @@ type upgradeCluster struct {
 	events  []string
 	clients []string
 	pending int
+	// commit is what every group committed, checked the marker its voters hashed, held what the last
+	// node restarted held as it stopped, and hashing the reads until its groups hash a marker past that.
+	commit, checked, held uint64
+	hashing               int
 	// unsafe is a node safe-to-stop answers no for: it holds a PG's last clean copy.
 	unsafe uint32
 }
@@ -52,7 +56,20 @@ func (c *upgradeCluster) walk() *walk {
 	return &walk{
 		read: func() (*ops.Status, map[uint32]uint64) {
 			c.reads++
-			st := &ops.Status{State: ops.Healthy, Name: "Healthy", Groups: []ops.GroupStatus{{Group: 1, Control: true, Leader: 7, Replicas: []ops.GroupReplica{{ID: 7, Node: c.leader}}, Voters: []ops.Voter{{ID: 7, Node: c.leader}, {ID: 8, Node: 4}}}}}
+			if c.hashing > 0 {
+				if c.hashing--; c.hashing == 0 {
+					c.commit++
+					c.checked = c.commit
+				}
+			}
+			st := &ops.Status{State: ops.Healthy, Name: "Healthy", Map: ops.MapSource{From: "leader"}, Groups: []ops.GroupStatus{{Group: 1, Control: true, Leader: 7, Voters: []ops.Voter{{ID: 7, Node: c.leader}, {ID: 8, Node: 4}}},
+				{Group: 2, Voters: []ops.Voter{{ID: 1, Node: 1}, {ID: 2, Node: 2}, {ID: 3, Node: 3}}}}}
+			for i := range st.Groups {
+				for _, v := range st.Groups[i].Voters {
+					st.Groups[i].Replicas = append(st.Groups[i].Replicas, ops.GroupReplica{ID: v.ID, Node: v.Node, Commit: c.commit, Checks: true, CheckIndex: c.checked,
+						CheckReplayed: len(c.restarted) > 0 && v.Node == c.restarted[len(c.restarted)-1] && c.checked <= c.held})
+				}
+			}
 			runs := map[uint32]uint64{}
 			for id, run := range c.runs {
 				n := ops.NodeStatus{Node: id, Read: true, Mark: "up"}
@@ -88,12 +105,16 @@ func (c *upgradeCluster) walk() *walk {
 			if !c.healthyAfter {
 				c.t.Fatalf("node %d restarted before status read Healthy with node %d back", n.Node, c.restarted[len(c.restarted)-1])
 			}
+			if c.hashing > 0 {
+				c.t.Fatalf("node %d restarted before the voters of node %d's groups hashed their states", n.Node, c.restarted[len(c.restarted)-1])
+			}
 			if want := n.Node; want <= 4 && c.marked != want || want > 4 && c.marked != 0 {
 				c.t.Fatalf("node %d restarted under the mark of node %d", n.Node, c.marked)
 			}
 			c.restarted = append(c.restarted, n.Node)
 			c.events = append(c.events, fmt.Sprintf("restart %d", n.Node))
 			c.runs[n.Node]++
+			c.held, c.hashing = c.commit, 5+c.rng.IntN(20)
 			c.down, c.degraded, c.healthyAfter = c.rng.IntN(4), c.rng.IntN(4), false
 			if c.moveTo != 0 {
 				c.leader, c.moveTo = c.moveTo, 0

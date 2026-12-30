@@ -802,8 +802,15 @@ type Replica struct {
 	HaltIndex uint64    `json:"halt_index,omitempty"`
 	HaltCause string    `json:"halt_cause,omitempty" name:"no"`
 	HaltAgeUs core.Tick `json:"halt_age_us,omitempty"`
+	// CheckIndex and CheckHash are the replica's last check since it started: the marker of the replica
+	// comparison it hashed its state at, 0 for none, and the hash; CheckReplayed is whether the log it started with held
+	// that marker. Checks is set by every build that reports them, for a replica that stopped too.
+	Checks        bool   `json:"checks,omitempty"`
+	CheckIndex    uint64 `json:"check_index,omitempty"`
+	CheckHash     uint64 `json:"check_hash,omitempty"`
+	CheckReplayed bool   `json:"check_replayed,omitempty"`
 	// Error is why a replica stopped for good, a round, its runs or its blobs failing; it reports
-	// nothing else. NamingRetries is how often its disk failed the round naming it for room.
+	// nothing else but Checks. NamingRetries is how often its disk failed the round naming it for room.
 	Error         string `json:"error,omitempty" name:"no"`
 	NamingRetries uint32 `json:"naming_retries,omitempty"`
 	// Restoring is whether a metadata restore made the group and has not loaded it whole, so that

@@ -27,8 +27,11 @@ not of older ones.
 
     It takes a metadata export and checks it, then for each node: checks it is safe to stop, marks it in
     maintenance, waits for it to hand the metadata groups it leads to other nodes (up to 30 seconds,
-    printing where each went), deletes its pod, waits until the new pod answers, ends the mark, and waits
-    for HEALTHY before the next. The control-plane leader goes last. Then, one Kubernetes node at a time, it deletes
+    printing where each went), deletes its pod, waits until the new pod answers, ends the mark, waits
+    for HEALTHY, and waits until the node's copy of each metadata group it holds matches the other
+    nodes' copies. Only then does it take the next node. A line `not compared, since a voter's build
+    reports no hash` names groups that a node still on an older build holds a copy of: they can't be
+    compared until that node is upgraded too. Expect it on the first upgrade to a build that compares. The control-plane leader goes last. Then, one Kubernetes node at a time, it deletes
     the `rs-mounter` pod and waits, then the `rs-csi-node` pod and waits.
     `--dry-run` prints the order first.
 
@@ -81,11 +84,14 @@ mount.
 ## If the walk stops
 
 It stops at a node rather than go on past a problem, and says why: status not HEALTHY, a node not safe
-to stop, or a node that did not come back within `--wait` (30 minutes). Exit code 1 means it stopped
+to stop, a node that did not come back within `--wait` (30 minutes), or copies of a metadata group that
+weren't compared within another `--wait`, naming the nodes it waits for. Exit code 1 means it stopped
 at a node, 3 paused, 4 refused before restarting anything.
 
 1. Fix what it names. If it stopped at a node that did not come back, that node is still in
    maintenance, so status can't read HEALTHY: the mark ends once the node is back.
+   If it says that two nodes' copies differ, don't resume: put that node back on the old build
+   ([Going back](#going-back)) and collect a `rock-solid support-bundle` before you try the new one again.
 2. `rock-solid upgrade --resume` continues from that node. A plain run starts over and says what the
    earlier walk did.
 

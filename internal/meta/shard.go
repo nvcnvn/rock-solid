@@ -141,6 +141,8 @@ func NewShard(cfg Config) (*Shard, error) {
 		s.cmp.budget = &CheckBudget{}
 	}
 	s.cmp.jitter = checkJitter(cfg.Raft.Seed, s.cmp.every)
+	s.cmp.held, _ = s.log.LastIndex()
+	s.cmp.heldTerm, _ = s.log.Term(s.cmp.held)
 	cfg.Raft.SnapshotData, cfg.Raft.Apply, cfg.Raft.CheckSnapshot = s.snapshotData, s.apply, CheckSnapshot
 	var err error
 	if s.raft, err = raftshard.New(cfg.Raft); err != nil {
@@ -453,7 +455,7 @@ func (s *Shard) applyEntry(e *raftpb.Entry) {
 	switch e.Data[0] {
 	case markerFormat:
 		s.state.applied = e.Index
-		s.mark(e.Index)
+		s.mark(e.Index, e.Term)
 		return
 	case verdictFormat:
 		if s.verdict(e.Index, e.Data); s.halted == 0 {

@@ -28,7 +28,14 @@ type checker struct {
 	// index is the marker of the last check; the state hashes it while hashing.
 	index   uint64
 	hashing bool
-	stepped core.Tick
+	// due is whether a voter's node restarted, as on another release, and no marker past owed applied since, owed the last
+	// index of this replica's log when it saw that, which every voter reaches before the marker, and asked the term this
+	// leader proposed that marker in. A marker at or before owed may be one the voter's log held as it stopped.
+	due         bool
+	owed, asked uint64
+	stepped     core.Tick
+	// held and heldTerm are the last entry of the log this replica started with, less those a later leader replaced.
+	held, heldTerm uint64
 	// sent are the replicas this leader proposed halting in term, sentAll whether it proposed
 	// halting every one; checks and tally are scratch.
 	term    uint64
@@ -149,13 +156,16 @@ func (s *State) checkStep(limit int) (uint64, bool, int) {
 	return c.sum.Sum64(), true, n
 }
 
-// mark starts this replica's check of its state as of the marker at index.
-func (s *Shard) mark(index uint64) {
+// mark starts this replica's check of its state as of the marker at index, an entry of term.
+func (s *Shard) mark(index, term uint64) {
 	c := &s.cmp
 	if c.plant.skipMarker {
 		return
 	}
-	c.index, c.hashing, c.at, c.done = index, true, 0, false
+	c.index, c.hashing, c.at, c.done, c.due = index, true, 0, false, c.due && index <= c.owed
+	if term > c.heldTerm {
+		c.held = min(c.held, index-1)
+	}
 	s.state.beginCheck(c.plant.hashNow)
 	s.raft.Want(index)
 }
@@ -202,8 +212,15 @@ func (s *Shard) stopCheck() {
 	s.state.endCheck()
 }
 
+// Replayed reports whether this replica's last check was at a marker the log it started with held,
+// so its process applied nothing new before it.
+func (s *Shard) Replayed() bool {
+	k := s.raft.Check()
+	return k.Index != 0 && k.Index <= s.cmp.held
+}
+
 // compare runs this replica's part in the comparison once a loop pass: a step of its check, and
-// while it leads, a marker every consistency_interval and the verdicts the checks call for.
+// while it leads, a marker every consistency_interval and once a voter's node restarted, and the verdicts the checks call for.
 func (s *Shard) compare(ctx *core.Context) {
 	c := &s.cmp
 	if s.halted != 0 {
@@ -217,6 +234,9 @@ func (s *Shard) compare(ctx *core.Context) {
 		return
 	}
 	c.stepped = ctx.Now
+	if s.raft.VoterRestarted() {
+		c.due, c.owed, c.asked = true, s.raft.LastIndex(), 0
+	}
 	if c.hashing {
 		if sum, done := c.budget.step(ctx.Now, s.state); done {
 			c.hashing = false
@@ -226,10 +246,13 @@ func (s *Shard) compare(ctx *core.Context) {
 	if s.raft.Leader() != s.id {
 		return
 	}
-	if ctx.Now-c.at >= c.every && s.raft.Propose(ctx, markerEntry, &s.out.Raft) == nil {
-		c.at = ctx.Now
+	term := s.raft.Term()
+	// An earlier leader may have replaced the end of the log owed counts.
+	c.owed = min(c.owed, s.raft.LastIndex())
+	if (ctx.Now-c.at >= c.every || c.due && c.asked != term && s.raft.CaughtUp(ctx, c.owed)) && s.raft.Propose(ctx, markerEntry, &s.out.Raft) == nil {
+		c.at, c.asked = ctx.Now, term
 	}
-	if term := s.raft.Term(); c.term != term {
+	if c.term != term {
 		c.term, c.sent, c.sentAll, c.done, c.judged = term, c.sent[:0], false, false, 0
 	}
 	if v := s.raft.CheckVersion(); c.index != 0 && !c.sentAll && !c.done && v != c.judged {

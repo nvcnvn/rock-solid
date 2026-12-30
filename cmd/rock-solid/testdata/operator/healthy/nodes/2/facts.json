@@ -6,7 +6,7 @@
   "reports_to": 0,
   "session_table_version": 0,
   "shard_map_version": 3,
-  "table_epoch": 4
+  "table_epoch": 6
  },
  "ctl": {
   "audit_log": null,
@@ -150,7 +150,7 @@
   ],
   "shard_map_version": 3,
   "table": {
-   "epoch": 4,
+   "epoch": 6,
    "pools": [
     {
      "min_live": 2,
@@ -346,9 +346,9 @@
  "links": null,
  "loop_pairs": [
   {
-   "given_left_us": 3205186,
+   "given_left_us": 3194829,
    "given_support": 1,
-   "held_left_us": 2271588,
+   "held_left_us": 2274752,
    "held_support": 1,
    "loop": 0,
    "margin_ppm": 17621,
@@ -360,9 +360,9 @@
    "widened": true
   },
   {
-   "given_left_us": 3669693,
+   "given_left_us": 3672857,
    "given_support": 1,
-   "held_left_us": 2167680,
+   "held_left_us": 2170844,
    "held_support": 1,
    "loop": 0,
    "margin_ppm": 43598,
@@ -395,7 +395,7 @@
  "mounts": null,
  "node": {
   "answer_built_us": 0,
-  "boottime_us": 22758028,
+  "boottime_us": 22754864,
   "flags": null,
   "hosts": [
    {
@@ -410,7 +410,7 @@
    }
   ],
   "id": 2,
-  "monotonic_raw_us": 22758254,
+  "monotonic_raw_us": 22755090,
   "release": 1,
   "roles": [
    "control-plane"
@@ -428,22 +428,25 @@
  },
  "replicas": [
   {
-   "applied": 11,
-   "commit": 11,
+   "applied": 14,
+   "check_hash": 14695981039346655000,
+   "check_index": 3,
+   "checks": true,
+   "commit": 14,
    "group": 7,
    "hung_after_us": 1000000,
    "id": 2,
    "leader": 3,
    "leader_changes": [
     {
-     "age_us": 12792179,
+     "age_us": 12789015,
      "leader": 3,
      "term": 1
     }
    ],
    "leader_lease": false,
    "loop": 0,
-   "slowest_round_us": 1017,
+   "slowest_round_us": 1016,
    "term": 1,
    "voters": [
     1,

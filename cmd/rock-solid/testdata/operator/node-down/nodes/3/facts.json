@@ -6,7 +6,7 @@
   "reports_to": 3,
   "session_table_version": 1,
   "shard_map_version": 3,
-  "table_epoch": 6
+  "table_epoch": 8
  },
  "ctl": {
   "audit_log": null,
@@ -60,7 +60,7 @@
     "class": "ssd",
     "device": "1536",
     "disk": 4,
-    "down_age_us": 6578,
+    "down_age_us": 93654,
     "drain": false,
     "gone": false,
     "hold": false,
@@ -150,7 +150,7 @@
   ],
   "shard_map_version": 3,
   "table": {
-   "epoch": 6,
+   "epoch": 8,
    "pools": [
     {
      "min_live": 2,
@@ -355,7 +355,7 @@
      "out": false,
      "window_us": 86400000000
     },
-    "heard_age_us": 643485,
+    "heard_age_us": 1104580,
     "mark": "up",
     "slow_in_flap_window": false,
     "stalled_in_flap_window": false
@@ -370,7 +370,7 @@
      "out": false,
      "window_us": 86400000000
     },
-    "heard_age_us": 510081,
+    "heard_age_us": 541253,
     "mark": "up",
     "slow_in_flap_window": false,
     "stalled_in_flap_window": false
@@ -385,7 +385,7 @@
      "out": false,
      "window_us": 86400000000
     },
-    "heard_age_us": 510081,
+    "heard_age_us": 541253,
     "mark": "up",
     "slow_in_flap_window": false,
     "stalled_in_flap_window": false
@@ -393,7 +393,7 @@
    {
     "cause": "silent",
     "disk": 4,
-    "down_age_us": 10733839,
+    "down_age_us": 10676944,
     "flaps": 1,
     "flicker": {
      "count": 0,
@@ -401,7 +401,7 @@
      "out": false,
      "window_us": 86400000000
     },
-    "heard_age_us": 15733840,
+    "heard_age_us": 15676945,
     "mark": "down",
     "slow_in_flap_window": false,
     "stalled_in_flap_window": false
@@ -410,12 +410,12 @@
   "evictions": null,
   "nodes": [
    {
-    "heard_age_us": 643589,
+    "heard_age_us": 1104693,
     "node": 4,
     "release": 1
    },
    {
-    "heard_age_us": 510177,
+    "heard_age_us": 541349,
     "node": 5,
     "release": 1
    }
@@ -496,12 +496,12 @@
   ],
   "pools": [
    {
-    "available_blocks": 17465,
-    "balanced_blocks": 17468,
+    "available_blocks": 17464,
+    "balanced_blocks": 17467,
     "blocked": null,
     "cannot_reprotect": false,
     "cannot_reprotect_copying_pgs": 0,
-    "capacity_blocks": 52404,
+    "capacity_blocks": 52401,
     "disks": [
      {
       "data_blocks": 0,
@@ -559,7 +559,7 @@
     "pool": 1,
     "raw_blocks": 262144,
     "ready": true,
-    "reprotectable_blocks": 13099,
+    "reprotectable_blocks": 13098,
     "stranded": false,
     "stuck": null,
     "unbalanced": false,
@@ -577,29 +577,29 @@
  "links": null,
  "loop_pairs": [
   {
-   "given_left_us": 2981581,
+   "given_left_us": 3734512,
    "given_support": 1,
-   "held_left_us": 2128672,
+   "held_left_us": 2134468,
    "held_support": 1,
    "loop": 0,
    "margin_ppm": 10000,
    "peer_loop": 0,
    "peer_node": 1,
-   "rate_bound_ppm": 981635,
+   "rate_bound_ppm": 979786,
    "shortest_round_trip_us": 103,
    "step_check_trips": 0,
    "widened": false
   },
   {
-   "given_left_us": 3370749,
+   "given_left_us": 3374691,
    "given_support": 1,
-   "held_left_us": 2128672,
+   "held_left_us": 2134468,
    "held_support": 1,
    "loop": 0,
    "margin_ppm": 10000,
    "peer_loop": 0,
    "peer_node": 2,
-   "rate_bound_ppm": 966656,
+   "rate_bound_ppm": 966782,
    "shortest_round_trip_us": 103,
    "step_check_trips": 0,
    "widened": false
@@ -626,7 +626,7 @@
  "mounts": null,
  "node": {
   "answer_built_us": 0,
-  "boottime_us": 38931431,
+  "boottime_us": 38925635,
   "flags": null,
   "hosts": [
    {
@@ -641,7 +641,7 @@
    }
   ],
   "id": 3,
-  "monotonic_raw_us": 38931657,
+  "monotonic_raw_us": 38925861,
   "release": 1,
   "roles": [
    "control-plane"
@@ -659,18 +659,21 @@
  },
  "replicas": [
   {
-   "applied": 16,
-   "commit": 16,
+   "applied": 19,
+   "check_hash": 14695981039346655000,
+   "check_index": 3,
+   "checks": true,
+   "commit": 19,
    "followers": [
     {
      "id": 1,
      "live": true,
-     "match": 16
+     "match": 19
     },
     {
      "id": 2,
      "live": true,
-     "match": 16
+     "match": 19
     }
    ],
    "group": 7,
@@ -679,7 +682,7 @@
    "leader": 3,
    "leader_changes": [
     {
-     "age_us": 28775014,
+     "age_us": 28769218,
      "leader": 3,
      "term": 1
     }

@@ -172,16 +172,15 @@ func (d *Device) Facts(ctx *core.Context, f *ops.Facts) {
 		f.Table = d.tableFacts
 	}
 	for i, a := range d.metas {
-		if a != nil && a.Err() != nil && !errors.Is(a.Err(), meta.ErrRemoved) {
+		if a != nil && !errors.Is(a.Err(), meta.ErrRemoved) && (a.Err() != nil || a.Shard() == nil && a.NamingRetries() > 0) {
 			var r *ops.Replica
 			f.Replicas, r = grow(f.Replicas)
-			*r = ops.Replica{Group: a.Group(), ID: a.ReplicaID(), Loop: d.cfg.Loop, Error: a.Err().Error(), Followers: r.Followers[:0], Voters: r.Voters[:0], Incoming: r.Incoming[:0], Outgoing: r.Outgoing[:0]}
-			continue
-		}
-		if a != nil && a.Err() == nil && a.Shard() == nil && a.NamingRetries() > 0 {
-			var r *ops.Replica
-			f.Replicas, r = grow(f.Replicas)
-			*r = ops.Replica{Group: a.Group(), ID: a.ReplicaID(), Loop: d.cfg.Loop, NamingRetries: a.NamingRetries(), Followers: r.Followers[:0], Voters: r.Voters[:0], Incoming: r.Incoming[:0], Outgoing: r.Outgoing[:0]}
+			*r = ops.Replica{Group: a.Group(), ID: a.ReplicaID(), Loop: d.cfg.Loop, Checks: true, Followers: r.Followers[:0], Voters: r.Voters[:0], Incoming: r.Incoming[:0], Outgoing: r.Outgoing[:0]}
+			if err := a.Err(); err != nil {
+				r.Error = err.Error()
+			} else {
+				r.NamingRetries = a.NamingRetries()
+			}
 			continue
 		}
 		if sh := d.running(i); sh != nil {
@@ -373,6 +372,8 @@ func replicaFacts(ctx *core.Context, sh *meta.Shard, loop uint32, halts []meta.H
 	*r = ops.Replica{Group: group, ID: id, Loop: loop, Term: st.Term, Leader: st.Lead, Commit: st.Commit, Applied: sh.State().Applied(),
 		Lease: sh.Raft().LeaseRead(ctx), HaltIndex: sh.Halted(), HaltCause: sh.HaltCause().String(), Followers: r.Followers[:0], Voters: r.Voters[:0], Incoming: r.Incoming[:0], Outgoing: r.Outgoing[:0],
 		LeaderChanges: r.LeaderChanges[:0]}
+	k := sh.Raft().Check()
+	r.Checks, r.CheckIndex, r.CheckHash, r.CheckReplayed = true, k.Index, k.Hash, sh.Replayed()
 	if on, idle := sh.Restoring(ctx.Now); on {
 		r.Restoring, r.RestoreIdleUs = true, idle
 	}

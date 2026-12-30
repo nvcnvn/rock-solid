@@ -51,6 +51,8 @@ const (
 type Peer struct {
 	ID   uint64
 	Node core.NodeID
+	// run is the run VoterRestarted last saw its node's grants under.
+	run uint64
 }
 
 // Config is one replica's settings.

@@ -423,4 +423,4 @@ included, exits 64 (`EX_USAGE`), a code no command gives for anything else ([Hea
 | `-resume` |  | continue a paused or stopped walk |
 | `-skip` |  | comma-separated node IDs the walk leaves alone |
 | `-timeout` | `3s` | how long to wait for each node |
-| `-wait` | `30m0s` | how long to wait for a node to come back and status to read Healthy |
+| `-wait` | `30m0s` | how long to wait for a node to come back and status to read Healthy, and then for its groups' replica comparison |

@@ -6,7 +6,7 @@
   "reports_to": 3,
   "session_table_version": 0,
   "shard_map_version": 3,
-  "table_epoch": 4
+  "table_epoch": 6
  },
  "ctl": {
   "audit_log": null,
@@ -150,7 +150,7 @@
   ],
   "shard_map_version": 3,
   "table": {
-   "epoch": 4,
+   "epoch": 6,
    "pools": [
     {
      "min_live": 2,
@@ -355,7 +355,7 @@
      "out": false,
      "window_us": 86400000000
     },
-    "heard_age_us": 124429,
+    "heard_age_us": 809406,
     "mark": "up",
     "slow_in_flap_window": false,
     "stalled_in_flap_window": false
@@ -370,7 +370,7 @@
      "out": false,
      "window_us": 86400000000
     },
-    "heard_age_us": 381393,
+    "heard_age_us": 378108,
     "mark": "up",
     "slow_in_flap_window": false,
     "stalled_in_flap_window": false
@@ -385,7 +385,7 @@
      "out": false,
      "window_us": 86400000000
     },
-    "heard_age_us": 381393,
+    "heard_age_us": 378108,
     "mark": "up",
     "slow_in_flap_window": false,
     "stalled_in_flap_window": false
@@ -400,7 +400,7 @@
      "out": false,
      "window_us": 86400000000
     },
-    "heard_age_us": 245615,
+    "heard_age_us": 191231,
     "mark": "up",
     "slow_in_flap_window": false,
     "stalled_in_flap_window": false
@@ -409,17 +409,17 @@
   "evictions": null,
   "nodes": [
    {
-    "heard_age_us": 124543,
+    "heard_age_us": 809510,
     "node": 4,
     "release": 1
    },
    {
-    "heard_age_us": 381498,
+    "heard_age_us": 378212,
     "node": 5,
     "release": 1
    },
    {
-    "heard_age_us": 245716,
+    "heard_age_us": 191358,
     "node": 6,
     "release": 1
    }
@@ -500,12 +500,12 @@
   ],
   "pools": [
    {
-    "available_blocks": 17465,
-    "balanced_blocks": 17468,
+    "available_blocks": 17464,
+    "balanced_blocks": 17467,
     "blocked": null,
     "cannot_reprotect": false,
     "cannot_reprotect_copying_pgs": 0,
-    "capacity_blocks": 52404,
+    "capacity_blocks": 52401,
     "disks": [
      {
       "data_blocks": 0,
@@ -563,7 +563,7 @@
     "pool": 1,
     "raw_blocks": 262144,
     "ready": true,
-    "reprotectable_blocks": 13099,
+    "reprotectable_blocks": 13098,
     "stranded": false,
     "stuck": null,
     "unbalanced": false,
@@ -581,9 +581,9 @@
  "links": null,
  "loop_pairs": [
   {
-   "given_left_us": 3174519,
+   "given_left_us": 3163761,
    "given_support": 1,
-   "held_left_us": 2616897,
+   "held_left_us": 2620182,
    "held_support": 1,
    "loop": 0,
    "margin_ppm": 10000,
@@ -595,9 +595,9 @@
    "widened": false
   },
   {
-   "given_left_us": 3316738,
+   "given_left_us": 3320023,
    "given_support": 1,
-   "held_left_us": 2616897,
+   "held_left_us": 2620182,
    "held_support": 1,
    "loop": 0,
    "margin_ppm": 10000,
@@ -630,7 +630,7 @@
  "mounts": null,
  "node": {
   "answer_built_us": 0,
-  "boottime_us": 23443206,
+  "boottime_us": 23439921,
   "flags": null,
   "hosts": [
    {
@@ -645,7 +645,7 @@
    }
   ],
   "id": 3,
-  "monotonic_raw_us": 23443432,
+  "monotonic_raw_us": 23440147,
   "release": 1,
   "roles": [
    "control-plane"
@@ -663,18 +663,21 @@
  },
  "replicas": [
   {
-   "applied": 11,
-   "commit": 11,
+   "applied": 14,
+   "check_hash": 14695981039346655000,
+   "check_index": 3,
+   "checks": true,
+   "commit": 14,
    "followers": [
     {
      "id": 1,
      "live": true,
-     "match": 11
+     "match": 14
     },
     {
      "id": 2,
      "live": true,
-     "match": 11
+     "match": 14
     }
    ],
    "group": 7,
@@ -683,7 +686,7 @@
    "leader": 3,
    "leader_changes": [
     {
-     "age_us": 13286789,
+     "age_us": 13283504,
      "leader": 3,
      "term": 1
     }

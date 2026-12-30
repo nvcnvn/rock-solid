@@ -400,6 +400,15 @@ func (h *Holder) Support(g core.NodeID) (uint64, bool) {
 	return p.support, p.gave
 }
 
+// Run is the run ID of the last grant from g, 0 before one: another after g's process restarted.
+func (h *Holder) Run(g core.NodeID) uint64 {
+	i, ok := slices.BinarySearchFunc(h.peers, g, func(x held, g core.NodeID) int { return compareNode(x.peer, g) })
+	if !ok {
+		return 0
+	}
+	return h.peers[i].run
+}
+
 // Supported reports whether the holder's lease from g runs now under g's run and support epoch, the pair a Raft follower fortified its leader under.
 func (h *Holder) Supported(g core.NodeID, run, support uint64, t Time) bool {
 	i, ok := slices.BinarySearchFunc(h.peers, g, func(x held, g core.NodeID) int { return compareNode(x.peer, g) })

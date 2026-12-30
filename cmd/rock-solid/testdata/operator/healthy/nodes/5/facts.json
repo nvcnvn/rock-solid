@@ -1,12 +1,12 @@
 {
  "cluster_map": {
-  "membership_age_us": 380144,
-  "memberships": 15,
-  "moves_to_next_voter_in_us": 7119856,
+  "membership_age_us": 376870,
+  "memberships": 13,
+  "moves_to_next_voter_in_us": 7123130,
   "reports_to": 3,
   "session_table_version": 0,
   "shard_map_version": 3,
-  "table_epoch": 4
+  "table_epoch": 6
  },
  "disks": [
   {
@@ -18,7 +18,7 @@
     "rate_blocks_per_s": 0,
     "share_percent": 100,
     "tokens_blocks": 3318,
-    "window_age_us": 10115007,
+    "window_age_us": 10062328,
     "window_freed_blocks": 0,
     "window_spent_blocks": 0
    },
@@ -71,7 +71,7 @@
    },
    "log_space": {
     "decision_room": true,
-    "durable_lsn": 3,
+    "durable_lsn": 4,
     "free_segments": 4094,
     "full": false,
     "lent_segments": 0,
@@ -86,7 +86,7 @@
    },
    "log_writes": {
     "data_blocks": 0,
-    "disk_blocks": 4
+    "disk_blocks": 5
    },
    "loop": 1,
    "member_ack_p99": null,
@@ -151,7 +151,7 @@
    "session_table_version": 0,
    "state": "open",
    "store_phase": "serving",
-   "table_epoch": 4,
+   "table_epoch": 6,
    "written_bytes_per_s": 0
   },
   {
@@ -163,7 +163,7 @@
     "rate_blocks_per_s": 0,
     "share_percent": 100,
     "tokens_blocks": 3315,
-    "window_age_us": 9379887,
+    "window_age_us": 9376611,
     "window_freed_blocks": 0,
     "window_spent_blocks": 6
    },
@@ -171,7 +171,7 @@
    "cleaner_passes_waiting": 0,
    "device": "1281",
    "disk": 2,
-   "fill_blocks": 8,
+   "fill_blocks": 9,
    "header_cache_blocks": 0,
    "health": {
     "checksum_error_age_us": 0,
@@ -216,11 +216,11 @@
    },
    "log_space": {
     "decision_room": true,
-    "durable_lsn": 17,
+    "durable_lsn": 19,
     "free_segments": 4091,
     "full": false,
     "lent_segments": 0,
-    "named_lsn": 11,
+    "named_lsn": 12,
     "naming": "",
     "newest_replay_lsn": 2,
     "persisting_missing_lists": 0,
@@ -230,8 +230,8 @@
     "stalled": false
    },
    "log_writes": {
-    "data_blocks": 10,
-    "disk_blocks": 35
+    "data_blocks": 11,
+    "disk_blocks": 38
    },
    "loop": 2,
    "member_ack_p99": null,
@@ -257,14 +257,14 @@
    "segments": {
     "free": 4091,
     "quarantined": 0,
-    "raft_blob_blocks": 5,
+    "raft_blob_blocks": 6,
     "slot": 0,
     "slots_in_use": 0,
     "slots_per_segment": 0,
     "slots_releasing": 0,
     "streams": [
      {
-      "live_blocks": 5,
+      "live_blocks": 6,
       "stream": "hot",
       "used": 3
      },
@@ -283,8 +283,8 @@
     "used_by_live_tenth": [
      2,
      0,
-     2,
-     0,
+     1,
+     1,
      0,
      0,
      0,
@@ -296,7 +296,7 @@
    "session_table_version": 0,
    "state": "open",
    "store_phase": "serving",
-   "table_epoch": 4,
+   "table_epoch": 6,
    "written_bytes_per_s": 0
   }
  ],
@@ -304,15 +304,15 @@
  "links": null,
  "loop_pairs": [
   {
-   "given_left_us": 2915790,
+   "given_left_us": 3346724,
    "given_support": 1,
-   "held_left_us": 2680063,
+   "held_left_us": 2683337,
    "held_support": 1,
    "loop": 1,
    "margin_ppm": 10000,
    "peer_loop": 1,
    "peer_node": 4,
-   "rate_bound_ppm": 967966,
+   "rate_bound_ppm": 967945,
    "shortest_round_trip_us": 103,
    "step_check_trips": 0,
    "widened": false
@@ -320,7 +320,7 @@
   {
    "given_left_us": 0,
    "given_support": 0,
-   "held_left_us": 2680063,
+   "held_left_us": 2683337,
    "held_support": 1,
    "loop": 1,
    "margin_ppm": 10000,
@@ -334,47 +334,47 @@
   {
    "given_left_us": 0,
    "given_support": 0,
-   "held_left_us": 2680062,
+   "held_left_us": 2683336,
    "held_support": 1,
    "loop": 1,
    "margin_ppm": 10000,
    "peer_loop": 1,
    "peer_node": 6,
-   "rate_bound_ppm": 992556,
+   "rate_bound_ppm": 992366,
    "shortest_round_trip_us": 103,
    "step_check_trips": 0,
    "widened": false
   },
   {
-   "given_left_us": 3988924,
+   "given_left_us": 3297174,
    "given_support": 1,
-   "held_left_us": 2679960,
+   "held_left_us": 2683234,
    "held_support": 1,
    "loop": 2,
    "margin_ppm": 10000,
    "peer_loop": 1,
    "peer_node": 4,
-   "rate_bound_ppm": 967968,
+   "rate_bound_ppm": 967485,
    "shortest_round_trip_us": 103,
    "step_check_trips": 0,
    "widened": false
   },
   {
-   "given_left_us": 3856079,
+   "given_left_us": 3934146,
    "given_support": 1,
-   "held_left_us": 2679960,
+   "held_left_us": 2683234,
    "held_support": 1,
    "loop": 2,
    "margin_ppm": 10000,
    "peer_loop": 1,
    "peer_node": 6,
-   "rate_bound_ppm": 992556,
+   "rate_bound_ppm": 991971,
    "shortest_round_trip_us": 103,
    "step_check_trips": 0,
    "widened": false
   },
   {
-   "given_left_us": 3720115,
+   "given_left_us": 3723389,
    "given_support": 1,
    "held_left_us": 0,
    "held_support": 0,
@@ -481,7 +481,7 @@
    "pg": 1,
    "pool": 1,
    "primary_writes": 0,
-   "read_lease_left_us": 2680062,
+   "read_lease_left_us": 2683336,
    "role": "primary",
    "short": 0,
    "state": "recovered",
@@ -504,7 +504,7 @@
    "pg": 3,
    "pool": 1,
    "primary_writes": 0,
-   "read_lease_left_us": 2680062,
+   "read_lease_left_us": 2683336,
    "role": "primary",
    "short": 0,
    "state": "recovered",
@@ -550,7 +550,7 @@
    "pg": 5,
    "pool": 1,
    "primary_writes": 0,
-   "read_lease_left_us": 2680062,
+   "read_lease_left_us": 2683336,
    "role": "primary",
    "short": 0,
    "state": "recovered",
@@ -573,7 +573,7 @@
    "pg": 7,
    "pool": 1,
    "primary_writes": 0,
-   "read_lease_left_us": 2680062,
+   "read_lease_left_us": 2683336,
    "role": "primary",
    "short": 0,
    "state": "recovered",
@@ -721,7 +721,7 @@
  "mounts": null,
  "node": {
   "answer_built_us": 0,
-  "boottime_us": 23380247,
+  "boottime_us": 23376973,
   "flags": null,
   "hosts": [
    {
@@ -751,7 +751,7 @@
    }
   ],
   "id": 5,
-  "monotonic_raw_us": 23380473,
+  "monotonic_raw_us": 23377199,
   "release": 1,
   "roles": [
    "storage"
@@ -769,15 +769,18 @@
  },
  "replicas": [
   {
-   "applied": 6,
-   "commit": 6,
+   "applied": 7,
+   "check_hash": 14695981039346655000,
+   "check_index": 7,
+   "checks": true,
+   "commit": 7,
    "group": 8,
    "hung_after_us": 1000000,
    "id": 2,
    "leader": 1,
    "leader_changes": [
     {
-     "age_us": 9076938,
+     "age_us": 9073664,
      "leader": 1,
      "term": 1
     }
@@ -795,7 +798,7 @@
  ],
  "schema": "rock-solid.io/facts/v1",
  "table": {
-  "epoch": 4,
+  "epoch": 6,
   "pools": [
    {
     "min_live": 2,

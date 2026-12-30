@@ -6,7 +6,7 @@
   "reports_to": 0,
   "session_table_version": 1,
   "shard_map_version": 3,
-  "table_epoch": 6
+  "table_epoch": 8
  },
  "ctl": {
   "audit_log": null,
@@ -60,7 +60,7 @@
     "class": "ssd",
     "device": "1536",
     "disk": 4,
-    "down_age_us": 6578,
+    "down_age_us": 93654,
     "drain": false,
     "gone": false,
     "hold": false,
@@ -150,7 +150,7 @@
   ],
   "shard_map_version": 3,
   "table": {
-   "epoch": 6,
+   "epoch": 8,
    "pools": [
     {
      "min_live": 2,
@@ -346,29 +346,29 @@
  "links": null,
  "loop_pairs": [
   {
-   "given_left_us": 3432617,
+   "given_left_us": 3386680,
    "given_support": 1,
-   "held_left_us": 1958181,
+   "held_left_us": 2678062,
    "held_support": 1,
    "loop": 0,
    "margin_ppm": 10000,
    "peer_loop": 0,
    "peer_node": 2,
-   "rate_bound_ppm": 985447,
+   "rate_bound_ppm": 986632,
    "shortest_round_trip_us": 100,
    "step_check_trips": 0,
    "widened": false
   },
   {
-   "given_left_us": 3250455,
+   "given_left_us": 3190347,
    "given_support": 1,
-   "held_left_us": 1898317,
+   "held_left_us": 2615874,
    "held_support": 1,
    "loop": 0,
-   "margin_ppm": 24966,
+   "margin_ppm": 25547,
    "peer_loop": 0,
    "peer_node": 3,
-   "rate_bound_ppm": 1019966,
+   "rate_bound_ppm": 1020547,
    "shortest_round_trip_us": 100,
    "step_check_trips": 0,
    "widened": true
@@ -395,7 +395,7 @@
  "mounts": null,
  "node": {
   "answer_built_us": 0,
-  "boottime_us": 40018439,
+  "boottime_us": 40382042,
   "flags": null,
   "hosts": [
    {
@@ -410,7 +410,7 @@
    }
   ],
   "id": 1,
-  "monotonic_raw_us": 38153935,
+  "monotonic_raw_us": 38128230,
   "release": 1,
   "roles": [
    "control-plane"
@@ -428,22 +428,25 @@
  },
  "replicas": [
   {
-   "applied": 16,
-   "commit": 16,
+   "applied": 19,
+   "check_hash": 14695981039346655000,
+   "check_index": 3,
+   "checks": true,
+   "commit": 19,
    "group": 7,
    "hung_after_us": 1000000,
    "id": 1,
    "leader": 3,
    "leader_changes": [
     {
-     "age_us": 29989981,
+     "age_us": 30353584,
      "leader": 3,
      "term": 1
     }
    ],
    "leader_lease": false,
    "loop": 0,
-   "slowest_round_us": 1099,
+   "slowest_round_us": 1095,
    "term": 1,
    "voters": [
     1,
