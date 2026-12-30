@@ -174,6 +174,13 @@ line is linked; this page says what to expect.
   second or more, when another program on that node opens or looks at the same file at that moment. Nothing is
   lost: read again. Without this the read could return what the file held before the pause. An `lseek` to the
   file's end can fail the same way.
+- **While a failed disk is out, reads of a file can fail with `EIO`, and writes to it wait, though enough copies are up.**
+  It takes two disks of one placement group out in turn, and a write in progress as the second failed: the disk that
+  stayed up then holds the newest acknowledged bytes only under that unfinished write, and does not serve them.
+  Nothing acknowledged is lost. It ends once the second disk is back in service, a minute after it works again, or ten
+  if it went down five times in ten minutes. `explain pg` shows the chunk as unfound meanwhile: bring the
+  disk back, and don't give the chunk up.
+  ([#514](https://github.com/nvcnvn/rock-solid/issues/514))
 - **After a node lost its session, a change that failed with `EIO` there can still appear** a moment later,
   as on an NFS soft mount, where a call that timed out can still run on the server. A program that takes the
   file's lock never sees that: once it holds the lock and has looked at the file, nothing the earlier holder
