@@ -15,7 +15,7 @@ What a file leaves out stands in that file, each with its reason. Nothing else t
 | [pjdfstest](https://github.com/pjd/pjdfstest) `85a8aea9` | POSIX system calls: about 8,800 checks of what each call returns and changes | [`scripts/suites/pjdfstest.sh`](../scripts/suites/pjdfstest.sh) | nothing; 28 checks are marked TODO by the suite itself for every Linux file system | [![suite-pjdfstest](https://github.com/nvcnvn/rock-solid/actions/workflows/suite-pjdfstest.yml/badge.svg?branch=main)](https://github.com/nvcnvn/rock-solid/actions/workflows/suite-pjdfstest.yml?query=branch%3Amain) |
 | [Connectathon, cthon04](https://github.com/linux-nfs/cthon04) `86a4501a` | What NFS clients are tested with: basic calls, builds and small programs, special cases, locks | [`scripts/suites/cthon.sh`](../scripts/suites/cthon.sh) | nothing | [![suite-cthon](https://github.com/nvcnvn/rock-solid/actions/workflows/suite-cthon.yml/badge.svg?branch=main)](https://github.com/nvcnvn/rock-solid/actions/workflows/suite-cthon.yml?query=branch%3Amain) |
 | [fsx, from xfstests](https://github.com/kdave/xfstests) `d07dca72` | Every byte read back is the byte last written, through random reads, writes, mappings, truncates and hole punches; four at once on two clients, 30 minutes | [`scripts/suites/fsx.sh`](../scripts/suites/fsx.sh) | nothing | [![suite-fsx](https://github.com/nvcnvn/rock-solid/actions/workflows/suite-fsx.yml/badge.svg?branch=main)](https://github.com/nvcnvn/rock-solid/actions/workflows/suite-fsx.yml?query=branch%3Amain) |
-| [xfstests](https://github.com/kdave/xfstests) `d07dca72` | What Linux's own file systems are tested with: all 809 generic cases, of which 217 pass, 12 are left out and 580 are skipped by xfstests itself ([below](#what-xfstests-skips)) | [`scripts/suites/xfstests.sh`](../scripts/suites/xfstests.sh) | 12 cases, listed in the file: ACLs (5), access times (2), `fallocate`'s promise of space (2), lock lists in `/proc`, overlayfs on top of a mount, and unsynced writes in the kernel's cache | [![suite-xfstests](https://github.com/nvcnvn/rock-solid/actions/workflows/suite-xfstests.yml/badge.svg?branch=main)](https://github.com/nvcnvn/rock-solid/actions/workflows/suite-xfstests.yml?query=branch%3Amain) |
+| [xfstests](https://github.com/kdave/xfstests) `d07dca72` | What Linux's own file systems are tested with: all 809 generic cases, of which 210 pass, 7 are left out and 592 are skipped by xfstests itself ([below](#what-xfstests-skips)) | [`scripts/suites/xfstests.sh`](../scripts/suites/xfstests.sh) | 7 cases, listed in the file: access times (2), `fallocate`'s promise of space (2), lock lists in `/proc`, overlayfs on top of a mount, and unsynced writes in the kernel's cache | [![suite-xfstests](https://github.com/nvcnvn/rock-solid/actions/workflows/suite-xfstests.yml/badge.svg?branch=main)](https://github.com/nvcnvn/rock-solid/actions/workflows/suite-xfstests.yml?query=branch%3Amain) |
 
 Two more workflows show what those results are worth:
 
@@ -28,17 +28,17 @@ Two more workflows show what those results are worth:
 
 ### What xfstests skips
 
-xfstests skips a case when the file system under test lacks what the case needs, and prints the reason. Of the 580:
+xfstests skips a case when the file system under test lacks what the case needs, and prints the reason. Of the 592:
 
 - 189 need two files that share their blocks (`reflink`, deduplication).
 - 102 need a block device, which a network file system does not have.
 - The rest need disk quotas, encryption, a forced shutdown, a file system made at a given size, swap files, and
-  smaller groups. A few are features we lack: `renameat2`'s flags
+  smaller groups. A few are features we lack: POSIX ACLs, `renameat2`'s flags
   ([#657](https://github.com/nvcnvn/rock-solid/issues/657)), `O_TMPFILE`, and `fallocate` calls that insert or remove a range.
 
 On the kernel's NFS server, on the same kind of machine, xfstests skips 599 of the 809, 203 pass and 7 fail
 (generic/020, 221, 258, 309, 486, 634 and 728). One run there hung in generic/795, which had passed in another. Of our
-12, NFS passes 213, 504, 701 and 798 and skips the other eight.
+7, NFS passes 213, 504, 701 and 798 and skips the other three.
 
 rock-solid mounts with `nosuid` and `nodev`. The file lifts both for this suite, whose cases expect Linux's defaults,
 except where a case asks for them.

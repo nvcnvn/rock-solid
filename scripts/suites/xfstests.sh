@@ -73,13 +73,8 @@ EOF
 # (c) Left out: the cases below, each with its reason. A case xfstests itself skips, as one that needs a block device,
 # it lists as "Not run" with its own reason.
 cat >left-out <<EOF
-generic/003 # reads do not update a file's access time: issue 654
+generic/003 # reads do not move a file's access time, by decision: docs/operator/concepts/guarantees.md
 generic/192 # the same
-generic/099 # setfacl is accepted and its ACLs are not applied: issue 655
-generic/319 # the same
-generic/375 # the same
-generic/444 # the same
-generic/697 # the same
 generic/213 # fallocate reserves no space: issue 208
 generic/701 # the same
 generic/504 # /proc/locks does not list a lock the daemon keeps: issue 656
