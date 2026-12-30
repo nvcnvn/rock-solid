@@ -452,6 +452,45 @@ func TestAWriteHeldUnderAFencedSessionIsNotSentUnderTheNext(t *testing.T) {
 	}
 }
 
+// The chunk client holds a write back, as no table names a primary yet, and the lease lapses before one does: the write goes when
+// the lease runs again, and never if the session was fenced.
+func TestAWriteTheChunkClientHeldPastTheLeaseWaitsForTheNext(t *testing.T) {
+	for _, session := range []uint64{7, 8} {
+		ctx := core.Context{Now: 1, Pool: sim.NewPool(64<<20, 1<<16)}
+		g := NewMount(Config{Volume: vol, Pool: 1, Mount: 1, SlotLimit: 1 << 20}, 1)
+		var out MountOutput
+		sent := func() (n int) {
+			for _, a := range out.Actions {
+				frame, _ := chunkstore.Frame(ctx.Pool, &a.Msg)
+				if kind, err := chunkstore.Peek(frame); a.Kind == core.ActNetSend && err == nil && kind == chunkstore.KindWrite {
+					n++
+				}
+			}
+			out.Reset()
+			return n
+		}
+		g.SetSession(&ctx, 7, meta.SessionLease, &out)
+		g.SetMembership(&ctx, nil, []meta.DiskAddr{{Disk: 1, At: devAt(0)}, {Disk: 2, At: devAt(1)}, {Disk: 3, At: devAt(2)}}, &out)
+		g.chunk(&ctx, &ChunkCall{File: g.m.file(5), Data: words(1, 0, 64)})
+		ctx.Now += meta.SessionLease
+		tbl := runTable()
+		g.SetTable(&ctx, &tbl, nil, &out)
+		g.SetSession(&ctx, 7, 0, &out)
+		if n := sent(); n != 0 || g.cl.Pending() != 1 {
+			t.Fatalf("with no lease left the write went %d times and %d wait, want 0 and 1", n, g.cl.Pending())
+		}
+		ctx.Now++
+		g.SetSession(&ctx, session, meta.SessionLease, &out)
+		want := 1
+		if session != 7 {
+			want = 0
+		}
+		if n := sent(); n != want || g.cl.Pending() != want {
+			t.Fatalf("under session %d the write went %d times and %d wait, want %d", session, n, g.cl.Pending(), want)
+		}
+	}
+}
+
 // A take fails each Txn held while the lease lapsed once, after the machine holds the new session,
 // and holds what their failures ask again until the new lease runs: a failed inode reservation
 // that a blocked CREATE asks again for is no longer held onto the list being failed, which looped
