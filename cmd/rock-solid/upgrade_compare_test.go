@@ -108,7 +108,7 @@ func TestUpgradeStopsWhereReplicasDiffer(t *testing.T) {
 	bad := checkedStatus(120, [2]uint64{110, 7}, [2]uint64{110, 8}, [2]uint64{110, 7})
 	good := checkedStatus(120, [2]uint64{130, 7}, [2]uint64{130, 7}, [2]uint64{130, 7})
 	want := "group 12 on node-1 and node-2 differ at entry 110"
-	if _, took, err := comparedOver(2, bad, good); err == nil || took != 0 || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "Going back") {
+	if _, took, err := comparedOver(2, bad, good); err == nil || took != 0 || !strings.Contains(err.Error(), want) || !strings.Contains(err.Error(), "follow \"Two copies differ\" in the upgrade guide") {
 		t.Fatalf("%v after %v", err, took)
 	}
 	c := newUpgradeCluster(t, 1)
