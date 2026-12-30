@@ -843,3 +843,34 @@ func pendingHolds(s *Store, c PoolChunk, b uint16, v uint64) bool {
 	}
 	return false
 }
+
+// The primary sends 1.1 to disk 2 on a new connection and only then takes the PeerLost of the one before, which ends that send for it. Disk 2's answer comes before the primary sends 1.1 again, or after: the write is acknowledged, both disks hold it, and no buffer is left out.
+func TestAnAnswerToASendAnOlderLinksLossEndedDoesNoHarm(t *testing.T) {
+	for name, late := range map[string]core.Tick{"before the next send": 0, "after the next send": 2 * ResendAfter} {
+		t.Run(name, func(t *testing.T) {
+			c := newRCluster(t, rtable(4, 2))
+			ch := chunkIn(pg0, 4, 0)
+			c.s.Queue(0, 1, late)
+			data := bytes.Repeat([]byte{7}, core.BlockSize)
+			w := c.write(pg0, ch, 0, data)
+			for (len(c.reps[0].vers) == 0 || c.reps[0].vers[0].out&1 == 0) && c.step() {
+			}
+			c.s.Node(0).Feed(c.loops[0], core.Event{Kind: core.EvPeerLost, Peer: c.loops[1]})
+			c.settle()
+			if rp := c.reply(w); rp.Status != StatusOK {
+				t.Fatalf("the write was answered %+v", rp)
+			}
+			for d := range 2 {
+				if !bytes.Equal(c.diskBlock(d, ch, 0), data) {
+					t.Errorf("disk %d does not hold the write", d+1)
+				}
+			}
+			if n := len(c.reps[0].vers); n != 0 {
+				t.Errorf("the primary still keeps %d writes", n)
+			}
+			if err := c.s.DriverContract(); err != nil {
+				t.Error(err)
+			}
+		})
+	}
+}
