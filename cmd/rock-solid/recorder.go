@@ -166,6 +166,7 @@ func steady(doc, last []byte) []byte {
 		d.ReadPerSec, d.WrittenPerSec = 0, 0
 		s := &d.Space
 		s.DurableLSN, s.NamedLSN, s.FloorLSN, s.NewestReplayLSN = 0, 0, 0, 0
+		s.StalledUs = stuckAge(w.Space.StalledUs, s.StalledUs)
 		s.Queued = uint32(stickBand(uint64(w.Space.Queued), uint64(s.Queued)))
 		h := &d.Health
 		h.IOErrorAgeUs, h.ChecksumErrorAgeUs, h.WrittenBytes, h.WrittenDayBytes, h.RecoveryRate, h.SMARTAgeUs = 0, 0, 0, 0, 0, 0
@@ -237,6 +238,9 @@ func steady(doc, last []byte) []byte {
 		for i := range f.Leader.Pools {
 			p, w := &f.Leader.Pools[i], at(wasPools, i)
 			of := func(v uint64) uint64 { return sixteenths(v, p.Capacity) }
+			for j := range p.UnheardFrom {
+				p.UnheardFrom[j].RenewedAgeUs = min(p.UnheardFrom[j].RenewedAgeUs, 1)
+			}
 			p.Held, p.Available = stick(w.Held, p.Held, p.Capacity/64, of), stick(w.Available, p.Available, p.Capacity/64, of)
 		}
 	}

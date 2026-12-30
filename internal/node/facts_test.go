@@ -263,6 +263,14 @@ func TestLeaderFactsAllocateNothing(t *testing.T) {
 		t.Fatal("no session")
 	}
 	sess := c.SessionTable().Sessions[0].ID
+	n := len(c.SessionTable().Sessions)
+	for i := range uint64(2 * ops.MaxMountLines) {
+		c.SessionTable().Sessions = append(c.SessionTable().Sessions, meta.SessionEntry{ID: 1<<40 + i, Node: 9})
+	}
+	if fill(); f.Leader.Pools[0].UnheardMounts < 2*ops.MaxMountLines || len(f.Leader.Pools[0].UnheardFrom) != ops.MaxMountLines {
+		t.Errorf("%d mounts not heard from, %d named", f.Leader.Pools[0].UnheardMounts, len(f.Leader.Pools[0].UnheardFrom))
+	}
+	c.SessionTable().Sessions = c.SessionTable().Sessions[:n]
 	if err := c.Evict(sess, 3, 1); !errors.Is(err, meta.ErrBarred) {
 		t.Fatalf("an eviction asked at the leader's start: %v", err)
 	}

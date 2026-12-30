@@ -192,7 +192,7 @@ func PoolFigures(ps *PoolState, pool uint32, f *chunkstore.Figures, c *chunkstor
 	*ps = PoolState{Pool: pool, Ready: true, Full: c.Full, NearFull: c.NearFull, Stuck: append(ps.Stuck[:0], c.Stuck...),
 		Capacity: f.Capacity, Held: f.Held, Available: f.Available, Balanced: f.Balanced, Reprotectable: f.Reprotectable,
 		Stranded: c.Stranded, Unbalanced: c.Unbalanced, CannotReprotect: c.CannotReprotect, ReprotectCopying: uint32(c.Copying), Blocked: blocked,
-		Unsized: ps.Unsized[:0], Disks: ps.Disks[:0], Domains: ps.Domains[:0], Stalls: ps.Stalls[:0]}
+		Unsized: ps.Unsized[:0], Disks: ps.Disks[:0], Domains: ps.Domains[:0], Stalls: ps.Stalls[:0], UnheardFrom: ps.UnheardFrom[:0]}
 	for _, d := range f.Disks {
 		ps.Raw += d.Blocks
 		if ps.WriteLimit == 0 || d.Percent < ps.WriteLimit {
@@ -465,7 +465,7 @@ func (v *view) ruleItems(st *Status) {
 				st.Now = append(st.Now, item(id, fmt.Sprintf("pool %d %s", p.Pool, what), fmt.Sprintf("rock-solid explain pool %d", p.Pool)))
 			}
 		}
-		cond(p.WritesWait, "writes_wait", p.writesWaitText())
+		cond(p.WritesWait, "writes_wait", p.writesWaitText()+st.unheardNames(&p))
 		cond(p.NearFull, "near_full", nearFullWhat)
 		if pgs, _, _ := st.stuckOf(p.Pool, "stuck"); len(pgs) > 0 {
 			cond(true, "stuck", stuckWhat(pgs))
@@ -497,6 +497,29 @@ const (
 // writesWaitText says of a pool, after its number, what its writes wait for.
 func (p *PoolState) writesWaitText() string {
 	return "has room; its writes wait for " + count(int(p.UnheardMounts), "mount") + " the control plane has not heard from yet"
+}
+
+// unheardNames names the first three of p's mounts not heard from, after a colon, "" when its leader does not name them.
+func (st *Status) unheardNames(p *PoolState) string {
+	var names []string
+	for _, u := range p.UnheardFrom[:min(len(p.UnheardFrom), 3)] {
+		names = append(names, st.unheardName(&u))
+	}
+	if len(names) == 0 {
+		return ""
+	}
+	if n := int(p.UnheardMounts) - len(names); n > 0 {
+		names = append(names, fmt.Sprintf("%d more", n))
+	}
+	return ": " + strings.Join(names, ", ")
+}
+
+// unheardName names u by its mount as the status has it, else by its node.
+func (st *Status) unheardName(u *UnheardMount) string {
+	if i := slices.IndexFunc(st.Mounts, func(m MountStatus) bool { return m.Session == u.Session }); i >= 0 && st.Mounts[i].Volume != 0 {
+		return mountName(st.Mounts[i]) + " on " + mountNode(st.Mounts[i])
+	}
+	return fmt.Sprintf("session %d on %s", u.Session, NodeName(u.Node))
 }
 
 func stuckWhat(pgs []uint32) string {

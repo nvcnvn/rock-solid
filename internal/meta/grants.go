@@ -144,6 +144,20 @@ func (c *Control) Unheard(id core.PoolID) (mounts int, blocks uint64) {
 	return mounts, blocks
 }
 
+// EachUnheard calls f with each session Unheard counts about pool id, and when this leader last renewed it, 0 for never.
+func (c *Control) EachUnheard(id core.PoolID, f func(s *SessionEntry, renewed core.Tick)) {
+	c.each(id, func(s *SessionEntry, e *grantEntry) {
+		if c.assumed(s, e) == 0 {
+			return
+		}
+		at := core.Tick(0)
+		if i, ok := slices.BinarySearchFunc(c.timers, s.ID, func(x sessTimer, id uint64) int { return cmp.Compare(x.id, id) }); ok && c.timers[i].inc != 0 {
+			at = c.timers[i].at.Boot
+		}
+		f(s, at)
+	})
+}
+
 // WritesWait reports whether pool id, as of the last Step, had room but for the unheard part of its
 // grants, and some of it is left: writes that add data to a disk at its limit are sent again until those
 // mounts are heard from.

@@ -2161,6 +2161,26 @@
             "minimum": 0,
             "type": "integer"
           },
+          "unheard_from": {
+            "items": {
+              "properties": {
+                "node": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "renewed_age_us": {
+                  "minimum": 0,
+                  "type": "integer"
+                },
+                "session": {
+                  "minimum": 0,
+                  "type": "integer"
+                }
+              },
+              "type": "object"
+            },
+            "type": "array"
+          },
           "unheard_mounts": {
             "minimum": 0,
             "type": "integer"

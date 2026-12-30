@@ -222,6 +222,17 @@ func TestRecorderFactsSteadyLeavesOutAHealthyDisksWorkAges(t *testing.T) {
 			t.Errorf("a busy healthy disk a minute later reads %s in its steady form, the one written %s", k, written)
 		}
 	}
+	stalled := func(us core.Tick) []byte {
+		b, err := json.Marshal(ops.Facts{Disks: []ops.Disk{{Blocks: 1600, Space: ops.LogSpace{Stalled: true, StalledUs: us}}},
+			Leader: &ops.Leader{Pools: []ops.PoolState{{Pool: 1, UnheardFrom: []ops.UnheardMount{{Session: 5, RenewedAgeUs: us}}}}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		return b
+	}
+	if w := steady(stalled(200_000), nil); !bytes.Equal(steady(stalled(9_000_000), w), w) {
+		t.Error("a log's short wait for room, or a mount's renewal age, writes a document each minute")
+	}
 	if k := steady(doc(2*ops.StuckWork, 0), written); bytes.Equal(k, written) {
 		t.Errorf("a merge stuck two minutes reads as the healthy disk's steady form %s", k)
 	}
