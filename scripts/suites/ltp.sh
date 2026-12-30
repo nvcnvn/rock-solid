@@ -51,15 +51,19 @@ cat >../left-out <<'END'
 ^renameat20[12]$
 # expects epoll to refuse a regular file, which Linux does not do on any FUSE mount
 ^epoll_ctl06$
-# they look up the block device under a file of the mount, which a network file system does not have, and stop there; AD are the 140
-# tests of the list ltp-aiodio.part1, one program with other sizes
+# it looks up the block device under a file of the mount, which a network file system does not have, and stops there
 ^ioctl_loop05$
-^AD[0-9]+$
+# it sets a file's immutable flag, which our mounts do not offer
+^setxattr03$
+# it checks a file on a small ext4 of its own, not on the mount, and fails there
+^swapon04$
 END
-[ $# -gt 0 ] || set -- fs fs_bind fs_perms_simple dio ltp-aiodio.part1 ltp-aiodio.part2 ltp-aiodio.part3 ltp-aiodio.part4 fcntl-locktests
+# Not in the lists below: ltp-aiodio.part1, whose 140 tests all look up the block device as ioctl_loop05 does.
+[ $# -gt 0 ] || set -- fs fs_bind fs_perms_simple dio ltp-aiodio.part2 ltp-aiodio.part3 ltp-aiodio.part4 fcntl-locktests
 cd ../ltp
 sudo mkdir -m 777 /mnt/rs/ltp
-sudo env LTPROOT="$PWD" TMPDIR=/mnt/rs/ltp ./kirk --no-colors --suite-timeout 18000 --skip-file ../left-out --json-report ../report.json --run-suite "$@"
+# Some tests format a small disk of their own, once for every file system Linux has; ext4 alone will do, as they test Linux's.
+sudo env LTPROOT="$PWD" TMPDIR=/mnt/rs/ltp LTP_SINGLE_FS_TYPE=ext4 ./kirk --no-colors --suite-timeout 18000 --skip-file ../left-out --json-report ../report.json --run-suite "$@"
 
 # kirk exits with success whatever the tests said, so its report decides.
 jq .stats ../report.json
