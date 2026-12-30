@@ -392,6 +392,7 @@ type Machine struct {
 	lostFiles      uint64
 	forgotten      uint64
 	forgottenCalls uint64
+	failures       [causes]failures
 	// gone is set once the kernel ended the mount's connection (Gone).
 	gone bool
 	// leftLocks are the locks owners took under a session the mount has left: the fence freed
@@ -511,6 +512,7 @@ type op struct {
 	flush, granting, sized bool
 	flushed                uint64
 	flushErr               fuseproto.Errno
+	cause                  cause
 	look                   look
 	clear                  clearing
 	// lmode is the mode a lock request gives the session's key, under lsess; intr is set once the
@@ -615,7 +617,7 @@ func (m *Machine) fail(o *op, errno fuseproto.Errno, out *Output) {
 		m.toUndo(o)
 	}
 	if m.fenced(&o.req) {
-		errno = EIO
+		errno, o.cause = EIO, causeSession
 		m.refusedSync(o)
 	} else if m.unsure(o) {
 		m.probe(o, errno, out)
@@ -627,6 +629,7 @@ func (m *Machine) fail(o *op, errno fuseproto.Errno, out *Output) {
 	}
 	if o.req.Unique != 0 {
 		m.synced(o, trace.FileUnsynced)
+		m.countFailure(o, errno)
 		out.Replies = fuseproto.AppendError(out.Replies, o.req.Unique, errno)
 	} else if ownCommit(o) {
 		if !o.quits && !m.plant.releaseForgetsLoss {
@@ -694,6 +697,8 @@ func (m *Machine) empty(o *op, out *Output) {
 			m.toUndo(o)
 		}
 		m.synced(o, trace.FileUnsynced)
+		o.cause = causeLost
+		m.countFailure(o, o.lost)
 		out.Replies = fuseproto.AppendError(out.Replies, o.req.Unique, o.lost)
 	default:
 		m.synced(o, trace.FileSynced)
@@ -764,7 +769,7 @@ func (m *Machine) Request(ctx *core.Context, now int64, r *fuseproto.Request, ou
 		h.odirect, m.changed = direct, m.changed || h.odirect != direct
 	}
 	if m.fenced(r) || len(m.leftLocks) > 0 && changes(r) {
-		m.fail(o, EIO, out)
+		m.failFor(o, causeSession, EIO, out)
 		return
 	}
 	if r.Opcode == fuseproto.OpRead || r.Opcode == fuseproto.OpWrite {
@@ -838,7 +843,7 @@ func (m *Machine) ReadFailed(ctx *core.Context, token uint64, out *Output) {
 	}
 	delete(m.waits, token)
 	w.o.pending--
-	w.o.errno = EIO
+	w.o.errno, w.o.cause = EIO, causeMeta
 	ino, dir := attrWait(w.o)
 	m.run(w.o, out)
 	if ino != 0 {

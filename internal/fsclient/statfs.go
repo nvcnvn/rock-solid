@@ -198,7 +198,7 @@ func (m *Machine) fits(o *op, n *node, end uint64, data []byte, out *Output) boo
 		m.fail(o, ENOSPC, out)
 		return false
 	default:
-		m.fail(o, EIO, out)
+		m.failFor(o, causeMeta, EIO, out)
 		return false
 	}
 	if data != nil {
@@ -227,7 +227,7 @@ func (m *Machine) statfs(o *op, out *Output) {
 			return
 		}
 		if !m.use.summed {
-			m.fail(o, EIO, out)
+			m.failFor(o, causeMeta, EIO, out)
 			return
 		}
 		used := m.use.used + m.use.grown

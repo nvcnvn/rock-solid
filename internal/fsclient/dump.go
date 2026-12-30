@@ -426,6 +426,7 @@ func (g *Mount) Fact(now core.Tick, f *ops.Mount) {
 		}
 		g.m.fact(now, f)
 	}
+	g.failureFacts(now, f)
 	g.roll(now)
 	f.Answered, f.AnsweredPerSec, f.RateKnown = g.answered, g.perSec, g.rateKnown
 	for i, c := range g.lat.Hist {

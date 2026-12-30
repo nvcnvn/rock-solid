@@ -86,7 +86,7 @@ func (m *Machine) clearDone(o *op, d *chunkstore.Completion, out *Output) {
 	case c.punching && d.Status == chunkstore.StatusMismatch:
 		c.late = true
 	case d.Status != chunkstore.StatusOK:
-		o.errno = errnoOf(d.Status)
+		o.errno, o.cause = errnoOf(d.Status), causeOf(d.Status)
 	case !c.punching && d.Version != 0:
 		c.found = append(c.found, chunkstore.ChunkVersion{Chunk: core.ChunkID{Index: uint32(d.Off / core.ChunkSize)}, Version: d.Version})
 	}

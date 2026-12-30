@@ -146,7 +146,7 @@ func (m *Machine) showable(o *op, ino uint64, out *Output) bool {
 // of a fenced handle had the mount forget the file meanwhile, as a successor never counted the kernel's lookups.
 func (m *Machine) tookShown(o *op, out *Output) bool {
 	if o.errno != 0 {
-		o.errno, o.got[0] = 0, got{}
+		o.errno, o.cause, o.got[0] = 0, causeOther, got{}
 	} else if !m.current(o, out) {
 		return false
 	} else if _, ok := m.took(o, o.left); ok {
@@ -453,12 +453,12 @@ func (m *Machine) resolved(o *op, child, mode uint64, out *Output) {
 func (m *Machine) getattr(o *op, out *Output) {
 	ino := o.req.NodeID
 	if n := m.nodes[ino]; n != nil && revalidation(&o.req, ino) && o.req.Unique&^fuseproto.UniqueResend <= n.attrLost {
-		m.fail(o, EIO, out)
+		m.failFor(o, causeSuspend, EIO, out)
 		return
 	}
 	if revalidation(&o.req, ino) {
 		if e := m.sizeless(ino, o.req.Fh); e != 0 {
-			m.fail(o, e, out)
+			m.failFor(o, causeLost, e, out)
 			return
 		}
 	}
@@ -564,7 +564,7 @@ func (m *Machine) open(o *op, out *Output) {
 // the mount has since left fails EIO, as its handle would.
 func (m *Machine) handOut(o *op, n *node, ino uint64, create bool, out *Output) {
 	if o.session != m.cfg.Session && !m.plant.handOutStale {
-		m.fail(o, EIO, out)
+		m.failFor(o, causeSession, EIO, out)
 		return
 	}
 	if n.sess != m.cfg.Session {
@@ -885,16 +885,19 @@ func (g *Mount) attrRequest(frame []byte, ino uint64) bool {
 // handles carry to a successor (Handle.AttrLost), written before the drop. A stat's is answered, as
 // its caller gets the answer either way. The caller reads the kernel's queue dry first, so that
 // every request the kernel sent before the drop is in hand.
-func (g *Mount) Resumed(out *MountOutput) {
+func (g *Mount) Resumed(ctx *core.Context, out *MountOutput) {
+	if g.slept.Known {
+		g.resume = g.since(ctx)
+	}
 	if g.m == nil || g.plant.keepOnResume {
 		return
 	}
-	g.dropFiles(out)
+	g.resume.files = g.dropFiles(out)
 }
 
 // dropFiles drops, as Resumed says, the kernel's attributes of each file the mount gave a handle
 // of, a fenced handle's too, as the kernel serves its pages all the same.
-func (g *Mount) dropFiles(out *MountOutput) {
+func (g *Mount) dropFiles(out *MountOutput) (files uint32) {
 	g.woke = true
 	seen := make(map[uint64]bool, len(g.m.files))
 	for _, fh := range g.m.files {
@@ -908,6 +911,7 @@ func (g *Mount) dropFiles(out *MountOutput) {
 		}
 		out.Replies = fuseproto.AppendInvalInode(out.Replies, ino, -1, 0)
 		g.m.changed = true
+		files++
 		var lost uint64
 		for _, o := range g.m.ops {
 			lost = max(lost, lostUnique(&o.req, ino))
@@ -923,6 +927,7 @@ func (g *Mount) dropFiles(out *MountOutput) {
 			n.attrLost = max(n.attrLost, lost)
 		}
 	}
+	return files
 }
 
 // sleepStep is the least gain of the host's time slept that moves Sleep without a drop: a real

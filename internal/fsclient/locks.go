@@ -448,7 +448,7 @@ func (m *Machine) setlk(o *op, out *Output) {
 		m.scanLocks(o, false, out)
 	case 1:
 		if o.lsess != m.cfg.Session {
-			m.fail(o, EIO, out)
+			m.failFor(o, causeSession, EIO, out)
 			return
 		}
 		hs := m.holders(o)
@@ -520,7 +520,7 @@ func (m *Machine) setlk(o *op, out *Output) {
 		case errors.Is(err, meta.ErrLocked):
 			m.poll(o, fl, out)
 		case err != nil:
-			m.fail(o, EIO, out)
+			m.failFor(o, causeOfMeta(err), EIO, out)
 		default:
 			o.step, fl.unsure = 2, true
 			if o.lmode == 0 {
@@ -530,7 +530,7 @@ func (m *Machine) setlk(o *op, out *Output) {
 		}
 	case -1:
 		if o.lsess != m.cfg.Session {
-			m.fail(o, EIO, out)
+			m.failFor(o, causeSession, EIO, out)
 			return
 		}
 		if _, need := fl.after(o.req.LockOwner, &o.req); o.lmode < need {

@@ -110,6 +110,11 @@ type Mount struct {
 	resumedSent    []FirstSent
 	resumedAppends []Append
 	woke           bool
+	// resume is the last stop of the host the mount resumed from, takeover its take of a predecessor's mount.
+	// resumeTold and takeoverTold say which of them News told.
+	resume, takeover resume
+	resumeTold       core.Tick
+	takeoverTold     bool
 	// queued is the last unique the kernel had queued when the mount took a predecessor's session (attrRequest).
 	queued uint64
 	// adopted is the handles the predecessor gave the kernel, until the machine takes them.
@@ -442,8 +447,11 @@ func (g *Mount) take(ctx *core.Context, session uint64) {
 		g.m.dropKept(dropped, session != g.resumed)
 		g.resumedKept = false
 	}
+	if first && g.resumed != 0 && g.slept.Known {
+		g.takeover = g.since(ctx)
+	}
 	if first && (int64(ctx.Slept-g.slept.Slept) >= int64(core.ResumeThreshold) || ctx.Marker != g.slept.Marker || g.plant.dropEveryTake) {
-		g.dropFiles(g.out)
+		g.takeover.files = g.dropFiles(g.out)
 	}
 	n := len(g.held)
 	for i := range n {

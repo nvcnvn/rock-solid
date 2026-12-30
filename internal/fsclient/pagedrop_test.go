@@ -571,7 +571,7 @@ func resentGetattrResumed(t *testing.T) (h *mount, k *sim.Mount, p *sim.Process,
 	h.serve()
 	h.held = false
 	var mo MountOutput
-	(&Mount{m: h.m}).Resumed(&mo)
+	(&Mount{m: h.m}).Resumed(&core.Context{}, &mo)
 	for b := mo.Replies; len(b) > 0; b = b[binary.LittleEndian.Uint32(b):] {
 		if err := k.Write(b[:binary.LittleEndian.Uint32(b)]); err != nil {
 			t.Fatal(err)
@@ -631,7 +631,7 @@ func TestAGetattrUnreadAtACrashKeepsNoStalePageAcrossAResume(t *testing.T) {
 	}
 	g.SetSession(ctx, 7, meta.SessionLease, &out)
 	closes()
-	g.Resumed(&out)
+	g.Resumed(&core.Context{}, &out)
 	for b := out.Replies; len(b) > 0; b = b[binary.LittleEndian.Uint32(b):] {
 		if err := k.Write(b[:binary.LittleEndian.Uint32(b)]); err != nil {
 			t.Fatal(err)
@@ -705,7 +705,7 @@ func TestAReadInHandAsAnOpenGaveAttributesServesNoStalePageAcrossAResume(t *test
 		}
 		closes()
 		var out MountOutput
-		(&Mount{m: h.m}).Resumed(&out)
+		(&Mount{m: h.m}).Resumed(&core.Context{}, &out)
 		for b := out.Replies; len(b) > 0; b = b[binary.LittleEndian.Uint32(b):] {
 			if err := k.Write(b[:binary.LittleEndian.Uint32(b)]); err != nil {
 				t.Fatal(err)
@@ -737,7 +737,7 @@ func crashedResume(t *testing.T, at core.Tick, session uint64, beforeState bool)
 	closes()
 	handles := h.m.Handles(nil)
 	var cut MountOutput
-	(&Mount{m: h.m}).Resumed(&cut)
+	(&Mount{m: h.m}).Resumed(&core.Context{}, &cut)
 	if !beforeState {
 		handles = h.m.Handles(nil)
 	}

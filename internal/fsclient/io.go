@@ -493,11 +493,11 @@ func (m *Machine) read(o *op, out *Output) {
 			m.empty(o, out)
 			return
 		}
-		m.fail(o, h.lost, out)
+		m.failFor(o, causeLost, h.lost, out)
 		return
 	}
 	if h := m.handles[o.req.Fh]; m.unreadable(ino) || h != nil && (m.unsynced(h) || !h.direct && !o.copy && m.untoldCached(m.node(ino), ino)) {
-		m.fail(o, EIO, out)
+		m.failFor(o, causeLost, EIO, out)
 		return
 	}
 	switch n := m.node(ino); {
@@ -616,7 +616,7 @@ func (m *Machine) Leased(ctx *core.Context, out *Output) {
 func (m *Machine) hold(o *op, n int, out *Output) bool {
 	b, err := m.pool.Alloc(n)
 	if err != nil {
-		m.fail(o, EIO, out)
+		m.failFor(o, causeMemory, EIO, out)
 		return false
 	}
 	o.buf = b
@@ -662,7 +662,7 @@ func (m *Machine) ChunkDone(ctx *core.Context, c *chunkstore.Completion, out *Ou
 		copy(reply[fuseproto.OutHeaderSize+int(c.Off-o.req.Offset):], b[:min(len(b), int(c.Len))])
 	case c.Status == chunkstore.StatusOK, c.Status == chunkstore.StatusNoSpace && (m.plant.refusedAcked || m.plant.refusedSyncAcked && o.req.Opcode == fuseproto.OpWrite && m.mustSync(o)):
 	default:
-		o.errno = errnoOf(c.Status)
+		o.errno, o.cause = errnoOf(c.Status), causeOf(c.Status)
 	}
 	if o.pending > 0 {
 		return

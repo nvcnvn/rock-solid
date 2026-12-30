@@ -331,6 +331,21 @@ drive already in use) is a finding: the drive has stopped answering. Look at `su
 -a <path>` on that node. If it stays so, take the drive off the node's devices and replace it: [a dead
 disk](disks.md#replace-a-dead-disk).
 
+### A program gets an input/output error (EIO)
+
+`rock-solid explain mount <namespace/pod>` (or the volume's number) lists the calls that mount failed since its daemon
+started, by reason, with the newest one's file and how long ago it was:
+
+```text
+failed   2 calls with an error, the last 41s ago (GETATTR of inode 0x2a): the host was suspended while the call was under way; the program may try again
+resumed  43s ago: its host was suspended for 35s, so the kernel dropped its cached attributes of 3 files
+```
+
+The kernel asks for a file's attributes (`GETATTR`) before an `lseek` to its end and before some reads, so such a call
+shows as one. `find <mount> -xdev -inum <number>` names the file (`$((0x2a))` turns the inode into the number). The daemon's log has the
+same lines, at most one a minute per reason. For a Kubernetes volume the log is the place to look, as its mount daemon
+has no admin port: `kubectl logs` of the client pod on the program's node.
+
 ### A read fails with EIO and status names lost blocks
 
 A block whose every other copy was read and found bad too, or holding other data, is lost: `status` shows

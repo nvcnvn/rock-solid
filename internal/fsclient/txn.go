@@ -74,7 +74,7 @@ func (m *Machine) TxnDone(ctx *core.Context, token uint64, r *meta.Result, err e
 		m.forgottenCalls, o.settled = m.forgottenCalls+1, true
 	}
 	if err != nil {
-		m.fail(o, EIO, out)
+		m.failFor(o, causeOfMeta(err), EIO, out)
 		return
 	}
 	o.settled, o.replayed = true, r.Replayed
@@ -105,7 +105,7 @@ func (m *Machine) TxnDone(ctx *core.Context, token uint64, r *meta.Result, err e
 		m.fail(o, ESTALE, out)
 		return
 	} else if foreign && !made(o) {
-		m.fail(o, EIO, out)
+		m.failFor(o, causeHandover, EIO, out)
 		return
 	} else if f >= 0 && o.earlier && !made(o) {
 		// The failure is of a Txn o built before its last, whose checks need not be the last one's. As it applied nothing, and its record
