@@ -128,6 +128,48 @@ func TestCtlVoterReplaced(t *testing.T) {
 	}
 }
 
+// A voter marked for maintenance loses its disk and is replaced: its mark ends once it is a voter no more, long before its time,
+// since a node out of the group has nothing to maintain and the operator's end of its mark is refused.
+func TestAReplacedVotersMarkEnds(t *testing.T) {
+	r := newHostGroupWith(t, 4, ctlLogConfig(), func(r *hostRun) {
+		r.boot = raftpb.ConfState{Voters: []uint64{1, 2, 3}}
+		r.fresh[3], r.leasing, r.failing = true, true, true
+	})
+	r.lose(3, 42)
+	l := r.controlled()
+	r.run(5_000_000)
+	c := (l + 1) % 3
+	node := voterNode(uint64(c) + 1).Node
+	if an, ok := r.command(l, 1, Admin{Op: AdminMaintenance, Node: node, For: 600_000_000}); !ok || an.Refused != "" {
+		t.Fatalf("the mark: answered %v, %+v", ok, an)
+	}
+	r.lose(c, 41)
+	r.ask0(c)
+	if !r.fenceCommits(l, node) {
+		t.Fatal("the group never fenced the voter")
+	}
+	if got := r.hs[l].Control().VotersMaintained(nil); !slices.Equal(got, []uint32{node}) {
+		t.Fatalf("maintained %v while the marked voter waits for its replacement, want node %d", got, node)
+	}
+	if an, ok := r.replace(l, 2, node, 4); !ok || an.Refused != "" {
+		t.Fatalf("the replacement: answered %v, %+v", ok, an)
+	}
+	r.ask0(3)
+	plan := sorted([]uint64{uint64(l) + 1, uint64(3-l-c) + 1, 4})
+	for range 600 {
+		if r.run(StepInterval); r.applies(l, plan...) {
+			break
+		}
+	}
+	r.run(5_000_000)
+	if at := r.controlled(); at != l || !r.applies(l, plan...) {
+		t.Fatalf("host %d leads, not %d, or the group never applied %v", at, l, plan)
+	}
+	if got := r.hs[l].Control().VotersMaintained(nil); len(got) != 0 {
+		t.Fatalf("maintained %v, whose voter was replaced", got)
+	}
+}
+
 // TestCtlReplacementWaitsForARemovedVotersDeletion: C, which a plan removed, waits to be deleted
 // while it holds the only record of a voter; replacing a fenced voter meanwhile is refused, so no
 // two removed voters each wait on the other's records.

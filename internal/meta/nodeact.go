@@ -57,7 +57,12 @@ type voterMark struct {
 
 // diskless reports whether node holds a voter of the control-plane group and no disk.
 func (c *Control) diskless(node uint32) bool {
-	return len(c.smap.Groups) > 0 && slices.ContainsFunc(c.smap.Groups[0].Voters, func(v Replica) bool { return v.Node == node }) && len(c.nodeDisks(node)) == 0
+	return c.ctlVoter(node) && len(c.nodeDisks(node)) == 0
+}
+
+// ctlVoter reports whether node holds a voter of the control-plane group.
+func (c *Control) ctlVoter(node uint32) bool {
+	return len(c.smap.Groups) > 0 && slices.ContainsFunc(c.smap.Groups[0].Voters, func(v Replica) bool { return v.Node == node })
 }
 
 // markVoter is Maintenance for a control-plane voter on a node with no disk.
@@ -84,9 +89,9 @@ func (c *Control) voterHeard(node uint32) bool {
 	return slices.ContainsFunc(c.voters, func(v nodeState) bool { return v.id == node })
 }
 
-// expireVoters ends each voter's mark due at now or whose voter was silent under it and is heard again.
+// expireVoters ends each voter's mark due at now, whose voter was silent under it and is heard again, or whose node is a voter no more.
 func (c *Control) expireVoters(now core.Tick) {
-	c.voterMarks = slices.DeleteFunc(c.voterMarks, func(m voterMark) bool { return m.until <= now || m.away && c.voterHeard(m.node) })
+	c.voterMarks = slices.DeleteFunc(c.voterMarks, func(m voterMark) bool { return m.until <= now || m.away && c.voterHeard(m.node) || !c.ctlVoter(m.node) })
 	for i := range c.voterMarks {
 		m := &c.voterMarks[i]
 		m.away = m.away || !c.voterHeard(m.node)
