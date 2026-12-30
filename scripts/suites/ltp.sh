@@ -1,6 +1,7 @@
 #!/bin/bash
 # The Linux Test Project's tests of files, on a rock-solid mount.
-#   scripts/suites/ltp.sh [LIST...]     LTP's own lists (its runtest/ directory): those of files and locks, or the ones named
+#   scripts/suites/ltp.sh [LIST...] [KIRK OPTION...]     its lists (runtest/ in LTP), those of files and locks unless named;
+#                                                       ltp.sh syscalls --run-pattern "^fcntl11$" runs one test
 # Needs Linux 6.12 or later with FUSE and io_uring, root through sudo, Go, and: acl attr autoconf automake bc bison flex gcc jq
 # libacl1-dev libaio-dev libattr1-dev libcap-dev m4 make pkg-config python3 quota xfsprogs.
 # It exits with failure if LTP's report counts a failed or broken test. The cluster's disks and logs stay in /var/lib/rs-suite.
