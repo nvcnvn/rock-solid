@@ -11,7 +11,8 @@ var opNames = map[Opcode]string{
 	OpOpendir: "OPENDIR", OpReleasedir: "RELEASEDIR", OpFsyncdir: "FSYNCDIR", OpAccess: "ACCESS",
 	OpCreate: "CREATE", OpBatchForget: "BATCH_FORGET", OpReaddirplus: "READDIRPLUS", OpRename2: "RENAME2",
 	OpTmpfile: "TMPFILE", OpStatx: "STATX", OpGetlk: "GETLK", OpSetlk: "SETLK", OpSetlkw: "SETLKW",
-	OpInterrupt: "INTERRUPT",
+	OpInterrupt: "INTERRUPT", OpFallocate: "FALLOCATE", OpLseek: "LSEEK", OpCopyFileRange: "COPY_FILE_RANGE",
+	OpCopyFileRange64: "COPY_FILE_RANGE_64",
 }
 
 // AppendName appends op's name, or its number for an opcode the codec does not decode.
