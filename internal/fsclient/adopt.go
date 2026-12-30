@@ -449,10 +449,10 @@ func (m *Machine) waitListing(o *op, fl *fileLocks, out *Output) {
 		fl.busy, o.step = nil, 0
 	}
 	if o.lmode == 0 || o.req.Unique == 0 || fl.unsure {
+		fl.waiting = slices.Insert(fl.waiting, 0, o)
 		if busy {
 			m.wake(fl, out)
 		}
-		fl.waiting = append(fl.waiting, o)
 		return
 	}
 	m.granted(o, fl, out)
@@ -462,4 +462,20 @@ func (m *Machine) waitListing(o *op, fl *fileLocks, out *Output) {
 	if !m.plant.settleLost {
 		m.lockOp(fl.ino, 0, fl.kind, out)
 	}
+}
+
+// overtakes reports whether o may not be granted its lock yet, as an unlock of its owner still in hand on fl, wherever that waits, would
+// drop it: an older one, or a younger one of a close, whose process may have been told that the close is done.
+func (m *Machine) overtakes(o *op, fl *fileLocks) bool {
+	older := true
+	for _, p := range m.ops {
+		switch {
+		case p == o:
+			older = false
+		case p.ended || !unlocking(p, fl, o.req.LockOwner):
+		case older, p.req.Unique == 0 && lockMode(o.req.Lock.Type) != 0:
+			return true
+		}
+	}
+	return false
 }

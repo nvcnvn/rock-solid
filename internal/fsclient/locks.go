@@ -399,7 +399,7 @@ func (m *Machine) setlk(o *op, out *Output) {
 			m.fail(o, EIO, out)
 			return
 		}
-		if fl.busy != o && (fl.busy != nil || slices.ContainsFunc(fl.waiting, func(p *op) bool { return p != o && unlocking(p, fl, o.req.LockOwner) })) {
+		if fl.busy != o && (fl.busy != nil || m.overtakes(o, fl)) {
 			fl.waiting = append(fl.waiting, o)
 			return
 		}
@@ -543,6 +543,13 @@ func (m *Machine) setlk(o *op, out *Output) {
 			m.note(o, trace.FileRekeyed, fl.ino, uint64(fl.kind|o.lmode))
 		}
 		fl.key, fl.unsure = o.lmode, false
+		if m.overtakes(o, fl) {
+			// A close came while the key was read or changed: its unlock runs first, and o asks again.
+			fl.busy, o.step = nil, 0
+			fl.waiting = append(fl.waiting, o)
+			m.wake(fl, out)
+			return
+		}
 		m.granted(o, fl, out)
 	case 3:
 		m.fail(o, EAGAIN, out)
@@ -733,6 +740,7 @@ func (m *Machine) lockEnded(o *op, out *Output) {
 	if fl == nil {
 		return
 	}
+	o.ended = true
 	if fl.busy == o {
 		fl.busy = nil
 	}
