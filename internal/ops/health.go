@@ -88,23 +88,25 @@ type Violation struct {
 
 // Status is the collector's view: one state, a sentence, the items behind it and what each thing is.
 type Status struct {
-	Schema     string        `json:"schema" name:"no"`
-	Cluster    string        `json:"cluster" name:"yes"`
-	At         string        `json:"at" name:"no"`
-	State      State         `json:"state"`
-	Name       string        `json:"state_name" name:"no"`
-	Summary    string        `json:"summary" name:"yes"`
-	Action     string        `json:"action" name:"yes"`
-	Map        MapSource     `json:"cluster_map"`
-	Nodes      []NodeStatus  `json:"nodes"`
-	Disks      []DiskStatus  `json:"disks"`
-	PGs        []PGStatus    `json:"pgs"`
-	Groups     []GroupStatus `json:"groups"`
-	Mounts     []MountStatus `json:"mounts"`
-	Now        []Item        `json:"now"`
-	Coming     []Item        `json:"coming_up"`
-	Violations []Violation   `json:"violations"`
-	Pools      []PoolState   `json:"pools"`
+	Schema  string        `json:"schema" name:"no"`
+	Cluster string        `json:"cluster" name:"yes"`
+	At      string        `json:"at" name:"no"`
+	State   State         `json:"state"`
+	Name    string        `json:"state_name" name:"no"`
+	Summary string        `json:"summary" name:"yes"`
+	Action  string        `json:"action" name:"yes"`
+	Map     MapSource     `json:"cluster_map"`
+	Nodes   []NodeStatus  `json:"nodes"`
+	Disks   []DiskStatus  `json:"disks"`
+	PGs     []PGStatus    `json:"pgs"`
+	Groups  []GroupStatus `json:"groups"`
+	// GroupsUnlisted reports that no control plane was read, which alone lists the metadata groups, so Groups lacks them.
+	GroupsUnlisted bool          `json:"groups_unlisted"`
+	Mounts         []MountStatus `json:"mounts"`
+	Now            []Item        `json:"now"`
+	Coming         []Item        `json:"coming_up"`
+	Violations     []Violation   `json:"violations"`
+	Pools          []PoolState   `json:"pools"`
 	// Stuck is each PG a pool's Stuck condition names, with why it copies nothing.
 	Stuck    []StuckPG      `json:"stuck_pgs"`
 	Sessions []SessionEntry `json:"sessions"`
@@ -433,7 +435,7 @@ func Assess(in *Input) *Status {
 	}
 	st.Disks, st.Retired = v.disks(), v.retired()
 	st.PGs = v.pgs()
-	st.Groups = v.groups()
+	st.Groups, st.GroupsUnlisted = v.groups(), v.ctl == nil
 	if v.leader != nil {
 		st.Pools = v.leader.Pools
 	}

@@ -690,6 +690,13 @@ func (v *view) notVoter(node uint32) bool {
 		}))
 }
 
+// mayVote reports that a node read names node as a control-plane voter, which nothing read says was removed.
+func (v *view) mayVote(node uint32) bool {
+	return !v.notVoter(node) && slices.ContainsFunc(v.read, func(f *Facts) bool {
+		return slices.ContainsFunc(f.Node.Hosts, func(h Host) bool { return h.Ctl && h.Node == node })
+	})
+}
+
 // ReplaceCommand is the command that replaces the fenced control-plane voter on node.
 func ReplaceCommand(node uint32) string {
 	return fmt.Sprintf("rock-solid meta replace-voter -node %d -with <new node ID>=<host:port> -ctl <voters>", node)

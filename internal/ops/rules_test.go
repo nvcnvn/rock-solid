@@ -946,3 +946,42 @@ func TestAnOverdueExportIsAtRisk(t *testing.T) {
 		}
 	}
 }
+
+func TestStatusSaysTheGroupsAreNotListedWithoutTheControlPlane(t *testing.T) {
+	c := newCluster(1)
+	if st := c.status(); st.GroupsUnlisted || strings.Contains(st.Text(), "not listed") {
+		t.Fatalf("with the control plane read, status says\n%s", st.Text())
+	}
+	scenarios["no_control_plane_read"](c)
+	if st := c.status(); !st.GroupsUnlisted || !strings.Contains(st.Text(), "\ngroups    not listed, since only the control plane lists them; control plane: ") {
+		t.Fatalf("with no control plane read, status says\n%s", st.Text())
+	}
+}
+
+func TestAnUnreachedNodeThatHoldsNothingMayHaveLeft(t *testing.T) {
+	const left = "nothing if the node has left the cluster"
+	action := func(c *cluster, node uint32) string {
+		for _, it := range c.status().Now {
+			if it.Rule == "node_unreached" && strings.Contains(it.Text, NodeName(node)) {
+				return it.Action
+			}
+		}
+		t.Fatalf("node %d is not named unreached:\n%s", node, c.status().Text())
+		return ""
+	}
+	c := newCluster(1)
+	c.facts = append(c.facts, &Facts{Schema: FactsV1, Node: Node{ID: 20}})
+	c.node(10).Node.Hosts = append(c.node(10).Node.Hosts, Host{Node: 20, Addr: "10.0.0.20:0"})
+	c.unread = append(c.unread, 20, 2)
+	if a := action(c, 20); !strings.HasPrefix(a, left) {
+		t.Errorf("a node with no disk, vote or mount: %q", a)
+	}
+	if a := action(c, 2); strings.Contains(a, left) {
+		t.Errorf("a storage node: %q", a)
+	}
+	hosts := c.node(10).Node.Hosts
+	hosts[len(hosts)-1].Ctl = true
+	if a := action(c, 20); strings.Contains(a, left) {
+		t.Errorf("a voter: %q", a)
+	}
+}

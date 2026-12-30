@@ -227,7 +227,11 @@ func (st *Status) Text() string {
 			other++
 		}
 	}
-	b.WriteString(fmt.Sprintf("groups    %d: %d healthy, %d short or without a majority, %d halted; control plane: %s\n", len(st.Groups)-1, healthy, other, halted, ctl))
+	if st.GroupsUnlisted {
+		b.WriteString("groups    not listed, since only the control plane lists them; control plane: " + ctl + "\n")
+	} else {
+		b.WriteString(fmt.Sprintf("groups    %d: %d healthy, %d short or without a majority, %d halted; control plane: %s\n", len(st.Groups)-1, healthy, other, halted, ctl))
+	}
 	var working, cut, unreached, csi, stopped int
 	var oldest MountStatus
 	for _, m := range st.Mounts {

@@ -954,6 +954,9 @@
       "minimum": 0,
       "type": "integer"
     },
+    "groups_unlisted": {
+      "type": "boolean"
+    },
     "kubernetes_read": {
       "type": "boolean"
     },
