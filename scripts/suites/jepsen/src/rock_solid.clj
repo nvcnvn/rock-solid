@@ -71,7 +71,8 @@
         (c/exec bin :volume :create :-pool 1 :-size 1099511627776 :-ctl (ctl test) :-peers (peers test) :-timeout "60s"))
       (jepsen/synchronize test 240)
       (start-mount! test node)
-      (util/await-fn #(c/exec :mountpoint :-q mount) {:timeout 120000}))
+      (util/await-fn #(c/exec :mountpoint :-q mount) {:timeout 120000})
+      (c/exec :mkdir :-p (str mount "/lists")))
     (teardown! [_ _ _]
       (signal! "KILL")
       (c/exec :umount :-l mount (c/lit "2>/dev/null || true"))

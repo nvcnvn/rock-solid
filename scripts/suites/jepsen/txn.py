@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """One transaction on lists kept in files, run on a node: txn.py '[["append", 3, 7], ["r", 5, null]]'
 
-List k is the file /mnt/rs/k, one number a line. The transaction takes flock on every file it names, in order, exclusive where
+List k is the file /mnt/rs/lists/k, one number a line; the directory is on the volume alone, so that nothing runs on
+the bare mount point while a killed node has no mount. The transaction takes flock on every file it names, in order, exclusive where
 it appends; runs its operations; syncs what it wrote; prints them with what was read; and lets go of the locks.
 Exit 0: done. 3: failed before anything was written. 4: failed after, so it may have happened.
 --no-locks leaves the locks out, which the checker must notice.
@@ -14,7 +15,7 @@ wrote = False
 try:
     files = {}
     for k in sorted({k for _, k, _ in ops}):
-        files[k] = os.open(f"/mnt/rs/{k}", os.O_RDWR | os.O_CREAT | os.O_APPEND)
+        files[k] = os.open(f"/mnt/rs/lists/{k}", os.O_RDWR | os.O_CREAT | os.O_APPEND)
         if "--no-locks" not in sys.argv:
             fcntl.flock(files[k], fcntl.LOCK_EX if k in writes else fcntl.LOCK_SH)
     for op in ops:
