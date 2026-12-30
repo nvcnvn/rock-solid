@@ -227,6 +227,13 @@ epoch/neg-judged-on-arrival.cfg	5
 epoch/neg-decision-unlisted.cfg	2
 epoch/neg-decision-gap-vouches.cfg	1
 epoch/ci-decision-late.cfg	101
+epoch/ci-down-holder.cfg	81
+epoch/ci-down-holder-reissue.cfg	225
+epoch/ci-down-holder-resend.cfg	82
+epoch/neg-down-holder-keeps.cfg	2
+voldel/neg-restore-doubt-held-above.cfg	2
+voldel/neg-restore-stopped-held-above.cfg	2
+voldel/ci-restore-stopped.cfg	2
 epoch/neg-decision-late.cfg	22
 epoch/neg-decision-skipped.cfg	10
 epoch/ci-doubt-back.cfg	172
@@ -382,6 +389,7 @@ epoch/neg-stop-previous-only.cfg	20
 epoch/neg-swap-full.cfg	152
 epoch/neg-transfer-keeps-lease.cfg	76
 epoch/neg-unfound-ahead.cfg	118
+epoch/ci-unfound-former-dropped.cfg	7
 epoch/neg-unfound-former-dropped.cfg	7
 epoch/neg-widen-past-two-drift.cfg	264
 epoch/neg-write-on-unfound.cfg	29

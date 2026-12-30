@@ -16,7 +16,7 @@ DisprovedPlans ==
     {[Plan(MoveOut3, TwoOnPG2, {"ownfail", "rot", "norot3", "lostrec", "restart", "aftermoves", "formers"})
         EXCEPT !.k = 4]}
 
-\* neg-unfound-former-dropped: the same move with disk 2 the primary. y reaches disk 1 alone and fails on
+\* ci-unfound-former-dropped and its neg: the same move with disk 2 the primary. y reaches disk 1 alone and fails on
 \* disk 2's own log, x rots on disk 2, and disks 3 and 2 restart: x is whole on disk 3 alone, gated.
 FormerDroppedPlans ==
     {[Plan(MoveOut3, TwoOnPG2, {"ownfail", "rot", "norot3", "restart", "aftermoves", "formers"}) EXCEPT !.k = 4]}
