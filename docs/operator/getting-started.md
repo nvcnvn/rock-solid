@@ -108,6 +108,10 @@ rock-solid:1    1.0G  4.0K  1.0G   1% /mnt/rs
 
 `df` shows the volume's 1 GiB size: a volume's size is a quota on the sum of its files' sizes.
 
+Start a program that uses the volume only once `mountpoint -q /mnt/rs` succeeds, after a restart too: while nothing is
+mounted there, `/mnt/rs` is an ordinary directory of this machine, so files written to it stay on its own disk, no other
+node sees them, and the next mount hides them.
+
 ## 6. Read the cluster's health
 
 Your times, release, applied index and table will differ from these:
