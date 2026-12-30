@@ -612,6 +612,14 @@ type Leader struct {
 	RemovedVoters []RemovedVoter `json:"removed_voters"`
 	// CutOff is set while the leader takes no silence for death, as it was cut off itself, and for a minute after the last of cuts that come back.
 	CutOff *CutOff `json:"cut_off,omitempty"`
+	// VoterMarks are the maintenance marks of control-plane voters on nodes with no disk, which only the leader holds.
+	VoterMarks []VoterMark `json:"voter_marks,omitempty"`
+}
+
+// VoterMark is the maintenance mark of the control-plane voter on Node, with its time left.
+type VoterMark struct {
+	Node   uint32    `json:"node"`
+	LeftUs core.Tick `json:"left_us"`
 }
 
 // CutOff is a leader that lost touch with most voters, or with more than half of the storage nodes at once, and so cannot tell

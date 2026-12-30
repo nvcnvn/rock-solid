@@ -63,7 +63,7 @@ func (st *Status) SafeToStop(node uint32) Stop {
 			}
 			up := 0
 			for _, x := range half {
-				if x.up && x.node != node {
+				if x.up && x.node != node && !slices.ContainsFunc(st.Nodes, func(n NodeStatus) bool { return n.Node == x.node && n.Mark == "maintenance" }) {
 					up++
 				}
 			}

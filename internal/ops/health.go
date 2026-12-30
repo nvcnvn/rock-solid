@@ -592,7 +592,7 @@ func (v *view) nodes() []NodeStatus {
 }
 
 // nodeMark is the cluster map's mark of a node: down when every disk the disk record has on it is
-// down, "" for a node with no disk in it.
+// down, "" for a node with no disk in it, unless its control-plane voter is in maintenance.
 func (v *view) nodeMark(node uint32) string {
 	if v.ctl == nil {
 		return ""
@@ -608,6 +608,8 @@ func (v *view) nodeMark(node uint32) string {
 		}
 	}
 	switch {
+	case up == 0 && down == 0 && v.leader != nil && slices.ContainsFunc(v.leader.VoterMarks, func(m VoterMark) bool { return m.Node == node }):
+		return "maintenance"
 	case up == 0 && down == 0:
 		return ""
 	case up == 0:

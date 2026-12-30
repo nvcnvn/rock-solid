@@ -359,7 +359,7 @@ func (r *GroupReplica) progress(lead *Replica) {
 }
 
 // spare reports that every half of g's configuration keeps a majority of its voters up after any one
-// more node holding one of its voters stops, as SafeToStop counts them.
+// more node holding one of its voters stops, as SafeToStop counts them but for a voter in maintenance, up here until it stops.
 func (g *GroupStatus) spare() bool {
 	for _, half := range g.seats {
 		for _, x := range half {

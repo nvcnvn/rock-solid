@@ -315,12 +315,17 @@ func (c *Control) Maintained(dst []uint32) []uint32 {
 // VotersMaintained appends to dst the node of each control-plane voter with no disk whose maintenance
 // mark's audit entry, and any other of the node's, committed: a leader hands its leadership on under its mark, so it writes the entry first.
 func (c *Control) VotersMaintained(dst []uint32) []uint32 {
+	c.EachVoterMark(func(node uint32, _ core.Tick) { dst = append(dst, node) })
+	return dst
+}
+
+// EachVoterMark calls f with each node of VotersMaintained and when its mark ends.
+func (c *Control) EachVoterMark(f func(node uint32, until core.Tick)) {
 	for _, m := range c.voterMarks {
 		if !slices.ContainsFunc(c.audits, func(w auditWait) bool { return w.a.Node == m.node }) {
-			dst = append(dst, m.node)
+			f(m.node, m.until)
 		}
 	}
-	return dst
 }
 
 // downNode reports whether every disk of ids is down and none in maintenance.

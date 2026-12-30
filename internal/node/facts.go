@@ -555,6 +555,10 @@ func (r *CtlReport) soft(t lease.Time, c *meta.Control) {
 	for _, v := range r.staged {
 		l.StagedCtl = append(l.StagedCtl, ops.Voter{ID: v.ID, Node: v.Node, Disk: v.Disk})
 	}
+	l.VoterMarks = l.VoterMarks[:0]
+	c.EachVoterMark(func(node uint32, until core.Tick) {
+		l.VoterMarks = append(l.VoterMarks, ops.VoterMark{Node: node, LeftUs: until - min(now, until)})
+	})
 	l.CutOff = nil
 	if co, ok := c.CutOff(t); ok {
 		r.cut = ops.CutOff{AgeUs: co.Ago, LeftUs: co.Left, AgainUs: co.Again}

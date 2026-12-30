@@ -27,7 +27,8 @@ import (
 //     leader's down mark if sooner, for a fault begun before the leader heard the disk, and from
 //     its last resume, and on a voter from that resume;
 //  2. every item names a node, disk, PG, pool or group the ground truth says is affected;
-//  3. no item names one whose fault cleared more than truthGrace ago.
+//  3. no item names one whose fault cleared more than truthGrace ago;
+//  4. no healthy state while a node the collector gets no answer from has not run since it first got none.
 //
 // The run writes no chunk, so no chunk is unfound, and its pool keeps two copies with min_live 2:
 // every storage disk down takes the PGs on it below min_live.
@@ -102,6 +103,11 @@ type statusOracle struct {
 	r       *nodesRun
 	rng     *core.Rand
 	checkAt core.Tick
+	// quiet is when each node the last check read nothing from first gave no answer, and ranQuiet those that ran since.
+	quiet    map[uint32]core.Tick
+	ranQuiet map[uint32]bool
+	// noRule4 leaves rule 4 out, which else catches a plant of rule 1 first.
+	noRule4 bool
 	// active is set once every PG of the pool placed has activated, when statuses are judged: a
 	// new pool peers by design; faulting while the run's faults are drawn, and hung or failing
 	// disks with them; disk is the disk fault in place, diskAt when the next is drawn.
@@ -243,6 +249,14 @@ func (o *statusOracle) step() {
 			o.ran[i] = now
 		}
 	}
+	for id := range o.quiet {
+		if n := o.r.s.Node(id); n.Up() && !n.Paused() {
+			if o.ranQuiet == nil {
+				o.ranQuiet = map[uint32]bool{}
+			}
+			o.ranQuiet[id] = true
+		}
+	}
 	if l := o.r.leader(); l >= 0 {
 		if t := o.r.vs[l].h.Shard().Raft().Term(); t != o.term {
 			o.term, o.led = t, now
@@ -366,9 +380,22 @@ func (o *statusOracle) check() {
 	r := o.r
 	now := r.s.Time()
 	in := ops.Input{Cluster: "sim"}
+	quiet := map[uint32]core.Tick{}
 	for id := uint32(firstVoter); id < firstStore+uint32(len(devicesOn)); id++ {
-		in.Reads = append(in.Reads, r.read(id))
+		rd := r.read(id)
+		in.Reads = append(in.Reads, rd)
+		if rd.Facts != nil {
+			continue
+		}
+		since, ok := o.quiet[id]
+		if !ok {
+			since = now
+			delete(o.ranQuiet, id)
+		}
+		quiet[id] = since
+		in.Unanswered = append(in.Unanswered, ops.Unanswered{Node: id, Since: since})
 	}
+	o.quiet = quiet
 	st := ops.Assess(&in)
 	if o.plant != nil {
 		o.plant(st)
@@ -379,6 +406,11 @@ func (o *statusOracle) check() {
 		return
 	}
 	var lies []string
+	for id, since := range o.quiet {
+		if st.State == ops.Healthy && !o.ranQuiet[id] && !o.noRule4 {
+			lies = append(lies, fmt.Sprintf("rule 4: the state is healthy while %s, which has not run since it gave no answer at %d, gives none", ops.NodeName(id), since))
+		}
+	}
 	stood := func(data bool) []string {
 		var ks []string
 		for k, since := range o.broken {
@@ -872,6 +904,13 @@ var statusPlants = []struct {
 			}
 		}
 	}},
+	{rule: "rule 4", plant: "a node that just stopped only informs", seed: 1, n: 40, set: func(o *statusOracle) func(st *ops.Status) {
+		return func(st *ops.Status) {
+			if st.OnlySilent() {
+				st.State = ops.Healthy
+			}
+		}
+	}},
 }
 
 // Each rule's planted lie fails the oracle's run.
@@ -880,7 +919,7 @@ func TestStatusOracleCatchesPlants(t *testing.T) {
 	for _, p := range statusPlants {
 		if !seeds.Catch(t, &budget, p.seed, p.n, func(seed uint64) (bool, error) {
 			_, o := newStatusRun(t, seed)
-			o.plant = p.set(o)
+			o.plant, o.noRule4 = p.set(o), p.rule != "rule 4"
 			err := o.run()
 			// Rules 2 and 3 are one check, a target named within truthGrace of its fault: a
 			// wrong name breaks rule 3 where its target was affected before.

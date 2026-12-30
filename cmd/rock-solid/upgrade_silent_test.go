@@ -2,6 +2,7 @@ package main
 
 import (
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"testing"
@@ -66,5 +67,15 @@ func TestStatusIsHealthyWithoutANodeOnlyIfTheLeaderHearsIt(t *testing.T) {
 			}
 			at = at.Add(2 * time.Second)
 		}
+	}
+}
+
+// An operator's mark on a voter with no disk is in status, so the walk starts nothing and leaves the mark.
+func TestUpgradeLeavesAnOperatorsMarkOnADisklessVoter(t *testing.T) {
+	c := newUpgradeCluster(t, 1)
+	c.marked, c.audit = 4, []ops.AuditRecord{{At: 1, Command: "node maintenance", Args: "4 -for 8h"}}
+	var no walkRefusal
+	if err := c.walk().run(); !errors.As(err, &no) || len(c.restarted) != 0 || c.marked != 4 {
+		t.Fatalf("%v, restarted %v, node %d marked", err, c.restarted, c.marked)
 	}
 }

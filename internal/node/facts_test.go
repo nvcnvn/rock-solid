@@ -289,6 +289,13 @@ func TestLeaderFactsAllocateNothing(t *testing.T) {
 	if fill(); len(f.Leader.Pools) != 2 || len(f.Leader.Pools[0].Stalls) == 0 || len(f.Leader.Pools[1].Stalls) == 0 {
 		t.Fatal("the leader's facts explain no stall of the drain under way in each pool")
 	}
+	voter := firstVoter + (uint32(l)+1)%uint32(len(r.vs))
+	if err := c.Maintenance(ctx.Now, voter, 60_000_000, false, false); err != nil {
+		t.Fatal(err)
+	}
+	if fill(); len(f.Leader.VoterMarks) != 1 || f.Leader.VoterMarks[0] != (ops.VoterMark{Node: voter, LeftUs: 60_000_000}) {
+		t.Fatalf("the leader's facts list the marks of voters with no disk as %+v", f.Leader.VoterMarks)
+	}
 	if n := testing.AllocsPerRun(100, fill); n != 0 {
 		t.Fatalf("the leader's facts allocate %v times per answer", n)
 	}

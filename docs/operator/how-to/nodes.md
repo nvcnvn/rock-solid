@@ -44,7 +44,7 @@ Why these, and what the cluster does meanwhile: [Metadata exports and safe opera
     ```
 
     It refuses a node that `safe-to-stop` answers no for; `-force` overrides a last-copy no, never a group
-    left without a majority.
+    left without a majority. `status` reads DEGRADED and names the node until the mark ends.
 
 3. Stop the node, do the work, start it again. On Kubernetes, `kubectl drain` comes after the mark: it
    moves the workloads but leaves the rock-solid pods running and tells rock-solid nothing;

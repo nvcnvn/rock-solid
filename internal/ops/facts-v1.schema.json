@@ -1572,6 +1572,22 @@
         "staged_voter_addr": {
           "type": "string",
           "x-rock-solid-name": true
+        },
+        "voter_marks": {
+          "items": {
+            "properties": {
+              "left_us": {
+                "minimum": 0,
+                "type": "integer"
+              },
+              "node": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "type": "object"
+          },
+          "type": "array"
         }
       },
       "type": "object"
