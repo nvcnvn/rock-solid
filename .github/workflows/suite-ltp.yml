@@ -1,0 +1,26 @@
+# The Linux Test Project's tests of files on a rock-solid mount: scripts/suites/ltp.sh, started by hand (docs/suites.md).
+name: suite-ltp
+
+on: workflow_dispatch
+
+# One run at a time, so that all the suites together hold at most 15 runners.
+concurrency: suite-ltp
+
+permissions:
+  contents: read
+
+jobs:
+  ltp:
+    runs-on: ubuntu-latest
+    timeout-minutes: 180
+    strategy:
+      fail-fast: false
+      matrix:
+        lists: ["", syscalls]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      - run: sudo apt-get update -q && sudo apt-get install -yq acl attr autoconf automake bc bison flex gcc jq libacl1-dev libaio-dev libattr1-dev libcap-dev m4 make pkg-config python3 quota xfsprogs
+      - run: scripts/suites/ltp.sh ${{ matrix.lists }}
