@@ -220,7 +220,7 @@ func (c *Control) Renew(t lease.Time, leased bool, b *SessionBeat, a *SessionAns
 	*a = SessionAnswer{Request: b.Request, Raw: t.Raw, Status: SessionFenced, Issuer: c.issuer, Grants: a.Grants[:0]}
 	if !c.live(b.Session) {
 		if _, inTable := slices.BinarySearchFunc(c.sess.Sessions, b.Session, cmpSession); !inTable || !c.plant.fencedRenews {
-			c.grant(t.Boot, b, inTable, c.plant.fencedGrants, a)
+			c.grant(t.Boot, b, inTable, c.plant.fencedGrants, false, a)
 			return true
 		}
 	}
@@ -247,7 +247,7 @@ func (c *Control) Renew(t lease.Time, leased bool, b *SessionBeat, a *SessionAns
 	if !tm.evict && !tm.left || c.plant.evictedRenews {
 		tm.at, tm.wait, a.Status = t, wait, SessionRenewed
 	}
-	c.grant(t.Boot, b, true, !tm.evict && !tm.left || c.plant.evictedGrants, a)
+	c.grant(t.Boot, b, true, !tm.evict && !tm.left || c.plant.evictedGrants, b.Incarnation == tm.inc && b.Request == tm.req, a)
 	return true
 }
 

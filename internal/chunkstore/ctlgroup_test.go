@@ -410,7 +410,7 @@ func (g *ctlGroup) Conditions(id core.PoolID) (*chunkstore.Conditions, bool) {
 	return c, ok
 }
 
-func (g *ctlGroup) Renew(now, raw core.Tick, pool core.PoolID, ask, held, buffered, flushed uint64) (uint64, bool) {
+func (g *ctlGroup) Renew(now, raw core.Tick, pools ...chunkstore.PoolAsk) ([]uint64, bool) {
 	if g.session == 0 {
 		g.ctl.StartSession(0, 1)
 		g.Commit(now, raw)
@@ -421,14 +421,20 @@ func (g *ctlGroup) Renew(now, raw core.Tick, pool core.PoolID, ask, held, buffer
 		g.session = ss[len(ss)-1].ID
 	}
 	g.req++
-	b := meta.SessionBeat{Session: g.session, Request: g.req, Sent: now, Issuer: g.issuer,
-		Pools: []meta.PoolBeat{{Pool: pool, Ask: ask, Buffered: buffered, Held: held, Flushed: flushed}}}
+	b := meta.SessionBeat{Session: g.session, Request: g.req, Sent: now, Issuer: g.issuer}
+	for _, p := range pools {
+		b.Pools = append(b.Pools, meta.PoolBeat{Pool: p.Pool, Ask: p.Ask, Buffered: p.Buffered, Held: p.Held})
+	}
 	var a meta.SessionAnswer
-	if !g.ctl.Renew(lease.Time{Boot: now, Raw: raw}, g.leased(), &b, &a) || len(a.Grants) == 0 {
-		return 0, false
+	if !g.ctl.Renew(lease.Time{Boot: now, Raw: raw}, g.leased(), &b, &a) || len(a.Grants) != len(pools) {
+		return nil, false
 	}
 	g.issuer = a.Issuer
-	return a.Grants[0].Grant, true
+	var grants []uint64
+	for _, p := range a.Grants {
+		grants = append(grants, p.Grant)
+	}
+	return grants, true
 }
 
 func (g *ctlGroup) Granted(pool core.PoolID) uint64 { return g.ctl.Granted(pool) }

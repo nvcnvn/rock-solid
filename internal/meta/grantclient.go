@@ -174,10 +174,14 @@ func (g *GrantClient) Answer(a *SessionAnswer) bool {
 }
 
 // Granted is pool p's grant held, what is buffered under it and the count of blocks flushed, in
-// blocks.
+// blocks. A pool only asked about stays one the heartbeats do not name.
 func (g *GrantClient) Granted(p core.PoolID) (grant, buffered, flushed uint64) {
-	c := g.of(p)
-	return c.grant, c.buffered, c.flushed
+	for i := range g.pools {
+		if c := &g.pools[i]; c.pool == p {
+			return c.grant, c.buffered, c.flushed
+		}
+	}
+	return 0, 0, 0
 }
 
 // Held appends each pool's grant as the daemon holds it to dst: the grant, what is buffered under

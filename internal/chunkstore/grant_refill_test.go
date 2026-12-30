@@ -112,13 +112,13 @@ func (x *grantRoom) most() uint64 {
 // their nodes' reports.
 func (x *grantRoom) renew(ask uint64) uint64 {
 	now, raw := x.a.now()
-	g, ok := x.a.cp.Renew(now, raw, testPool, ask, x.g, x.g, 0)
+	g, ok := x.a.cp.Renew(now, raw, PoolAsk{testPool, ask, x.g, x.g})
 	if !ok {
 		x.t.Fatalf("the session heartbeat at %d s went unanswered", x.c.s.Time()/1_000_000)
 	}
 	cond, ok := x.a.cp.Conditions(testPool)
 	x.stuck = x.stuck || ok && len(cond.Stuck) > 0
-	return g
+	return g[0]
 }
 
 // flushChunks is how many of the run's chunks take granted flushes, each new blocks, before the
@@ -392,10 +392,11 @@ func TestARefillNearingWriteLimitTakesTheGrantsToZeroAndCompletes(t *testing.T) 
 			past++
 		}
 		now, raw := x.a.now()
-		var ok bool
-		if held, ok = x.a.cp.Renew(now, raw, testPool, x.g, held, held, 0); !ok {
+		g, ok := x.a.cp.Renew(now, raw, PoolAsk{testPool, x.g, held, held})
+		if !ok {
 			t.Fatalf("the session heartbeat at %d s went unanswered", x.c.s.Time()/1_000_000)
 		}
+		held = g[0]
 		// The leader's fill of the target trails it by a heartbeat.
 		if held != 0 && past > 2 {
 			t.Fatalf("granted %d blocks %d s after a disk passed write_limit's %d, at %d live blocks", held, past, limit, x.most())
@@ -421,14 +422,12 @@ func TestARefillOnADiskTwoPoolsShareCompletesWhileBothAsk(t *testing.T) {
 		}
 		a.cp.Commit(0, 0)
 	})
-	held := [2]uint64{x.g / 2, 0}
+	held := []uint64{x.g / 2, 0}
 	renew := func() {
 		now, raw := x.a.now()
-		for i, pool := range []core.PoolID{testPool, other} {
-			var ok bool
-			if held[i], ok = x.a.cp.Renew(now, raw, pool, x.g/(2-uint64(i)), held[i], held[i], 0); !ok {
-				t.Fatalf("the session heartbeat at %d s went unanswered", x.c.s.Time()/1_000_000)
-			}
+		var ok bool
+		if held, ok = x.a.cp.Renew(now, raw, PoolAsk{testPool, x.g / 2, held[0], held[0]}, PoolAsk{other, x.g, held[1], held[1]}); !ok {
+			t.Fatalf("the session heartbeat at %d s went unanswered", x.c.s.Time()/1_000_000)
 		}
 	}
 	renew()
