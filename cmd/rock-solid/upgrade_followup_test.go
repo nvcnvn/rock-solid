@@ -2,10 +2,12 @@ package main
 
 import (
 	"errors"
+	"fmt"
 	"slices"
 	"testing"
 	"time"
 
+	"github.com/nvcnvn/rock-solid/internal/meta"
 	"github.com/nvcnvn/rock-solid/internal/ops"
 )
 
@@ -104,5 +106,38 @@ func TestAResumedWalkNeverRestartsANodesTwoClientPodsTogether(t *testing.T) {
 	}
 	if err := w.run(); err != nil || !slices.Equal(c.events, []string{"rock-solid-mounter worker-a", "rock-solid-csi-node worker-a"}) {
 		t.Fatalf("resumed: %v, events %q", err, c.events)
+	}
+}
+
+// The leader of the release before may keep no maintenance mark on a voter with no disk, and refuses it as a node with none:
+// the walk restarts that voter without one rather than stop, and a node with a disk never.
+func TestUpgradeFromALeaderThatMarksNoDisklessVoter(t *testing.T) {
+	for _, refused := range []uint32{4, 3} {
+		c := newUpgradeCluster(t, 1)
+		w := c.walk()
+		mark, restart := w.mark, w.restart
+		w.mark = func(node uint32, end bool) error {
+			if node == refused {
+				return fmt.Errorf("node %d: %w", node, meta.ErrUnknownNode)
+			}
+			return mark(node, end)
+		}
+		w.restart = func(n ops.NodeStatus) error {
+			if n.Node == refused {
+				c.marked = refused
+				defer func() { c.marked = 0 }()
+			}
+			return restart(n)
+		}
+		err := w.run()
+		if refused == 3 {
+			if err == nil || slices.Contains(c.restarted, 3) {
+				t.Fatalf("a refused mark on a node with a disk: %v, restarted %v", err, c.restarted)
+			}
+			continue
+		}
+		if err != nil || !slices.Equal(c.restarted, []uint32{2, 3, 4, 1}) || c.state.Marked != 0 {
+			t.Fatalf("%v, restarted %v, state %+v", err, c.restarted, c.state)
+		}
 	}
 }

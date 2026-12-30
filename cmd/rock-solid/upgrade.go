@@ -286,12 +286,24 @@ func (w *walk) take(node uint32, end bool) error {
 			return err
 		}
 	}
-	if err := w.mark(node, end); err != nil || !end {
+	err := w.mark(node, end)
+	unknown := err != nil && strings.Contains(err.Error(), meta.ErrUnknownNode.Error())
+	if err != nil && !unknown || err == nil && !end {
 		return err
 	}
 	s.Marked = 0
-	return w.save(s)
+	if err := w.save(s); err != nil {
+		return err
+	}
+	if unknown && !end {
+		return errNoMark
+	}
+	return nil
 }
+
+// errNoMark is a node the control-plane leader keeps no mark of: a voter with no disk, asked of a leader on a build from
+// before it took one, as every leader is in the first walk to a build that does.
+var errNoMark = errors.New("the control-plane leader's build keeps no mark on a voter with no disk")
 
 // node restarts n from st, the read before it: from Healthy, once safe-to-stop answers yes, under
 // a maintenance mark the settle ends.
@@ -309,7 +321,10 @@ func (w *walk) node(st *ops.Status, runs map[uint32]uint64, n ops.NodeStatus) er
 	end := w.now().Add(w.limit)
 	marked := n.Mark != "" || ctlVoter(st, n.Node)
 	if marked {
-		if err := w.take(n.Node, false); err != nil {
+		if err := w.take(n.Node, false); errors.Is(err, errNoMark) && n.Mark == "" {
+			fmt.Fprintf(w.out, "%s restarts without a maintenance mark: %v; a group it leads elects a new leader once it stops\n", ops.NodeName(n.Node), err)
+			marked = false
+		} else if err != nil {
 			return fmt.Errorf("the maintenance mark on %s: %w", ops.NodeName(n.Node), err)
 		}
 	}
