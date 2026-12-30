@@ -240,20 +240,23 @@ func (w *walk) run() error {
 	}
 	if s.Marked != 0 && !w.dry && s.owns(st) {
 		what := ops.NodeName(s.Marked)
-		if _, answers := runs[s.Marked]; !answers {
+		if slices.Contains(silent(st, runs), s.Marked) {
 			return refuse(what + ", which an earlier walk left in maintenance, does not answer: bring it back first")
 		}
-		fmt.Fprintf(w.out, "an earlier walk ended with %s in maintenance; ending the mark\n", what)
-		if err := w.take(s.Marked, true); err != nil {
-			return refuse(fmt.Sprintf("ending the maintenance mark on %s: %v", what, err))
+		// A voter replaced since answers no more, and its mark holds nothing.
+		if _, answers := runs[s.Marked]; answers {
+			fmt.Fprintf(w.out, "an earlier walk ended with %s in maintenance; ending the mark\n", what)
+			if err := w.take(s.Marked, true); err != nil {
+				return refuse(fmt.Sprintf("ending the maintenance mark on %s: %v", what, err))
+			}
+			if err := w.settle(what, w.now().Add(w.limit), func(runs map[uint32]uint64) (bool, error) {
+				_, ok := runs[s.Marked]
+				return ok, nil
+			}); err != nil {
+				return err
+			}
+			st, _ = w.read()
 		}
-		if err := w.settle(what, w.now().Add(w.limit), func(runs map[uint32]uint64) (bool, error) {
-			_, ok := runs[s.Marked]
-			return ok, nil
-		}); err != nil {
-			return err
-		}
-		st, _ = w.read()
 	}
 	if st.State != ops.Healthy {
 		return refuse(fmt.Sprintf("status reads %s (%s): an upgrade starts only from Healthy", st.Name, st.Summary))

@@ -299,3 +299,19 @@ func TestUpgradeReadsAgainForAYoungMark(t *testing.T) {
 		t.Fatalf("%v, node %d marked", err, c.marked)
 	}
 }
+
+// A voter replaced since a walk left it marked never answers again and is no voter: the next walk goes on without it.
+func TestUpgradePassesAMarkedVoterThatWasReplaced(t *testing.T) {
+	c := newUpgradeCluster(t, 1)
+	c.state, c.audit = upgradeState{Marked: 9, MarkedAt: 7, Walking: true}, []ops.AuditRecord{{At: 7, Command: "upgrade", Args: "maintenance node-9"}}
+	w := c.walk()
+	read := w.read
+	w.read = func() (*ops.Status, map[uint32]uint64) {
+		st, runs := read()
+		st.Nodes = append(st.Nodes, ops.NodeStatus{Node: 9})
+		return st, runs
+	}
+	if err := w.run(); err != nil || !slices.Equal(c.restarted, []uint32{2, 3, 4, 1}) {
+		t.Fatalf("%v, restarted %v", err, c.restarted)
+	}
+}
