@@ -526,6 +526,7 @@ type op struct {
 	left     uint64 // the inode stepReread or stepShown reads
 	unheard  bool   // a new owner asked for the opens since a CREATE that cuts its file registered it
 	dropped  bool
+	ended    bool // a lock request that is done, though still listed while those behind it run
 	retrying bool
 	lpoll    core.Tick
 	ppoll    core.Tick
@@ -637,7 +638,7 @@ func (m *Machine) fail(o *op, errno fuseproto.Errno, out *Output) {
 		if fl.releasing == o {
 			fl.releasing = nil
 		}
-		m.granted(o, fl, out)
+		m.granted(o, fl, false, out)
 		return
 	}
 	m.end(o, out)

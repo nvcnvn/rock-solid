@@ -399,7 +399,7 @@ func (m *Machine) setlk(o *op, out *Output) {
 			m.fail(o, EIO, out)
 			return
 		}
-		if fl.busy != o && (fl.busy != nil || slices.ContainsFunc(fl.waiting, func(p *op) bool { return p != o && unlocking(p, fl, o.req.LockOwner) })) {
+		if fl.busy != o && (fl.busy != nil || m.overtakes(o, fl)) {
 			fl.waiting = append(fl.waiting, o)
 			return
 		}
@@ -426,8 +426,7 @@ func (m *Machine) setlk(o *op, out *Output) {
 		}
 		settle := o.req.Unique == 0 && o.req.LockOwner == 0
 		if o.lmode == fl.key && !settle && m.answers(o, fl) {
-			m.covered(o, fl)
-			m.granted(o, fl, out)
+			m.granted(o, fl, true, out)
 			return
 		}
 		if m.beforeListing(o, fl) {
@@ -482,10 +481,7 @@ func (m *Machine) setlk(o *op, out *Output) {
 		switch {
 		case o.lmode == fl.key && !foreign:
 			fl.unsure = false
-			if fl.key == 0 || was != 0 {
-				m.covered(o, fl)
-			}
-			m.granted(o, fl, out)
+			m.granted(o, fl, fl.key == 0 || was != 0, out)
 			return
 		case o.lmode == 0 && fl.adopted && m.plant.releaseFloorEarly:
 			err = o.fs.Unlock(o.req.NodeID, fl.kind|fl.key, o.lsess, val, hs, m.sessions.Acked)
@@ -506,7 +502,7 @@ func (m *Machine) setlk(o *op, out *Output) {
 		}
 		switch {
 		case lets:
-			m.granted(o, fl, out)
+			m.granted(o, fl, false, out)
 		case errors.Is(err, meta.ErrLocked) && o.intr:
 			m.fail(o, EINTR, out)
 		case errors.Is(err, meta.ErrLocked) && o.req.Opcode != fuseproto.OpSetlkw:
@@ -543,7 +539,7 @@ func (m *Machine) setlk(o *op, out *Output) {
 			m.note(o, trace.FileRekeyed, fl.ino, uint64(fl.kind|o.lmode))
 		}
 		fl.key, fl.unsure = o.lmode, false
-		m.granted(o, fl, out)
+		m.granted(o, fl, false, out)
 	case 3:
 		m.fail(o, EAGAIN, out)
 	}
@@ -665,8 +661,24 @@ func (m *Machine) writer() []byte {
 	return m.lockVal
 }
 
-// granted gives o's owner its lock in memory and answers it.
-func (m *Machine) granted(o *op, fl *fileLocks, out *Output) {
+// granted gives o's owner its lock in memory and answers it, or lets go of it; kept is whether the session's key stayed as it was. Every
+// grant passes here: if a close of the owner came since o began, whose unlock would drop the lock, o waits for that and asks again.
+func (m *Machine) granted(o *op, fl *fileLocks, kept bool, out *Output) {
+	if lockMode(o.req.Lock.Type) != 0 && m.overtakes(o, fl) {
+		busy := fl.busy == o
+		if busy {
+			fl.busy = nil
+		}
+		o.step = 0
+		fl.waiting = append(fl.waiting, o)
+		if busy {
+			m.wake(fl, out)
+		}
+		return
+	}
+	if kept {
+		m.covered(o, fl)
+	}
 	m.holds(o, fl)
 	m.empty(o, out)
 }
@@ -733,6 +745,7 @@ func (m *Machine) lockEnded(o *op, out *Output) {
 	if fl == nil {
 		return
 	}
+	o.ended = true
 	if fl.busy == o {
 		fl.busy = nil
 	}
