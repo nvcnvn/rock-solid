@@ -87,7 +87,7 @@ func (m *Machine) releaseGone(out *Output) {
 	}
 	for _, fl := range slices.Clone(m.locks) {
 		for _, w := range slices.Clone(fl.owners) {
-			if !busy[fl.ino] && !slices.ContainsFunc(m.ops, func(o *op) bool { return unlocking(o, fl, w.id) }) {
+			if !busy[fl.ino] && !slices.ContainsFunc(m.ops, func(o *op) bool { return !o.ended && unlocking(o, fl, w.id) }) {
 				m.unlockOwner(fl.ino, w.id, fl.kind, out)
 			}
 		}
