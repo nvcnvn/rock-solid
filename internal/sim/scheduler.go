@@ -87,6 +87,10 @@ type Settings struct {
 	// NetDelay is every message's least delay and NetJitter the most a seeded draw adds per message.
 	NetDelay  core.Tick
 	NetJitter core.Tick
+	// SlowIn has one message in so many take up to SlowBy longer, which holds back those behind it on its connection
+	// alone; 0 for none.
+	SlowIn uint64
+	SlowBy core.Tick
 	// Drop loses a message and breaks its connection; Dup delivers a message twice in a row.
 	DropNum uint64
 	DropDen uint64

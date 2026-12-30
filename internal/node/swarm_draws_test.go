@@ -26,6 +26,17 @@ func TestTheSwarmRunDrawsEveryFeature(t *testing.T) {
 		if slices.Contains(d.jobs[:], jobSync) && d.jobs[0] != jobSync && d.jobs[2] != jobSync && d.jobs[4] != jobSync {
 			t.Fatalf("seed %d has the commit job and no writer: %v", seed, d.jobs)
 		}
+		if slices.Contains(d.jobs[:], jobHand) {
+			var on [swarmMounts]int
+			for i, j := range d.jobs {
+				if j == jobHand {
+					on[i/swarmProcs]++
+				}
+			}
+			if min(on[0], on[1]) < 1 || max(on[0], on[1]) < 2 {
+				t.Fatalf("seed %d has the hand-on job without two processes of a mount and one of the other: %v", seed, d.jobs)
+			}
+		}
 		if len(d.plan) == 0 {
 			quiet++
 		}
@@ -42,7 +53,7 @@ func TestTheSwarmRunDrawsEveryFeature(t *testing.T) {
 		}
 		for name, first := range map[string]bool{
 			"replicas": d.disk.replicas == 2, "write_limit": d.disk.writeLimit == 0, "replay window": d.disk.replay == 0,
-			"write-back": d.writeBack == 0, "jitter": d.disk.jitter == 0, "every": d.every == 5_000_000,
+			"write-back": d.writeBack == 0, "jitter": d.disk.jitter == 0, "slow messages": d.disk.slow == slowNet{}, "every": d.every == 5_000_000,
 		} {
 			if first {
 				settings[name]++

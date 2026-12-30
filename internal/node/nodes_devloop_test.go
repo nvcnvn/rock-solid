@@ -217,8 +217,15 @@ func (dm *devMachine) Execute(a *core.Action) {
 // write_limit, 0 for the default, each storage log's replay window and merge step, 0 for disklog's, the
 // consistency_interval of the voters' replicas, 0 for the default, and the most the network delays a message
 // beyond its least delay.
+// slowNet has one message in in take up to by longer than the jitter.
+type slowNet struct {
+	in uint64
+	by core.Tick
+}
+
 type runDisk struct {
 	jitter     core.Tick
+	slow       slowNet
 	replicas   int
 	writeLimit uint8
 	replay     uint64

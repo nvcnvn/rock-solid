@@ -12,6 +12,7 @@ import (
 
 const (
 	swarmLogName   = "log"
+	swarmHandName  = "hand"
 	swarmRec       = 64
 	swarmLogBehind = 4
 )
@@ -20,11 +21,12 @@ const (
 // its append, after it or both, and lets go by an unlock or by its close.
 type logProc struct {
 	// granted is when it was granted the lock it holds, id the record it appends in the hold, lost set once a
-	// call of the hold failed, and letGo while its let-go is under way.
+	// call of the hold failed, letGo while its let-go is under way and quick for a hold with no read, let go of by an unlock.
 	granted core.Tick
 	id      uint64
 	lost    bool
 	letGo   bool
+	quick   bool
 	from    int
 }
 
@@ -37,15 +39,23 @@ const (
 	logLetGo
 )
 
+// logOf is the log the process appends to: the log job's, or the hand-on job's.
+func (p *swarmProc) logOf() *swarmLog {
+	if p.job == jobHand {
+		return &p.w.hand
+	}
+	return &p.w.log
+}
+
 func (p *swarmProc) logNext() {
-	w, l := p.w, &p.log
+	w, l, lg := p.w, &p.log, p.logOf()
 	if p.p.Fh() == 0 {
 		if w.draining {
 			p.closed = true
 			return
 		}
 		p.step, p.failed = logLock, false
-		p.p.Open(swarmLogName, flagsAppend)
+		p.p.Open(p.fileName(), flagsAppend)
 		return
 	}
 	if l.granted == 0 && p.step != logLock {
@@ -57,7 +67,7 @@ func (p *swarmProc) logNext() {
 	}
 	switch p.step {
 	case logLock:
-		if w.draining || p.failed || p.rng.Chance(1, 8) {
+		if w.draining || p.failed || p.job == jobLog && p.rng.Chance(1, 8) {
 			p.p.Close()
 			return
 		}
@@ -65,7 +75,7 @@ func (p *swarmProc) logNext() {
 		p.p.Lock(true)
 	case logFirst:
 		p.step = logAppend
-		if p.rng.Chance(1, 2) {
+		if p.job == jobHand && !l.quick || p.job == jobLog && p.rng.Chance(1, 2) {
 			p.readLog()
 			return
 		}
@@ -73,27 +83,31 @@ func (p *swarmProc) logNext() {
 	case logAppend:
 		p.step = logLast
 		if p.trusted() {
-			l.id = w.log.append(p)
+			l.id = lg.append(p)
 			p.p.Append(recordBytes(l.id))
 			return
 		}
 		fallthrough
 	case logLast:
 		p.step = logLetGo
-		if p.rng.Chance(1, 2) {
+		if !l.quick && p.rng.Chance(1, 2) {
 			p.readLog()
 			return
 		}
 		fallthrough
 	case logLetGo:
 		l.letGo = true
-		if w.log.holder == p {
-			w.log.holder = nil
+		if lg.holder == p {
+			lg.holder = nil
 		}
-		if p.rng.Chance(1, 2) {
-			p.p.Lock(false)
-		} else {
+		closes := uint64(2)
+		if p.job == jobHand {
+			closes = 3
+		}
+		if !l.quick && p.rng.Chance(closes, 4) {
 			p.p.Close()
+		} else {
+			p.p.Lock(false)
 		}
 	}
 }
@@ -105,14 +119,14 @@ func (p *swarmProc) trusted() bool {
 }
 
 func (p *swarmProc) readLog() {
-	lg := &p.w.log
+	lg := p.logOf()
 	p.log.from = max(len(lg.done)-swarmLogBehind, 0)
 	p.p.Read(int64(p.log.from*swarmRec), (len(lg.done)-p.log.from+len(lg.pend)+4)*swarmRec)
 }
 
 func (p *swarmProc) logTook(op sim.Op) {
 	w, l := p.w, &p.log
-	lg := &w.log
+	lg := p.logOf()
 	kind := op.Input[0] & 0xff
 	if op.Output[0] != 0 {
 		l.lost, p.failed = true, true
@@ -124,7 +138,7 @@ func (p *swarmProc) logTook(op sim.Op) {
 			p.step = logLock
 			return
 		}
-		*l = logProc{granted: op.Complete}
+		*l, p.quick = logProc{granted: op.Complete, quick: p.quick}, false
 		if !p.trusted() {
 			l.lost = true
 			return
@@ -136,6 +150,9 @@ func (p *swarmProc) logTook(op sim.Op) {
 		}
 		if lg.last != nil && lg.last.m != p.m {
 			w.handed++
+			if p.job == jobHand {
+				w.handOns++
+			}
 		}
 		lg.holder, lg.last = p, p
 	case kind == sim.FileRead && p.trusted():
@@ -148,7 +165,7 @@ func (p *swarmProc) logTook(op sim.Op) {
 			w.fail(fmt.Errorf("client %d on mount %d, holding the log's lock since %d: %w", p.client, p.m.k, l.granted, err))
 			return
 		}
-		w.logReads, w.logHoles = w.logReads+1, lg.holes
+		w.logReads, w.logHoles = w.logReads+1, w.log.holes+w.hand.holes
 	case kind == sim.FileAppend && op.Output[0] == 0 && op.Output[1] != swarmRec:
 		w.fail(fmt.Errorf("client %d on mount %d: %s wrote %d bytes", p.client, p.m.k, swarmCall(op), op.Output[1]))
 	case l.letGo:

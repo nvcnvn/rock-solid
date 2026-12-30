@@ -14,10 +14,11 @@ const (
 	jobNames
 	jobFile
 	jobSync
+	jobHand
 	swarmJobs
 )
 
-var jobNamesOf = [swarmJobs]string{"log", "names", "file", "commit"}
+var jobNamesOf = [swarmJobs]string{"log", "names", "file", "commit", "hand-on"}
 
 const (
 	flagsRead   = 0
@@ -32,6 +33,9 @@ const (
 // swarmPaces are the longest waits between two calls a process may draw: where every process of a node
 // always waits for a lock, the node never lets go of it.
 var swarmPaces = [...]core.Tick{8_000, 40_000, 300_000}
+
+// handWithin is how soon a neighbour asks for the hand-on job's lock once a process lets go of it.
+const handWithin core.Tick = 500
 
 // swarmProc is a process of a swarm run, doing one job for its life: next makes its next call, step
 // says where in the job it is.
@@ -53,6 +57,8 @@ type swarmProc struct {
 	log    logProc
 	file   fileProc
 	sync   syncProc
+	// quick has the process's next hold be a neighbour's of a release: it appends and unlocks at once, and wakes nobody.
+	quick bool
 	// failed is set once a call on its open file failed, after which it closes the file, and closed once
 	// it has nothing more to do in a run that drains.
 	failed, closed bool
@@ -67,6 +73,8 @@ func (p *swarmProc) fileName() string {
 	switch p.job {
 	case jobLog:
 		return swarmLogName
+	case jobHand:
+		return swarmHandName
 	case jobFile:
 		return fmt.Sprintf("%s%d", swarmFileName, p.file.file)
 	case jobSync:
@@ -92,19 +100,44 @@ func (p *swarmProc) Next(_ *core.Context, acts []core.Action) []core.Action {
 	if p.reports && p.p.Fh() != 0 {
 		p.p.Fsync()
 	} else {
-		[swarmJobs]func(){p.logNext, p.nameNext, p.fileNext, p.syncNext}[p.job]()
+		[swarmJobs]func(){p.logNext, p.nameNext, p.fileNext, p.syncNext, p.logNext}[p.job]()
 	}
 	p.reports = false
 	if len(h.Ops()) > before {
 		p.op = before
 	}
 	idle := p.pace
-	if p.job == jobLog && p.step != logLock {
+	switch {
+	case p.job != jobLog && p.job != jobHand || p.step == logLock:
+	case p.job == jobHand && p.log.letGo:
+	case p.job == jobHand:
+		idle /= 100 * swarmHoldPace
+	default:
 		idle /= swarmHoldPace
 	}
 	p.wake = p.w.s.Time() + core.Tick(p.rng.Below(uint64(idle)))
+	if p.job == jobHand && p.log.letGo && !p.log.quick {
+		p.handOver()
+	}
 	p.m.drain()
 	return acts
+}
+
+// handOver has the processes away from the hand-on job's lock ask for it as this one lets go: a neighbour within the release,
+// to append and unlock at once, since the daemon grants it beside a release only to a call made meanwhile, and another node's soon after.
+func (p *swarmProc) handOver() {
+	for _, m := range p.w.mounts {
+		for _, q := range m.procs {
+			if q == p || q.job != jobHand || q.p.Busy() || q.log.granted != 0 && !q.log.letGo {
+				continue
+			}
+			within := handWithin
+			if q.quick = m == p.m; !q.quick {
+				within *= 40
+			}
+			q.wake = p.w.s.Time() + core.Tick(q.rng.Below(uint64(within)))
+		}
+	}
 }
 
 // took takes the result of the process's last call, operation i, and reports whether the run goes on: a call that
@@ -143,7 +176,7 @@ func (p *swarmProc) took(i int) bool {
 		return false
 	}
 	switch p.job {
-	case jobLog:
+	case jobLog, jobHand:
 		p.logTook(op)
 	case jobFile:
 		p.fileTook(op)
