@@ -43,10 +43,16 @@ git submodule -q update --init --depth 1 tools/kirk/kirk-src
 # (c) Left out: the tests below, each with its reason.
 cat >../left-out <<'END'
 # they read every file of /dev, /proc and /sys, none of which is on the mount
-read_all_dev
-read_all_proc
-read_all_sys
-proc01
+^read_all_(dev|proc|sys)$
+^proc01$
+# F_GETLK names the wrong lock, or process 0, after the holder changes part of its locks: issue 658
+^fcntl(11|19|20|21)(_64)?$
+# renameat2's flags are refused: issue 657
+^renameat20[12]$
+# expects epoll to refuse a regular file, which Linux does not do on any FUSE mount
+^epoll_ctl06$
+# LTP finds no block device under a file of a FUSE mount, and stops there
+^ioctl_loop05$
 END
 [ $# -gt 0 ] || set -- fs fs_bind fs_perms_simple dio ltp-aiodio.part1 ltp-aiodio.part2 ltp-aiodio.part3 ltp-aiodio.part4 fcntl-locktests
 cd ../ltp
