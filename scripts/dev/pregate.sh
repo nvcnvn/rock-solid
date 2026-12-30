@@ -44,6 +44,7 @@
 # --dry prints the plan, each check's estimated cpu-minutes, the size with and without --full, how many configurations have no
 # recorded time (they count as 600 s), and what a rerun skips, and runs nothing. Each run adds its minutes on the clock, its waits
 # for a machine included, to runs/pregate/wall.tsv.
+# BOXRUN_RUNNER, as boxrun.sh reads it, names the machines for the package tests and seeds: hosted keeps a long package off a slow one.
 # On a cloud machine every other check runs on that machine or, while it is full, on the 3 hosted jobs it may have.
 # --models runs the ci and negative configurations named, and nothing else, on GitHub's hosted runners alone: only a pass from there is
 # cached under the key the gate's plan skips on, which lane.py ready and ship ask for. They run again though another machine passed them.
@@ -73,7 +74,7 @@ fi
 t=$(mktemp -d)
 trap 'rm -rf "$t"' EXIT
 
-off_mac="$(dev_machines vm lent server | paste -s -d' ' -) hosted"
+off_mac="${BOXRUN_RUNNER:-$(dev_machines vm lent server | paste -s -d' ' -) hosted}"
 boxrun=$dev_main/scripts/dev/boxrun.sh
 # The main checkout of a cloud machine may be older than what it has to run there.
 [ -z "$dev_cloud" ] || off_mac="local hosted" boxrun=$H/boxrun.sh
