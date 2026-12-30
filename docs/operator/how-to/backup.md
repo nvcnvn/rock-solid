@@ -103,7 +103,8 @@ deleted, until the last storage node stops.
     30 seconds, for the last clients and nodes to be counted as gone.
 
 6. Once it says `start the storage nodes`, start them and the mounters (on Kubernetes, `helm upgrade` the release with
-   the same file and chart version), within `-timeout` (10 minutes). Until it prints `the restore is done`, mounts and
+   the same file and chart version; off Kubernetes, every storage node on one build, as a mix may free data of the
+   restored files), within `-timeout` (10 minutes). Until it prints `the restore is done`, mounts and
    volume creates wait. Then wait until `kubectl get volumeattachment` lists none of the driver's, and start the
    workloads. A pod that still stays `Terminating` holds a [hung
    mount](troubleshoot.md#io-hangs-on-a-mount-after-its-mounter-restarted).

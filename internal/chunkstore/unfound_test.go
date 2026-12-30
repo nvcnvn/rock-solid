@@ -175,14 +175,20 @@ func (c unfoundRig) readsAcked() {
 // gated. Disk 2 holds Y, which rests on X, whole. The decision may keep neither X, whole on disk 3 alone, with both members
 // listed for it, nor call the chunk unfound once disk 3 drops its copy (#337, seed 429640521245 of the rot run).
 func TestAVersionWholeOnAFormerDiskAloneGivesWayToAMembersLaterOne(t *testing.T) {
-	t.Skip("#337: the decision keeps a version whole on a former disk alone")
-	c := newUnfoundRig(t, Member{Disk: 1}, Member{Disk: 2}, Member{Disk: 3, Leaving: true})
-	c.orderY(2)
-	c.rotAt(0, c.ch, 0, sim.DamageRead)
-	c.restart(3)
-	c.crash(1)
-	c.interval(2, 3, Member{Disk: 1}, Member{Disk: 2})
-	c.readsAcked()
+	run := func(set func(*replicaPlants)) unfoundRig {
+		c := newUnfoundRig(t, Member{Disk: 1}, Member{Disk: 2}, Member{Disk: 3, Leaving: true})
+		c.plant(set)
+		c.orderY(2)
+		c.rotAt(0, c.ch, 0, sim.DamageRead)
+		c.restart(3)
+		c.crash(1)
+		c.interval(2, 3, Member{Disk: 1}, Member{Disk: 2})
+		return c
+	}
+	run(func(*replicaPlants) {}).readsAcked()
+	if run(func(p *replicaPlants) { p.downHolderKeeps = true }).acknowledged() {
+		t.Fatal("with downHolderKeeps the chunk still reads")
+	}
 }
 
 // Y reaches disks 2 and 3 but not the leaving primary, so no client heard it. Y rots on disk 2, which restarts holding it in
