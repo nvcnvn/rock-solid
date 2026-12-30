@@ -72,7 +72,7 @@ func (c *Client) probe(ctx *core.Context, l *clientLink, out *ClientOutput) {
 	id := c.readID()
 	c.frame = AppendRead(c.frame[:0], &Read{ID: id, PG: PGFields{Interval: 1}, Len: core.BlockSize})
 	c.emit(l.peer, core.NoBuf, out)
-	l.add(id, 0)
+	l.add(linkSend{id: id})
 	l.probeAt = ctx.Now + ClientRetryAfter
 }
 

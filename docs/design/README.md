@@ -17,6 +17,7 @@ The files in reading order, each with its sections:
   - [Architecture overview](overview.md#architecture-overview): A file write, end to end · What holds when something fails
 - [Data layer: ChunkStore](chunkstore.md)
   - Deterministic chunk IDs · Versions · Reads see only acknowledged writes · Single order per chunk, and every write applied once · Byte ranges become whole blocks at the primary · Punch · The primary's write path · A failed version ends the interval · Admission against `write_limit` · Sends, reconnects and held writes · The chunk client · Tables reach a primary as deltas · Operations on one disk · Fencing · Integrity · Placement groups · Placement table · A move adds the new member before it removes the old one · Pins and drains · Targets and margins
+- [Room on a link](link-room.md): What one sender keeps on its way to a loop, and when a copy's buffer is free
 - [Epoch changes and failure detection](epochs.md)
   - Happy paths · Promises · Intervals · Peering · Recovery · Writes to a listed chunk · Restarts · A disk is its log · Read leases · Lease time · Failure classes · Map
 - [What peering keeps](keep-rule.md)

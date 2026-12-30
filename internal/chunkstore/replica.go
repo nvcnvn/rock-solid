@@ -100,6 +100,7 @@ func (r *Replica) retry(ctx *core.Context, out *ReplicaOutput) {
 	r.peerRetry(ctx, out)
 	r.reportRecovered(true, out)
 	r.retryReads(ctx, out)
+	r.askArrived(out)
 	for i := range r.leads {
 		if l := &r.leads[i]; l.asked {
 			out.Asks = append(out.Asks, PGFields{Epoch: r.table.Epoch, PG: l.pg, Interval: l.interval})
@@ -112,7 +113,7 @@ func (r *Replica) retry(ctx *core.Context, out *ReplicaOutput) {
 
 // armRetry arms RetryTimer while a table or an interval is asked for.
 func (r *Replica) armRetry(ctx *core.Context, out *ReplicaOutput) {
-	if r.retryAt != 0 || r.want == 0 && !r.wantSessions && len(r.asks) == 0 && !slices.ContainsFunc(r.leads, func(l lead) bool { return l.asked }) && !r.peering() && !r.unrecorded() && !r.waits && !slices.ContainsFunc(r.recs, func(rc recovery) bool { return rc.rid != 0 }) {
+	if r.retryAt != 0 || r.want == 0 && !r.wantSessions && len(r.asks) == 0 && !slices.ContainsFunc(r.leads, func(l lead) bool { return l.asked }) && !r.peering() && !r.unrecorded() && !r.waits && !r.kept && !slices.ContainsFunc(r.recs, func(rc recovery) bool { return rc.rid != 0 }) {
 		return
 	}
 	r.retryAt = ctx.Now + RetryAfter
@@ -197,12 +198,13 @@ type version struct {
 	n          int
 	at, sentAt core.Tick
 	// timed is the members sent the version when it was ordered, whose first acknowledgment of that send is a latency.
-	timed  uint8
-	acked  uint8
-	out    uint8
-	logged bool
-	commit bool
-	done   bool
+	timed uint8
+	acked uint8
+	// out is the members with a send unanswered, flying how many sends of the buffer the links still count as on their way.
+	out, flying uint8
+	logged      bool
+	commit      bool
+	done        bool
 	// recover marks a recovery write, which answers no client and goes only to the members that
 	// lack its chunk; ordered is set once the store ordered the version, whose number a recovery
 	// write shares with the chunk's write before it and which is 0 for one that leaves it absent.
@@ -266,7 +268,9 @@ type Replica struct {
 	grantors, shared, holders []core.NodeID
 	undecoded                 Undecoded
 	leaseID, peerID           uint64
-	leaseAt, beatAt           core.Tick
+	// kept is set while a finished version waits for a send of its buffer to arrive.
+	kept            bool
+	leaseAt, beatAt core.Tick
 	// answers is the peering requests this disk has yet to answer as a member, peerAt when PeerTimer is armed for, seen the table epoch each holder last reported, persists the missing lists its store persists, drops the chunks it drops for give-ups; peerID numbers peering's requests, persists and drops.
 	pager    pager
 	peerAt   core.Tick
@@ -1397,17 +1401,6 @@ func (r *Replica) finished(ctx *core.Context, rp Reply, out *ReplicaOutput) {
 		}
 		r.answer(ctx, q.peer, q.msgID, &resp, rp.Buf, out)
 		out.Actions[len(out.Actions)-1].Reserve = q.recover
-	}
-}
-
-// release drops a finished version once no member's send of its buffer is outstanding.
-func (r *Replica) release(ctx *core.Context, i int) {
-	if v := &r.vers[i]; v.done && v.out == 0 {
-		if v.ordered && !v.recover && !v.logged {
-			r.unlogged = append(r.unlogged, [2]uint64{v.req, v.u.Chunk.Hash()})
-		}
-		freeBuf(ctx, v.buf)
-		r.vers = slices.Delete(r.vers, i, i+1)
 	}
 }
 
