@@ -148,6 +148,7 @@ type MountStatus struct {
 	Failed   []MountFailed  `json:"failed,omitempty"`
 	Resume   *MountResume   `json:"resume,omitempty"`
 	Takeover *MountTakeover `json:"takeover,omitempty"`
+	wall     time.Time
 
 	Health State `json:"health"`
 }
@@ -190,6 +191,7 @@ func (v *view) mounts(nodes []NodeStatus) []MountStatus {
 				AnsweredPerSec: m.AnsweredPerSec, CacheUs: m.CacheUs, Strict: m.Strict, RateKnown: m.RateKnown, CacheKnown: m.CacheKnown,
 				Pods: []string{}, OpenHandles: m.OpenHandles, BufferedBytes: m.BufferedBytes, PendingErrors: m.PendingErrors, LostFiles: m.LostFiles, ForgottenLosses: m.ForgottenLosses, UnreadableFiles: m.UnreadableFiles, ForgottenCalls: m.ForgottenCalls,
 				Failed: m.Failed, Resume: m.Resume, Takeover: m.Takeover}
+			s.wall, _ = time.Parse(time.RFC3339Nano, f.Node.Wall)
 			s.LatencyP99Us, s.LatencyRequests = p99(m.Latency)
 			switch {
 			case v.fenced(f.Session.ID):
@@ -504,7 +506,7 @@ func (st *Status) mountLines(m *MountStatus) string {
 	if m.ForgottenCalls > 0 {
 		b.WriteString(fmt.Sprintf("bug      %s failed with EIO, taken for late copies of answered ones; please report it\n", count(int(m.ForgottenCalls), "call")))
 	}
-	b.WriteString(FailedLines(m.Failed, m.Resume, m.Takeover))
+	b.WriteString(FailedLines(m.Failed, m.Resume, m.Takeover, m.wall))
 	if m.LatencyRequests > 0 {
 		b.WriteString(fmt.Sprintf("latency  p99 %s over the %d requests it finished in the rate's window\n", us(m.LatencyP99Us), m.LatencyRequests))
 	}

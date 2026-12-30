@@ -337,14 +337,18 @@ disk](disks.md#replace-a-dead-disk).
 started, by reason, with the newest one's file and how long ago it was:
 
 ```text
-failed   2 calls with an error, the last 41s ago (GETATTR of inode 0x2a): the host was suspended while the call was under way; the program may try again
-resumed  43s ago: its host was suspended for 35s, so the kernel dropped its cached attributes of 3 files
+failed   2 calls with an error, the last 41s ago, at 2026-12-01 09:08:19.412 UTC (GETATTR of inode 0x2a): the host was suspended while the call was under way; the program may try again
+resumed  43s ago, at 2026-12-01 09:08:17.390 UTC: its host was suspended for 35s, so the kernel dropped its cached attributes of 3 files
 ```
 
 The kernel asks for a file's attributes (`GETATTR`) before an `lseek` to its end and before some reads, so such a call
 shows as one. `find <mount> -xdev -inum <number>` names the file (`$((0x2a))` turns the inode into the number). The daemon's log has the
 same lines, at most one a minute per reason. For a Kubernetes volume the log is the place to look, as its mount daemon
 has no admin port: `kubectl logs` of the client pod on the program's node.
+
+No line near the time of the error means that the mount's daemon did not fail the call. If the daemon was killed around then,
+the kernel failed the calls it could no longer hand over. A `restart` line gives the time the daemon that runs now took
+the mount over, and an error before it is the kernel's or the daemon's before it. Try the call again.
 
 ### A read fails with EIO and status names lost blocks
 

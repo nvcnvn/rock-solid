@@ -229,7 +229,7 @@ func (m *mount) logUnordered() {
 // logFailed logs the calls the mount failed with an input/output error, by reason, and the stops of the host it came back from.
 func (m *mount) logFailed(ctx *core.Context) {
 	if m.News(ctx.Now, &m.news) {
-		for l := range strings.Lines(ops.FailedLines(m.news.Failed, m.news.Resume, m.news.Takeover)) {
+		for l := range strings.Lines(ops.FailedLines(m.news.Failed, m.news.Resume, m.news.Takeover, time.Now())) {
 			log.Printf("mount %s: volume %d: %s", m.path, m.Volume(), strings.Join(strings.Fields(l), " "))
 		}
 	}

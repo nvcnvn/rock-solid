@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"time"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 )
@@ -77,21 +78,31 @@ func (r *MountResume) stop() string {
 	return "its host was suspended for " + us(r.SleptUs).String()
 }
 
-// FailedLines are a mount's lines of the calls it failed, the newest first, and of its host's stops, as explain mount prints them.
-func FailedLines(failed []MountFailed, r *MountResume, t *MountTakeover) string {
+// ago is an age with the wall time it began at on the mount's node, to the millisecond, wall being that node's at the read, zero for not known.
+func ago(age core.Tick, wall time.Time) string {
+	s := inHandFor(age) + " ago"
+	if !wall.IsZero() {
+		s += ", at " + wall.Add(-time.Duration(age)*time.Microsecond).UTC().Format("2006-01-02 15:04:05.000 MST")
+	}
+	return s
+}
+
+// FailedLines are a mount's lines of the calls it failed, the newest first, and of its host's stops, as explain mount prints them
+// from facts its node built at wall.
+func FailedLines(failed []MountFailed, r *MountResume, t *MountTakeover, wall time.Time) string {
 	var b strings.Builder
 	fs := slices.Clone(failed)
 	slices.SortStableFunc(fs, func(x, y MountFailed) int { return cmp.Compare(x.AgeUs, y.AgeUs) })
 	for _, f := range fs {
-		b.WriteString(fmt.Sprintf("failed   %s with an error, the last %s ago (%s of inode %#x): %s\n", count(int(f.Count), "call"), inHandFor(f.AgeUs), f.Op, f.Inode, FailedText(f.Why)))
+		b.WriteString(fmt.Sprintf("failed   %s with an error, the last %s (%s of inode %#x): %s\n", count(int(f.Count), "call"), ago(f.AgeUs, wall), f.Op, f.Inode, FailedText(f.Why)))
 	}
 	if r != nil {
-		b.WriteString(fmt.Sprintf("resumed  %s ago: %s, so the kernel dropped its cached attributes of %s\n", inHandFor(r.AgeUs), r.stop(), count(int(r.DroppedFiles), "file")))
+		b.WriteString(fmt.Sprintf("resumed  %s: %s, so the kernel dropped its cached attributes of %s\n", ago(r.AgeUs, wall), r.stop(), count(int(r.DroppedFiles), "file")))
 	}
 	if t == nil {
 		return b.String()
 	}
-	b.WriteString(fmt.Sprintf("restart  its daemon took the mount over from the one before %s ago; ", inHandFor(t.Host.AgeUs)))
+	b.WriteString(fmt.Sprintf("restart  its daemon took the mount over from the one before %s; ", ago(t.Host.AgeUs, wall)))
 	if t.Host.DroppedFiles == 0 && !t.Host.Moved {
 		b.WriteString("it dropped nothing the kernel had cached\n")
 	} else {
