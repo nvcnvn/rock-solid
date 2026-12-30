@@ -102,7 +102,7 @@ step_build() {
 	compile bad "${at[@]}"
 	rm -rf "$work/overlay" && mv "$work/overlay.new" "$work/overlay"
 	overlay cmd/rock-solid/upgrade.go $'\treturn w.compared(n.Node)\n' $'\treturn nil\n'
-	overlay cmd/rock-solid/upgrade.go $'\t\ts.Marked = node\n' $'\t\ts.Marked = 0\n'
+	overlay cmd/rock-solid/upgrade.go 's.Marked, s.MarkedAt = node, at' 's.Marked, s.MarkedAt = 0, at'
 	compile careless "${at[@]}"
 	for b in prev new same bad; do
 		cp "$work/rs-$b" "$work/image/rock-solid"
