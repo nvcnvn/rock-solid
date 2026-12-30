@@ -190,7 +190,10 @@ type Client struct {
 	spentAt core.Tick
 	frame   []byte
 	floor   uint64
-	plant   clientPlants
+	// until is when the session's lease ends (SetLease), and unleased is set while the last pump kept back a write for it.
+	until    core.Tick
+	unleased bool
+	plant    clientPlants
 }
 
 // NewClient makes a client of cfg's session incarnation.
@@ -198,7 +201,7 @@ func NewClient(cfg ClientConfig) *Client {
 	if cfg.Timer == 0 {
 		cfg.Timer = ClientTimer
 	}
-	return &Client{cfg: cfg, room: LinkRoom, window: RequestWindow}
+	return &Client{cfg: cfg, room: LinkRoom, window: RequestWindow, until: ^core.Tick(0)}
 }
 
 // SetAddr names the loop that owns disk.
@@ -279,6 +282,15 @@ func (c *Client) DropPunch(token uint64) {
 // SetFloor raises the session-table version every read, write and punch the client sends names as
 // its floor: the newest acknowledged version its node holds, below which no primary serves them.
 func (c *Client) SetFloor(v uint64) { c.floor = max(c.floor, v) }
+
+// SetLease names the ctx.Now at which the session's lease ends, on whichever clock ends it first: from then on no write or
+// punch goes out for the first time, whatever held it back before, until a call names a later end. Without a call the
+// lease never ends. The owner calls it before any call that may send, and once the lease runs again.
+func (c *Client) SetLease(ctx *core.Context, until core.Tick, out *ClientOutput) {
+	if c.until = until; c.unleased && ctx.Now < until {
+		c.pump(ctx, out)
+	}
+}
 
 // SetTable adopts t if it is newer than the client's table, sending at once what waited for it, what
 // has not gone yet and what went to a primary the table no longer names. What went to the same primary in an earlier
@@ -707,6 +719,7 @@ func (c *Client) reap(ctx *core.Context, all bool) {
 func (c *Client) pump(ctx *core.Context, out *ClientOutput) {
 	c.reap(ctx, false)
 	c.renew(ctx.Now)
+	c.unleased = false
 	for i := range c.links {
 		c.links[i].full, c.links[i].readsFull, c.links[i].held = false, false, 0
 	}
@@ -769,7 +782,7 @@ func (c *Client) route(op *clientOp) (core.NodeID, core.PGID, *PGEntry, bool) {
 	return c.addrs[disk], pg, e, true
 }
 
-// What came of a send: it went, it waits for room on its link, or the table names no primary the client can reach.
+// What came of a send: it went, it waits for room on its link or for a lease, or the table names no primary the client can reach.
 type sendResult uint8
 
 const (
@@ -780,6 +793,10 @@ const (
 
 // send sends op to its chunk's primary, after a hello if the connection has none, once its link takes it.
 func (c *Client) send(ctx *core.Context, op *clientOp, out *ClientOutput) sendResult {
+	if op.kind != KindRead && !op.sent && ctx.Now >= c.until {
+		c.unleased = true
+		return sendHeld
+	}
 	to, pg, e, ok := c.route(op)
 	if !ok {
 		return sendNowhere

@@ -28,6 +28,8 @@ func TestAMountsNewSessionKeepsWhatItKnewOfASplitPool(t *testing.T) {
 	g.SetMembership(ctx, nil, []meta.DiskAddr{{Disk: 1, At: devAt(0)}, {Disk: 2, At: devAt(1)}, {Disk: 3, At: devAt(2)}}, out)
 	g.SetTable(ctx, &made, nil, out)
 	g.SetTable(ctx, &split, nil, out)
+	// The new session has a lease once a table shows the old one gone.
+	g.SetSessions(&chunkstore.SessionTable{Version: 1, Acked: 1, Next: 9, Live: []uint64{8}})
 	g.SetSession(ctx, 8, meta.SessionLease, out)
 	punch := func(pg uint32) (sent int) {
 		f := chunkstore.File{Pool: 1, Volume: vol, Inode: 2}
