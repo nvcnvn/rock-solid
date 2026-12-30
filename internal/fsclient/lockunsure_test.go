@@ -324,3 +324,122 @@ func TestARefusedDowngradeUnderAnUnsureKeyLeavesNoExclusiveLock(t *testing.T) {
 		t.Errorf("left locks %+v", a.m.leftLocks)
 	}
 }
+
+// Processes 1 and 2 of a node hold a file's bytes 0 exclusive and 1 shared; 1 lets go, which lands unanswered, and another node locks
+// the file shared. 2 asked again for its lock has it, in the same daemon or, once restarted, the next: its key is the session's, so no late
+// unlock of the dead daemon frees it, and the other node gets the file exclusive only once 1 and 2 let go.
+func TestAHeldSharedLockIsGrantedAgainBesideAnUnlockThatLandedUnanswered(t *testing.T) {
+	for _, c := range []struct {
+		name             string
+		restart, settled bool
+	}{{"same daemon", false, false}, {"next daemon", true, true}, {"next daemon, asked before its settle ends", true, false}} {
+		t.Run(c.name, func(t *testing.T) {
+			a := newMount(t, Config{})
+			b := otherNode(a)
+			ino, fh := a.create(meta.RootInode, "f")
+			fh2, bh := a.open(ino).Fh, b.open(ino).Fh
+			a.ok(a.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, 0, fuseproto.LockWrite, false)))
+			a.ok(a.send(lk(fuseproto.OpSetlk, ino, fh2, 2, 1, 1, fuseproto.LockRead, false)))
+			landedUnanswered(t, a, lk(fuseproto.OpSetlk, ino, fh, 1, 0, 0, fuseproto.LockUnlock, false), meta.ErrHalted, func() {
+				b.ok(b.send(lk(fuseproto.OpSetlk, ino, bh, 3, 5, 5, fuseproto.LockRead, false)))
+			})
+			var late meta.FS
+			late.Volume = vol
+			if err := late.Unlock(ino, meta.LockShared, a.m.cfg.Session, a.m.writer(), nil, 0); err != nil {
+				t.Fatal(err)
+			}
+			if c.restart {
+				a.held = !c.settled
+				a.successor(a.m.Handles(nil), a.m.Locks(nil))
+				a.held = false
+			}
+			if c.settled {
+				a.settle()
+			}
+			if errno := polled(a, a.send(lk(fuseproto.OpSetlk, ino, fh2, 2, 1, 1, fuseproto.LockRead, false))); errno != 0 {
+				t.Fatalf("a process is refused the shared lock it holds: errno %d, keys %+v", errno, lockKeys(a, ino))
+			}
+			if c.restart {
+				a.apply(&late.Txn)
+			}
+			take := lk(fuseproto.OpSetlk, ino, bh, 3, 0, wholeFile, fuseproto.LockWrite, false)
+			if polled(b, b.send(take)) == 0 {
+				t.Fatal("another node locks the file exclusive beside the shared lock")
+			}
+			a.ok(a.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, 0, fuseproto.LockUnlock, false)))
+			a.ok(a.send(lk(fuseproto.OpSetlk, ino, fh2, 2, 1, 1, fuseproto.LockUnlock, false)))
+			if errno := polled(b, b.send(take)); errno != 0 {
+				t.Fatalf("every lock is let go of and another node is refused: errno %d, keys %+v", errno, lockKeys(a, ino))
+			}
+		})
+	}
+}
+
+// A lock request refused by another node's key leaves no key of a dead daemon's that no process here needs, one that landed after its
+// successor had read the keys: the other node then gets the file exclusive.
+func TestARefusedLockLeavesNoKeyOfADeadDaemon(t *testing.T) {
+	a := newMount(t, Config{})
+	b := otherNode(a)
+	ino, fh := a.create(meta.RootInode, "f")
+	bh := b.open(ino).Fh
+	var late meta.FS
+	late.Volume = vol
+	if err := late.Lock(ino, meta.LockShared, a.m.cfg.Session, nil, a.m.writer(), 0, 0); err != nil {
+		t.Fatal(err)
+	}
+	a.successor(a.m.Handles(nil), []Lock{{Ino: ino}})
+	a.settle()
+	a.apply(&late.Txn)
+	b.ok(b.send(lk(fuseproto.OpSetlk, ino, bh, 3, 0, wholeFile, fuseproto.LockRead, false)))
+	if errno := polled(a, a.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockWrite, false))); errno != int32(EAGAIN) {
+		t.Fatalf("an exclusive lock beside another node's shared one answers %d", errno)
+	}
+	a.settle()
+	if errno := polled(b, b.send(lk(fuseproto.OpSetlk, ino, bh, 3, 0, wholeFile, fuseproto.LockWrite, false))); errno != 0 {
+		t.Fatalf("a node is refused a file no process of another holds: errno %d, keys %+v", errno, lockKeys(a, ino))
+	}
+}
+
+// A lock that landed though its process was told it failed, and whose settle could not read the keys, is not forgotten: the next
+// daemon frees its key.
+func TestALeftKeyNeverReadIsFreedByTheNextDaemon(t *testing.T) {
+	a := newMount(t, Config{})
+	ino, fh := a.create(meta.RootInode, "f")
+	a.held = true
+	u := a.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockWrite, false))
+	a.settleToTxn()
+	s := a.sent[0]
+	a.sent = nil
+	a.apply(s.Txn)
+	a.m.TxnDone(&a.ctx, s.Token, nil, meta.ErrMalformed, &a.out)
+	a.serve()
+	a.errno(u, EIO)
+	a.refuse(meta.ErrMalformed, true)
+	a.serve()
+	if n := a.m.Pending(); n != 0 || len(sessionKeys(a, ino)) != 1 {
+		t.Fatalf("%d requests in hand, keys %+v", n, sessionKeys(a, ino))
+	}
+	if a.ok(a.send(lk(fuseproto.OpSetlk, ino, fh, 5, 0, wholeFile, fuseproto.LockUnlock, false))); len(a.reads)+len(a.sent) != 0 {
+		t.Error("an unlock by a process that holds nothing asks the store")
+	}
+	a.held = false
+	a.successor(a.m.Handles(nil), a.m.Locks(nil))
+	a.settle()
+	if ks := sessionKeys(a, ino); len(ks) != 0 {
+		t.Errorf("the next daemon leaves keys %+v", ks)
+	}
+}
+
+// An unlock that landed unanswered, asked again, is answered once the keys read show it done, and the mount then remembers nothing of the file.
+func TestAnUnlockThatLandedAskedAgainLeavesNothing(t *testing.T) {
+	a := newMount(t, Config{})
+	ino, fh := a.create(meta.RootInode, "f")
+	a.ok(a.send(lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockWrite, false)))
+	un := lk(fuseproto.OpSetlk, ino, fh, 1, 0, wholeFile, fuseproto.LockUnlock, false)
+	a.errno(landedUnanswered(t, a, un, meta.ErrMalformed, func() {}), EIO)
+	a.ok(a.send(un))
+	a.settle()
+	if len(a.m.locks) != 0 {
+		t.Errorf("the mount remembers %+v of a file nobody locks", *a.m.locks[0])
+	}
+}

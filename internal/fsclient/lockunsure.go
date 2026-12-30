@@ -24,13 +24,14 @@ func (m *Machine) readKey(fl *fileLocks, key byte, val []byte) (foreign bool) {
 
 // lets reports whether r is granted though another session's key refuses the one the owners need: an unlock always
 // lets go, and a downgrade always weakens, as Linux refuses neither, when the session's own fence freed the key, which loses the
-// owners' other locks. A downgrade under an unsure key gets only what the key, foreign or not, is read to cover.
-func (m *Machine) lets(fl *fileLocks, r *fuseproto.Request, foreign bool) bool {
+// owners' other locks. A downgrade under an unsure key gets only what the key is read to cover:
+// one naming a dead daemon, whose late unlock may still free it, was rewritten first.
+func (m *Machine) lets(fl *fileLocks, r *fuseproto.Request) bool {
 	mode := lockMode(r.Lock.Type)
 	if mode == meta.LockExclusive || !fl.weakens(r) {
 		return false
 	}
-	return mode == 0 || !fl.unsure || !foreign && mode <= fl.key || m.plant.unsureGranted
+	return mode == 0 || !fl.unsure || mode <= fl.key || m.plant.unsureGranted
 }
 
 // mayLeave reports whether o, a lock request that ended, may have left a key in the store stronger than fl's owners need: a
