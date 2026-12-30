@@ -23,6 +23,7 @@ var swarmPlants = []struct {
 	inv     string
 }{
 	{"frees-first", eachMount((*fsclient.Mount).PlantFreesFirst), 2, 10, 25, invSwarmCalls},
+	{"carries-once", eachMount((*fsclient.Mount).PlantCarriesOnce), 0, 5, 25, invSwarmCalls},
 	{"commits-on-own-log", eachReplica((*chunkstore.Replica).PlantCommitOnOwnLog), 4, 5, 25, invSwarmCalls},
 	{"recovers-nothing", eachReplica((*chunkstore.Replica).PlantNoRecovery), 4, 5, 25, invSwarmCalls},
 	{"activates-early", eachReplica((*chunkstore.Replica).PlantActivateEarly), 0, 24, 25, invSwarmDecided},

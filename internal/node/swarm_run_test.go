@@ -46,9 +46,10 @@ type swarmRun struct {
 	hist    *sim.History
 	mounts  []*swarmMount
 	clients uint32
-	log     swarmLog
-	files   fileJob
-	syncs   [swarmMounts * swarmProcs]syncFile
+	// log is the log job's file, hand the hand-on job's.
+	log, hand swarmLog
+	files     fileJob
+	syncs     [swarmMounts * swarmProcs]syncFile
 	// inos are the inodes of the files the jobs share, by name.
 	inos map[string]uint64
 	// started is set once the log exists, draining once the processes are to end their jobs.
@@ -73,13 +74,13 @@ type swarmRun struct {
 
 // swarmCounts is what a run did: its calls, those excused for failing EIO, the log's locks granted,
 // those granted after another mount's process held it, the log's reads checked, the lost records that left a hole in it and the reads left out as the kernel dropped an
-// attribute answer, its appends let go of, the names job's calls placed, the file job's reads held to an earlier close,
+// attribute answer, its appends let go of, the hand-on job's locks granted after another mount's, the names job's calls placed, the file job's reads held to an earlier close,
 // the commit job's fsyncs that succeeded, its reads checked against them, those of what a dead machine's had and the
 // synced pages read back at the end, the chunk versions acknowledged, and each fault and each pair of faults within pairWithin that took effect.
 type swarmCounts struct {
 	calls, excused, locks, handed, logReads, logHoles, dropped, appends, names int
 	closeReads, syncsKept, syncReads, deadReads, readBack, versions            int
-	adopted, lapsed                                                            int
+	adopted, lapsed, handOns                                                   int
 	fired                                                                      [swarmFaults]int
 	pairs                                                                      [swarmFaults][swarmFaults]int
 	skipped                                                                    map[int]int
@@ -124,7 +125,10 @@ func (w *swarmRun) newProcs(m *swarmMount) []*swarmProc {
 		slot := m.k*swarmProcs + i
 		p := &swarmProc{w: w, m: m, p: m.kern.Process(w.clients), client: w.clients, slot: slot, job: w.draw.jobs[slot], op: -1,
 			rng: core.NewRand(w.seed<<16 ^ uint64(w.clients)<<8 ^ 0x9107)}
-		if p.pace = swarmPaces[p.rng.Below(uint64(len(swarmPaces)))]; p.job != jobLog {
+		if p.pace = swarmPaces[p.rng.Below(uint64(len(swarmPaces)))]; p.job == jobHand {
+			// Another node is always waiting for the lock.
+			p.pace = swarmPaces[0]
+		} else if p.job != jobLog {
 			p.pace = max(p.pace, swarmPaces[1])
 		}
 		w.clients++
@@ -161,7 +165,7 @@ func (w *swarmRun) lastOp() sim.Op { ops := w.hist.Ops(); return ops[len(ops)-1]
 // makeFiles makes the files the jobs share, through the first mount.
 func (w *swarmRun) makeFiles() error {
 	p := w.mounts[0].procs[0]
-	files := []string{swarmLogName}
+	files := []string{swarmLogName, swarmHandName}
 	for i := range swarmFiles {
 		files = append(files, fmt.Sprintf("%s%d", swarmFileName, i))
 	}
@@ -321,7 +325,7 @@ type namedCount struct {
 func (c *swarmCounts) each() []namedCount {
 	return []namedCount{{"calls", &c.calls}, {"excused", &c.excused}, {"locks", &c.locks}, {"handed", &c.handed},
 		{"logReads", &c.logReads}, {"logHoles", &c.logHoles}, {"dropped", &c.dropped}, {"appends", &c.appends}, {"names", &c.names}, {"closeReads", &c.closeReads},
-		{"syncsKept", &c.syncsKept}, {"syncReads", &c.syncReads}, {"deadReads", &c.deadReads}, {"readBack", &c.readBack}, {"versions", &c.versions}, {"adopted", &c.adopted}, {"lapsed", &c.lapsed}}
+		{"syncsKept", &c.syncsKept}, {"syncReads", &c.syncReads}, {"deadReads", &c.deadReads}, {"readBack", &c.readBack}, {"versions", &c.versions}, {"adopted", &c.adopted}, {"lapsed", &c.lapsed}, {"handOns", &c.handOns}}
 }
 
 // short names what no run of the counts showed: a fault kind or a check that never took effect.

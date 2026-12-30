@@ -14,10 +14,11 @@ const (
 	jobNames
 	jobFile
 	jobSync
+	jobHand
 	swarmJobs
 )
 
-var jobNamesOf = [swarmJobs]string{"log", "names", "file", "commit"}
+var jobNamesOf = [swarmJobs]string{"log", "names", "file", "commit", "hand-on"}
 
 const (
 	flagsRead   = 0
@@ -67,6 +68,8 @@ func (p *swarmProc) fileName() string {
 	switch p.job {
 	case jobLog:
 		return swarmLogName
+	case jobHand:
+		return swarmHandName
 	case jobFile:
 		return fmt.Sprintf("%s%d", swarmFileName, p.file.file)
 	case jobSync:
@@ -92,14 +95,14 @@ func (p *swarmProc) Next(_ *core.Context, acts []core.Action) []core.Action {
 	if p.reports && p.p.Fh() != 0 {
 		p.p.Fsync()
 	} else {
-		[swarmJobs]func(){p.logNext, p.nameNext, p.fileNext, p.syncNext}[p.job]()
+		[swarmJobs]func(){p.logNext, p.nameNext, p.fileNext, p.syncNext, p.logNext}[p.job]()
 	}
 	p.reports = false
 	if len(h.Ops()) > before {
 		p.op = before
 	}
 	idle := p.pace
-	if p.job == jobLog && p.step != logLock {
+	if (p.job == jobLog || p.job == jobHand) && p.step != logLock {
 		idle /= swarmHoldPace
 	}
 	p.wake = p.w.s.Time() + core.Tick(p.rng.Below(uint64(idle)))
@@ -143,7 +146,7 @@ func (p *swarmProc) took(i int) bool {
 		return false
 	}
 	switch p.job {
-	case jobLog:
+	case jobLog, jobHand:
 		p.logTook(op)
 	case jobFile:
 		p.fileTook(op)

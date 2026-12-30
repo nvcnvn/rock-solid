@@ -131,6 +131,9 @@ func (s *Scheduler) send(n *Node, l uint32, a *core.Action) {
 		s.breakConn(c)
 	default:
 		it.at = s.now + s.set.NetDelay + core.Tick(s.rand.Below(uint64(s.set.NetJitter)+1)) + s.queued(n.id, a.Peer.Node)
+		if s.set.SlowIn != 0 && s.chance(1, s.set.SlowIn) {
+			it.at += core.Tick(s.rand.Below(uint64(s.set.SlowBy) + 1))
+		}
 		s.items = append(s.items, it)
 		if s.chance(s.set.DupNum, s.set.DupDen) {
 			if s.faults != nil {

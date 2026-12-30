@@ -36,6 +36,9 @@ type swarmDraw struct {
 // and one node's calls seldom overtake each other.
 var swarmJitters = [...]core.Tick{0, 500, 5_000}
 
+// swarmSlow are how much later one message in 8 may be, past the calls another connection carries meanwhile.
+var swarmSlow = [...]core.Tick{0, 10_000, 50_000}
+
 func drawSwarm(seed uint64) swarmDraw {
 	rng := core.NewRand(seed ^ 0x5a4b)
 	var d swarmDraw
@@ -46,11 +49,15 @@ func drawSwarm(seed uint64) swarmDraw {
 	jobs = drawOn(rng, swarmJobs)
 	d.disk = runDisk{replicas: 2 + int(rng.Below(2)), writeLimit: []uint8{0, 15}[rng.Below(2)], replay: []uint64{0, 4 << 20}[rng.Below(2)]}
 	d.disk.jitter = swarmJitters[rng.Below(uint64(len(swarmJitters)))]
+	d.disk.slowBy = swarmSlow[rng.Below(uint64(len(swarmSlow)))]
 	if rng.Chance(3, 4) {
 		d.writeBack = swarmWriteBack
 	}
 	for i := range d.jobs {
 		d.jobs[i] = jobs[rng.Below(uint64(len(jobs)))]
+	}
+	if slices.Contains(jobs, jobHand) {
+		d.handOn(int(rng.Below(swarmMounts)), slices.DeleteFunc(jobs, func(j int) bool { return j == jobHand }), rng)
 	}
 	// Only an even slot's process writes a commit file.
 	if i := slices.Index(d.jobs[:], jobSync); i%2 == 1 {
@@ -72,6 +79,17 @@ func drawSwarm(seed uint64) swarmDraw {
 		}
 	}
 	return d
+}
+
+// handOn has two processes of mount pair and one of the other do the hand-on job, and the rest draw of jobs, or do it too if there is none.
+func (d *swarmDraw) handOn(pair int, jobs []int, rng *core.Rand) {
+	for i := range d.jobs {
+		if in := i % swarmProcs; in == 0 || in == 1 && i/swarmProcs == pair || len(jobs) == 0 {
+			d.jobs[i] = jobHand
+		} else if d.jobs[i] == jobHand {
+			d.jobs[i] = jobs[rng.Below(uint64(len(jobs)))]
+		}
+	}
 }
 
 // drawOn is each of n kinds with chance 1/2, and one of them if none came.
@@ -96,7 +114,7 @@ func (d *swarmDraw) String() string {
 			b.WriteString(" " + faultNames[k] + ",")
 		}
 	}
-	fmt.Fprintf(&b, " one every %d s; %d copies, write_limit %d, replay window %d, write-back %d, messages up to %d us late; jobs:", d.every/1_000_000, d.disk.replicas, d.disk.writeLimit, d.disk.replay, d.writeBack, d.disk.jitter)
+	fmt.Fprintf(&b, " one every %d s; %d copies, write_limit %d, replay window %d, write-back %d, messages up to %d us late, one in 8 up to %d more; jobs:", d.every/1_000_000, d.disk.replicas, d.disk.writeLimit, d.disk.replay, d.writeBack, d.disk.jitter, d.disk.slowBy)
 	for _, j := range d.jobs {
 		b.WriteString(" " + jobNamesOf[j])
 	}

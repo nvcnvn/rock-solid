@@ -218,7 +218,9 @@ func (dm *devMachine) Execute(a *core.Action) {
 // consistency_interval of the voters' replicas, 0 for the default, and the most the network delays a message
 // beyond its least delay.
 type runDisk struct {
-	jitter     core.Tick
+	jitter core.Tick
+	// slowBy is how much later than the jitter one message in 8 may be.
+	slowBy     core.Tick
 	replicas   int
 	writeLimit uint8
 	replay     uint64
