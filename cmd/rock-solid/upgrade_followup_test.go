@@ -141,3 +141,26 @@ func TestUpgradeFromALeaderThatMarksNoDisklessVoter(t *testing.T) {
 		}
 	}
 }
+
+// A voter back within seconds reads up, then for a few reads short, once the leader counted it silent: the walk waits that out
+// before its next node, and stops where it lasts.
+func TestUpgradeWaitsOutAVoterReadShortAfterHealthy(t *testing.T) {
+	for _, short := range []int{3, 1000} {
+		c := newUpgradeCluster(t, 1)
+		w := c.walk()
+		read, left := w.read, short
+		w.read = func() (*ops.Status, map[uint32]uint64) {
+			st, runs := read()
+			if len(c.restarted) == 1 && c.healthyAfter && c.hashing == 0 && c.marked == 0 && left > 0 {
+				if left--; left < short-1 {
+					st.State, st.Name = ops.Degraded, "Degraded"
+				}
+			}
+			return st, runs
+		}
+		err := w.run()
+		if short == 3 && (err != nil || len(c.restarted) != 4) || short == 1000 && (err == nil || len(c.restarted) != 1) {
+			t.Fatalf("short for %d reads: %v, restarted %v", short, err, c.restarted)
+		}
+	}
+}

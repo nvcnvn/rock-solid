@@ -238,8 +238,16 @@ func (w *walk) run() error {
 		}
 	}
 	for {
-		st, runs := w.read()
-		left := w.plan(st, s.Done)
+		var st *ops.Status
+		var runs map[uint32]uint64
+		var left []ops.NodeStatus
+		for end := w.now().Add(steadyWait); ; w.sleep(w.poll) {
+			st, runs = w.read()
+			left = w.plan(st, s.Done)
+			if len(left) == 0 || st.State == ops.Healthy && st.SafeToStop(left[0].Node).Safe || !w.now().Before(end) {
+				break
+			}
+		}
 		if len(left) == 0 {
 			break
 		}
@@ -456,6 +464,10 @@ func differ(st *ops.Status) error {
 	}
 	return nil
 }
+
+// steadyWait bounds how long the walk waits, before a node, for a read that lets it go on: a voter back within seconds
+// reads up until the leader counts it silent, then short until the leader hears it again.
+const steadyWait = 30 * time.Second
 
 // moveOffWait bounds how long the walk waits for a marked node's Raft leaders to hand their
 // leaderships on: a try that fails takes an election timeout, about 2 s, before the next.
