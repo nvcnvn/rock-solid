@@ -2,7 +2,8 @@
 # Jepsen, the test distributed databases are judged by, on a rock-solid cluster of five nodes: clients on every node run
 # transactions on shared files under flock, while Jepsen kills and pauses daemons and cuts the network, and its checker, Elle,
 # looks for a result that no one-at-a-time order of the transactions explains.
-#   scripts/suites/jepsen.sh [OPTION...]     --time-limit SECONDS (600 unless given), --no-locks (must fail), and Jepsen's own
+#   scripts/suites/jepsen.sh [OPTION...]     --time-limit SECONDS (600 unless given), --power-cuts (a killed
+#                                            node also loses what its disks had not synced), --no-locks (must fail), and Jepsen's own
 # Needs Linux 6.12 or later with FUSE and io_uring, root through sudo, Go, Docker, a JDK 21 or later, and: gnuplot graphviz leiningen
 # openssh-client.
 # It exits with Jepsen's own result. The history, its graphs and each daemon's log stay in /var/lib/rs-suite/jepsen/store/latest.
@@ -19,7 +20,11 @@ cd /var/lib/rs-suite/jepsen
 ssh-keygen -q -t rsa -b 3072 -m PEM -N '' -f key
 cat >Dockerfile <<'END'
 FROM debian:trixie-slim
-RUN apt-get update && apt-get install -yq --no-install-recommends iproute2 iptables openssh-server procps python3 && mkdir -p /run/sshd /root/.ssh
+RUN apt-get update && apt-get install -yq --no-install-recommends iproute2 iptables openssh-server procps python3 sudo \
+	ca-certificates cmake fuse3 g++ git libfuse3-dev make && mkdir -p /run/sshd /root/.ssh && echo user_allow_other >>/etc/fuse.conf
+# LazyFS 0.3.0, a file system that forgets on command what was not synced to it; Jepsen looks for it here.
+RUN git clone -q --branch 0.3.0 https://github.com/dsrhaslab/lazyfs.git /opt/jepsen/lazyfs && cd /opt/jepsen/lazyfs/libs/libpcache && ./build.sh && \
+	cd ../../lazyfs && ./build.sh
 COPY key.pub /root/.ssh/authorized_keys
 COPY rock-solid /usr/local/bin/
 COPY txn.py /

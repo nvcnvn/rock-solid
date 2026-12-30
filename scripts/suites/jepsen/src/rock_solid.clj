@@ -13,6 +13,7 @@
                     [core :as jepsen]
                     [db :as db]
                     [generator :as gen]
+                    [lazyfs :as lazyfs]
                     [tests :as tests]
                     [util :as util]]
             [jepsen.control.net :as cnet]
@@ -23,6 +24,7 @@
 (def bin "/usr/local/bin/rock-solid")
 (def dir "/var/lib/rs")
 (def mount "/mnt/rs")
+(def disks "The directory of a node's two disk files. With --power-cuts it is a LazyFS." (lazyfs/lazyfs (str dir "/disks")))
 
 (defn number [test node] (inc (.indexOf ^java.util.List (:nodes test) node)))
 (defn voter? [test node] (<= (number test node) 3))
@@ -43,9 +45,9 @@
 (defn start-storage! [test node]
   (let [n (number test node), ip (cnet/ip node)]
     (when (voter? test node)
-      (daemon! "ctl" :ctl :-node n :-voters (ctl test) :-disk "ctl.disk" :-format :-admin (str ip ":9401")))
+      (daemon! "ctl" :ctl :-node n :-voters (ctl test) :-disk "disks/ctl" :-format :-admin (str ip ":9401")))
     (daemon! "node" :node :-node (+ 10 n) :-ctl (ctl test) :-peers (peers test) :-listen (str ip ":7110")
-             :-device "disk" :-admin (str ip ":9411"))))
+             :-device "disks/data" :-admin (str ip ":9411"))))
 
 (defn start-mount! [test node]
   (let [n (number test node), ip (cnet/ip node)]
@@ -55,12 +57,13 @@
 
 (defn signal! [s] (c/exec :pkill (str "-" s) :-x "rock-solid" (c/lit "|| true")))
 
-(defn cluster []
+(defn cluster [power-cuts]
   (reify
     db/DB
     (setup! [_ test node]
-      (c/exec :mkdir :-p dir mount)
-      (c/exec :truncate :-s "8G" (str dir "/disk"))
+      (c/exec :mkdir :-p (:dir disks) mount)
+      (when power-cuts (lazyfs/mount! disks))
+      (c/exec :truncate :-s "8G" (str (:dir disks) "/data"))
       (start-storage! test node)
       (jepsen/synchronize test 120)
       (when (= 1 (number test node))
@@ -72,10 +75,13 @@
     (teardown! [_ _ _]
       (signal! "KILL")
       (c/exec :umount :-l mount (c/lit "2>/dev/null || true"))
+      (when power-cuts (lazyfs/umount! disks))
       (c/exec :rm :-rf (c/lit (str dir "/*"))))
 
     db/Kill
-    (kill! [_ _ _] (signal! "KILL"))
+    (kill! [_ _ _]
+      (signal! "KILL")
+      (when power-cuts (lazyfs/lose-unfsynced-writes! disks)))
     (start! [_ test node] (start-storage! test node) (start-mount! test node))
 
     db/Pause
@@ -109,13 +115,13 @@
                         (vec (concat before (when a [a]) (for [[_ k] after] [:r k nil])))))))
 
 (defn rock-solid-test [opts]
-  (let [db       (cluster)
+  (let [db       (cluster (:power-cuts opts))
         workload (append/test {:key-count 8, :min-txn-length 1, :max-txn-length 4, :max-writes-per-key 64
                                :consistency-models [:strict-serializable]})
         nemesis  (nc/nemesis-package {:db db, :interval 20, :faults #{:kill :pause :partition}})]
     (merge tests/noop-test
            opts
-           {:name      (str "rock-solid" (when (:no-locks opts) " no locks"))
+           {:name      (str "rock-solid" (when (:power-cuts opts) " power cuts") (when (:no-locks opts) " no locks"))
             :db        db
             :client    (Client. (:no-locks opts) nil)
             :nemesis   (:nemesis nemesis)
@@ -136,7 +142,8 @@
                           (gen/clients (:final-generator workload))))})))
 
 (def options
-  [[nil "--rate HZ" "Transactions a second." :default 40, :parse-fn parse-long, :validate [pos? "must be positive"]]
+  [[nil "--power-cuts" "A killed node also loses what its disks were not asked to sync, as when its power goes."]
+   [nil "--rate HZ" "Transactions a second." :default 40, :parse-fn parse-long, :validate [pos? "must be positive"]]
    [nil "--no-locks" "Take no locks: the test must then fail."]])
 
 (defn -main [& args]
