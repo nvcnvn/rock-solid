@@ -321,6 +321,11 @@ type Machine struct {
 	// held is the inodes with handles under the session, which a new owner's re-registration names.
 	held   []uint64
 	nextFh uint64
+	// unsyncedFiles are the files with writes to commit unasked, the first due first, syncing how many such commits are
+	// under way, and wall the clock's time at the last request.
+	unsyncedFiles []unsyncedFile
+	syncing       int
+	wall          int64
 	// files is the numbers of the file handles in handles, and changed is set when they, or whether
 	// their files lost writes, change.
 	files   []uint64
@@ -442,7 +447,8 @@ type op struct {
 	// resolved is a LOOKUP that has read its entry; again a request retried after a check failed;
 	// lost a FLUSH or FSYNC that commits and then answers its handle's lost writes' EIO. writes is the
 	// node's count of writes the commit was built with, and wctime the ctime of the attributes a
-	// WRITE was sent or buffered under; quits marks a commit Quit started.
+	// WRITE was sent or buffered under; quits marks a commit Quit started,
+	// syncs one SyncUnsynced did.
 	resolved bool
 	again    bool
 	lost     fuseproto.Errno
@@ -451,6 +457,7 @@ type op struct {
 	omode    uint64
 	writes   uint64
 	quits    bool
+	syncs    bool
 	fields   [6]meta.Field
 	wctime   int64
 	child    uint64
@@ -594,6 +601,9 @@ func (m *Machine) done(o *op) {
 	if o.req.Opcode < opDrain {
 		m.lat.Add(m.tick - min(o.since, m.tick))
 	}
+	if o.syncs {
+		m.syncing--
+	}
 	for i, p := range m.ops {
 		if p == o {
 			m.ops = append(m.ops[:i], m.ops[i+1:]...)
@@ -628,6 +638,8 @@ func (m *Machine) fail(o *op, errno fuseproto.Errno, out *Output) {
 	if o.req.Unique != 0 {
 		m.synced(o, trace.FileUnsynced)
 		out.Replies = fuseproto.AppendError(out.Replies, o.req.Unique, errno)
+	} else if o.syncs {
+		m.unsyncedFailed(o)
 	} else if ownCommit(o) {
 		if !o.quits && !m.plant.releaseForgetsLoss {
 			m.commitLost(o, errno, out)
@@ -745,7 +757,7 @@ func (m *Machine) Request(ctx *core.Context, now int64, r *fuseproto.Request, ou
 		return
 	}
 	m.letGo(r)
-	m.seq++
+	m.seq, m.wall = m.seq+1, now
 	m.resending = r.Unique&fuseproto.UniqueResend != 0
 	o := m.newOp()
 	o.req, o.now, o.seq = *r, now, m.seq

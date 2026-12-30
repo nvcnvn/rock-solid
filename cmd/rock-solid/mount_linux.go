@@ -74,7 +74,7 @@ func newMount(cfg nodeConfig, td *tcp.Driver, pr *node.Process) *mount {
 
 // Owns reports whether timer t is the mount's.
 func (m *mount) Owns(t core.TimerID) bool {
-	return t == fsclient.MountTimer || t == fsclient.PollTimer || t == fuse.ReadyTimer || t == chunkstore.ClientTimer
+	return t == fsclient.MountTimer || t == fsclient.PollTimer || t == fsclient.SyncTimer || t == fuse.ReadyTimer || t == chunkstore.ClientTimer
 }
 
 // Initialized reports whether the kernel's INIT was answered.
