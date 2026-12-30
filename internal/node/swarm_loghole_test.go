@@ -125,7 +125,7 @@ func TestARecordLostWithItsDaemonLeavesAHoleItsWriterIsToldOf(t *testing.T) {
 // Zeros in the log are a hole only where a record stood whose writer was told it is lost, and only before a later record.
 func TestZerosInTheLogOfARecordNotLostFailTheRun(t *testing.T) {
 	const kept, gone, behind = 1 << 16, 2 << 16, 3 << 16
-	near, far := &swarmMount{k: 0}, &swarmMount{k: 1}
+	near, far := &swarmProc{m: &swarmMount{k: 0}}, &swarmProc{m: &swarmMount{k: 1}, fh: 7}
 	for name, c := range map[string]struct {
 		certain, failed bool
 		// died has the daemon die with the record, and says its writer's fsync or close succeeded.
@@ -148,11 +148,11 @@ func TestZerosInTheLogOfARecordNotLostFailTheRun(t *testing.T) {
 		"two holes for one":                   {failed: true, reader: 0, found: []uint64{kept, 0, 0, behind}, err: "out of place"},
 	} {
 		t.Run(name, func(t *testing.T) {
-			lg := swarmLog{pend: []logRec{{id: kept, m: near, certain: true}, {id: gone, m: far, certain: c.certain, failed: c.failed}, {id: behind, m: far}}}
-			far.lost = map[uint64]bool{7: c.died}
+			lg := swarmLog{pend: []logRec{{id: kept, certain: true, lockedChange: lockedChange{by: near}}, {id: gone, certain: c.certain, lockedChange: lockedChange{by: far, failed: c.failed}}, {id: behind, lockedChange: lockedChange{by: far}}}}
+			far.m.lost = map[uint64]bool{7: c.died}
 			lg.pend[1].fh = 7
 			if c.says {
-				lg.heard(far, 7, sim.FileClose, true)
+				lg.heard(far, sim.FileClose, true)
 			}
 			var data []byte
 			for _, id := range c.found {

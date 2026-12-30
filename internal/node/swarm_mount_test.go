@@ -48,7 +48,9 @@ type swarmMount struct {
 	// adoptions counts the starts that adopted the mount, and lapsed those of them that took a new
 	// session; resumed is set from one until its session's first renewal.
 	adoptions, lapsed int
-	resumed           bool
+	// adopted is when each did.
+	adopted []core.Tick
+	resumed bool
 	// lost are the file handles an adopted state listed Lost: writes the daemon had answered died with
 	// it, which their next fsync or close reports; lostAt is when each such handle's file was last adopted,
 	// whose READs through any cached handle fail EIO until every one has reported.
@@ -132,7 +134,7 @@ func (m *swarmMount) adopt(ctx *core.Context, acts []core.Action) []core.Action 
 			m.lost[h.Fh], m.lostAt[h.Ino] = true, m.w.s.Time()
 		}
 	}
-	m.adoptions, m.resumed, m.leaseEnd = m.adoptions+1, true, 0
+	m.adoptions, m.adopted, m.resumed, m.leaseEnd = m.adoptions+1, append(m.adopted, m.w.s.Time()), true, 0
 	if err := m.kern.Write(fuseproto.AppendResend(nil)); err != nil {
 		m.tb.Fatal(err)
 	}
@@ -207,7 +209,7 @@ func (m *swarmMount) left(from core.Tick) bool {
 // mount had left: until that process's unlock or close, the mount answers every process's changes EIO.
 func (m *swarmMount) refuses(op sim.Op) bool {
 	switch op.Input[0] & 0xff {
-	case sim.FileCreate, sim.FileUnlink, sim.FileRename, sim.FileWrite, sim.FileAppend:
+	case sim.FileCreate, sim.FileUnlink, sim.FileRename, sim.FileLink, sim.FileWrite, sim.FileAppend, sim.FileTruncate, sim.FilePunch:
 	default:
 		return false
 	}

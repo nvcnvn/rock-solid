@@ -15,10 +15,11 @@ const (
 	jobFile
 	jobSync
 	jobHand
+	jobCut
 	swarmJobs
 )
 
-var jobNamesOf = [swarmJobs]string{"log", "names", "file", "commit", "hand-on"}
+var jobNamesOf = [swarmJobs]string{"log", "names", "file", "commit", "hand-on", "cut"}
 
 const (
 	flagsRead   = 0
@@ -75,6 +76,8 @@ func (p *swarmProc) fileName() string {
 		return swarmLogName
 	case jobHand:
 		return swarmHandName
+	case jobCut:
+		return swarmCutName
 	case jobFile:
 		return fmt.Sprintf("%s%d", swarmFileName, p.file.file)
 	case jobSync:
@@ -100,7 +103,7 @@ func (p *swarmProc) Next(_ *core.Context, acts []core.Action) []core.Action {
 	if p.reports && p.p.Fh() != 0 {
 		p.p.Fsync()
 	} else {
-		[swarmJobs]func(){p.logNext, p.nameNext, p.fileNext, p.syncNext, p.logNext}[p.job]()
+		[swarmJobs]func(){p.logNext, p.nameNext, p.fileNext, p.syncNext, p.logNext, p.cutNext}[p.job]()
 	}
 	p.reports = false
 	if len(h.Ops()) > before {
@@ -108,7 +111,7 @@ func (p *swarmProc) Next(_ *core.Context, acts []core.Action) []core.Action {
 	}
 	idle := p.pace
 	switch {
-	case p.job != jobLog && p.job != jobHand || p.step == logLock:
+	case p.job != jobLog && p.job != jobHand && p.job != jobCut || p.step == logLock:
 	case p.job == jobHand && p.log.letGo:
 	case p.job == jobHand:
 		idle /= 100 * swarmHoldPace
@@ -142,20 +145,23 @@ func (p *swarmProc) handOver() {
 
 // took takes the result of the process's last call, operation i, and reports whether the run goes on: a call that
 // failed with no excuse ends it. A read that the kernel stopped at a failed READ returns the bytes before it and no
-// error; it counts as the failure it met, which the next read would return.
+// error; it counts as the failure it met, which the next read would return. So does a write that stored fewer bytes than asked.
 func (p *swarmProc) took(i int) bool {
 	op := p.w.hist.Ops()[i]
 	if e := p.w.hist.StoppedBy(i); e != 0 {
 		op.Output[0] = uint64(e)
 	}
 	e, kind := int32(op.Output[0]), op.Input[0]&0xff
+	if kind == sim.FileWrite && e == 0 && op.Output[1] < op.Input[2] {
+		e, op.Output[0] = int32(fsclient.EIO), uint64(fsclient.EIO)
+	}
 	p.w.calls++
 	opens := kind == sim.FileOpen || kind == sim.FileCreate
 	if opens && e == 0 {
 		p.openAt, p.fh = op.Invoke, p.p.Fh()
 		delete(p.m.lost, p.fh)
 	}
-	names := opens || kind == sim.FileUnlink || kind == sim.FileRename
+	names := opens || kind == sim.FileUnlink || kind == sim.FileRename || kind == sim.FileLink
 	switch {
 	case e == 0:
 	case names && p.job == jobNames && (e == int32(fsclient.ENOENT) || e == int32(fsclient.EEXIST) || e == int32(fsclient.ESTALE)):
@@ -178,6 +184,8 @@ func (p *swarmProc) took(i int) bool {
 	switch p.job {
 	case jobLog, jobHand:
 		p.logTook(op)
+	case jobCut:
+		p.cutTook(op)
 	case jobFile:
 		p.fileTook(op)
 	case jobSync:
