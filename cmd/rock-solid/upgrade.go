@@ -68,9 +68,11 @@ const (
 type upgradeState struct {
 	Done []uint32 `json:"done"`
 	// Rolled are the Kubernetes nodes whose client pods the walk restarted.
-	Rolled  []string `json:"rolled,omitempty"`
-	Paused  bool     `json:"paused"`
-	Walking bool     `json:"walking"`
+	Rolled []string `json:"rolled,omitempty"`
+	// Marked is the node under the walk's maintenance mark, 0 for none, which a walk killed there leaves to the next.
+	Marked  uint32 `json:"marked,omitempty"`
+	Paused  bool   `json:"paused"`
+	Walking bool   `json:"walking"`
 }
 
 // upgradePath is where the walk keeps its progress, which status on this host reads as an upgrade
@@ -178,7 +180,7 @@ func (w *walk) run() error {
 		return walkRefusal(fmt.Sprintf("the walk is paused after %s; rock-solid upgrade --resume continues it", nodeNames(s.Done)))
 	case len(s.Done) > 0 && !w.resume:
 		fmt.Fprintf(w.out, "an earlier walk restarted %s and stopped; this walk starts over (--resume continues it instead)\n", nodeNames(s.Done))
-		s = upgradeState{}
+		s = upgradeState{Marked: s.Marked}
 	case len(s.Done) > 0:
 		fmt.Fprintf(w.out, "continuing the walk that restarted %s\n", nodeNames(s.Done))
 	}
@@ -188,7 +190,22 @@ func (w *walk) run() error {
 			return err
 		}
 	}
-	st, _ := w.read()
+	st, runs := w.read()
+	if _, answers := runs[s.Marked]; answers && s.Marked != 0 && !w.dry {
+		what := ops.NodeName(s.Marked)
+		fmt.Fprintf(w.out, "an earlier walk ended with %s in maintenance; ending the mark\n", what)
+		if err := w.take(s.Marked, true); err != nil {
+			return refuse(fmt.Sprintf("ending the maintenance mark on %s: %v", what, err))
+		}
+		found.Marked = 0
+		if err := w.settle(what, w.now().Add(w.limit), func(runs map[uint32]uint64) (bool, error) {
+			_, ok := runs[s.Marked]
+			return ok, nil
+		}); err != nil {
+			return err
+		}
+		st, _ = w.read()
+	}
 	if st.State != ops.Healthy {
 		return refuse(fmt.Sprintf("status reads %s (%s): an upgrade starts only from Healthy", st.Name, st.Summary))
 	}
@@ -260,6 +277,22 @@ func (w *walk) run() error {
 	return w.save(upgradeState{})
 }
 
+// take is mark, kept in the walk's progress from before the mark is taken until it ended.
+func (w *walk) take(node uint32, end bool) error {
+	s := w.state()
+	if !end {
+		s.Marked = node
+		if err := w.save(s); err != nil {
+			return err
+		}
+	}
+	if err := w.mark(node, end); err != nil || !end {
+		return err
+	}
+	s.Marked = 0
+	return w.save(s)
+}
+
 // node restarts n from st, the read before it: from Healthy, once safe-to-stop answers yes, under
 // a maintenance mark the settle ends.
 func (w *walk) node(st *ops.Status, runs map[uint32]uint64, n ops.NodeStatus) error {
@@ -276,7 +309,7 @@ func (w *walk) node(st *ops.Status, runs map[uint32]uint64, n ops.NodeStatus) er
 	end := w.now().Add(w.limit)
 	marked := n.Mark != "" || ctlVoter(st, n.Node)
 	if marked {
-		if err := w.mark(n.Node, false); err != nil {
+		if err := w.take(n.Node, false); err != nil {
 			return fmt.Errorf("the maintenance mark on %s: %w", ops.NodeName(n.Node), err)
 		}
 	}
@@ -287,7 +320,7 @@ func (w *walk) node(st *ops.Status, runs map[uint32]uint64, n ops.NodeStatus) er
 	if err := w.restart(n); err != nil {
 		err = fmt.Errorf("restarting %s: %w", ops.NodeName(n.Node), err)
 		if marked {
-			if merr := w.mark(n.Node, true); merr != nil {
+			if merr := w.take(n.Node, true); merr != nil {
 				err = fmt.Errorf("%w; ending its maintenance mark: %w", err, merr)
 			}
 		}
@@ -300,7 +333,7 @@ func (w *walk) node(st *ops.Status, runs map[uint32]uint64, n ops.NodeStatus) er
 		}
 		if marked {
 			marked = false
-			if err := w.mark(n.Node, true); err != nil {
+			if err := w.take(n.Node, true); err != nil {
 				return false, fmt.Errorf("ending the maintenance mark on %s: %w", ops.NodeName(n.Node), err)
 			}
 		}

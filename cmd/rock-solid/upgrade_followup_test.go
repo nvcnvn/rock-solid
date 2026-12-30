@@ -42,3 +42,36 @@ func TestUpgradeResumesTheClientPodsItDidNotRoll(t *testing.T) {
 		t.Fatalf("resumed: %v, events %q", err, c.events)
 	}
 }
+
+// A walk killed while its node is under the maintenance mark leaves the mark, under which status reads Degraded: the next
+// walk, resumed or started over, ends it and goes on, and restarts that node again.
+func TestAWalkKilledUnderItsMarkIsFollowedByAnother(t *testing.T) {
+	for _, resume := range []bool{true, false} {
+		c := newUpgradeCluster(t, 1)
+		w := c.walk()
+		restart := w.restart
+		w.restart = func(n ops.NodeStatus) error {
+			if err := restart(n); err != nil || n.Node != 3 {
+				return err
+			}
+			panic("killed")
+		}
+		func() {
+			defer func() { _ = recover() }()
+			_ = w.run()
+		}()
+		if c.marked != 3 {
+			t.Fatalf("node %d is marked, want 3", c.marked)
+		}
+		c.down, c.hashing = 0, 0
+		next := c.walk()
+		next.resume, c.restarted = resume, []uint32{3}
+		want := []uint32{3, 3, 4, 1}
+		if !resume {
+			want = []uint32{3, 2, 3, 4, 1}
+		}
+		if err := next.run(); err != nil || !slices.Equal(c.restarted, want) || c.marked != 0 {
+			t.Fatalf("resume %v: %v, restarted %v, node %d marked", resume, err, c.restarted, c.marked)
+		}
+	}
+}
