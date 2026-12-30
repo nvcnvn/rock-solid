@@ -41,7 +41,10 @@ def ts(s):
 
 def gh(path):
     for _ in (1, 2):
-        p = subprocess.run(["gh", "api", path], capture_output=True, text=True, timeout=90)
+        try:
+            p = subprocess.run(["gh", "api", path], capture_output=True, text=True, timeout=90)
+        except subprocess.TimeoutExpired:
+            continue
         if p.returncode == 0:
             return json.loads(p.stdout)
     missing.append(path.split("?")[0].removeprefix(f"repos/{REPO}/"))
