@@ -169,3 +169,187 @@ func TestALeaseRequestNumberedAsAWriteFreesNoCopy(t *testing.T) {
 		t.Errorf("the primary still keeps %d writes", n)
 	}
 }
+
+// The primary's copy of a block is bad, and disk 2, asked for the block, does not answer though its link holds. In the PG's next
+// interval, without disk 2 or with it well again, the read that found it is answered with the block, and the block is good again.
+func TestAMemberThatNeverAnswersForABadBlockDoesNotHoldItUp(t *testing.T) {
+	t.Parallel()
+	const sec = core.Tick(1_000_000)
+	for name, mark2 := range map[string]Mark{"the member is down": MarkDown, "the member restarted": MarkUp} {
+		t.Run(name, func(t *testing.T) {
+			c := newRCluster(t, rtable(1, 2))
+			ch := chunkIn(pg0, 1, 0)
+			c.writeWhole(pg0, ch, 0, 1, 7)
+			if mark2 == MarkUp {
+				c.publish(c.next(func(t *Table) { mark(t, pg0, 3, MarkDown) }), true)
+			}
+			c.rotAt(0, ch, 0, 0)
+			asked, deaf := false, true
+			c.intake = func(ctx *core.Context, d int, ev *core.Event) bool {
+				if !deaf || d != 1 || ev.Kind != core.EvNetRecv || Kind(ev.Msg.Body[1]) != KindRead {
+					return false
+				}
+				asked = true
+				freeBuf(ctx, ev.Msg.Buf)
+				return true
+			}
+			r := c.read(pg0, ch, 0, core.BlockSize, 0)
+			c.runFor(sec)
+			if !asked {
+				t.Fatal("the primary asks disk 2 for no block")
+			}
+			deaf = mark2 != MarkUp
+			c.publish(c.next(func(t *Table) { mark(t, pg0, 2, mark2) }), true)
+			c.runFor(3 * sec)
+			want := bytes.Repeat([]byte{7}, core.BlockSize)
+			if rp, ok := c.cl.replies[r]; !ok || rp.Status != StatusOK || !bytes.Equal(c.cl.data[r], want) {
+				t.Errorf("the read is answered %v %+v", ok, rp)
+			}
+			if !bytes.Equal(c.diskBlock(0, ch, 0), want) {
+				t.Error("the block is still bad")
+			}
+		})
+	}
+}
+
+// Disk 3's scrub finds a bad block and asks disk 1, which restarts and drops the ask. Disk 3 leads no PG. The block is repaired in the PG's next interval.
+func TestAScrubsAskThatARestartDroppedIsMadeAgain(t *testing.T) {
+	t.Parallel()
+	const sec = core.Tick(1_000_000)
+	c := newRClusterWith(t, rtable(1, 2), sim.New(1, sim.DefaultSettings()), scrubbing(sec))
+	ch := chunkIn(pg0, 1, 0)
+	c.writeWhole(pg0, ch, 0, 1, 7)
+	c.rotAt(2, ch, 0, 0)
+	asked := false
+	c.intake = func(ctx *core.Context, d int, ev *core.Event) bool {
+		if d != 0 || ev.Kind != core.EvNetRecv || ev.Peer != c.loops[2] || Kind(ev.Msg.Body[1]) != KindRead {
+			return false
+		}
+		asked = true
+		return true
+	}
+	c.runFor(5 * sec)
+	if !asked {
+		t.Fatal("disk 3 asks disk 1 for no block")
+	}
+	c.intake = nil
+	c.nextInterval()
+	c.runFor(3 * sec)
+	if !bytes.Equal(c.diskBlock(2, ch, 0), bytes.Repeat([]byte{7}, core.BlockSize)) {
+		t.Error("the block is still bad")
+	}
+}
+
+// Every copy of a block is bad, and disk 2 restarts and drops the ask for it. A fetch that a new interval interrupts proves no block
+// lost: the read fails, and the block is not listed until the next read finds it.
+func TestAFetchANewIntervalInterruptsListsNoLostBlock(t *testing.T) {
+	t.Parallel()
+	const sec = core.Tick(1_000_000)
+	c := newRCluster(t, rtable(1, 2))
+	ch := chunkIn(pg0, 1, 0)
+	c.writeWhole(pg0, ch, 0, 1, 7)
+	for d := range 3 {
+		c.rotAt(d, ch, 0, 0)
+	}
+	c.intake = func(ctx *core.Context, d int, ev *core.Event) bool {
+		return d == 1 && ev.Kind == core.EvNetRecv && Kind(ev.Msg.Body[1]) == KindRead
+	}
+	r := c.read(pg0, ch, 0, core.BlockSize, 0)
+	c.runFor(sec)
+	c.intake = nil
+	c.nextInterval()
+	c.runFor(3 * sec)
+	if rp, ok := c.cl.replies[r]; !ok || rp.Status == StatusOK {
+		t.Errorf("the read of a block with no good copy is answered %v %+v", ok, rp)
+	}
+	if lost := c.reps[0].Store().Unrepaired(); len(lost) != 0 {
+		t.Errorf("the block is listed as lost: %+v", lost)
+	}
+	c.read(pg0, ch, 0, core.BlockSize, 0)
+	c.runFor(sec)
+	if lost := c.reps[0].Store().Unrepaired(); len(lost) != 1 {
+		t.Errorf("after a read with every member up, %d blocks are listed as lost", len(lost))
+	}
+}
+
+// Disk 3's scrub asks disk 1 for a block, disk 1 drops the ask, and the pool leaves the table. Disk 3 stops waiting for the block.
+func TestAnAskForABlockOfAPoolThatLeftTheTableEnds(t *testing.T) {
+	t.Parallel()
+	const sec = core.Tick(1_000_000)
+	c := newRClusterWith(t, rtable(1, 2), sim.New(1, sim.DefaultSettings()), scrubbing(sec))
+	ch := chunkIn(pg0, 1, 0)
+	c.writeWhole(pg0, ch, 0, 1, 7)
+	c.rotAt(2, ch, 0, 0)
+	c.intake = func(ctx *core.Context, d int, ev *core.Event) bool {
+		return d == 0 && ev.Kind == core.EvNetRecv && ev.Peer == c.loops[2] && Kind(ev.Msg.Body[1]) == KindRead
+	}
+	c.runFor(5 * sec)
+	if len(c.reps[2].bases) != 1 {
+		t.Fatal("disk 3 asks for no block")
+	}
+	c.publish(c.next(func(t *Table) { t.Pools = nil }), false)
+	c.runFor(3 * sec)
+	if n := len(c.reps[2].bases); n != 0 {
+		t.Errorf("disk 3 still waits for %d blocks", n)
+	}
+}
+
+// Disk 2 answers no ask for a block, and no new interval comes: it is asked once, not every second.
+func TestAMemberIsAskedForABlockOnceInAnInterval(t *testing.T) {
+	t.Parallel()
+	const sec = core.Tick(1_000_000)
+	c := newRCluster(t, rtable(1, 2))
+	ch := chunkIn(pg0, 1, 0)
+	c.writeWhole(pg0, ch, 0, 1, 7)
+	c.rotAt(0, ch, 0, 0)
+	asks := 0
+	c.intake = func(ctx *core.Context, d int, ev *core.Event) bool {
+		if d == 0 || ev.Kind != core.EvNetRecv || Kind(ev.Msg.Body[1]) != KindRead {
+			return false
+		}
+		asks++
+		return true
+	}
+	c.read(pg0, ch, 0, core.BlockSize, 0)
+	c.runFor(5 * sec)
+	if asks != 1 {
+		t.Errorf("%d asks for one block", asks)
+	}
+}
+
+// Disks 1 and 2 hold a block bad. Disk 3's good answer is on its way as a new interval comes, in which disk 1 asks disk 2 again, which now
+// answers nothing. The block is repaired from disk 3's answer.
+func TestALateGoodAnswerCountsThoughAnotherMemberWasAskedSince(t *testing.T) {
+	t.Parallel()
+	const sec = core.Tick(1_000_000)
+	c := newRCluster(t, rtable(1, 2))
+	ch := chunkIn(pg0, 1, 0)
+	c.writeWhole(pg0, ch, 0, 1, 7)
+	c.rotAt(0, ch, 0, 0)
+	c.rotAt(1, ch, 0, 0)
+	asked3, deaf := 0, false
+	c.intake = func(ctx *core.Context, d int, ev *core.Event) bool {
+		if ev.Kind != core.EvNetRecv || Kind(ev.Msg.Body[1]) != KindRead {
+			return false
+		}
+		if d == 2 {
+			asked3++
+		}
+		return d == 1 && deaf
+	}
+	c.s.Queue(2, 0, 3*sec)
+	c.read(pg0, ch, 0, core.BlockSize, 0)
+	c.runFor(sec / 2)
+	if asked3 != 1 || len(c.reps[0].bases) != 1 {
+		t.Fatalf("disk 3 is asked %d times, %d blocks waited for", asked3, len(c.reps[0].bases))
+	}
+	deaf = true
+	c.publish(c.next(func(t *Table) {
+		_, e := t.entry(pg0)
+		setInterval(t, pg0, e.Interval+1)
+	}), false)
+	c.runFor(10 * sec)
+	if !bytes.Equal(c.diskBlock(0, ch, 0), bytes.Repeat([]byte{7}, core.BlockSize)) {
+		t.Errorf("the block is still bad, %d still waited for", len(c.reps[0].bases))
+	}
+}

@@ -398,11 +398,25 @@ func (r *Replica) askBase(ctx *core.Context, i int, out *ReplicaOutput) {
 	r.st.SupplyBase(ctx, bf, core.NoBuf, err, &r.sout)
 }
 
+// askBasesAnew asks the members again, from the first, for each base whose PG has a new interval since it was last asked for: the
+// member asked may have been restarting or its disk hangs, and never answers though its link holds.
+func (r *Replica) askBasesAnew(ctx *core.Context, out *ReplicaOutput) {
+	for i := len(r.bases) - 1; i >= 0; i-- {
+		f := &r.bases[i]
+		if _, e := r.table.entry(f.pg); e == nil || e.Interval != f.interval {
+			f.unsure, f.tried = true, 0
+			r.askBase(ctx, i, out)
+		}
+	}
+}
+
 // baseReply takes the answer of the member from to a base fetch, reporting whether it was one; it
-// takes buf. Every ask of a fetch carries its read ID, so only the member asked last answers it: a
-// repeat of an earlier member's answer is not the next member's.
+// takes buf. Every ask of a fetch carries its read ID. The block counts from any member, as askBasesAnew may have asked another since;
+// anything else only from the member asked last: a repeat of an earlier member's answer is not the next member's.
 func (r *Replica) baseReply(ctx *core.Context, from core.NodeID, rp *Response, buf core.IOBuf, out *ReplicaOutput) bool {
-	i := slices.IndexFunc(r.bases, func(f baseFetch) bool { return f.rid == rp.ID && f.asked == from })
+	i := slices.IndexFunc(r.bases, func(f baseFetch) bool {
+		return f.rid == rp.ID && (f.asked == from || rp.Status == StatusOK && f.accepts(ctx, rp.Version, buf))
+	})
 	if i < 0 {
 		return false
 	}
