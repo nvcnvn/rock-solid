@@ -51,7 +51,8 @@
 
 (defn start-mount! [test node]
   (let [n (number test node), ip (cnet/ip node)]
-    (c/exec :umount :-l mount (c/lit "2>/dev/null || true")) ; a killed daemon leaves its mount behind
+    (when-not (cu/daemon-running? (str dir "/client.pid"))
+      (c/exec :umount :-l mount (c/lit "2>/dev/null || true"))) ; a killed daemon leaves its mount behind
     (daemon! "client" :node :-role "client" :-node (+ 20 n) :-ctl (ctl test) :-peers (peers test)
              :-listen (str ip ":7210") :-admin (str ip ":9421") :-mount (str "1:" mount))))
 
