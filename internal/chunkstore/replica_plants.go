@@ -56,6 +56,8 @@ type replicaPlants struct {
 	// recovery's source whatever version it has, sourceOverGap one with a lost record under it; joinAcrossRebuild counts a list persisted across an index rebuild; mapOnDemote
 	// maps a demoted primary's gated versions as a member's; imageOverDroppedRecovery takes the
 	// primary's copy for its image though the version its last recovery was logged under is dropped; keepBelowHeld keeps a version no member holds whole nor as its image though a later one of its interval rests on it;
+	// downHolderKeeps keeps one that a member down holds whole and no up member could serve, though an up one holds a later one that rests on it;
+	// heldAboveDoubted has a punch that a metadata restore ended take the place of the version below it;
 	// activateWithoutFull counts as persisted a list the member's full log refused.
 	listerVetoes, giveWayUnclean, forgetDoubt, doubtReachedOnly, lostCounts, gapVouches, judgedOnArrival bool
 	keepPastMember                                                                                       bool
@@ -81,6 +83,7 @@ type replicaPlants struct {
 	sourceUnproven, sourceOverGap                        bool
 	mapOnDemote                                          bool
 	imageOverDroppedRecovery, keepBelowHeld              bool
+	downHolderKeeps, heldAboveDoubted                    bool
 	// fenceOnArrival refuses an older incarnation's or fenced session's write when it reaches the
 	// primary, not when the store orders it; reorderAfterOther keeps a lead's term across intervals
 	// another primary led, so its held writes are ordered again; memberNoFence has a member take a
