@@ -757,16 +757,26 @@ type PoolState struct {
 	// UnheardMounts is how many mounts the leader has not heard from since it took the lead, Unheard the
 	// blocks it holds back for what they may still write, which the figures leave out, and WritesWait
 	// whether a disk is at its limit only with those counted: writes that add data there wait.
-	UnheardMounts uint32     `json:"unheard_mounts"`
-	Unheard       uint64     `json:"unheard_blocks"`
-	WritesWait    bool       `json:"writes_wait"`
-	Disks         []PoolDisk `json:"disks"`
+	UnheardMounts uint32 `json:"unheard_mounts"`
+	Unheard       uint64 `json:"unheard_blocks"`
+	WritesWait    bool   `json:"writes_wait"`
+	// UnheardFrom names the first MaxMountLines of UnheardMounts.
+	UnheardFrom []UnheardMount `json:"unheard_from,omitempty"`
+	Disks       []PoolDisk     `json:"disks"`
 	// Domains is the pool's own data on each failure domain's disks. Held is their total over the
 	// pool's overhead, off what applications stored while a member refills or a PG moves.
 	Domains []PoolDomain `json:"domains"`
 	// Stalls says, per disk outside its fill margin, why balance moves no member to or from it
 	// (chunkstore.Stalls).
 	Stalls []string `json:"placement_stalls" name:"no"`
+}
+
+// UnheardMount is a mount the leader has not heard from about a pool: its session, its node, and how long ago this leader last renewed
+// the session, 0 for never.
+type UnheardMount struct {
+	Session      uint64    `json:"session"`
+	Node         uint32    `json:"node"`
+	RenewedAgeUs core.Tick `json:"renewed_age_us"`
 }
 
 // PoolDisk is the pool's data on one of its disks, the disk's members of the pool and, for an up

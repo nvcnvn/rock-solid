@@ -2,6 +2,7 @@ package node
 
 import (
 	"slices"
+	"strings"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
@@ -262,13 +263,14 @@ func TestStatusSaysWhatWritesWaitForAfterAFailover(t *testing.T) {
 	}
 	var next core.Tick
 	said, watching := 0, false
-	const waits = "writes_wait: pool 1 has room; its writes wait for 1 mount the control plane has not heard from yet"
+	const waits = "writes_wait: pool 1 has room; its writes wait for 1 mount the control plane has not heard from yet: "
 	write := w.writer(t, func() {
 		if !watching || w.s.Time() < next {
 			return
 		}
 		next = w.s.Time() + Interval/2
-		if read(); slices.Contains(rules, waits) && pool.WritesWait && pool.UnheardMounts == 1 && pool.Unheard == meta.WritebackBuffer && !pool.Full {
+		if read(); slices.ContainsFunc(rules, func(r string) bool { return strings.HasPrefix(r, waits) }) && pool.WritesWait && pool.UnheardMounts == 1 && pool.Unheard == meta.WritebackBuffer && !pool.Full &&
+			len(pool.UnheardFrom) == 1 && pool.UnheardFrom[0].Session != 0 && pool.UnheardFrom[0].RenewedAgeUs == 0 {
 			said++
 		}
 	})

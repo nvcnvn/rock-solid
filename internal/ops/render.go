@@ -675,6 +675,13 @@ func (st *Status) Explain(kind, name string) (string, error) {
 				b.WriteString(": the pool has room, its writes wait for them")
 			}
 			b.WriteString("\n")
+			for _, u := range p.UnheardFrom {
+				renewed := "this leader never renewed its session: its daemon is gone, and its session is fenced soon, or it cannot reach the leader"
+				if u.RenewedAgeUs != 0 {
+					renewed = "its session was renewed " + inHandFor(u.RenewedAgeUs) + " ago, with no word yet of what it may write"
+				}
+				b.WriteString(fmt.Sprintf("         %s: %s\n", st.unheardName(&u), renewed))
+			}
 		}
 		for _, d := range p.Disks {
 			b.WriteString(fmt.Sprintf("disk %-4d", d.Disk))

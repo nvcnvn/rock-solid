@@ -633,10 +633,22 @@ func (r *CtlReport) soft(t lease.Time, c *meta.Control) {
 				}
 			}
 		} else {
-			*ps = ops.PoolState{Pool: uint32(p.ID), Stuck: ps.Stuck[:0], Blocked: ps.Blocked[:0], Unsized: ps.Unsized[:0], Disks: ps.Disks[:0], Domains: ps.Domains[:0]}
+			*ps = ops.PoolState{Pool: uint32(p.ID), Stuck: ps.Stuck[:0], Blocked: ps.Blocked[:0], Unsized: ps.Unsized[:0], Disks: ps.Disks[:0], Domains: ps.Domains[:0], UnheardFrom: ps.UnheardFrom}
 		}
 		mounts, blocks := c.Unheard(p.ID)
 		ps.UnheardMounts, ps.Unheard, ps.WritesWait = uint32(mounts), blocks, c.WritesWait(p.ID)
+		if ps.UnheardFrom = ps.UnheardFrom[:0]; mounts > 0 {
+			c.EachUnheard(p.ID, func(s *meta.SessionEntry, renewed core.Tick) {
+				if len(ps.UnheardFrom) == ops.MaxMountLines {
+					return
+				}
+				u := ops.UnheardMount{Session: s.ID, Node: s.Node}
+				if renewed != 0 {
+					u.RenewedAgeUs = max(now-min(renewed, now), 1)
+				}
+				ps.UnheardFrom = append(ps.UnheardFrom, u)
+			})
+		}
 		var since core.Tick
 		var ok bool
 		if since, ps.Unsized, ok = c.Unready(p.ID, ps.Unsized); ok && !ps.Ready {

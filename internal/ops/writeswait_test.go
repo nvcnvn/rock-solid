@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"fmt"
 	"slices"
 	"strings"
 	"testing"
@@ -35,5 +36,16 @@ func TestAPoolWhoseWritesWaitForMountsIsNotCalledFull(t *testing.T) {
 	v.poolVerdict(st)
 	if !strings.Contains(strings.Join(v.Concerns, "\n"), want) {
 		t.Fatalf("the volume's verdict: %+v", v)
+	}
+	m := &c.node(1).Mounts[0]
+	p.UnheardMounts, p.UnheardFrom = 5, []UnheardMount{{Session: c.node(1).Session.ID, Node: 1, RenewedAgeUs: 2_000_000}, {Session: 900, Node: 9}, {Session: 901, Node: 8}, {Session: 902, Node: 7}}
+	st = c.status()
+	named := fmt.Sprintf("the mount of volume %d on node-1", m.Volume)
+	if i = slices.IndexFunc(st.Now, func(it Item) bool { return it.Rule == "writes_wait" }); i < 0 || !strings.HasSuffix(st.Now[i].Text, " yet: "+named+", session 900 on node-9, session 901 on node-8, 2 more") {
+		t.Fatalf("named mounts: items %+v", st.Now)
+	}
+	if s, err = st.Explain("pool", "1"); err != nil || !strings.Contains(s, "\n         "+named+": its session was renewed 2s ago, with no word yet of what it may write\n") ||
+		!strings.Contains(s, "\n         session 902 on node-7: this leader never renewed its session") {
+		t.Fatalf("explain pool of named mounts: %v\n%s", err, s)
 	}
 }
