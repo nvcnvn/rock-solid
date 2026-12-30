@@ -10,19 +10,47 @@ from top to bottom:
 
 What a file leaves out stands in that file, each with its reason. Nothing else turns a failure into a pass.
 
-| Suite | What it checks | Command | Left out | Last run |
+| Suite | What it checks | Command | Left out | Last run on `main` |
 | --- | --- | --- | --- | --- |
-| [pjdfstest](https://github.com/pjd/pjdfstest) `85a8aea9` | POSIX system calls: about 8,800 checks of what each call returns and changes | [`scripts/suites/pjdfstest.sh`](../scripts/suites/pjdfstest.sh) | nothing; 28 checks are marked TODO by the suite itself for every Linux file system | [2026-12-30, passed](https://github.com/nvcnvn/rock-solid/actions/runs/52775612072) |
-| [Connectathon, cthon04](https://github.com/linux-nfs/cthon04) `86a4501a` | What NFS clients are tested with: basic calls, builds and small programs, special cases, locks | [`scripts/suites/cthon.sh`](../scripts/suites/cthon.sh) | the long form of the basic part, which ran with fewer files and directories; the other three have one form | [2026-12-30, passed](https://github.com/nvcnvn/rock-solid/actions/runs/52776208512) |
-| [fsx, from xfstests](https://github.com/kdave/xfstests) `d07dca72` | Every byte read back is the byte last written, through random reads, writes, mappings, truncates and hole punches; four at once on two clients, 30 minutes | [`scripts/suites/fsx.sh`](../scripts/suites/fsx.sh) | nothing | [2026-12-30, passed](https://github.com/nvcnvn/rock-solid/actions/runs/52776223369) |
+| [pjdfstest](https://github.com/pjd/pjdfstest) `85a8aea9` | POSIX system calls: about 8,800 checks of what each call returns and changes | [`scripts/suites/pjdfstest.sh`](../scripts/suites/pjdfstest.sh) | nothing; 28 checks are marked TODO by the suite itself for every Linux file system | [![suite-pjdfstest](https://github.com/nvcnvn/rock-solid/actions/workflows/suite-pjdfstest.yml/badge.svg?branch=main)](https://github.com/nvcnvn/rock-solid/actions/workflows/suite-pjdfstest.yml?query=branch%3Amain) |
+| [Connectathon, cthon04](https://github.com/linux-nfs/cthon04) `86a4501a` | What NFS clients are tested with: basic calls, builds and small programs, special cases, locks | [`scripts/suites/cthon.sh`](../scripts/suites/cthon.sh) | nothing | [![suite-cthon](https://github.com/nvcnvn/rock-solid/actions/workflows/suite-cthon.yml/badge.svg?branch=main)](https://github.com/nvcnvn/rock-solid/actions/workflows/suite-cthon.yml?query=branch%3Amain) |
+| [fsx, from xfstests](https://github.com/kdave/xfstests) `d07dca72` | Every byte read back is the byte last written, through random reads, writes, mappings, truncates and hole punches; four at once on two clients, 30 minutes | [`scripts/suites/fsx.sh`](../scripts/suites/fsx.sh) | nothing | [![suite-fsx](https://github.com/nvcnvn/rock-solid/actions/workflows/suite-fsx.yml/badge.svg?branch=main)](https://github.com/nvcnvn/rock-solid/actions/workflows/suite-fsx.yml?query=branch%3Amain) |
+| [xfstests](https://github.com/kdave/xfstests) `d07dca72` | What Linux's own file systems are tested with: all 809 generic cases, of which 217 pass, 12 are left out and 580 are skipped by xfstests itself ([below](#what-xfstests-skips)) | [`scripts/suites/xfstests.sh`](../scripts/suites/xfstests.sh) | 12 cases, listed in the file: ACLs (5), access times (2), `fallocate`'s promise of space (2), lock lists in `/proc`, overlayfs on top of a mount, and unsynced writes in the kernel's cache | [![suite-xfstests](https://github.com/nvcnvn/rock-solid/actions/workflows/suite-xfstests.yml/badge.svg?branch=main)](https://github.com/nvcnvn/rock-solid/actions/workflows/suite-xfstests.yml?query=branch%3Amain) |
+
+Two more workflows show what those results are worth:
+
+- **The kernel's NFS server** runs the same xfstests cases on the same kind of machine
+  ([`scripts/suites/xfstests-nfs.sh`](../scripts/suites/xfstests-nfs.sh)). Nothing is left out there, so NFS's own failures
+  make it red. [![suite-xfstests-nfs](https://github.com/nvcnvn/rock-solid/actions/workflows/suite-xfstests-nfs.yml/badge.svg?branch=main)](https://github.com/nvcnvn/rock-solid/actions/workflows/suite-xfstests-nfs.yml?query=branch%3Amain)
+- **A planted bug**: each suite runs on a build whose truncate to a shorter length answers success and
+  changes nothing, and must fail
+  ([`scripts/suites/planted.sh`](../scripts/suites/planted.sh)). Green here means every suite caught it. [![suite-planted](https://github.com/nvcnvn/rock-solid/actions/workflows/suite-planted.yml/badge.svg?branch=main)](https://github.com/nvcnvn/rock-solid/actions/workflows/suite-planted.yml?query=branch%3Amain)
+
+### What xfstests skips
+
+xfstests skips a case when the file system under test lacks what the case needs, and prints the reason. Of the 580:
+
+- 189 need two files that share their blocks (`reflink`, deduplication).
+- 102 need a block device, which a network file system does not have.
+- The rest need disk quotas, encryption, a forced shutdown, a file system made at a given size, swap files, and
+  smaller groups. A few are features we lack: `renameat2`'s flags
+  ([#657](https://github.com/nvcnvn/rock-solid/issues/657)), `O_TMPFILE`, and `fallocate` calls that insert or remove a range.
+
+On the kernel's NFS server, on the same kind of machine, xfstests skips 599 of the 809, 201 pass and 9 fail (generic/020,
+193, 221, 258, 309, 486, 597, 634 and 728; the messages of 193 and 597 come from Ubuntu's own `chown` and `ln`, which the
+workflow has since replaced). Of our 12, NFS passes 213, 504, 701 and 798 and skips the other eight.
+
+rock-solid mounts with `nosuid` and `nodev`. The file lifts both for this suite, whose cases expect Linux's defaults.
+
+**Reading a badge.** It is GitHub's own, for the newest finished run on `main`; a click lists the runs. Green means the
+suite exited with success.
 
 **Run one yourself.** On a Linux 6.12 or later machine with root, run the command from the repository's root; the head of
 the file names the packages it needs. It installs `/usr/local/bin/rock-solid` and works in `/var/lib/rs-suite`. On GitHub,
-start the [suites workflow](../.github/workflows/suites.yml) by hand; a job is green only if its suite exited with success.
+start the suite's workflow by hand.
 
 **What this does not show.** One machine holds the whole cluster, and nothing fails while a suite runs: crashes, cut
 networks and bad disks are the work of [our other tests](design/testing.md). The suites run in three copies, but no two
 clients write one file at the same time.
 
-**Still to come:** the same files against the kernel's NFS server, a run on a build with a planted bug that must fail,
-xfstests in full, the Linux Test Project's file-system tests, and Jepsen.
+**Still to come:** the Linux Test Project's file-system tests, Jepsen, and disks that fail under a suite.

@@ -1,0 +1,29 @@
+# Each suite on a build with a planted bug, which it must catch: scripts/suites/planted.sh, started by hand (docs/suites.md).
+name: suite-planted
+
+on: workflow_dispatch
+
+# One run at a time, so that all the suites together hold at most 15 runners.
+concurrency: suite-planted
+
+permissions:
+  contents: read
+
+jobs:
+  planted:
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    strategy:
+      fail-fast: false
+      max-parallel: 2
+      matrix:
+        suite: [pjdfstest, cthon, fsx 5, xfstests generic/001 generic/014 generic/075 generic/091 generic/112]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      - run: sudo apt-get update -q && sudo apt-get install -yq acl attr autoconf automake bc dbench fio gawk gcc libacl1-dev libaio-dev libattr1-dev libcap-dev libgdbm-dev libtool-bin liburing-dev make psmisc quota uuid-dev uuid-runtime xfslibs-dev xfsprogs perl pkg-config libtirpc-dev time groff-base
+      - run: sudo apt-get update -q && sudo apt-get install -yq --allow-remove-essential coreutils-from-gnu coreutils-from-uutils-
+      - run: for u in fsgqa fsgqa2 123456-fsgqa; do sudo useradd -m --badname $u; done
+      - run: scripts/suites/planted.sh ${{ matrix.suite }}

@@ -1,9 +1,9 @@
 #!/usr/bin/env python3
 """preempt.py [--act] [--selftest]: GitHub Actions has no job priority, so this adds it by cancelling.
 One pass per call, with --act the one that asks GitHub for all the tools (poll.py); dry-run (print decisions, cancel nothing) unless --act. Classes, highest first:
-  0 gate, and posix/maelstrom/getting-started on a gate/ branch; 1 agents' try and try/ models (tryrun, deeprun, boxrun's
-  spill); 2 nightly models/conform/sqlite/retriage and the rest of posix/maelstrom/getting-started; 3 sweep,
-  and the suites started by hand (suites.yml), which are started again by hand too.
+  0 gate, and posix/maelstrom/getting-started on a gate/ branch; 0.5 the public suites started by hand
+  (suite-*.yml, at most 15 jobs), never cancelled; 1 agents' try and try/ models (tryrun, deeprun, boxrun's
+  spill); 2 nightly models/conform/sqlite/retriage and the rest of posix/maelstrom/getting-started; 3 sweep.
   release, pages and anything else are never cancelled and never ask for room. Nor is the daily run of a suite whose health
   figure counts each night (posix, sqlite, conform, maelstrom, getting-started on a schedule on main): it asks for room as a
   nightly, and holds its slots against a gate, which waits for it. Nightly models is cancelled and rerun.
@@ -28,9 +28,9 @@ H = ENV["state"]
 CLASSES = tuple(runners(ENV))
 GRACE, MAX_CANCELS = 180, 5
 JOB_LEFT, NIGHTLY_LEFT, SUNK, NO_HIST_SUNK = 600, 1800, 900, 600
-WAITS_ON_RUN = {"models": 5, "sqlite": 2, "retriage": 3}  # max-parallel: queued past it waits on the run, not a runner
+WAITS_ON_RUN = {"suite-planted": 2, "models": 5, "sqlite": 2, "retriage": 3}  # max-parallel: queued past it waits on the run, not a runner
 HIST_AGE = 6 * 3600
-NAMES = {0: "gate", 1: "try", 2: "nightly", 3: "sweep"}
+NAMES = {0: "gate", 0.5: "suite", 1: "try", 2: "nightly", 3: "sweep"}
 DAILY = ("posix", "sqlite", "conform", "maelstrom", "getting-started")
 
 
@@ -58,11 +58,13 @@ def run_of(r):
 def klass(wf, br):
     if wf == "gate" or (wf in ("posix", "maelstrom", "getting-started") and br.startswith("gate/")):
         return 0
+    if wf.startswith("suite-"):
+        return 0.5
     if wf == "try" or (wf == "models" and br.startswith("try/")):
         return 1
     if wf in ("models", "conform", "conform-explore", "sqlite", "retriage", "posix", "maelstrom", "getting-started"):
         return 2
-    return 3 if wf in ("sweep", "suites") else None
+    return 3 if wf == "sweep" else None
 
 
 def medians(durs):
@@ -110,6 +112,8 @@ def decide(runs, jobs, cap, hist, state, now):
     def protect(r):
         if r.get("daily"):
             return "a daily run, never cancelled"
+        if r["klass"] == 0.5:
+            return "a public suite, never cancelled"
         if r["klass"] == 3:
             return None
         ends = []
@@ -140,7 +144,7 @@ def decide(runs, jobs, cap, hist, state, now):
     for p in sorted(cap):
         free = cap[p] - running[p]
         mine = [(r, j) for r, j in waiting if j["pool"] == p]
-        for c in (0, 1, 2):
+        for c in (0, 0.5, 1, 2):
             demand = [j for r, j in mine if r["klass"] is not None and r["klass"] <= c and now - j["created"] >= GRACE
                       and not (str(r["id"]) in seen and not seen[str(r["id"])].get("done"))]
             if not demand:
@@ -343,10 +347,17 @@ def selftest():
     # need = 2 waiting + 1 ahead - 0 free = 3: both sweeps (2 slots) first, then the nightly; never try, gate or release.
     assert ids[:2] in ([2, 6], [6, 2]) and ids[2:] == [4], (ids, holds)
     assert not holds and not rq
-    # The suites started by hand go as the sweep does, however long they ran.
-    by_hand = [J(1, "seeds (1)", "hosted", "queued", created=now - 600), J(8, "fsx", "hosted", "running", now - 7200)]
-    c, _, _ = decide([mk(1, "gate", "gate/a"), mk(8, "suites", "main")], by_hand, {"hosted": 1}, {}, {"runs": {}}, now)
-    assert [r["id"] for r, _, _ in c] == [8], c
+    # A public suite is never cancelled, not even for a gate; one that waits gets room from the sweep, then from a young try run.
+    suite = [mk(1, "gate", "gate/a"), mk(8, "suite-xfstests", "main"), mk(3, "try", "try/x"), mk(2, "sweep", "main")]
+    c, _, holds = decide(suite[:2], [J(1, "seeds (1)", "hosted", "queued", created=now - 600), J(8, "xfstests", "hosted", "running", now - 60)],
+                         {"hosted": 1}, {}, {"runs": {}}, now)
+    assert not c and "never cancelled" in holds[0], (c, holds)
+    room = [J(8, "xfstests (1)", "hosted", "queued", created=now - 600), J(8, "xfstests (2)", "hosted", "queued", created=now - 600),
+            J(3, "try", "hosted", "running", now - 60), J(2, "seeds", "hosted", "running", now - 60)]
+    assert [r["id"] for r, _, _ in decide(suite[1:], room, {"hosted": 2}, {"try/try": 3000}, {"runs": {}}, now)[0]] == [2, 3]
+    # A try run waiting as long gets nothing from a suite.
+    c, _, _ = decide(suite[1:3], [J(3, "try", "hosted", "queued", created=now - 600), J(8, "xfstests", "hosted", "running", now - 60)], {"hosted": 1}, {}, {"runs": {}}, now)
+    assert not c, c
     # Within its last 30 min a nightly is kept; with nothing else to cancel the pool holds and says why.
     hist2 = dict(hist, **{"models/deep (a)": 600 + 1500})
     c, _, holds = decide(runs, jobs, cap, hist2, {"runs": {}}, now)

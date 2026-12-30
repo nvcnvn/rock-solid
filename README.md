@@ -4,6 +4,13 @@ Distributed storage in Go for homelab and small (3 to 10 node) Kubernetes cluste
 
 The documentation, with search: **https://nvcnvn.github.io/rock-solid/**
 
+[![suite-pjdfstest](https://github.com/nvcnvn/rock-solid/actions/workflows/suite-pjdfstest.yml/badge.svg?branch=main)](https://github.com/nvcnvn/rock-solid/actions/workflows/suite-pjdfstest.yml?query=branch%3Amain)
+[![suite-cthon](https://github.com/nvcnvn/rock-solid/actions/workflows/suite-cthon.yml/badge.svg?branch=main)](https://github.com/nvcnvn/rock-solid/actions/workflows/suite-cthon.yml?query=branch%3Amain)
+[![suite-fsx](https://github.com/nvcnvn/rock-solid/actions/workflows/suite-fsx.yml/badge.svg?branch=main)](https://github.com/nvcnvn/rock-solid/actions/workflows/suite-fsx.yml?query=branch%3Amain)
+[![suite-xfstests](https://github.com/nvcnvn/rock-solid/actions/workflows/suite-xfstests.yml/badge.svg?branch=main)](https://github.com/nvcnvn/rock-solid/actions/workflows/suite-xfstests.yml?query=branch%3Amain)
+
+The last runs on `main` of public file-system test suites; [the test suites page](docs/suites.md) says what each one is, what is left out and how to run it.
+
 ## Status
 
 Early, for test clusters with data you can lose. What runs today: RWX filesystem volumes on Kubernetes through the CSI driver, with copies on 1 to 3 storage nodes, failover when a node is lost, PVC sizes as quotas, `flock` and `fcntl` locks across nodes, mounts that survive a restart of their daemon, and the `rock-solid status` operator view. Not safe yet: no upgrades between builds, metadata restore only offline and losing every change since the export, and no port authenticates, so the network must be trusted. [Guarantees and limits](docs/operator/concepts/guarantees.md) lists every limit, and the [build checklist](docs/checklist/README.md) what is still to come. Block volumes, per-file cache modes, erasure coding, snapshots and S3 are later phases of the [roadmap](docs/design/roadmap.md#roadmap-and-open-questions).

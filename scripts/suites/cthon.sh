@@ -18,7 +18,7 @@ truncate -s 8G disk1 disk2 disk3
 
 ctl=1=127.0.0.1:7000
 peers=11=127.0.0.1:7110,12=127.0.0.1:7120,13=127.0.0.1:7130
-trap 'sudo umount -l /mnt/rs || true; sudo kill $(jobs -p) || true; wait' EXIT
+trap '[ $? = 0 ] || tail -n 40 /var/lib/rs-suite/*.log; sudo umount -l /mnt/rs || true; sudo kill $(jobs -p) || true; wait' EXIT
 sudo rock-solid ctl -node 1 -voters $ctl -disk ctl.disk -format -admin 127.0.0.1:9401 >ctl.log 2>&1 &
 sudo rock-solid node -node 11 -ctl $ctl -peers $peers -listen 127.0.0.1:7110 -device disk1 -admin 127.0.0.1:9411 >node11.log 2>&1 &
 sudo rock-solid node -node 12 -ctl $ctl -peers $peers -listen 127.0.0.1:7120 -device disk2 -admin 127.0.0.1:9412 >node12.log 2>&1 &
@@ -27,7 +27,7 @@ timeout 120 bash -c "until rock-solid pool 1 -ctl $ctl -preset rep3; do sleep 2;
 rock-solid volume create -pool 1 -size 1099511627776 -ctl $ctl -peers $peers -timeout 60s
 sudo rock-solid node -role client -node 21 -ctl $ctl -peers $peers -listen 127.0.0.1:7210 -admin 127.0.0.1:9421 -mount 1:/mnt/rs >client21.log 2>&1 &
 timeout 120 bash -c "until mountpoint -q /mnt/rs; do sleep 1; done"
-rock-solid status --nodes 127.0.0.1:9401,127.0.0.1:9411,127.0.0.1:9412,127.0.0.1:9413 --kubectl none || true
+rock-solid status --nodes 127.0.0.1:9401,127.0.0.1:9411,127.0.0.1:9412,127.0.0.1:9413,127.0.0.1:9421 --kubectl none || true
 df -hT /mnt/rs
 
 # (b) cthon04 at a pinned commit, built and run as its README says.
@@ -37,6 +37,10 @@ git fetch -q --depth 1 https://github.com/linux-nfs/cthon04.git 86a4501a6e1e4158
 git checkout -q FETCH_HEAD
 make
 
-# (c) All four parts (-a): basic, general, special and lock. Left out: -f runs the basic part in its short form, with fewer
-# files and directories; the others have no short form.
-sudo ./runtests -a -f /mnt/rs/cthon
+# (c) -a is all four parts: basic, general, special and lock. -t is the full-length run; -f would be the quick one.
+# Left out: nothing.
+sudo ./runtests -a -t /mnt/rs/cthon
+
+# The pass counts only if every mount and every daemon started above lived through it.
+mountpoint /mnt/rs
+sudo kill -0 $(jobs -p)

@@ -1,0 +1,25 @@
+# xfstests on the kernel's NFS server, in four parts: scripts/suites/xfstests-nfs.sh, started by hand (docs/suites.md).
+name: suite-xfstests-nfs
+
+on: workflow_dispatch
+
+# One run at a time, so that all the suites together hold at most 15 runners.
+concurrency: suite-xfstests-nfs
+
+permissions:
+  contents: read
+
+jobs:
+  xfstests-nfs:
+    runs-on: ubuntu-latest
+    timeout-minutes: 330
+    strategy:
+      fail-fast: false
+      matrix:
+        part: [1/4, 2/4, 3/4, 4/4]
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - run: sudo apt-get update -q && sudo apt-get install -yq acl attr autoconf automake bc dbench fio gawk gcc libacl1-dev libaio-dev libattr1-dev libcap-dev libgdbm-dev libtool-bin liburing-dev make psmisc quota uuid-dev uuid-runtime xfslibs-dev xfsprogs nfs-kernel-server
+      - run: sudo apt-get update -q && sudo apt-get install -yq --allow-remove-essential coreutils-from-gnu coreutils-from-uutils-
+      - run: for u in fsgqa fsgqa2 123456-fsgqa; do sudo useradd -m --badname $u; done
+      - run: scripts/suites/xfstests-nfs.sh ${{ matrix.part }}
