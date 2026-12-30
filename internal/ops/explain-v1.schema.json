@@ -786,6 +786,9 @@
                 "minimum": 0,
                 "type": "integer"
               },
+              "halted": {
+                "type": "boolean"
+              },
               "id": {
                 "minimum": 0,
                 "type": "integer"

@@ -400,7 +400,11 @@ step_misapply() {
 replace() {
 	local f=$1 i=$(($1 - 1)) ip out end=$((SECONDS + 120))
 	say "voter $f is halted: voter 4 takes its place, on the same host at port 7010"
-	rs explain group control-plane || true
+	until out=$(rs explain group control-plane) && grep -q "^voter  *node-$f .*halted" <<<"$out" && run rs node safe-to-stop "$f"; do
+		((SECONDS < end)) || { echo "$out"; die "explain group and safe-to-stop do not both name voter $f as the one to replace"; }
+		sleep 2
+	done
+	echo "$out"
 	run docker exec "${nodes[i]}" rm "/var/lib/rock-solid/ctl-$f.disk"
 	k delete pod -l "rock-solid.io/node=$f"
 	ip=$(docker inspect -f '{{.NetworkSettings.Networks.kind.IPAddress}}' "${nodes[i]}")

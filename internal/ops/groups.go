@@ -83,6 +83,8 @@ type GroupReplica struct {
 	CheckIndex    uint64 `json:"check_index,omitempty"`
 	CheckHash     uint64 `json:"check_hash,omitempty"`
 	CheckReplayed bool   `json:"check_replayed,omitempty"`
+	// Halted reports that the replica stopped applying, as one a comparison found different.
+	Halted bool `json:"halted,omitempty"`
 }
 
 // groupVoters is meta.Voters, the voters the leader places in every metadata group.
@@ -181,7 +183,7 @@ func (v *view) groups() []GroupStatus {
 		for _, f := range v.read {
 			for _, r := range f.Replicas {
 				if r.Group == g.Group {
-					s.Replicas = append(s.Replicas, GroupReplica{ID: r.ID, Node: f.Node.ID, Term: r.Term, Commit: r.Commit, Leader: r.Leader, Voters: r.Voters, NamingRetries: r.NamingRetries, Checks: r.Checks, CheckIndex: r.CheckIndex, CheckHash: r.CheckHash, CheckReplayed: r.CheckReplayed})
+					s.Replicas = append(s.Replicas, GroupReplica{ID: r.ID, Node: f.Node.ID, Term: r.Term, Commit: r.Commit, Leader: r.Leader, Voters: r.Voters, NamingRetries: r.NamingRetries, Checks: r.Checks, CheckIndex: r.CheckIndex, CheckHash: r.CheckHash, CheckReplayed: r.CheckReplayed, Halted: r.HaltIndex != 0})
 				}
 			}
 		}
@@ -443,7 +445,7 @@ func (v *view) controlGroup() GroupStatus {
 		if len(f.Replicas) > 0 {
 			r := f.Replicas[0]
 			s.Group = r.Group
-			s.Replicas = append(s.Replicas, GroupReplica{ID: r.ID, Node: f.Node.ID, Term: r.Term, Commit: r.Commit, Leader: r.Leader, Voters: r.Voters, Checks: r.Checks, CheckIndex: r.CheckIndex, CheckHash: r.CheckHash, CheckReplayed: r.CheckReplayed})
+			s.Replicas = append(s.Replicas, GroupReplica{ID: r.ID, Node: f.Node.ID, Term: r.Term, Commit: r.Commit, Leader: r.Leader, Voters: r.Voters, Checks: r.Checks, CheckIndex: r.CheckIndex, CheckHash: r.CheckHash, CheckReplayed: r.CheckReplayed, Halted: r.HaltIndex != 0})
 			if i := slices.IndexFunc(s.Voters, func(x Voter) bool { return x.Node == f.Node.ID }); i >= 0 {
 				s.Voters[i].ID = r.ID
 			}

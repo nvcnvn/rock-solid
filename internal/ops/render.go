@@ -957,6 +957,9 @@ func replicaRead(r GroupReplica) string {
 		return "empty: term 0, nothing committed, no leader has reached it"
 	}
 	read := fmt.Sprintf("term %d, commit %d", r.Term, r.Commit)
+	if r.Halted {
+		read = "halted, " + read
+	}
 	switch r.Leader {
 	case r.ID:
 	case 0:

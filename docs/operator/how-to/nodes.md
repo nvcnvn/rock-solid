@@ -132,11 +132,15 @@ setups](../concepts/guarantees.md#small-or-unusual-setups).
 
 **When:** a voter's disk is lost, or `status` says its copy of the control record is damaged or halted. Call its node ID F.
 
-1. Start F again on an empty disk: on Kubernetes remove `/var/lib/rock-solid/ctl-F.disk` on its host and delete its pod; or `rock-solid ctl -node F -voters $CTL -disk <an empty file>
+1. Check F before you delete anything. `rock-solid explain group control-plane` marks a halted voter `halted`, and
+   `rock-solid node safe-to-stop F` must answer `safe to stop`. If it answers no, stop here: F is not the broken voter, or
+   another voter is down too, and without F's disk the control plane would have no majority, which only a restore brings
+   back. Bring the other voters back, or take the voter marked `halted` for F, and ask again.
+2. Start F again on an empty disk: on Kubernetes remove `/var/lib/rock-solid/ctl-F.disk` on its host and delete its pod; or `rock-solid ctl -node F -voters $CTL -disk <an empty file>
    -format` on any host if F's machine is gone (point its entry's `name` at another Kubernetes node and
    `helm upgrade`). The group refuses it for good, since its lost log may have voted; `status` says it
    never starts under its node ID.
-2. Pick a node ID X above every voter's ever used and no storage node's, and a host for it. Here F is 1
+3. Pick a node ID X above every voter's ever used and no storage node's, and a host for it. Here F is 1
    and X is 4:
 
     ```console
@@ -146,13 +150,13 @@ setups](../concepts/guarantees.md#small-or-unusual-setups).
     It is refused until the group has fenced F, seconds after F's refused start: run it again. Run again
     after it was taken, it answers success. Replace one voter at a time.
 
-3. Replace F's entry in `voters` with X's, `{name: <its Kubernetes node>, node: X, address:
+4. Replace F's entry in `voters` with X's, `{name: <its Kubernetes node>, node: X, address:
    "10.0.0.4:7000", join: true}`, and `helm upgrade`. Externally, stop F and start X with
    `rock-solid ctl -node X -voters <the other voters and X> -disk <file> -format -join -admin <addr>`.
    The leader adds X as a learner and, once it has caught up, swaps it in for F.
-4. Every other daemon reaches the control plane only at its `-ctl`: put X in place of F in `$CTL` and
+5. Every other daemon reaches the control plane only at its `-ctl`: put X in place of F in `$CTL` and
    `cluster.ctl`, and restart each storage node, the CSI controller and each mounter as for a new storage
    node.
-5. **Check:** `explain group` of the control plane lists X as a voter and F gone. If it is refused or
+6. **Check:** `explain group` of the control plane lists X as a voter and F gone. If it is refused or
    never finishes, see [Troubleshoot](troubleshoot.md#meta-replace-voter-keeps-refusing) and
    [A voter swap never finishes](troubleshoot.md#a-voter-swap-never-finishes).

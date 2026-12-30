@@ -109,3 +109,26 @@ func TestSafeToStopCountsUnreadVotersDownWithoutTheirLeader(t *testing.T) {
 	c.unread = append(c.unread, 1, 3)
 	safe(t, c.status(), 2, false, "metadata group 2")
 }
+
+// The page "Two copies differ" has the operator delete the halted voter's disk: explain group names that voter, and
+// safe-to-stop says yes for it alone, and for none once another voter is down.
+func TestAHaltedVoterIsToldFromTheOthers(t *testing.T) {
+	c := newCluster(3)
+	c.halt(12, "a replica comparison")
+	st := c.status()
+	s, err := st.Explain("group", "control-plane")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for l := range strings.Lines(s) {
+		if strings.HasPrefix(l, "voter ") && strings.Contains(l, "halted") != strings.Contains(l, "node-12") {
+			t.Errorf("explain group: %s", l)
+		}
+	}
+	safe(t, st, 12, true)
+	safe(t, st, 11, false, "no majority")
+	safe(t, st, 10, false, "no majority")
+	c.unread = append(c.unread, 11)
+	c.node(10).Replicas[0].Followers[0].Live = false
+	safe(t, c.status(), 12, false, "no majority")
+}
