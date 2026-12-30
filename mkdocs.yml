@@ -50,12 +50,13 @@ markdown_extensions:
   - mdx_truly_sane_lists:
       nested_indent: 2
 
-# Published: the operator's guide, the blog and the glossary. The design, the checklist, the benchmarks and
-# the tech debts stay Markdown in the repository; links to them go to GitHub.
+# Published: the operator's guide, the blog and the glossary. The design, the checklist, the benchmarks, the
+# test suites and the tech debts stay Markdown in the repository; links to them go to GitHub.
 exclude_docs: |
   /docs/design/
   /docs/checklist/
   /docs/benchmarks/
+  /docs/suites.md
   /docs/tech-debts.md
 
 nav:

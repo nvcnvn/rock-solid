@@ -2,7 +2,8 @@
 """preempt.py [--act] [--selftest]: GitHub Actions has no job priority, so this adds it by cancelling.
 One pass per call, with --act the one that asks GitHub for all the tools (poll.py); dry-run (print decisions, cancel nothing) unless --act. Classes, highest first:
   0 gate, and posix/maelstrom/getting-started on a gate/ branch; 1 agents' try and try/ models (tryrun, deeprun, boxrun's
-  spill); 2 nightly models/conform/sqlite/retriage and the rest of posix/maelstrom/getting-started; 3 sweep.
+  spill); 2 nightly models/conform/sqlite/retriage and the rest of posix/maelstrom/getting-started; 3 sweep,
+  and the suites started by hand (suites.yml), which are started again by hand too.
   release, pages and anything else are never cancelled and never ask for room. Nor is the daily run of a suite whose health
   figure counts each night (posix, sqlite, conform, maelstrom, getting-started on a schedule on main): it asks for room as a
   nightly, and holds its slots against a gate, which waits for it. Nightly models is cancelled and rerun.
@@ -61,7 +62,7 @@ def klass(wf, br):
         return 1
     if wf in ("models", "conform", "conform-explore", "sqlite", "retriage", "posix", "maelstrom", "getting-started"):
         return 2
-    return 3 if wf == "sweep" else None
+    return 3 if wf in ("sweep", "suites") else None
 
 
 def medians(durs):
@@ -342,6 +343,10 @@ def selftest():
     # need = 2 waiting + 1 ahead - 0 free = 3: both sweeps (2 slots) first, then the nightly; never try, gate or release.
     assert ids[:2] in ([2, 6], [6, 2]) and ids[2:] == [4], (ids, holds)
     assert not holds and not rq
+    # The suites started by hand go as the sweep does, however long they ran.
+    by_hand = [J(1, "seeds (1)", "hosted", "queued", created=now - 600), J(8, "fsx", "hosted", "running", now - 7200)]
+    c, _, _ = decide([mk(1, "gate", "gate/a"), mk(8, "suites", "main")], by_hand, {"hosted": 1}, {}, {"runs": {}}, now)
+    assert [r["id"] for r, _, _ in c] == [8], c
     # Within its last 30 min a nightly is kept; with nothing else to cancel the pool holds and says why.
     hist2 = dict(hist, **{"models/deep (a)": 600 + 1500})
     c, _, holds = decide(runs, jobs, cap, hist2, {"runs": {}}, now)
