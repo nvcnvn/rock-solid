@@ -18,6 +18,8 @@ import (
 
 const invHandOn = "a read under the lock returns every write made under it before it was let go of"
 
+// invFree counts from the node's last grant where another of its processes takes an older attribute
+// answer meanwhile, which makes the kernel discard the read's own (docs/design/cache-coherence.md).
 const invFree = "a read under the lock returns what the other node wrote under no lock and committed before, or a write that landed later"
 
 const (
@@ -86,11 +88,14 @@ type handOnNode struct {
 	val    uint64
 	mtime  int64
 	size   uint64
-	// version is the kernel's fi->attr_version, moved by each attribute answer it takes: it discards one
-	// to a request sent before the last it took (fuse_change_attributes, fs/fuse/inode.c:228 in Linux 5.15,
-	// 327 in 6.12), but takes a SETATTR's always (fuse_do_setattr). A write moves it too, not here: a
-	// write under no lock may then hide the last holder's from a read (docs/design/cache-coherence.md).
+	// version is the kernel's fi->attr_version, moved by each attribute answer it takes and by an
+	// inval_inode (fuse_reverse_inval_inode, fs/fuse/inode.c:404 in Linux 5.15, 531 in 6.12): it discards
+	// an answer to a request sent before it last moved (fuse_change_attributes, inode.c:228, 327), but
+	// takes a SETATTR's always (fuse_do_setattr). A write moves it too, not here: a write under no lock
+	// may then hide the last holder's from a read (docs/design/cache-coherence.md).
 	version int
+	// dropped is the floor of the word written under no lock when the node's last inval_inode came.
+	dropped uint64
 	// free is the page's word written under no lock, wrote and raised the last of it and of the counter
 	// that the node wrote, and drops counts the page's drops, one of which takes a page a READ in
 	// flight then fills.
@@ -241,10 +246,11 @@ func (r *handOnRun) freely(p *handOnProc, ask func(fuseproto.Request) []byte) {
 }
 
 // look has a process read the size and the first page, from its kernel's while the attributes leave
-// it, and returns the size, the counter and the word written under no lock. A read()'s request for the
+// it, and returns the size, the counter, the word written under no lock, and whether the page is no
+// older than the look: its attributes were taken, or its READ sent. A read()'s request for the
 // attributes names its handle (fuse_cache_read_iter, Linux 6.12); an fstat's before a mapping, which asks for none
 // of its own, does not.
-func (r *handOnRun) look(n *handOnNode, fh uint64, mapped bool, ask func(fuseproto.Request) []byte) (size, val, free uint64) {
+func (r *handOnRun) look(n *handOnNode, fh uint64, mapped bool, ask func(fuseproto.Request) []byte) (size, val, free uint64, fresh bool) {
 	q := fuseproto.Request{Opcode: fuseproto.OpGetattr, Fh: fh, OpFlags: fuseproto.GetattrFh}
 	if mapped {
 		q.Fh, q.OpFlags = 0, 0
@@ -254,6 +260,7 @@ func (r *handOnRun) look(n *handOnNode, fh uint64, mapped bool, ask func(fusepro
 	if err != nil {
 		r.t.Fatal(err)
 	}
+	fresh = n.version == version || !n.page
 	if n.version == version {
 		n.version++
 		if m := int64(a.Mtime)*1e9 + int64(a.MtimeNsec); m != n.mtime || a.Size != n.size {
@@ -261,7 +268,7 @@ func (r *handOnRun) look(n *handOnNode, fh uint64, mapped bool, ask func(fusepro
 		}
 	}
 	if n.page {
-		return a.Size, n.val, n.free
+		return a.Size, n.val, n.free, fresh
 	}
 	drops, wrote, raised := n.drops, n.wrote, n.raised
 	b := ask(fuseproto.Request{Opcode: fuseproto.OpRead, Fh: fh, Size: handOnRec})
@@ -276,7 +283,7 @@ func (r *handOnRun) look(n *handOnNode, fh uint64, mapped bool, ask func(fusepro
 	if n.drops == drops {
 		n.page, n.val, n.free = true, val, free
 	}
-	return a.Size, val, free
+	return a.Size, val, free, fresh
 }
 
 func (r *handOnRun) locked(p *handOnProc, ask func(fuseproto.Request) []byte) {
@@ -377,22 +384,31 @@ func (r *handOnRun) close(n *handOnNode, fh, owner uint64, mapped bool, ask func
 	ask(fuseproto.Request{Opcode: fuseproto.OpRelease, Fh: fh, LockOwner: owner, OpFlags: fuseproto.ReleaseFlockUnlock})
 }
 
-// check has a holder of the lock read the size, the first page and the last record, and returns the
-// size. The word written under no lock is no older on the disks than one of the other node whose
-// commit returned before, or is one of its own node that has not landed.
-func (r *handOnRun) check(n *handOnNode, fh uint64, ask func(fuseproto.Request) []byte) uint64 {
+// floor is where the newest word the other node than n wrote landed whose commit returned.
+func (r *handOnRun) floor(n *handOnNode) uint64 {
 	var floor uint64
 	for _, f := range r.free {
 		if f.committed && f.by != n {
 			floor = max(floor, f.landed)
 		}
 	}
-	size, val, free := r.look(n, fh, r.rng.IntN(4) == 0 || r.date != 0 && r.rng.IntN(8) != 0, ask)
+	return floor
+}
+
+// check has a holder of the lock read the size, the first page and the last record, and returns the
+// size. The word written under no lock is no older on the disks than one of the other node whose
+// commit returned before, or is one of its own node that has not landed.
+func (r *handOnRun) check(n *handOnNode, fh uint64, ask func(fuseproto.Request) []byte) uint64 {
+	floor := r.floor(n)
+	size, val, free, fresh := r.look(n, fh, r.rng.IntN(4) == 0 || r.date != 0 && r.rng.IntN(8) != 0, ask)
 	if want := uint64(handOnRec * (1 + len(r.recs))); size != want {
 		r.fail("%s: a holder on session %d sees %d bytes, not the %d the last holders left", invHandOn, n.h.m.cfg.Session, size, want)
 	}
 	if val != r.val {
 		r.fail("%s: a holder on session %d reads the counter %d, not the %d the last holder left", invHandOn, n.h.m.cfg.Session, val, r.val)
+	}
+	if !fresh {
+		floor = n.dropped
 	}
 	if f := r.free[free]; f.landed < floor && (f.by != n || f.landed != 0) {
 		r.fail("%s: a holder on session %d reads write %d, which landed as number %d, and the other node committed number %d before", invFree, n.h.m.cfg.Session, free, f.landed, floor)
@@ -462,6 +478,10 @@ func (r *handOnRun) run() error {
 		for _, n := range r.nodes {
 			chunks, sent := len(n.h.chunks), len(n.h.sent)
 			n.h.serve()
+			if n.h.invalidated(r.ino) {
+				n.version, n.dropped = n.version+1, r.floor(n)
+				n.h.replies = slices.DeleteFunc(n.h.replies, func(b []byte) bool { return le.Uint64(b[8:]) == 0 })
+			}
 			for i := range n.h.chunks[chunks:] {
 				n.h.chunks[chunks+i].Data = bytes.Clone(n.h.chunks[chunks+i].Data)
 			}

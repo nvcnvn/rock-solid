@@ -147,6 +147,9 @@ line is linked; this page says what to expect.
   file while it writes, of the same kind the readers take (`flock` and `fcntl` locks never conflict); that
   includes `truncate`, `chmod`, `chown`, `touch`, `fallocate`, `copy_file_range` and opening with
   `O_TRUNC`. No mount option turns it off. ([Locks](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/cache-coherence.md#locks))
+  A write made on another node without the lock can be missed too, by reads under the lock through a file
+  already open, for up to 1 s (the attribute timeout), even after that write's `fsync` or `close` returned.
+  So the lock protects only what every writer writes under it.
   Without a lock, any change of the file by another process on the reader's node (a write, `truncate`,
   `fallocate`, `copy_file_range`, `chmod`, `chown`, `touch`), and more rarely an `ln` or a `stat` of it, can
   hide another node's close from one `read` made at that moment through a file already open; the next `read`
