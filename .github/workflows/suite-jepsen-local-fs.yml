@@ -20,5 +20,5 @@ jobs:
           go-version-file: go.mod
       - run: sudo apt-get update -q && sudo apt-get install -yq gnuplot-nox graphviz leiningen openjdk-21-jdk-headless openssh-client xxd
       - run: sudo apt-get update -q && sudo apt-get install -yq --allow-remove-essential coreutils-from-gnu coreutils-from-uutils-
-      - run: echo "JAVA_HOME=$(ls -d /usr/lib/jvm/java-21-openjdk-*)" >>"$GITHUB_ENV"
+      - run: echo /usr/lib/jvm/java-21-openjdk-*/bin >>"$GITHUB_PATH"
       - run: scripts/suites/jepsen-local-fs.sh
