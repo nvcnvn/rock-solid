@@ -21,6 +21,9 @@ DEGRADED, `node_silent`, for a node that doesn't answer. If only this machine ca
 `status` reads HEALTHY again once the control plane has heard from it, and lists it as *can't reach*. For that it waits
 7.5 seconds and reads again, so each `status` takes that long until this machine reaches the node's admin port.
 
+If a node this machine never reaches stops, `status` can still read HEALTHY for those 5 seconds. Before you stop another node, ask
+`rock-solid node safe-to-stop <id>`: it says no while any other node that should be up doesn't answer.
+
 ## Rules
 
 Each item under **now** and **coming up** is a rule, printed with its ID (`pg_short`, `member_down`,

@@ -109,7 +109,16 @@ same user, which kept the walk's progress: it ends that mark, waits for HEALTHY,
 ### Two copies differ
 
 The cluster goes on serving from the other nodes' copies. The copy that differs is halted, `status` reads DEGRADED
-(`halted_replica`), and it stays so on the old build too:
+(`halted_replica`), and it stays so on the old build too.
+
+**On the first upgrade from a build that reports no hash**, the halted copy can be the good one. The copies are first compared once
+a group's nodes all run the new build, and if that build changed the metadata wrongly, most copies are wrong by then and the last
+good one is halted for being different. So if the walk printed `not compared, since a voter's build reports no hash` for the group
+that differs, don't follow the steps below, which delete the halted copy: restart no node, collect a `rock-solid support-bundle`,
+open an issue, and keep the export the walk took before its first node. It is from before the new build ran, and it is the copy to rely
+on: for a numbered group, the control plane itself replaces the halted copy after 10 minutes if another metadata node is free.
+
+Otherwise:
 
 1. Collect a `rock-solid support-bundle`.
 2. Upgrade the chart back to the old version (or put the old binary back) and restart that node alone:
