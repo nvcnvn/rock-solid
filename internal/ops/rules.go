@@ -56,7 +56,7 @@ var Rules = []Rule{
 	{"drive_start_stuck", Degraded, "each storage node's drives recovering or under format that left I/O unanswered for a minute", "#node-facts", "look at the drive on that node, with sudo dmesg and smartctl: it answers no I/O; if it stays so, take it off the node's devices and replace it"},
 	{"failing_disk", Degraded, "SMART critical warning, media errors, the store's I/O errors and checksum failures, and the detector's stalled and slow marks", "#alerts-and-capacity", "drain the disk"},
 	{"floor_held", Degraded, "each disk's replay floor: the write holding it, the log written past it against max_replay_bytes, whether its record failed to read, and the log's last refusal for room", "#the-replay-floor", "see why the PG explain disk names has not decided the write (explain pg); if it is below min_live, bring a member back"},
-	{"disk_work_stuck", Degraded, "each disk's oldest merge step or cleaner job out with a worker, and how long its index has held more runs than it keeps with no merge step installed", "#runtime-in-go", "collect a support bundle, whose goroutines show the worker, then restart the node: a disk whose cleaner stops takes no writes once its free segments run out"},
+	{"disk_work_stuck", Degraded, "each disk's oldest merge step or cleaner job out with a worker, and how long its index has held more runs than it keeps with no merge step installed, and how long items have waited for room in its log with nothing written", "#runtime-in-go", "collect a support bundle, whose goroutines show the worker, then restart the node, and report it: a disk whose cleaner stops takes no writes once its free segments run out"},
 	{"over_temperature", Degraded, "the temperature bit of each disk's NVMe critical warning", "#alerts-and-capacity", "check the drive's cooling and airflow"},
 	{"writes_wait", Degraded, "the mounts the control-plane leader has not heard from since it took the lead, and whether the pool reaches its write limit only with what they may still write", "#write-limit", "none: it ends once each mount is heard from, or, for one that is gone, once its session is fenced, within 35 s of the leader's change; if it lasts longer, the leader changed again or lost its lease meanwhile, which starts the 35 s over (explain group control-plane), or a storage node that is up does not take the session table: check that each reaches the leader"},
 	{"near_full", Degraded, "the pool's NearFull condition", "#volume-size-and-capacity", "delete data or add disks"},
@@ -541,11 +541,17 @@ func (d *DiskStatus) floorHeld() string {
 // a step or a job takes well under a second.
 const StuckWork = core.Tick(60_000_000)
 
+// StuckLog is how long a disk's log may write nothing while items wait for room in it before status names the disk: a write takes
+// milliseconds, and the cleaner frees a segment within seconds.
+const StuckLog = core.Tick(30_000_000)
+
 // workStuck is why the disk's merges or cleaner look stopped, "" while they do not.
 func (d *DiskStatus) workStuck() string {
 	switch {
 	case d.OldestJobUs >= StuckWork:
 		return fmt.Sprintf("has had a merge step or cleaner job out with a worker for %s", us(d.OldestJobUs).Round(time.Second))
+	case d.Space.StalledUs >= StuckLog:
+		return fmt.Sprintf("has had %s waiting for room in its log for %s with nothing written, so calls that need it wait", count(int(d.Space.Queued), "item"), us(d.Space.StalledUs).Round(time.Second))
 	case d.IndexOverUs >= StuckWork:
 		return fmt.Sprintf("has held %d index runs, over the %d it keeps, with no merge step for %s", d.IndexRuns, d.IndexRunLimit, us(d.IndexOverUs).Round(time.Second))
 	}

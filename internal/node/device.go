@@ -142,6 +142,7 @@ type Device struct {
 	st       *chunkstore.Store
 	rep      *chunkstore.Replica
 	jobsOut  []jobOut
+	stall    stall
 	log      uint64
 	// restarted is set when the store was opened rather than formatted, reread once Rereading was output.
 	restarted, reread bool
@@ -565,6 +566,7 @@ func (d *Device) Take(ctx *core.Context, o *Output, out *DeviceOutput) {
 				sh.SetFormat(o.Format)
 			}
 		}
+		d.noteStall(ctx)
 		d.report(ctx, out)
 		d.sharePeers(ctx, out)
 	}

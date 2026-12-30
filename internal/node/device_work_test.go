@@ -113,6 +113,34 @@ func TestHeldJobsAndAnIndexOverItsLimitShowInTheFacts(t *testing.T) {
 	}
 }
 
+// A log's stall is timed from the first heartbeat that finds items waiting for room, over those that find the same with nothing made
+// durable since, and anew once a record became durable or no item waits.
+func TestALogsStallIsTimedWhileNothingIsWritten(t *testing.T) {
+	var s stall
+	for _, c := range []struct {
+		now     core.Tick
+		stalled bool
+		durable uint64
+		since   core.Tick
+	}{{10, false, 5, 0}, {20, true, 5, 20}, {30, true, 5, 20}, {40, true, 6, 40}, {50, true, 6, 40}, {60, false, 6, 0}, {70, true, 6, 70}} {
+		if s.note(c.now, c.stalled, c.durable); s.since != c.since {
+			t.Fatalf("at %d the stall is timed from %d, not %d", c.now, s.since, c.since)
+		}
+	}
+	r := newDevRun(t, sim.NewDisk(workBlocks))
+	r.blocks = workBlocks
+	writing(r)
+	r.d.stall = stall{since: 1, at: r.d.st.Log().DurableLSN()}
+	r.ctx.Now += ops.StuckWork
+	if k := facts(r); k.Space.StalledUs != 0 {
+		t.Fatalf("a log no item waits in gives %+v", k.Space)
+	}
+	r.d.Take(&r.ctx, &Output{Member: true}, &r.out)
+	if r.d.stall != (stall{}) {
+		t.Fatalf("a heartbeat that finds no item waiting leaves %+v", r.d.stall)
+	}
+}
+
 // A merge that keeps installing steps is no stuck merge, however long the index stays over the
 // runs it keeps: a running merge's inputs count until its last step. With its merge held until the
 // index is over, then a step installed every half of ops.StuckWork, the facts count the time over

@@ -31,7 +31,7 @@ func TestStatusLatencyAndThroughput(t *testing.T) {
 }
 
 // A merge step or cleaner job out past StuckWork raises disk_work_stuck on its disk, and so does
-// an index over the runs it keeps that long; a job out under the bound, or runs back within them,
+// an index over the runs it keeps that long or a log that writes nothing while items wait for room; a job out under the bound, or runs back within them,
 // raise nothing.
 func TestAStuckMergeOrCleanerIsNamed(t *testing.T) {
 	for _, c := range []struct {
@@ -40,16 +40,20 @@ func TestAStuckMergeOrCleanerIsNamed(t *testing.T) {
 		runs     uint32
 		over     core.Tick
 		fires    bool
+		stalled  core.Tick
 		contains string
 	}{
-		{"a job out under the bound", StuckWork - 1, 4, 0, false, ""},
-		{"a job out past the bound", StuckWork, 4, 0, true, "merge step or cleaner job out with a worker for 1m0s"},
-		{"runs over the limit under the bound", 0, 9, StuckWork - 1, false, ""},
-		{"runs over the limit past the bound", 0, 9, StuckWork + 30_000_000, true, "9 index runs, over the 6 it keeps, with no merge step for 1m30s"},
+		{"a job out under the bound", StuckWork - 1, 4, 0, false, 0, ""},
+		{"a job out past the bound", StuckWork, 4, 0, true, 0, "merge step or cleaner job out with a worker for 1m0s"},
+		{"runs over the limit under the bound", 0, 9, StuckWork - 1, false, 0, ""},
+		{"runs over the limit past the bound", 0, 9, StuckWork + 30_000_000, true, 0, "9 index runs, over the 6 it keeps, with no merge step for 1m30s"},
+		{"a log stalled under the bound", 0, 4, 0, false, StuckLog - 1, ""},
+		{"a log stalled past the bound", 0, 4, 0, true, StuckLog, "2 items waiting for room in its log for 30s with nothing written"},
 	} {
 		cl := newCluster(1)
 		k := &cl.node(2).Disks[0]
 		k.OldestJobUs, k.IndexRuns, k.IndexRunLimit, k.IndexOverUs = c.job, c.runs, 6, c.over
+		k.Space.StalledUs, k.Space.Queued = c.stalled, 2
 		st := cl.status()
 		if st.Fires("disk_work_stuck") != c.fires {
 			t.Errorf("%s: disk_work_stuck fires %v, items %+v", c.why, !c.fires, st.Now)

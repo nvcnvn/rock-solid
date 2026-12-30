@@ -133,21 +133,23 @@ func (f LogFill) text(d DiskStatus, ago func(int64) string) string {
 // names, which a restart loads, and the replay points of the oldest manifest a restart may load,
 // below which the cleaner may take a segment, and of the newest durable one; Full while the store
 // is full (chunkstore.Store.Full), for a decision or, with DecisionRoom, for a recovery copy, DecisionRoom while a PG's decision may open a segment, and Queued
-// the items queued on its lanes, which a write waits behind.
+// the items queued on its lanes, which a write waits behind, and StalledUs how long items have waited for room with nothing made
+// durable meanwhile, 0 while none waits.
 type LogSpace struct {
-	FreeSegments    uint32 `json:"free_segments"`
-	ReserveSegments uint32 `json:"reserve_segments"`
-	LentSegments    uint32 `json:"lent_segments"`
-	Naming          string `json:"naming" name:"no"`
-	Stalled         bool   `json:"stalled"`
-	Persisting      uint32 `json:"persisting_missing_lists"`
-	DurableLSN      uint64 `json:"durable_lsn"`
-	NamedLSN        uint64 `json:"named_lsn"`
-	FloorLSN        uint64 `json:"replay_floor_lsn"`
-	NewestReplayLSN uint64 `json:"newest_replay_lsn"`
-	Full            bool   `json:"full"`
-	DecisionRoom    bool   `json:"decision_room"`
-	Queued          uint32 `json:"queued_items"`
+	FreeSegments    uint32    `json:"free_segments"`
+	ReserveSegments uint32    `json:"reserve_segments"`
+	LentSegments    uint32    `json:"lent_segments"`
+	Naming          string    `json:"naming" name:"no"`
+	Stalled         bool      `json:"stalled"`
+	Persisting      uint32    `json:"persisting_missing_lists"`
+	DurableLSN      uint64    `json:"durable_lsn"`
+	NamedLSN        uint64    `json:"named_lsn"`
+	FloorLSN        uint64    `json:"replay_floor_lsn"`
+	NewestReplayLSN uint64    `json:"newest_replay_lsn"`
+	Full            bool      `json:"full"`
+	DecisionRoom    bool      `json:"decision_room"`
+	Queued          uint32    `json:"queued_items"`
+	StalledUs       core.Tick `json:"stalled_us"`
 }
 
 // ReplayFloor is what holds a disk's replay floor and what waits on it: the oldest write durable

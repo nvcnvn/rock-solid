@@ -106,6 +106,9 @@ func (d *Device) Facts(ctx *core.Context, f *ops.Facts) {
 		k.ReadPerSec, k.WrittenPerSec = d.st.Throughput(ctx.Now)
 		k.Health.RecoveryRate, k.Health.LastRebuildRate = d.st.Recovered(ctx.Now)
 		k.Space = ops.SpaceOf(d.st)
+		if s := d.stall; k.Space.Stalled && s.since != 0 && s.at == k.Space.DurableLSN {
+			k.Space.StalledUs = ctx.Now - min(s.since, ctx.Now)
+		}
 		if a, ok := d.st.Admission(); ok {
 			k.Admission = ops.Admission{Charging: a.Charging, Measured: a.Measured, SharePercent: uint32(a.Share * 100), RatePerSec: uint64(a.PerSec),
 				Tokens: a.Tokens, Carry: a.Carry, Held: uint32(a.Held), WindowFreed: a.Freed, WindowSpent: a.Spent, WindowAgeUs: ctx.Now - min(a.WindowAt, ctx.Now)}
