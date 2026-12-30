@@ -118,7 +118,8 @@
   (let [db       (cluster (:power-cuts opts))
         workload (append/test {:key-count 8, :min-txn-length 1, :max-txn-length 4, :max-writes-per-key 64
                                :consistency-models [:strict-serializable]})
-        nemesis  (nc/nemesis-package {:db db, :interval 20, :faults #{:kill :pause :partition}})]
+        nemesis  (let [faults {:db db, :interval 20, :faults #{:kill :pause :partition}}]
+                   (nc/compose-packages [(nc/partition-package faults) (nc/db-package faults)]))]
     (merge tests/noop-test
            opts
            {:name      (str "rock-solid" (when (:power-cuts opts) " power cuts") (when (:no-locks opts) " no locks"))

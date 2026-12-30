@@ -40,7 +40,7 @@ git checkout -q FETCH_HEAD
 
 # (c) Left out: its operation that loses writes not yet synced, which only its own file system, LazyFS, can do.
 sudo mkdir -m 777 /mnt/rs/jepsen
-lein run test --dir /mnt/rs/jepsen --concurrency 1 --time-limit "${1:-600}"
+lein run test --dir /mnt/rs/jepsen --dont lose-unfsynced-writes --concurrency 1 --time-limit "${1:-600}"
 
 # The pass counts only if every mount and every daemon started above lived through it.
 mountpoint /mnt/rs
