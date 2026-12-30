@@ -168,6 +168,7 @@ func newNodesRunOf(t testing.TB, seed uint64, p loopPlants, d runDisk) *nodesRun
 	mount.Bytes += 2 * wbWriteBack
 	set.Pools[firstStore] = mount
 	set.MsgType, set.NetJitter, set.FailAfter = chunkstore.MsgType, d.jitter, failAfter
+	set.SlowIn, set.SlowBy = d.slow.in, d.slow.by
 	if d.writeRoom != 0 {
 		set.Use, set.KeepFree = chunkstore.MsgUse, [2]int{set.PoolBytes - d.writeRoom, set.PoolBytes - d.writeRoom - core.ChunkSize}
 	}
