@@ -119,6 +119,8 @@ func plainLists(seed uint64, plant clientPlants, n *plainCounts) (err error) {
 		u    Update
 		r    core.RequestID
 		peer core.NodeID
+		// probe is a read of no pool, which a storage loop refuses at once.
+		probe bool
 	}
 	var sends []wire
 	heard := map[core.RequestID]bool{}
@@ -322,7 +324,7 @@ func plainLists(seed uint64, plant clientPlants, n *plainCounts) (err error) {
 				if e := DecodeRead(a.Msg.Inline(), 0, &r); e != nil {
 					return e
 				}
-				sends = append(sends, wire{r: r.ID, peer: a.Peer})
+				sends = append(sends, wire{r: r.ID, peer: a.Peer, probe: r.PG.PG.Pool == 0})
 			}
 		}
 		if len(out.Done) != len(want) {
@@ -636,7 +638,25 @@ func plainLists(seed uint64, plant clientPlants, n *plainCounts) (err error) {
 			rp = Response{Kind: KindReadReply, ID: c.ops[s].id, Status: StatusMissing}
 		}
 		if !o.sent && o.kind != KindRead {
-			return fmt.Errorf("ID %d was never sent though every PG serves", o.id)
+			// It waits for its link's first write since a break to arrive, which the answer to the probe behind that says.
+			ctx.Now += ClientRetryAfter
+			c.OnEvent(ctx, &core.Event{Kind: core.EvTimer, Timer: ClientTimer}, &out)
+			if e := sync(nil); e != nil {
+				return fmt.Errorf("the end: %w", e)
+			}
+			for _, w := range slices.Clone(sends) {
+				if w.probe && !o.sent {
+					ev := core.Event{Kind: core.EvNetRecv, Peer: w.peer}
+					ev.Msg.Len = uint16(copy(ev.Msg.Body[:], AppendResponse(nil, &Response{Kind: KindReadReply, ID: w.r, Status: StatusRefused, Interval: 1})))
+					c.OnEvent(ctx, &ev, &out)
+					if e := sync(nil); e != nil {
+						return fmt.Errorf("the end: %w", e)
+					}
+				}
+			}
+			if !o.sent {
+				return fmt.Errorf("ID %d was never sent though every PG serves and every probe is answered", o.id)
+			}
 		}
 		drop(slices.Index(list, o))
 		ev := core.Event{Kind: core.EvNetRecv}
