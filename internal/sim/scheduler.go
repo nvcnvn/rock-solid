@@ -905,6 +905,9 @@ func (n *Node) pass(l uint32, ev *core.Event, f func(ctx *core.Context, out []co
 	}
 	lp.last = cur
 	if ev != nil {
+		if ev.Kind == core.EvPeerLost {
+			s.DetachPeer(core.NodeID{Node: n.id, Loop: l}, ev.Peer)
+		}
 		s.record(n, l, ctx.Now, trace.EventRecord(ev, n.msgType))
 		n.take(l, &ctx, lp.m.OnEvent(&ctx, ev, s.out[:0]))
 	} else {

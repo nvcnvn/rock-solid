@@ -48,9 +48,21 @@ func (s *Scheduler) Detach(id uint32, b core.IOBuf) {
 	}
 }
 
-// DetachPeer copies out what loop from has on its way to loop peer on any connection, freeing its reply buffers, as Detach does for one buffer: from takes a
-// PeerLost of an older connection now, at which it may free what it sent on a newer one.
+// DetachPeer copies out what loop from has on its way to loop peer on any connection, and what its
+// pass under way has still to send there, freeing its reply buffers, as Detach does for one buffer:
+// at a PeerLost, whichever connection ended, from may free all it sent peer. A pass that takes a
+// PeerLost detaches its sends itself; a machine that queues its events calls this as it takes one.
 func (s *Scheduler) DetachPeer(from, peer core.NodeID) {
+	n := s.nodes[from.Node]
+	for i, acts := range n.loops[from.Loop].spent.kept {
+		n.loops[from.Loop].spent.kept[i] = slices.DeleteFunc(acts, func(a core.Action) bool {
+			mine := a.Kind == core.ActNetSend && a.Peer == peer
+			if mine {
+				n.absorb(from.Loop, []core.Action{a})
+			}
+			return mine
+		})
+	}
 	for i := range s.conns {
 		if c := &s.conns[i]; c.end(from) >= 0 && c.end(peer) >= 0 {
 			s.keepSent(c, c.end(from))
