@@ -151,6 +151,8 @@ Everything a loop asks of the kernel that involves time or waiting goes through 
 5. Handle peer messages, then client reads, each within its budget.
 6. Write each descriptor's frames with one `writev`, make one `io_uring_enter`, and arm the timerfd if the earliest deadline changed.
 
+Other goroutines and loops hand a machine calls to run, its *mail*, which it runs before its next event but never before a `Resumed`: a storage node's loops mail each other placement tables, and a purger handed one while its lease still looked valid would send an old punch to the chunk's new primary, which may never have heard of the newer term, and free what was written since (`TestAPurgerWhoseNodeStoodStillFreesNothingWrittenSince`).
+
 So every event is handled at a time no earlier than when it became ready, as in FoundationDB's loop (`flow/Net2.cpp`). Reading the clocks before the wait would be unsafe for [leases](epochs.md#epoch-changes-and-failure-detection): a pass could serve on the old lease the reads that woke it after a suspend, handle an expiry timer and a read ready together at a `Now` from before the expiry, and record a grant's arrival early, making the grantor-rate bound too low. Peers come before clients so that a holder that lost time ends its leases before it serves a read that waited behind the grantor's messages.
 
 The seam's other rules:

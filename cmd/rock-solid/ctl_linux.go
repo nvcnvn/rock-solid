@@ -306,7 +306,7 @@ func (m *ctlMachine) OnEvent(ctx *core.Context, ev *core.Event, acts []core.Acti
 		}
 		m.h, asked = h, m.p.cfg.Format
 	}
-	m.p.mail.run(ctx)
+	m.p.mail.run(ctx, ev)
 	if m.h == nil {
 		return append(acts, m.out.Actions...)
 	}

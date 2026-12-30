@@ -56,9 +56,10 @@ func (m *mail) post(f func(*core.Context)) {
 	m.in.Post(&core.Event{Kind: core.EvTimer, Timer: mailTimer})
 }
 
-// run runs the calls posted, on the loop's goroutine.
-func (m *mail) run(ctx *core.Context) {
-	if !m.waiting.Swap(false) {
+// run runs the calls posted, on the loop's goroutine, before the machine takes ev. EvResumed goes first, as the machine ends its
+// leases on it and a call that ran before would act under them; the calls wait for the event after it.
+func (m *mail) run(ctx *core.Context, ev *core.Event) {
+	if ev.Kind == core.EvResumed || !m.waiting.Swap(false) {
 		return
 	}
 	m.mu.Lock()

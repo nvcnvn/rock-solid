@@ -138,6 +138,8 @@ type nodesRun struct {
 	begin func(dm *devMachine)
 	// take, if set, sees and may change what a node mails each of its devices.
 	take func(dm *devMachine, o *Output)
+	// mailFirst, a planted bug, has a device's loop run its mail before it takes a resume.
+	mailFirst bool
 	// pools is how many pools setup places on the disks, from runPool up, each of pgs PGs.
 	pools int
 	pgs   uint32

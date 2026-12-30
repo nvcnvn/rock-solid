@@ -345,7 +345,7 @@ func (m *nodeMachine) OnEvent(ctx *core.Context, ev *core.Event, acts []core.Act
 		m.mnt.adopt(ctx, &m.nl)
 	}
 	m.nl.Begin(ctx)
-	m.p.loops[0].mail.run(ctx)
+	m.p.loops[0].mail.run(ctx, ev)
 	e := ev
 	if wake(ev) {
 		e = nil
@@ -457,7 +457,7 @@ func (m *deviceMachine) tryClaim(ctx *core.Context, acts []core.Action) []core.A
 
 func (m *deviceMachine) OnEvent(ctx *core.Context, ev *core.Event, acts []core.Action) []core.Action {
 	m.dl.Begin(ctx)
-	m.p.loops[m.dl.Cfg.Loop].mail.run(ctx)
+	m.p.loops[m.dl.Cfg.Loop].mail.run(ctx, ev)
 	if m.claim != nil && ev.Kind == core.EvTimer && (ev.Timer == bootTimer || ev.Timer == claimTimer) {
 		acts = m.tryClaim(ctx, acts)
 	} else if !wake(ev) {

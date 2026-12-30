@@ -39,7 +39,7 @@ func TestAMountWhoseStateWriteFailsIsReleasedBeforeItsReplies(t *testing.T) {
 		m, pr, ctx := adoptedMount(t, sock)
 		m.hold(ctx, pr)
 		<-m.holding
-		m.mail.run(ctx)
+		m.mail.run(ctx, &core.Event{Kind: core.EvTimer, Timer: mailTimer})
 		if got, err := fuse.Take(sock, m.path); err != nil || len(got) != 2 {
 			t.Fatalf("not held: %v, %v", got, err)
 		} else {
@@ -191,7 +191,7 @@ func TestAHolderThatExitsMailsHolderLost(t *testing.T) {
 	for !m.mail.waiting.Load() && time.Now().Before(deadline) {
 		time.Sleep(time.Millisecond)
 	}
-	m.mail.run(ctx)
+	m.mail.run(ctx, &core.Event{Kind: core.EvTimer, Timer: mailTimer})
 	time.Sleep(100 * time.Millisecond)
 	if m.mail.waiting.Load() {
 		t.Fatal("a call was mailed while the holder lives")
@@ -207,7 +207,7 @@ func TestAHolderThatExitsMailsHolderLost(t *testing.T) {
 	if len(fs) != 1 || reflect.ValueOf(fs[0]).Pointer() != reflect.ValueOf(pr.HolderLost).Pointer() {
 		t.Fatalf("the holder exited and the loop was mailed %d calls, not the process's HolderLost", len(fs))
 	}
-	m.mail.run(ctx)
+	m.mail.run(ctx, &core.Event{Kind: core.EvTimer, Timer: mailTimer})
 }
 
 // A stop held to its limit by a file still open on the unmounted mount, with no commit owed, logs that
