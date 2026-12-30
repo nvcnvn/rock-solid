@@ -314,6 +314,8 @@ Between(l) ==
     \/ l.k = "ack" /\ FenceApply(l.n) /\ took' = "FenceApply" /\ UNCHANGED kept
     \/ l.k = "open" /\ opening[l.n][l.i] = "changed" /\ Answer(l.n, l.i) /\ took' = "Answer" /\ UNCHANGED kept
     \/ l.k = "reclaimed" /\ \E i \in Inodes \ re[l.n] : l.n \notin reg[i] /\ Unheard(l.n, i)
+    \* A close the last owner never answered may come before the node's answer to an ask of it, as its registrations leave the file out.
+    \/ l.k = "answer" /\ l.n \notin reg[l.i] /\ Unheard(l.n, l.i)
     \* A write that gave up before its chunk write has no line. The kernel closes the file once it returned.
     \/ /\ l.k = "close" /\ UNCHANGED kept
        /\ \E w \in writes : w.n = l.n /\ w.i = l.i /\ w.st = "raise" /\ WriteFails(w) /\ took' = "WriteFails"
