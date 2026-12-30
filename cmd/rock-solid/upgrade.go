@@ -86,8 +86,11 @@ func markArgs(node uint32, end bool) string {
 }
 
 // owns reports whether the newest maintenance entry of s.Marked in the audit log st read is the walk's own mark: not one the
-// leader refused, one that ended, or an operator's after it.
+// leader refused, one that ended, or an operator's after it. A voter's log may lag, so only the leader's tells.
 func (s upgradeState) owns(st *ops.Status) bool {
+	if st.Map.From != "leader" {
+		return false
+	}
 	for _, g := range st.Groups {
 		for _, a := range slices.Backward(g.AuditLog) {
 			switch {
