@@ -29,7 +29,7 @@ func TestExplainPGSaysWhyEachMemberIsOrIsNotARecoverySource(t *testing.T) {
 		"copy                   mark         data          recovery source\n",
 		"disk 1 (node-1)        up, primary  clean         yes: up, holds every kept version clean\n",
 		"disk 2 (node-2)        up, copy     lacks copies  for what it holds: not of the copies it lacks, which recovery writes to it\n",
-		"disk 3 (node-3)        down, copy   -             no: down, failed; recovery reads only up members and those down for a full log\n",
+		"disk 3 (node-3)        down, copy   -             no: down, failed; recovery reads only up members and those down for a full log; it rejoins after slow_disk_window (1m0s) of normal heartbeats, which have not started; sooner while a PG it belongs to cannot serve without it\n",
 	} {
 		if err != nil || !strings.Contains(s, want) {
 			t.Fatalf("explain pg lacks %q: %v\n%s", want, err, s)
@@ -389,6 +389,7 @@ func TestExplainDiskGivesAFullStoresSide(t *testing.T) {
 	for _, x := range []struct{ cause, err, rejoin string }{
 		{"full", "", "rejoin   once its heartbeats stop saying full"},
 		{"failed", "no free segment", "rejoin   once a restart of its node opens its store with room"},
+		{"failed", "input/output error", "rejoin   once a restart of its node opens its store and its heartbeats are normal: its store stopped (input/output error)"},
 	} {
 		c.node(10).Leader.Disks[2].Cause, c.node(10).Leader.Disks[2].Needed, k.Error = x.cause, true, x.err
 		s, _ := c.status().Explain("disk", "3")

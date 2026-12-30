@@ -2466,6 +2466,10 @@
             "minimum": 0,
             "type": "integer"
           },
+          "handing_to": {
+            "minimum": 0,
+            "type": "integer"
+          },
           "hung_after_us": {
             "minimum": 0,
             "type": "integer"

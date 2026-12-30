@@ -373,7 +373,7 @@ func replicaFacts(ctx *core.Context, sh *meta.Shard, loop uint32, halts []meta.H
 	group, id := sh.Name()
 	st := sh.Raft().Status()
 	*r = ops.Replica{Group: group, ID: id, Loop: loop, Term: st.Term, Leader: st.Lead, Commit: st.Commit, Applied: sh.State().Applied(),
-		Lease: sh.Raft().LeaseRead(ctx), HaltIndex: sh.Halted(), HaltCause: sh.HaltCause().String(), Followers: r.Followers[:0], Voters: r.Voters[:0], Incoming: r.Incoming[:0], Outgoing: r.Outgoing[:0],
+		Lease: sh.Raft().LeaseRead(ctx), HandingTo: st.LeadTransferee, HaltIndex: sh.Halted(), HaltCause: sh.HaltCause().String(), Followers: r.Followers[:0], Voters: r.Voters[:0], Incoming: r.Incoming[:0], Outgoing: r.Outgoing[:0],
 		LeaderChanges: r.LeaderChanges[:0]}
 	k := sh.Raft().Check()
 	r.Checks, r.CheckIndex, r.CheckHash, r.CheckReplayed = true, k.Index, k.Hash, sh.Replayed()

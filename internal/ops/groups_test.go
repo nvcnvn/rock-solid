@@ -109,3 +109,17 @@ func TestAVoterWaitingForRoomToBeNamedSaysSo(t *testing.T) {
 		t.Fatalf("explain group 2: %v\n%s", err, out)
 	}
 }
+
+// Explain group says that a leader is handing its leadership on, and to which replica.
+func TestExplainGroupSaysALeaderHandsOn(t *testing.T) {
+	c := newCluster(1)
+	c.node(1).Replicas[0].HandingTo = 3
+	const want = ", handing its leadership to replica 3 and taking no change until that ends"
+	if s, err := c.status().Explain("group", "2"); err != nil || strings.Count(s, want) != 1 {
+		t.Fatalf("explain group lacks %q: %v\n%s", want, err, s)
+	}
+	c.node(10).Replicas[0].HandingTo = 3
+	if s, err := c.status().Explain("group", "control-plane"); err != nil || strings.Count(s, want) != 1 {
+		t.Fatalf("explain group control-plane lacks %q: %v\n%s", want, err, s)
+	}
+}

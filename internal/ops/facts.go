@@ -809,14 +809,16 @@ type Blocked struct {
 // index, which stops at a halt; a leader adds its followers' match indexes and, while its
 // configuration is joint, the voters of its incoming and outgoing halves.
 type Replica struct {
-	Group     uint64    `json:"group"`
-	ID        uint64    `json:"id"`
-	Loop      uint32    `json:"loop"`
-	Term      uint64    `json:"term"`
-	Leader    uint64    `json:"leader"`
-	Commit    uint64    `json:"commit"`
-	Applied   uint64    `json:"applied"`
-	Lease     bool      `json:"leader_lease"`
+	Group   uint64 `json:"group"`
+	ID      uint64 `json:"id"`
+	Loop    uint32 `json:"loop"`
+	Term    uint64 `json:"term"`
+	Leader  uint64 `json:"leader"`
+	Commit  uint64 `json:"commit"`
+	Applied uint64 `json:"applied"`
+	Lease   bool   `json:"leader_lease"`
+	// HandingTo is the replica a leader is handing its leadership to, 0 for none: it takes no change meanwhile.
+	HandingTo uint64    `json:"handing_to,omitempty"`
 	HaltIndex uint64    `json:"halt_index,omitempty"`
 	HaltCause string    `json:"halt_cause,omitempty" name:"no"`
 	HaltAgeUs core.Tick `json:"halt_age_us,omitempty"`
