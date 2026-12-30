@@ -247,6 +247,7 @@ func TestAWriteFindsADiskWhoseAddressCameLateLeftOrMoved(t *testing.T) {
 			})
 			writes := func(d core.Tick) (to []core.NodeID) {
 				for end := ctx.Now + d; ; ctx.Now += chunkstore.ClientRetryAfter {
+					g.SetSession(ctx, 7, meta.SessionLease, out)
 					g.OnEvent(ctx, &core.Event{Kind: core.EvTimer, Timer: chunkstore.ClientTimer}, out)
 					for _, a := range out.Actions {
 						if k, err := chunkstore.Peek(a.Msg.Inline()); a.Kind == core.ActNetSend && err == nil && k == chunkstore.KindWrite {
