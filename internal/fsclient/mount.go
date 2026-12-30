@@ -69,6 +69,8 @@ type Mount struct {
 	reclaims []reclaim
 	key, end []byte
 	parked   []*sentRead
+	// syncAt is when SyncTimer is armed for, 0 if not.
+	syncAt core.Tick
 	// polls are the Reads held for PollTimer, armed at pollAt.
 	polls  []*sentRead
 	pollAt core.Tick
@@ -591,6 +593,17 @@ func (g *Mount) OnEvent(ctx *core.Context, ev *core.Event, out *MountOutput) {
 		if len(g.polls) > 0 {
 			g.out.Actions = append(g.out.Actions, core.Action{Kind: core.ActSetTimer, Timer: PollTimer, At: g.pollAt})
 		}
+	case ev.Kind == core.EvTimer && ev.Timer == SyncTimer:
+		g.syncAt = 0
+		if g.m == nil {
+			return
+		}
+		if ctx.Now >= g.until || !g.mapped {
+			g.syncAt = ctx.Now + syncAfter
+			g.out.Actions = append(g.out.Actions, core.Action{Kind: core.ActSetTimer, Timer: SyncTimer, At: g.syncAt})
+			return
+		}
+		g.feed(ctx, func(o *Output) { g.m.SyncUnsynced(ctx, o) })
 	case ev.Kind == core.EvNetRecv && ev.Msg.Group(), ev.Kind == core.EvTimer && ev.Timer == MountTimer:
 		g.routed(ctx, func(o *meta.RouterOutput) { g.mc.OnEvent(ctx, ev, o) })
 	case ev.Kind == core.EvNetRecv && g.cl != nil, ev.Kind == core.EvTimer && ev.Timer == chunkstore.ClientTimer && g.cl != nil:
@@ -706,6 +719,11 @@ func (g *Mount) feed(ctx *core.Context, f func(o *Output)) {
 		g.read(ctx, rd)
 	}
 	g.out.Openers = append(g.out.Openers, o.Openers...)
+	if at := g.m.SyncDue(); at != g.syncAt {
+		if g.syncAt = at; at != 0 {
+			g.out.Actions = append(g.out.Actions, core.Action{Kind: core.ActSetTimer, Timer: SyncTimer, At: at})
+		}
+	}
 }
 
 // txn sends a Txn, recording its token before the router's answers are handed out, since the

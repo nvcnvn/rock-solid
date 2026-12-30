@@ -41,6 +41,14 @@ line is linked; this page says what to expect.
   its disk hangs, its machine pauses or its hardware clock changes speed, which starts the 35 s over, or while a
   storage node that is up does not confirm that the dead mount is shut out. `rock-solid status` says meanwhile that the pool has room and for how
   many mounts its writes wait.
+- **A file a program keeps open and writes to does not look idle,** though it never calls `fsync` or `close`. On the
+  node that writes, `stat` shows the time of the last write, at most two seconds behind. On other nodes `stat`
+  shows the new time, and the new size, about 30 seconds after a write that made the file longer, and about
+  5 minutes after a write inside it; `fsync`, `close` or an unlock shows them at once. The time never goes back. It
+  can still move once, by a second or less, when the file is closed. Each new time makes the writing node read the
+  file's cached data again, so checking or opening a large file every second while it is being written slows its
+  readers there.
+  ([Modification time](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/file-frontend.md#modification-time))
 - **`stat` shows when a file was made** (its birth time), except for files made by a build from before
   2026-12-23, which show none.
 - **A mount survives its daemon's restart,** through the descriptor holder in the CSI node plugin pod.
@@ -63,7 +71,8 @@ line is linked; this page says what to expect.
   read-modify-write in that moment loses an update. To avoid it, have every program lock the whole file
   around its reads and writes (`flock`, or SQLite's default rollback journal), or read only after the
   writer's `close` or `fsync` returned. `fcntl` locks on parts of a file, and SQLite in WAL mode, do not
-  fully protect against it. Reads on other nodes are not affected. An NFS mount does not do this. The cause
+  fully protect against it. Checking the file (`stat`, `ls -l`) while it is being written gives it more chances to happen, up
+  to one a second. Reads on other nodes are not affected. An NFS mount does not do this. The cause
   is in the Linux kernel's FUSE code, and a fix is under discussion there ([thread](https://lore.kernel.org/all/Eq05cu9EzQ3dZTBObjuspshYMltxDEZU6M9Q@devguards.com/T/)).
   ([The fill window](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/fill-window.md#what-tier-1-leaves-open))
 - **`sync` and `syncfs` make nothing durable on a mount:** Linux does not pass them to a FUSE filesystem, so

@@ -174,6 +174,9 @@ func (m *Machine) adopt(handles []Handle, out *Output) {
 			lost = 1
 		}
 		m.note(&op{under: m.cfg.Session}, trace.FileAdopted, ino, lost)
+		if n := m.nodes[ino]; n.wrote && !n.lossy {
+			m.wroteUnsynced(n, ino, 0)
+		}
 	}
 	for _, a := range handles {
 		if a.Unheld && !a.Fenced {
