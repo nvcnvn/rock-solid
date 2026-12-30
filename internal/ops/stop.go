@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 
+	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
 )
 
@@ -96,34 +97,61 @@ func (st *Status) CtlVoter(node uint32) bool {
 	})
 }
 
-// Unanswered is a node that has given this collector no answer since Since, on the collector's clock.
+// Unanswered is a node that gives this collector no answer, and Clock the clock of the control-plane leader on node Leader as it
+// was first read since; Leader is 0 until one was.
 type Unanswered struct {
-	Node  uint32
-	Since core.Tick
+	Node, Leader uint32
+	Clock        core.Tick
 }
 
+// StillUnanswered is the Unanswered of nodes, which gave no answer in reads, after last, the read before's.
+func StillUnanswered(last []Unanswered, nodes []uint32, reads []Read) []Unanswered {
+	f := newView(&Input{Reads: reads}).leaderRead()
+	var us []Unanswered
+	for _, node := range nodes {
+		u := Unanswered{Node: node}
+		if i := slices.IndexFunc(last, func(u Unanswered) bool { return u.Node == node }); i >= 0 {
+			u = last[i]
+		}
+		if f != nil && (u.Leader != f.Node.ID || f.Node.BootUs < u.Clock) {
+			u.Leader, u.Clock = f.Node.ID, f.Node.BootUs
+		}
+		us = append(us, u)
+	}
+	return us
+}
+
+// leaderRead is the answer v.leader came in, nil for none.
+func (v *view) leaderRead() *Facts {
+	i := slices.IndexFunc(v.read, func(f *Facts) bool { return f.Leader != nil && f.Leader == v.leader })
+	if i < 0 {
+		return nil
+	}
+	return v.read[i]
+}
+
+// onItsWay is how long after a node stopped the leader may still take a heartbeat it sent.
+const onItsWay = core.Tick(1_000_000)
+
 // unheard reports whether node, one of Input.Unanswered, may have stopped: the control-plane leader read did not hear from it
-// since it stopped answering this collector.
+// since it stopped answering this collector. Both are times on the leader's own clock: with its machine paused that clock
+// stands still, and every age it reports is short by the pause.
 func (v *view) unheard(st *Status, node uint32) bool {
 	i := slices.IndexFunc(v.in.Unanswered, func(u Unanswered) bool { return u.Node == node })
 	if i < 0 {
 		return false
 	}
-	since := v.in.Unanswered[i].Since
-	r := slices.IndexFunc(v.in.Reads, func(r Read) bool { return r.Facts != nil && r.Facts.Leader != nil && r.Facts.Leader == v.leader })
-	if r < 0 {
+	u, f := v.in.Unanswered[i], v.leaderRead()
+	if f == nil || f.Node.ID != u.Leader {
 		return true
 	}
-	f, waited := v.in.Reads[r].Facts, int64(v.in.Reads[r].Sent)-int64(since)
-	// A slewed clock counts an age up to a quarter short.
-	heard := func(age core.Tick) bool { return int64(age+age/4+f.AgeUs) < waited }
 	for _, d := range v.leader.Disks {
-		if !d.NotHeard && v.diskNode(d.Disk) == node && heard(d.HeardAgeUs) {
+		if !d.NotHeard && v.diskNode(d.Disk) == node && f.Node.BootUs > u.Clock+onItsWay+d.HeardAgeUs {
 			return false
 		}
 	}
-	// A voter with no disk sends no heartbeat, but its support of the leader lapses within a failover.
-	if waited < Failover.Microseconds() {
+	// A voter with no disk sends no heartbeat, but its support of the leader lapses sooner than this.
+	if f.Node.BootUs < u.Clock+chunkstore.NodeDownAfter {
 		return true
 	}
 	for _, g := range st.Groups {

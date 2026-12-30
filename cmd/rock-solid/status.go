@@ -35,8 +35,8 @@ type collector struct {
 	// leaderless when it first read each metadata group without one while a majority of its voters was up.
 	noLeader   time.Time
 	leaderless map[uint64]time.Time
-	// unanswered is when each node that should be up and does not answer first did not.
-	unanswered map[uint32]core.Tick
+	// unanswered are the nodes that should be up and do not answer.
+	unanswered []ops.Unanswered
 	// clock and sleep stand in for time.Now and time.Sleep, nil for those; clockMu serializes the
 	// clock's calls from the reads at once.
 	clock   func() time.Time
@@ -371,17 +371,9 @@ func (c *collector) collect() *ops.Status {
 			in.Leaderless = append(in.Leaderless, ops.Leaderless{Group: g.Group, For: in.At.Sub(t)})
 		}
 	}
-	last := c.unanswered
-	c.unanswered = map[uint32]core.Tick{}
 	if !in.Saved {
-		for _, node := range st.Silent() {
-			t, ok := last[node]
-			if !ok {
-				t = c.tick(in.At)
-			}
-			c.unanswered[node] = t
-			in.Unanswered = append(in.Unanswered, ops.Unanswered{Node: node, Since: t})
-		}
+		c.unanswered = ops.StillUnanswered(c.unanswered, st.Silent(), in.Reads)
+		in.Unanswered = c.unanswered
 	}
 	if c.noLeader.IsZero() && len(in.Leaderless)+len(in.Unanswered) == 0 {
 		return st

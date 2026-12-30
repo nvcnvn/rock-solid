@@ -44,7 +44,7 @@ func TestStatusIsHealthyWithoutANodeOnlyIfTheLeaderHearsIt(t *testing.T) {
 			if !runs {
 				age += core.Tick(at.Sub(stopped) / time.Microsecond)
 			}
-			b, err := json.Marshal(ops.Facts{Schema: ops.FactsV1, Node: ops.Node{ID: 10, Release: 7, Roles: []string{"control-plane"}},
+			b, err := json.Marshal(ops.Facts{Schema: ops.FactsV1, Node: ops.Node{ID: 10, Release: 7, Roles: []string{"control-plane"}, BootUs: core.Tick(at.UnixMicro())},
 				Replicas: []ops.Replica{{Group: 1, ID: 1, Leader: 1, Lease: true, Applied: 9}},
 				Leader:   &ops.Leader{Disks: []ops.LeaderDisk{{Disk: 1, Mark: "up", HeardAgeUs: age}}},
 				Ctl:      &ops.Ctl{Groups: []ops.Group{{Group: 1}}, Disks: []ops.RecordedDisk{{Disk: 1, Node: 1, Up: true}}}})

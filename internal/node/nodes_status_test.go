@@ -106,6 +106,8 @@ type statusOracle struct {
 	// quiet is when each node the last check read nothing from first gave no answer, and ranQuiet those that ran since.
 	quiet    map[uint32]core.Tick
 	ranQuiet map[uint32]bool
+	// unanswered is what the reads say of those nodes.
+	unanswered []ops.Unanswered
 	// noRule4 leaves rule 4 out, which else catches a plant of rule 1 first.
 	noRule4 bool
 	// active is set once every PG of the pool placed has activated, when statuses are judged: a
@@ -380,7 +382,7 @@ func (o *statusOracle) check() {
 	r := o.r
 	now := r.s.Time()
 	in := ops.Input{Cluster: "sim"}
-	quiet := map[uint32]core.Tick{}
+	quiet, silent := map[uint32]core.Tick{}, []uint32(nil)
 	for id := uint32(firstVoter); id < firstStore+uint32(len(devicesOn)); id++ {
 		rd := r.read(id)
 		in.Reads = append(in.Reads, rd)
@@ -393,9 +395,10 @@ func (o *statusOracle) check() {
 			delete(o.ranQuiet, id)
 		}
 		quiet[id] = since
-		in.Unanswered = append(in.Unanswered, ops.Unanswered{Node: id, Since: since})
+		silent = append(silent, id)
 	}
-	o.quiet = quiet
+	o.unanswered = ops.StillUnanswered(o.unanswered, silent, in.Reads)
+	o.quiet, in.Unanswered = quiet, o.unanswered
 	st := ops.Assess(&in)
 	if o.plant != nil {
 		o.plant(st)
