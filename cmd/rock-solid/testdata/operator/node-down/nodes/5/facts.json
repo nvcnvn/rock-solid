@@ -82,7 +82,8 @@
     "queued_items": 0,
     "replay_floor_lsn": 0,
     "reserve_segments": 774,
-    "stalled": false
+    "stalled": false,
+    "stalled_us": 0
    },
    "log_writes": {
     "data_blocks": 0,
@@ -227,7 +228,8 @@
     "queued_items": 0,
     "replay_floor_lsn": 2,
     "reserve_segments": 774,
-    "stalled": false
+    "stalled": false,
+    "stalled_us": 0
    },
    "log_writes": {
     "data_blocks": 11,
@@ -395,12 +397,12 @@
    "loop": 0,
    "no_buffer_closes": 0,
    "pool_bytes": 94437376,
-   "pool_largest_free_bytes": 30797824,
-   "pool_live_buffers": 4,
+   "pool_largest_free_bytes": 30601216,
+   "pool_live_buffers": 36,
    "pool_refused": 0,
    "pool_reserve_bytes": 60882944,
    "pool_starved_batches": 0,
-   "pool_used_bytes": 253952,
+   "pool_used_bytes": 647168,
    "pool_wait_bytes": 0,
    "pool_wait_from_loop": 0,
    "pool_wait_us": 0
@@ -411,13 +413,13 @@
    "loop": 1,
    "no_buffer_closes": 0,
    "pool_bytes": 94437376,
-   "pool_largest_free_bytes": 30797824,
-   "pool_live_buffers": 4,
+   "pool_largest_free_bytes": 30601216,
+   "pool_live_buffers": 36,
    "pool_recovery_bytes": 11038720,
    "pool_refused": 0,
    "pool_reserve_bytes": 60882944,
    "pool_starved_batches": 0,
-   "pool_used_bytes": 253952,
+   "pool_used_bytes": 647168,
    "pool_wait_bytes": 0,
    "pool_wait_from_loop": 0,
    "pool_wait_us": 0
@@ -428,13 +430,13 @@
    "loop": 2,
    "no_buffer_closes": 0,
    "pool_bytes": 94437376,
-   "pool_largest_free_bytes": 30797824,
-   "pool_live_buffers": 4,
+   "pool_largest_free_bytes": 30601216,
+   "pool_live_buffers": 36,
    "pool_recovery_bytes": 11038720,
    "pool_refused": 0,
    "pool_reserve_bytes": 60882944,
    "pool_starved_batches": 0,
-   "pool_used_bytes": 253952,
+   "pool_used_bytes": 647168,
    "pool_wait_bytes": 0,
    "pool_wait_from_loop": 0,
    "pool_wait_us": 0
