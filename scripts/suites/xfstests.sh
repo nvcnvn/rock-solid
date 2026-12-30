@@ -45,7 +45,10 @@ systemd-run -q --collect --unit "\$unit" rock-solid node -role client -node \$n 
 	-listen 127.0.0.1:\$((10000 + 2 * n)) -admin 127.0.0.1:\$((10001 + 2 * n)) -mount "\${1#rock-solid:}:\$2"
 for i in \$(seq 60); do mountpoint -q "\$2" && break; sleep 1; done
 # rock-solid mounts with nosuid and nodev, the safer choice; mount(8)'s own default, which the cases expect, is neither.
-exec mount -i -o remount,bind,suid,dev "\$2"
+# After that come the options a case asks for.
+flags=suid,dev
+for o in \${4//,/ }; do case \$o in nosuid | nodev | noexec | ro | noatime | nodiratime) flags+=,\$o ;; esac; done
+exec mount -i -o remount,bind,\$flags "\$2"
 EOF
 sudo chmod 755 /sbin/mount.fuse.rock-solid
 rock-solid status --nodes 127.0.0.1:9401,127.0.0.1:9411,127.0.0.1:9412,127.0.0.1:9413 --kubectl none || true

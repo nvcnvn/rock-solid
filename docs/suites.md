@@ -36,11 +36,12 @@ xfstests skips a case when the file system under test lacks what the case needs,
   smaller groups. A few are features we lack: `renameat2`'s flags
   ([#657](https://github.com/nvcnvn/rock-solid/issues/657)), `O_TMPFILE`, and `fallocate` calls that insert or remove a range.
 
-On the kernel's NFS server, on the same kind of machine, xfstests skips 599 of the 809, 201 pass and 9 fail (generic/020,
-193, 221, 258, 309, 486, 597, 634 and 728; the messages of 193 and 597 come from Ubuntu's own `chown` and `ln`, which the
-workflow has since replaced). Of our 12, NFS passes 213, 504, 701 and 798 and skips the other eight.
+On the kernel's NFS server, on the same kind of machine, xfstests skips 599 of the 809, 203 pass and 7 fail
+(generic/020, 221, 258, 309, 486, 634 and 728). One run there hung in generic/795, which had passed in another. Of our
+12, NFS passes 213, 504, 701 and 798 and skips the other eight.
 
-rock-solid mounts with `nosuid` and `nodev`. The file lifts both for this suite, whose cases expect Linux's defaults.
+rock-solid mounts with `nosuid` and `nodev`. The file lifts both for this suite, whose cases expect Linux's defaults,
+except where a case asks for them.
 
 **Reading a badge.** It is GitHub's own, for the newest finished run on `main`; a click lists the runs. Green means the
 suite exited with success.
