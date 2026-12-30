@@ -136,6 +136,8 @@ setups](../concepts/guarantees.md#small-or-unusual-setups).
    `rock-solid node safe-to-stop F` must answer `safe to stop`. If it answers no, stop here: F is not the broken voter, or
    another voter is down too, and without F's disk the control plane would have no majority, which only a restore brings
    back. Bring the other voters back, or take the voter marked `halted` for F, and ask again.
+   With every voter up, or for seconds after one stops, it answers yes for a good voter too. So if `status` said a voter
+   halted, F is the one marked `halted`: while none is marked, delete nothing and look again.
 2. Start F again on an empty disk: on Kubernetes remove `/var/lib/rock-solid/ctl-F.disk` on its host and delete its pod; or `rock-solid ctl -node F -voters $CTL -disk <an empty file>
    -format` on any host if F's machine is gone (point its entry's `name` at another Kubernetes node and
    `helm upgrade`). The group refuses it for good, since its lost log may have voted; `status` says it
