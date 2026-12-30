@@ -249,6 +249,25 @@ func doubted(replies []peerReply, v uint64) bool {
 	return slices.ContainsFunc(replies, func(p peerReply) bool { return p.stood == stoodDoubt && p.decided == intervalOf(v) })
 }
 
+// withholds reports whether the disk holds a punch of an ended purger or sweeper in PG pg of pool's pgs PGs from interval k, the
+// one it last decided, or cannot tell: a PG that split since had its punches forgotten by a later one in the other half.
+func (s *Store) withholds(pool core.PoolID, pg, pgs, k uint32) bool {
+	return s.ix.decidedBeforeSplit(pool, pg, pgs) || s.holdsEnded(pool, pg, pgs, k)
+}
+
+// withholdEnded drops from images, in the order of chunks as Store.Images makes them, each chunk's newest whole version: the disk
+// holds a punch of an ended purger or sweeper, or may (withholds), which that version may be or rest on, so peering takes it
+// in no other's place (heldAbove). A decision that keeps the version for itself needs no image to leave its holder off (leftOff).
+func withholdEnded(chunks []ChunkPeer, images []ChunkVersion) []ChunkVersion {
+	i := 0
+	return slices.DeleteFunc(images, func(v ChunkVersion) bool {
+		for chunks[i].Chunk != v.Chunk {
+			i++
+		}
+		return v.Version == chunks[i].Whole
+	})
+}
+
 // PeeringHeld is the disks pg's peering in interval waits for since a disk that answered stood still through a metadata
 // restore (held), while it has not decided.
 func (r *Replica) PeeringHeld(pg core.PGID, interval uint32) []uint32 {

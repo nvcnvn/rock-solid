@@ -418,6 +418,8 @@ voldel/neg-done-on-send	chunkstore.sweptOnSend	TestADiskIsNotSweptWhileAPunchIsU
 voldel/neg-lost-no-reset	meta.lostNoReset	TestALostDiskStartsANewRound
 voldel/neg-local-delete	none	A Sweeper has no path that deletes a disk's own copy: every chunk it finds goes to Client.Punch, which the PG's primary orders as a version above the chunk's
 voldel/neg-pass-before-own-ack	chunkstore.passBeforeOwnAck	TestASweepStartsOnceTheTableAndTheDisksOwnStoreAcknowledgeTheRound
+voldel/neg-restore-doubt-held-above	chunkstore.heldAboveEnded	TestADiskKeepsItsDoubtAfterARestore
+voldel/neg-restore-stopped-held-above	chunkstore.heldAboveEnded	TestAPunchAStoppedDiskLoggedBeforeARestoreFreesNoChunkADownDiskHolds
 voldel/neg-restore-doubt-unheld	chunkstore.stoodUnheld	TestAPunchOfARestoredChunkWaitsForTheDiskThatLacksIt
 voldel/neg-restore-keeps-listing	meta.restoreKeepsListing	TestARestoreEndsEveryVolumeDeletion
 voldel/neg-restore-named-again	meta.oldNames	TestARestoreEndsEveryVolumeDeletion
@@ -434,6 +436,7 @@ voldel/neg-write-after-deleting	chunkstore.writeAfterDeleting	TestPlantedListing
 epoch/neg-revert-non-whole	chunkstore.revertNonWhole	TestRevertNonWholeKeepsATornVersion
 epoch/neg-unfound-ahead	chunkstore.aheadStaysListed	TestAMemberListedForAWriteItDroppedServesTheKeptVersion
 epoch/neg-unfound-disproved	chunkstore.keepDoubted	TestAVersionInDoubtAFormerDiskProvesUnacknowledgedIsDropped
+epoch/neg-down-holder-keeps	chunkstore.downHolderKeeps	TestTheDownHolderKeepsAChunkFromTheDiskThatHoldsItsNewestWrite
 epoch/neg-serve-before-table	chunkstore.serveBeforeTable	TestADecisionWhoseRecordRottedDropsNoAcknowledgedWrite
 epoch/neg-judged-on-arrival	chunkstore.judgedOnArrival	TestATableBetweenAnAnswerAndTheDecisionTakesNoAcknowledgedWrite
 epoch/neg-decision-unlisted	disklog.DecisionUnlisted	TestADecisionIsNeverTakenWithoutItsList

@@ -85,6 +85,11 @@ func (x *Index) Decided(pool core.PoolID, pg, pgs uint32) uint32 {
 	}
 }
 
+// decidedBeforeSplit reports whether the newest decision the disk persisted for PG pg of the pool's pgs PGs is one of a PG it split from.
+func (x *Index) decidedBeforeSplit(pool core.PoolID, pg, pgs uint32) bool {
+	return x.decidedAt(x.decisionKey(pool, pg, pgs)) < x.Decided(pool, pg, pgs)
+}
+
 // DecidedPGCount is the largest PG count of the pool's whose PGs the disk persisted a decision of, 0 for none.
 func (x *Index) DecidedPGCount(pool core.PoolID) uint32 {
 	x.lo = binary.BigEndian.AppendUint32(binary.BigEndian.AppendUint32(x.lo[:0], uint32(DecisionPool)), uint32(pool))

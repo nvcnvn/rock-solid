@@ -59,23 +59,33 @@ func TestTheIndexKeepsThatTheDiskStoodStillUntilEachPGDecides(t *testing.T) {
 }
 
 // A disk in doubt whose log refused the record at first, or that took a checkpoint and restarted, or whose pool splits, still says so, and its PG
-// waits for the disk that lacks the punch. Planted, the refused record counts as logged and the chunk is freed.
+// waits for the disk that lacks the punch. Planted, the refused record counts as logged,
+// or the punch takes the place of the write that only the down disk holds whole, and the chunk is freed.
 func TestADiskKeepsItsDoubtAfterARestore(t *testing.T) {
 	for _, o := range []struct {
 		name                      string
 		refused                   int
 		restarts, splits, planted bool
+		above, sweeper            bool
 	}{
 		{name: "the log refuses the record", refused: 9},
 		{name: "the log refuses the record, taken for logged", refused: 9, planted: true},
+		{name: "the punch taken for the version it lies over", refused: 9, above: true},
+		{name: "a sweeper's punch", refused: 9, sweeper: true},
+		{name: "a sweeper's punch, taken for the version it lies over", refused: 9, sweeper: true, above: true},
 		{name: "a checkpoint and a restart", restarts: true},
 		{name: "the pool splits", splits: true},
 	} {
 		t.Run(o.name, func(t *testing.T) {
 			t.Parallel()
-			c, ch, _ := orderedBefore(t, 3, 1, PurgerSession(3), SessionTable{}, false, nil)
+			session := PurgerSession(3)
+			if o.sweeper {
+				session = SweeperSession(1)
+			}
+			c, ch, _ := orderedBefore(t, 3, 1, session, SessionTable{}, false, nil)
 			c.reps[1].Store().plant.standsRefused = o.refused
 			c.reps[1].plant.standForgotten = o.planted
+			c.reps[1].plant.heldAboveEnded = o.above
 			c.setSessions(SessionTable{Version: 6, Next: 2, Live: []uint64{1}, Purgers: 4}, 1)
 			c.runFor(1000)
 			if left := c.reps[1].Store().plant.standsRefused; left != max(o.refused-1, 0) {
@@ -125,7 +135,7 @@ func TestADiskKeepsItsDoubtAfterARestore(t *testing.T) {
 				mark(t, pg0, 3, MarkUp)
 			})
 			for d := range 3 {
-				if got := c.diskBlock(d, ch, 0); (got[0] == 0x11) == o.planted {
+				if got := c.diskBlock(d, ch, 0); (got[0] == 0x11) == (o.planted || o.above) {
 					t.Errorf("disk %d holds %#x", d+1, got[0])
 				}
 			}
