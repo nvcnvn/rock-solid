@@ -221,6 +221,7 @@ func (d *Driver) unload(c loop.ConnID) bool {
 			continue
 		}
 		cs.over = over[:copy(over, cs.over)]
+		d.stopAsking(cs)
 		if cs.need = core.BlockSize; !d.hold(c, nil) {
 			d.fail(c, trace.CloseNoBuffer)
 		}

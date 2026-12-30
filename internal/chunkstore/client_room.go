@@ -12,6 +12,10 @@ type clientLink struct {
 	// linkSends is the writes and probes on their way, and asked the bytes of the reads not answered.
 	linkSends
 	asked int
+	// lost is set from the connection's loss until the next request opens another, and one from then until an answer shows that a
+	// write arrived: meanwhile one write at most is on its way. A storage loop whose clients wait in line for a buffer longer than it
+	// keeps a connection takes one write a turn, so what went behind a second would be lost with it at every turn.
+	lost, one bool
 	// full and readsFull are set once a pump found no room for a write or a read, which those after it stay behind.
 	full, readsFull bool
 	// held is the bytes of the requests the last pump found no room for, and since when some have been, 0 for none;
@@ -39,7 +43,7 @@ func (l *clientLink) takes(op *clientOp, n int) bool {
 		l.held += int(op.n)
 		return false
 	}
-	if !l.full && l.fits(n) {
+	if !l.full && l.fits(n) && !(l.one && l.bytes > 0) {
 		return true
 	}
 	l.full = true

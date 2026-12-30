@@ -7,6 +7,7 @@ import (
 	"errors"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/loop"
 )
 
 // A frame is a 12-byte header, then the inline bytes, then the data. The header is the format
@@ -80,7 +81,8 @@ type frame struct {
 // frames that follow are decoded, their headers and inline bytes copied into head and their data
 // into their pool buffers. Read-ahead is aheadBytes after a small frame and copyMax after one
 // whose data is larger, so a stream of large frames copies at most copyMax of each and reads the
-// rest straight in. A partial frame's data buffer is the decoder's until the frame completes or
+// rest straight in; it is copyMax too while clients' writes wait, as what a connection that comes to wait read ahead
+// stays on the Go heap. A partial frame's data buffer is the decoder's until the frame completes or
 // reset frees it.
 type decoder struct {
 	head [headerLen + core.MaxInlineMsg]byte
@@ -88,7 +90,11 @@ type decoder struct {
 	// want is the header and inline bytes once the header is known, 0 before.
 	want int
 	// use is Config.Use.
-	use   func(inline []byte) core.BufUse
+	use func(inline []byte) core.BufUse
+	// line is where conn asks for the buffer of a client's write, nil for none; write is whether the last frame alloc took was one.
+	line  *line
+	conn  loop.ConnID
+	write bool
 	data  core.IOBuf
 	dlen  int
 	got   int
@@ -115,7 +121,7 @@ func (d *decoder) space(pool core.BufPool, scratch []byte) ([][]byte, int) {
 		size = d.dlen - d.got
 	}
 	ahead := aheadBytes
-	if d.large {
+	if d.large || d.line != nil && d.line.next() >= 0 {
 		ahead = copyMax
 	}
 	ahead = min(ahead, len(scratch))
@@ -201,6 +207,7 @@ func (d *decoder) header() error {
 
 // alloc takes the buffer for the data of the frame whose header and inline bytes d holds.
 func (d *decoder) alloc(pool core.BufPool) (err error) {
+	d.write = false
 	if d.head[1] == kindReserve {
 		d.data, err = pool.AllocReserved(d.dlen)
 		return err
@@ -208,6 +215,9 @@ func (d *decoder) alloc(pool core.BufPool) (err error) {
 	use := core.UseAny
 	if d.use != nil {
 		use = d.use(d.head[headerLen:d.want])
+	}
+	if d.write = use == core.UseWrite; d.write && d.line != nil && !d.line.turn(d.conn) {
+		return errTurn
 	}
 	d.data, err = pool.AllocFor(d.dlen, use)
 	return err

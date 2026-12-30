@@ -29,6 +29,12 @@ func TestAWriteHeldBackDoesNotGoOnceTheLeaseEnded(t *testing.T) {
 			}
 			h.write(1, LinkRoom, []byte("held"))
 		}, func(*tclient) {}},
+		{"one write after a break", rtable(1, 2), func(h *tclient) {
+			h.write(2, 0, []byte("first"))
+			h.event(core.Event{Kind: core.EvPeerLost, Peer: core.NodeID{}})
+			h.at(h.ctx.Now + ResendAfter)
+			h.write(1, 4096, []byte("held"))
+		}, func(*tclient) {}},
 		{"no primary in the table", stopped(), func(h *tclient) {
 			h.write(1, offIn(0), []byte("held"))
 		}, func(h *tclient) {

@@ -38,14 +38,22 @@ func sendOne(tb testing.TB) func() {
 }
 
 // receiveOne is a loop receiving one message of a block from a raw loopback peer per call.
-func receiveOne(tb testing.TB) func() {
+func receiveOne(tb testing.TB) func() { return receive(tb, false) }
+
+// receiveWrite is receiveOne of a client's write, which looks at the line of those that wait.
+func receiveWrite(tb testing.TB) func() { return receive(tb, true) }
+
+func receive(tb testing.TB, write bool) func() {
 	r := newRigOn(tb, 1, 4<<20, true)
 	nd := r.nodes[0]
+	if write {
+		keepRoom(nd, 4<<20)
+	}
 	nd.m.discard = true
 	fd := rawPeer(tb, nd.port, core.NodeID{Node: 9, Loop: 1}, 0)
 	tb.Cleanup(func() { _ = unix.Close(fd) })
 	r.step(5)
-	msg := encode(kindMsg, []byte("write"), bytes.Repeat([]byte{7}, core.BlockSize))
+	msg := encode(kindMsg, []byte("Write"), bytes.Repeat([]byte{7}, core.BlockSize))
 	return func() {
 		want := nd.m.got + 1
 		if _, err := unix.Write(fd, msg); err != nil {
@@ -117,7 +125,7 @@ func receiveReserveOne(tb testing.TB) func() {
 }
 
 func TestSendingAndReceivingAllocateNothing(t *testing.T) {
-	for name, op := range map[string]func(testing.TB) func(){"send": sendOne, "receive": receiveOne, "send an image": sendReserveOne, "receive an image": receiveReserveOne} {
+	for name, op := range map[string]func(testing.TB) func(){"send": sendOne, "receive": receiveOne, "receive a write": receiveWrite, "send an image": sendReserveOne, "receive an image": receiveReserveOne} {
 		if n := testing.AllocsPerRun(200, op(t)); n != 0 {
 			t.Errorf("%s: %v allocations a message", name, n)
 		}
@@ -135,6 +143,15 @@ func BenchmarkSend(b *testing.B) {
 
 func BenchmarkReceive(b *testing.B) {
 	op := receiveOne(b)
+	b.ReportAllocs()
+	b.SetBytes(core.BlockSize)
+	for b.Loop() {
+		op()
+	}
+}
+
+func BenchmarkReceiveWrite(b *testing.B) {
+	op := receiveWrite(b)
 	b.ReportAllocs()
 	b.SetBytes(core.BlockSize)
 	for b.Loop() {
