@@ -25,8 +25,8 @@ What a file leaves out stands in that file, each with its reason. Nothing else t
 Two more workflows show what those results are worth:
 
 - **The kernel's NFS server** runs the same xfstests cases on the same kind of machine
-  ([`scripts/suites/xfstests-nfs.sh`](../scripts/suites/xfstests-nfs.sh)). Nothing is left out there, so NFS's own failures
-  make it red. [![suite-xfstests-nfs](https://github.com/nvcnvn/rock-solid/actions/workflows/suite-xfstests-nfs.yml/badge.svg?branch=main)](https://github.com/nvcnvn/rock-solid/actions/workflows/suite-xfstests-nfs.yml?query=branch%3Amain)
+  ([`scripts/suites/xfstests-nfs.sh`](../scripts/suites/xfstests-nfs.sh)). Only generic/795 is left out, which
+  hung there in two of three runs, so NFS's own failures make it red. [![suite-xfstests-nfs](https://github.com/nvcnvn/rock-solid/actions/workflows/suite-xfstests-nfs.yml/badge.svg?branch=main)](https://github.com/nvcnvn/rock-solid/actions/workflows/suite-xfstests-nfs.yml?query=branch%3Amain)
 - **A planted bug**: each suite runs on a build whose truncate to a shorter length answers success and
   changes nothing, and must fail
   ([`scripts/suites/planted.sh`](../scripts/suites/planted.sh)). Green here means every suite caught it. [![suite-planted](https://github.com/nvcnvn/rock-solid/actions/workflows/suite-planted.yml/badge.svg?branch=main)](https://github.com/nvcnvn/rock-solid/actions/workflows/suite-planted.yml?query=branch%3Amain)
@@ -43,8 +43,8 @@ xfstests skips a case when the file system under test lacks what the case needs,
   smaller groups. A few are features we lack: POSIX ACLs, `renameat2`'s flags
   ([#657](https://github.com/nvcnvn/rock-solid/issues/657)), `O_TMPFILE`, and `fallocate` calls that insert or remove a range.
 
-On the kernel's NFS server, on the same kind of machine, xfstests skips 599 of the 809, 203 pass and 7 fail
-(generic/020, 221, 258, 309, 486, 634 and 728). One run there hung in generic/795, which had passed in another. Of our
+On the kernel's NFS server, on the same kind of machine, xfstests skips 599 of the 809, 202 pass and 7 fail
+(generic/020, 221, 258, 309, 486, 634 and 728). generic/795 is left out there: it passed in one run and hung in two. Of our
 7, NFS passes 213, 504, 701 and 798 and skips the other three.
 
 rock-solid mounts with `nosuid` and `nodev`. The file lifts both for this suite, whose cases expect Linux's defaults,

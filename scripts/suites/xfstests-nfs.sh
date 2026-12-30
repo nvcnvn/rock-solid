@@ -2,8 +2,8 @@
 # The yardstick for xfstests.sh: the same cases, xfstests commit and tools on the Linux kernel's own NFS server, exporting
 # ext4 to this machine over NFSv4.2.
 #   scripts/suites/xfstests-nfs.sh [k/n | generic/NNN...]     all of them, the k-th of n equal parts, or the cases named
-# Needs what xfstests.sh needs but Go, and nfs-kernel-server. It exits with the suite's own result; nothing is left out,
-# so NFS's own failures make it red. Its files stay in /var/lib/nfs-suite.
+# Needs what xfstests.sh needs but Go, and nfs-kernel-server. It exits with the suite's own result; only a case that
+# hangs is left out, so NFS's own failures make it red. Its files stay in /var/lib/nfs-suite.
 set -euo pipefail
 [ $# -gt 0 ] || set -- 1/1
 
@@ -37,9 +37,10 @@ export SCRATCH_DEV=127.0.0.1:/srv/scratch
 export SCRATCH_MNT=/mnt/scratch
 EOF
 
-# (c) Left out: nothing.
+# (c) Left out: a case that never ended in two of three full runs, seen for up to five hours.
+echo generic/795 >left-out
 if [[ $1 != generic/* ]]; then
 	# shellcheck disable=SC2046 # one word a case
 	set -- $(cd tests && ls generic/[0-9][0-9][0-9] | awk "NR % ${1#*/} == ${1%/*} % ${1#*/}")
 fi
-sudo ./check "$@"
+sudo ./check -E left-out "$@"
