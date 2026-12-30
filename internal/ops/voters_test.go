@@ -1,6 +1,7 @@
 package ops
 
 import (
+	"slices"
 	"strings"
 	"testing"
 	"time"
@@ -235,5 +236,66 @@ func TestStatusNamesAVoterThatCannotReadTheRecord(t *testing.T) {
 	}
 	if !st.Fires("no_leader") || !st.Fires("no_control_plane_read") {
 		t.Fatalf("items %+v", st.Now)
+	}
+}
+
+// An unreached node with no disk left is not said to hold nothing while the control group lists it as a voter, though no node read has it
+// in its -ctl list, a metadata group or a PG still names it, or a PG lacks chunks that only a disk retired from it may hold.
+func TestAnUnreachedNodeStillNamedIsNotSaidToHoldNothing(t *testing.T) {
+	for _, c := range []struct {
+		why  string
+		set  func(k *Ctl, m *Member)
+		left bool
+	}{
+		{"nothing names it", func(*Ctl, *Member) {}, true},
+		{"a disk the map has up", func(k *Ctl, _ *Member) { k.Disks[3].Up, k.Disks[3].Gone = true, false }, false},
+		{"the session table", func(k *Ctl, _ *Member) {
+			k.Sessions.Sessions = append(k.Sessions.Sessions, SessionEntry{ID: 9, Node: 20, Incarnation: 1})
+		}, false},
+		{"the control group", func(k *Ctl, _ *Member) { k.Groups[0].Voters = append(k.Groups[0].Voters, Voter{ID: 4, Node: 20}) }, false},
+		{"a metadata group", func(k *Ctl, _ *Member) { k.Groups[1].Voters[2].Node = 20 }, false},
+		{"a PG", func(k *Ctl, _ *Member) {
+			k.Table.Pools[0].PGs[0].Members[1].Disk = 9
+		}, false},
+		{"unfound chunks", func(_ *Ctl, m *Member) {
+			m.UnfoundKept = []Listed{{Pool: 1, PG: m.PG, Chunk: Chunk{Volume: 1, Inode: 2}, Kept: 1<<32 | 227}}
+		}, false},
+	} {
+		cl := newCluster(1)
+		k := cl.node(10).Ctl
+		k.Disks = append(k.Disks, RecordedDisk{Disk: 9, Log: 109, Node: 20, Device: 9, Class: "ssd", Gone: true})
+		cl.facts = append(cl.facts, &Facts{Schema: FactsV1, Node: Node{ID: 20}})
+		cl.node(10).Node.Hosts = append(slices.Clone(cl.node(10).Node.Hosts), Host{Node: 20, Addr: "10.0.0.20:0"})
+		cl.unread = append(cl.unread, 20)
+		c.set(k, &cl.node(1).Members[0])
+		st := cl.status()
+		i := slices.IndexFunc(st.Now, func(it Item) bool { return it.Rule == "node_unreached" })
+		if i < 0 || strings.HasPrefix(st.Now[i].Action, "nothing if the node has left") != c.left {
+			t.Errorf("%s: items %+v", c.why, st.Now)
+		}
+	}
+}
+
+// An unreached node that may just have stopped is not said to have left, and one in the voters' lists that a plan removed is.
+func TestAnUnreachedNodeThatJustStoppedOrWasRemoved(t *testing.T) {
+	c := newCluster(1)
+	c.facts = append(c.facts, &Facts{Schema: FactsV1, Node: Node{ID: 20}})
+	c.node(10).Node.Hosts = append(slices.Clone(c.node(10).Node.Hosts), Host{Node: 20, Addr: "10.0.0.20:0", Ctl: true})
+	c.node(10).Leader.RemovedVoters = []RemovedVoter{{Node: 20}}
+	c.unread = append(c.unread, 20)
+	action := func() string {
+		st := c.status()
+		i := slices.IndexFunc(st.Now, func(it Item) bool { return strings.Contains(it.Text, "can't reach node-20") })
+		if i < 0 {
+			t.Fatalf("node 20 is not named:\n%s", st.Text())
+		}
+		return st.Now[i].Action
+	}
+	if a := action(); !strings.HasPrefix(a, "nothing if the node has left") {
+		t.Errorf("a removed voter: %q", a)
+	}
+	c.unanswered = []Unanswered{{Node: 20}}
+	if a := action(); strings.Contains(a, "nothing if") {
+		t.Errorf("a node that may have just stopped: %q", a)
 	}
 }

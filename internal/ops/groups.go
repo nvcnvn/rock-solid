@@ -690,6 +690,25 @@ func (v *view) notVoter(node uint32) bool {
 		}))
 }
 
+// mayVote reports that a node read names node as a control-plane voter, which nothing read says was removed.
+func (v *view) mayVote(node uint32) bool {
+	return !v.notVoter(node) && slices.ContainsFunc(v.read, func(f *Facts) bool {
+		return slices.ContainsFunc(f.Node.Hosts, func(h Host) bool { return h.Ctl && h.Node == node })
+	})
+}
+
+// named reports that the control record still names node, which has no disk left in it: a metadata group as a voter, or a PG by a
+// disk retired from it, or that a PG lacks chunks only such a disk may hold.
+func (v *view) named(st *Status, node uint32) bool {
+	return slices.ContainsFunc(v.ctl.Groups, func(g Group) bool {
+		return slices.ContainsFunc(g.Voters, func(x Voter) bool { return x.Node == node })
+	}) || slices.ContainsFunc(v.ctl.Disks, func(d RecordedDisk) bool {
+		return d.Node == node && slices.ContainsFunc(st.PGs, func(p PGStatus) bool {
+			return len(p.UnfoundKept) > 0 || slices.ContainsFunc(p.Members, func(m PGMember) bool { return m.Disk == d.Disk })
+		})
+	})
+}
+
 // ReplaceCommand is the command that replaces the fenced control-plane voter on node.
 func ReplaceCommand(node uint32) string {
 	return fmt.Sprintf("rock-solid meta replace-voter -node %d -with <new node ID>=<host:port> -ctl <voters>", node)

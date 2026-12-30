@@ -108,7 +108,11 @@ func (v *view) items(st *Status) {
 				rule = "node_silent"
 				text += "; the control plane's leader has not reported hearing from it since, so it may have just stopped"
 			}
-			st.Now = append(st.Now, item(rule, text, explainNode(n.Node)))
+			it := item(rule, text, explainNode(n.Node))
+			if rule == "node_unreached" && n.MapRead && n.Mark == "" && countMounts(st.Mounts, n.Node) == 0 && !v.mayVote(n.Node) && !v.named(st, n.Node) {
+				it.Action = "nothing if the node has left the cluster: it holds no disk, vote or mount; else " + it.Action
+			}
+			st.Now = append(st.Now, it)
 		case n.Formatting.Of != 0:
 			f := n.Formatting
 			st.Now = append(st.Now, item("disk_formatting", fmt.Sprintf("%s is formatting its disk file %s before it serves: %s of %s written", NodeName(n.Node), f.Path, mib(f.Bytes), mib(f.Of)), explainNode(n.Node)))
