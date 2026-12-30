@@ -10,6 +10,11 @@
 - **Why:** a cloud session's machine is Ubuntu 24.04. Its shellcheck 0.9.0 reports as an error a function defined below its first use, which is right in `lane-selftest.sh` and passes on the Mac's version; the release's file is checked by its SHA-256. Its git 2.43 has no `cherry-pick --empty=drop`, which `lane.py batch` needs and 24.04's own archive does not offer, so that test is left out there, and said so.
 - **Remove when:** the image is an Ubuntu whose own shellcheck is 0.10 or newer and whose git is 2.45 or newer.
 
+## Version pin: the previous build of the Kubernetes upgrade test
+- **Where:** `prev` in `scripts/k8s-upgrade.sh`, a commit of `main`; `release` raised to 2 in the new build there, by an overlay
+- **Why:** there is no release to upgrade from, and both ends of today's `main` are format level 1, so the test takes a commit from before the replica comparison as the release before, and gives this checkout the level the next release would have. A change of a wire or of the disk format before v0.1.0 makes the two unable to run side by side; the pin then moves to a commit after it.
+- **Remove when:** v0.1.0 is tagged: `prev` is then the last release's tag, and the overlay goes once the level in `main` is above that release's.
+
 ## Version pin: `github.com/zeebo/xxh3` v1.1.0
 - **Where:** `go.mod`; `ChunkID.Hash` in `internal/core/ids.go`
 - **Why:** the PG hash is disk format, and XXH3-64 is not in the standard library. The module is pure Go with assembly for amd64 and matches the reference XXH3 output; its one indirect dependency, `klauspost/cpuid`, selects the assembly path.
