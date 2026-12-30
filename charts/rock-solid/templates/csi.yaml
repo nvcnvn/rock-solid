@@ -118,6 +118,12 @@ spec:
           image: {{ include "rock-solid.image" . }}
           imagePullPolicy: {{ .Values.image.pullPolicy }}
           args: [holder, -socket=/var/lib/rock-solid/holder.sock]
+          # Ready once every staged mount's daemon handed its mount to this holder: until then a restart of the mounter loses it.
+          readinessProbe:
+            exec: {command: [/rock-solid, csi, ready, -holder=/var/lib/rock-solid/holder.sock, -state=/var/lib/rock-solid/mounts.json]}
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 1
           volumeMounts:
             - {name: host, mountPath: /var/lib/rock-solid}
         - name: registrar
@@ -163,6 +169,12 @@ spec:
             - -state=/var/lib/rock-solid/mounts.json
             - -node-name=$(NODE_NAME)
             {{- include "rock-solid.cluster" . | nindent 12 }}
+          # Ready once a new daemon serves every staged mount and the holder has it: until then a restart of the node plugin loses it.
+          readinessProbe:
+            exec: {command: [/rock-solid, csi, ready, -socket=/var/lib/rock-solid/mounter.sock]}
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 1
           env:
             - {name: NODE_NAME, valueFrom: {fieldRef: {fieldPath: spec.nodeName}}}
           # Privileged for /dev/fuse and mount(2); Bidirectional so a mount under the kubelet

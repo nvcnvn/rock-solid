@@ -5,6 +5,8 @@ import (
 	"fmt"
 	"log"
 	"math/rand/v2"
+	"os"
+	"strconv"
 	"time"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
@@ -38,6 +40,7 @@ type mount struct {
 	// stop stops the node. missing is why the daemon waits for the volume's record, waiting why it
 	// has not mounted, since when, and logged the reason last logged, at loggedAt.
 	stop                     func()
+	heldTo                   heldTo
 	missing, waiting, logged string
 	since, loggedAt          core.Tick
 	losses                   []fsclient.Loss
@@ -47,12 +50,24 @@ type mount struct {
 	unorderedLogged          bool
 }
 
+// heldTo is where the daemon tells the mounter that started it whether the holder has its mount (csi.HeldFD), 0 for no mounter.
+type heldTo int
+
+func (h heldTo) say(b byte) {
+	if h != 0 {
+		_, _ = unix.Write(int(h), []byte{b})
+	}
+}
+
 // logAfter is how long a mount waits before its log says why, and stuckAfter how long it may take
 // to start before its facts call it stuck: the CSI mounter's wait.
 const logAfter, stuckAfter core.Tick = 5_000_000, 30_000_000
 
 func newMount(cfg nodeConfig, td *tcp.Driver, pr *node.Process) *mount {
 	m := &mount{drv: &mountDriver{Driver: td}, path: cfg.MountPath, holder: cfg.Holder, adoptOlder: cfg.AdoptOlderState, pr: pr}
+	if fd, err := strconv.Atoi(os.Getenv(csi.HeldFD)); err == nil {
+		m.heldTo = heldTo(fd)
+	}
 	m.Daemon = fuse.New(fuse.Config{Volume: cfg.Mount, Inc: rand.Uint64(), StateFailed: m.unhold})
 	return m
 }
@@ -142,6 +157,9 @@ func (m *mount) hold(ctx *core.Context, p *node.Process) {
 	m.holding = make(chan struct{})
 	go func(holder string, dev int, done chan struct{}) {
 		c, err := fuse.HoldOpen(holder, m.path, []int{dev, state})
+		if err == nil {
+			m.heldTo.say('1')
+		}
 		close(done)
 		if err != nil {
 			log.Printf("mount %s: not held, trying again in a second: %v", m.path, err)
@@ -154,6 +172,7 @@ func (m *mount) hold(ctx *core.Context, p *node.Process) {
 		}
 		_, _ = c.Read(make([]byte, 1))
 		c.Close()
+		m.heldTo.say('0')
 		log.Printf("mount %s: the holder %s closed its connection; holding it again", m.path, holder)
 		m.mail.post(p.HolderLost)
 	}(m.holder, m.Fd(), m.holding)
@@ -178,6 +197,7 @@ func (m *mount) unhold(err error) error {
 		return nil
 	}
 	log.Printf("mount %s: %v; released from the holder, so it ends with this process", m.path, err)
+	defer m.heldTo.say('0')
 	return m.release(m.holder, m.holding)
 }
 

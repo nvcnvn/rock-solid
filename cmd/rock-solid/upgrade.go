@@ -128,10 +128,11 @@ type walk struct {
 	mark   func(node uint32, end bool) error
 	export func() error
 	// clients lists the Kubernetes nodes that run client pods, none off Kubernetes; roll deletes
-	// app's pod on one, and rolled reports whether its new pod runs.
+	// app's pod on one, and rolled reports whether its new pod is ready and has a readiness probe, which says that the node's
+	// mounts are handed over: a chart from before it has none.
 	clients func() ([]string, error)
 	roll    func(kubeNode, app string) error
-	rolled  func(kubeNode, app string) bool
+	rolled  func(kubeNode, app string) (ready, probed bool)
 	// state loads the walk's progress; update changes it as it stands then, since --pause writes it too.
 	state  func() upgradeState
 	update func(func(*upgradeState)) error
@@ -572,18 +573,25 @@ func (w *walk) rollPod(k, app string) error {
 	if app == csiNodeApp {
 		other = mounterApp
 	}
-	if !w.rolled(k, other) {
-		if err := w.settle(other+" on "+k, w.now().Add(w.limit), func(map[uint32]uint64) (bool, error) { return w.rolled(k, other), nil }); err != nil {
+	ready := func(app string) func(map[uint32]uint64) (bool, error) {
+		return func(map[uint32]uint64) (bool, error) { ok, _ := w.rolled(k, app); return ok, nil }
+	}
+	ok, probed := w.rolled(k, other)
+	if !ok {
+		fmt.Fprintf(w.out, "waiting for %s on %s to be ready before its other client pod stops: kubectl describe pod says why it is not\n", other, k)
+		if err := w.settle(other+" on "+k, w.now().Add(w.limit), ready(other)); err != nil {
 			return err
 		}
 	}
-	w.sleep(w.poll)
+	if !probed {
+		w.sleep(w.poll)
+	}
 	what := app + " on " + k
 	fmt.Fprintf(w.out, "restarting %s\n", what)
 	if err := w.roll(k, app); err != nil {
 		return fmt.Errorf("restarting %s: %w", what, err)
 	}
-	return w.settle(what, w.now().Add(w.limit), func(map[uint32]uint64) (bool, error) { return w.rolled(k, app), nil })
+	return w.settle(what, w.now().Add(w.limit), ready(app))
 }
 
 // settle waits until back reports what came back, then until status reads Healthy, giving up at end, or
@@ -794,9 +802,12 @@ func runUpgrade(args []string, stdout, stderr io.Writer) int {
 	w.roll = func(k, app string) error {
 		return deletePods(c.kubectl, "app.kubernetes.io/name="+app, "--field-selector", "spec.nodeName="+k)
 	}
-	w.rolled = func(k, app string) bool {
-		out, err := kubectlOut(c.kubectl, "get", "pods", "-A", "-l", "app.kubernetes.io/name="+app, "--field-selector", "spec.nodeName="+k, "-o", `jsonpath={range .items[*]}{.status.conditions[?(@.type=="Ready")].status}{" "}{.metadata.deletionTimestamp}{"\n"}{end}`)
-		return err == nil && out == "True"
+	w.rolled = func(k, app string) (bool, bool) {
+		out, err := kubectlOut(c.kubectl, "get", "pods", "-A", "-l", "app.kubernetes.io/name="+app, "--field-selector", "spec.nodeName="+k, "-o", `jsonpath={range .items[*]}{.status.conditions[?(@.type=="Ready")].status}{"|"}{.metadata.deletionTimestamp}{"|"}{.spec.containers[*].readinessProbe.periodSeconds}{"\n"}{end}`)
+		if err != nil {
+			return false, false
+		}
+		return podReady(out)
 	}
 	w.export = func() error {
 		if *exportTo == "" {
@@ -833,6 +844,13 @@ func deletePods(bin, label string, args ...string) error {
 		err = fmt.Errorf("no pod is labelled %s; name the restart with --restart", label)
 	}
 	return err
+}
+
+// podReady reads a Kubernetes node's pods of one app, a line each of Ready, the deletion time and the period of its readiness
+// probe: whether the one pod is ready and not going, and whether it has a probe.
+func podReady(out string) (ready, probed bool) {
+	probe, ready := strings.CutPrefix(out, "True||")
+	return ready && !strings.Contains(probe, "\n"), ready && probe != ""
 }
 
 // upgradeVoters is the control-plane voters ctls names or, with none named, those the facts of the

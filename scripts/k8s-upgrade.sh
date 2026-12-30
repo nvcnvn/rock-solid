@@ -10,7 +10,7 @@
 #   cluster:B     the Kubernetes cluster, a loop device a node, and the chart of build B, three voters and three storage nodes
 #   load          a pod a node on one volume (k8s-upgrade.py load), which runs until end
 #   forward       step 1: the chart's upgrade and the walk to the new build. No pod restarts, no mount is lost, no I/O fails,
-#                 no byte is wrong, no node's mounter and plugin pods are ever both down, each node's replicas are compared
+#                 no byte is wrong, a node's mounter or plugin pod goes only while the other is ready, each node's replicas are compared
 #   back          step 2: the walk back to the previous build before --finalize, with nothing lost
 #   finalize      step 2: forward again and --finalize; then a storage node and a voter on the previous build refuse to
 #                 start and say why, and come back on the new one
@@ -20,7 +20,8 @@
 #   teeth         a walk that compares nothing, a build that misapplies nothing, a walk that forgets its mark, a node's two
 #                 client pods deleted at once, and a byte changed in a ledger: each fails its check
 #   end           the load stops, and every pod reads what each wrote
-#   down          deletes the cluster and its devices
+#   down          deletes the cluster, its devices, and the builds, images and exports it left
+#   plants        the script's own checks, and that each fault it plants still finds its place in the source (lint runs it)
 # It runs on Linux with Docker, kind, kubectl, helm, gcc, Go, python3 and sudo, /dev/fuse and io_uring, 4 cpus and 16 GB, about
 # 20 minutes for upgrade; a GitHub hosted runner has them all. State is in RS_WORK (~/.cache/rock-solid/k8s-upgrade).
 # What containers on one machine cannot show: SELinux, and a host that reboots.
@@ -84,6 +85,23 @@ pull() { # prints the first of the images that comes
 	die "no registry gave any of $*"
 }
 
+# The faults planted in this checkout's source. Lint runs step plants, so an edit that moves one's place fails there, not nightly.
+plant_release() { overlay cmd/rock-solid/main.go $'\nconst release = 1\n' $'\nconst release = 2\n'; }
+plant_misapply() {
+	overlay internal/meta/state.go $'\t\t\ts.write(&t.Ops[i], r)\n\t\t}\n' $'\t\t\ts.write(&t.Ops[i], r)\n\t\t}\n\t\tmust(s.tree.Put([]byte{0xfe}, []byte("misapplied")))\n'
+}
+plant_careless() {
+	overlay cmd/rock-solid/upgrade.go $'\treturn w.compared(n.Node)\n' $'\treturn nil\n' &&
+		overlay cmd/rock-solid/upgrade.go 's.Marked, s.MarkedAt = node, at' 's.Marked, s.MarkedAt = 0, at'
+}
+step_plants() {
+	local work rc=0
+	work=$(mktemp -d)
+	python3 scripts/k8s-upgrade.py selftest && plant_release && plant_misapply && plant_careless || rc=1
+	rm -rf "$work"
+	return $rc
+}
+
 step_build() {
 	local at b
 	say "building: the previous build is ${prev:0:9}, the new one $(git rev-parse --short HEAD), at the next format level"
@@ -94,15 +112,14 @@ step_build() {
 	git archive "$prev" | tar -x -C "$work/prev"
 	(cd "$work/prev" && compile prev)
 	at=(-overlay "$work/overlay/overlay.json")
-	overlay cmd/rock-solid/main.go $'\nconst release = 1\n' $'\nconst release = 2\n'
+	plant_release
 	compile new "${at[@]}"
 	compile same "${at[@]}"
 	cp -R "$work/overlay" "$work/overlay.new"
-	overlay internal/meta/state.go $'\t\t\ts.write(&t.Ops[i], r)\n\t\t}\n' $'\t\t\ts.write(&t.Ops[i], r)\n\t\t}\n\t\tmust(s.tree.Put([]byte{0xfe}, []byte("misapplied")))\n'
+	plant_misapply
 	compile bad "${at[@]}"
 	rm -rf "$work/overlay" && mv "$work/overlay.new" "$work/overlay"
-	overlay cmd/rock-solid/upgrade.go $'\treturn w.compared(n.Node)\n' $'\treturn nil\n'
-	overlay cmd/rock-solid/upgrade.go 's.Marked, s.MarkedAt = node, at' 's.Marked, s.MarkedAt = 0, at'
+	plant_careless
 	compile careless "${at[@]}"
 	for b in prev new same bad; do
 		cp "$work/rs-$b" "$work/image/rock-solid"
@@ -289,7 +306,7 @@ step_forward() {
 	say "STEP 1: the upgrade from ${prev:0:9} to this checkout, node by node, under load"
 	run rs upgrade --dry-run
 	whole_walk forward new mixed
-	say "STEP 1 PASSED: every node upgraded; no pod of the load restarted, no mount lost, no I/O error, no byte wrong; no node's mounter and plugin pods down together"
+	say "STEP 1 PASSED: every node upgraded; no pod of the load restarted, no mount lost, no I/O error, no byte wrong; each client pod went only while the node's other one was ready"
 }
 
 step_back() {
@@ -495,7 +512,8 @@ step_down() {
 	kind delete cluster --name rs-upgrade
 	if [ -f "$work/loops" ]; then while read -r d; do sudo losetup -d "$d" || true; done <"$work/loops"; fi
 	rm -f "$work/loops" "$work/voters" "$work"/disk-*
-	rm -rf "$work/config" "$work/log"
+	rm -rf "$work/config" "$work/log" "$work/exports" "$work/overlay" "$work/prev" "$work/image" "$work/fsx" "$work"/rs-*
+	docker images -q 'rs-upgrade' | sort -u | xargs -r docker rmi -f >/dev/null || true
 }
 
 why() { # what a failed run leaves to read
@@ -524,9 +542,9 @@ if [ -n "$whole" ]; then
 fi
 for s; do
 	[ "$(type -t "step_${s%%:*}")" = function ] || { echo "k8s-upgrade.sh: no step $s" >&2; exit 2; }
-	case $s in build | cluster:* | down) ;; *) addresses ;; esac
+	case $s in build | plants | cluster:* | down) ;; *) addresses ;; esac
 	args=()
 	[[ $s != *:* ]] || args=("${s#*:}")
-	"step_${s%%:*}" "${args[@]}"
+	"step_${s%%:*}" ${args[@]+"${args[@]}"}
 done
 [ -z "$whole" ] || echo "k8s-upgrade.sh: $whole passed"

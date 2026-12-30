@@ -124,7 +124,7 @@ down mark, 1 minute for a PG that stopped taking writes. Then:
    writes to those PGs wait). The upgrade restarted the CSI controller already. Externally, add the node
    to `-peers` in every command line and `cluster.peers`, and restart each daemon the same way.
 3. Once `status` reads as before, delete each mounter's pod (`rs-mounter-*`), one at a time, each once
-   `status` reads as before and with no I/O stuck on its mounts
+   `status` reads as before, the last mounter's pod is ready, and with no I/O stuck on its mounts
    ([why](troubleshoot.md#io-hangs-on-a-mount-after-its-mounter-restarted)).
 4. **Check:** `status` reads HEALTHY, and `explain pool 1` shows data moving onto the new node's disks
    over the next minutes.

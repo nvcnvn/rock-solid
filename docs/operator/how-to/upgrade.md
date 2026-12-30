@@ -33,7 +33,8 @@ not of older ones.
     nodes' copies. Only then does it take the next node. A line `not compared, since a voter's build
     reports no hash` names groups that a node still on an older build holds a copy of: they can't be
     compared until that node is upgraded too. Expect it on the first upgrade to a build that compares. The control-plane leader goes last. Then, one Kubernetes node at a time, it deletes
-    the `rs-mounter` pod and waits, then the `rs-csi-node` pod and waits.
+    the `rs-mounter` pod and waits, then the `rs-csi-node` pod and waits. Each is ready only once the node's mounts
+    are handed over; if one stays not ready, `kubectl -n rock-solid describe pod <pod>` names the mounts it waits for.
     `--dry-run` prints the order first.
 
     A mount keeps the PID namespace of the mounter that made it, and a chart from before the mounter

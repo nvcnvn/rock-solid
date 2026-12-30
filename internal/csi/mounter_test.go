@@ -411,6 +411,108 @@ func TestMounterStartsAHealthyDaemonsSuccessorAfterAgain(t *testing.T) {
 	}
 }
 
+// The mounter is ready once each staged mount's daemon said that the holder has its mount from it, not before, and not
+// while a successor has not said so: a restart of the holder then would lose the mount.
+func TestTheMounterIsReadyOnlyWhileEveryMountIsHeld(t *testing.T) {
+	f := &fakeMounts{mounted: map[string]int{}}
+	m := f.mounter("sleep")
+	dir := t.TempDir()
+	say := filepath.Join(dir, "say")
+	command := m.Command
+	m.Command = func(node, volume uint32, path string) *exec.Cmd {
+		command(node, volume, path)
+		// The daemon writes what the file say holds, once it is there, each time it changes.
+		return exec.Command("sh", "-c", `last=; while :; do now=$(cat "$0" 2>/dev/null); [ "$now" = "$last" ] || eval "printf %s \"\$now\" >&$ROCK_SOLID_HELD_FD"; last=$now; sleep 0.02; done`, say)
+	}
+	c := serve(t, m)
+	ctx := context.Background()
+	if err := c.Ready(ctx); err != nil {
+		t.Fatalf("with nothing staged: %v", err)
+	}
+	if err := c.Mount(ctx, 7, "/stage/a"); err != nil {
+		t.Fatal(err)
+	}
+	becomes := func(what string, ready bool) {
+		t.Helper()
+		var err error
+		for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(10 * time.Millisecond) {
+			if err = c.Ready(ctx); (err == nil) == ready {
+				if err != nil && !strings.Contains(err.Error(), "/stage/a") {
+					t.Fatalf("%s: %v does not name the mount", what, err)
+				}
+				return
+			}
+		}
+		t.Fatalf("%s: %v", what, err)
+	}
+	write := func(s string) {
+		if err := os.WriteFile(say, []byte(s), 0o600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	becomes("mounted and not held", false)
+	write("1")
+	becomes("held", true)
+	write("0")
+	becomes("the holder restarts", false)
+	write("1")
+	becomes("held again", true)
+	_ = os.Remove(say)
+	first := m.child("/stage/a")
+	_ = first.cmd.Process.Kill()
+	<-first.done
+	becomes("its daemon died and a successor has not taken the mount over", false)
+	write("1")
+	becomes("the successor took it over", true)
+	if err := c.Mount(ctx, 0, "/stage/a"); err != nil {
+		t.Fatal(err)
+	}
+	becomes("nothing staged again", true)
+}
+
+// The node plugin is ready once its holder has every mount the mounter's state names.
+func TestAHolderLacksTheStagedMountsItWasNotHanded(t *testing.T) {
+	state := filepath.Join(t.TempDir(), "mounts.json")
+	if got, err := Unheld(state, nil); err != nil || len(got) != 0 {
+		t.Fatalf("no state yet: %v, %v", got, err)
+	}
+	if err := os.WriteFile(state, []byte(`{"/stage/a":7,"/stage//b/":8}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range []struct {
+		held []string
+		want []string
+	}{{nil, []string{"/stage//b/", "/stage/a"}}, {[]string{"/stage/b", "/other"}, []string{"/stage/a"}}, {[]string{"/stage/a", "/stage/b"}, nil}} {
+		if got, err := Unheld(state, x.held); err != nil || !slices.Equal(got, x.want) {
+			t.Errorf("held %q: lacks %q, %v, want %q", x.held, got, err, x.want)
+		}
+	}
+	if err := os.WriteFile(state, []byte(`{`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := Unheld(state, nil); err == nil {
+		t.Error("a state that does not decode is no answer")
+	}
+}
+
+// Both client pods have the readiness probe that says when the other may restart, on files the pods share.
+func TestTheChartsClientPodsProbeTheHandover(t *testing.T) {
+	b, err := os.ReadFile("../../charts/rock-solid/templates/csi.yaml")
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, x := range []struct{ name, probe string }{
+		{"-mounter", "[/rock-solid, csi, ready, -socket=/var/lib/rock-solid/mounter.sock]"},
+		{"-csi-node", "[/rock-solid, csi, ready, -holder=/var/lib/rock-solid/holder.sock, -state=/var/lib/rock-solid/mounts.json]"},
+	} {
+		if !slices.ContainsFunc(strings.Split(string(b), "\n---\n"), func(doc string) bool {
+			return strings.Contains(doc, "name: {{ .Release.Name }}"+x.name+"\n") && strings.Contains(doc, "readinessProbe:\n            exec: {command: "+x.probe+"}")
+		}) {
+			t.Errorf("the pods of %s have no readiness probe %s", x.name, x.probe)
+		}
+	}
+}
+
 // The chart's mounter shares the host's PID namespace, as mount(2) gives the mount the PID
 // namespace of its caller: from a namespace of its own, the kernel stamps every application pod's
 // request with PID 0, and the daemon can read no caller's groups or capabilities.
@@ -430,4 +532,35 @@ func TestTheChartsMounterMountsInTheHostsPIDNamespace(t *testing.T) {
 		}
 	}
 	t.Fatal("the chart has no mounter DaemonSet")
+}
+
+// A daemon that died while its mount was held serves it no more: the mounter is not ready through the wait before its successor
+// starts, up to maxAgain, as the holder alone has the mount then.
+func TestTheMounterIsNotReadyBetweenADaemonAndItsSuccessor(t *testing.T) {
+	f := &fakeMounts{mounted: map[string]int{}}
+	m := f.mounter("sleep")
+	m.Again = time.Hour
+	command := m.Command
+	m.Command = func(node, volume uint32, path string) *exec.Cmd {
+		command(node, volume, path)
+		return exec.Command("sh", "-c", `eval "printf 1 >&$ROCK_SOLID_HELD_FD"; exec sleep 60`)
+	}
+	c := serve(t, m)
+	ctx := context.Background()
+	if err := c.Mount(ctx, 7, "/stage/a"); err != nil {
+		t.Fatal(err)
+	}
+	until := func(ready bool) {
+		t.Helper()
+		for end := time.Now().Add(5 * time.Second); (c.Ready(ctx) == nil) != ready; time.Sleep(10 * time.Millisecond) {
+			if time.Now().After(end) {
+				t.Fatalf("ready is not %v", ready)
+			}
+		}
+	}
+	until(true)
+	d := m.child("/stage/a")
+	_ = d.cmd.Process.Kill()
+	<-d.done
+	until(false)
 }

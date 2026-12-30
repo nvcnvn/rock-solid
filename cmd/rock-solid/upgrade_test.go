@@ -158,7 +158,7 @@ func (c *upgradeCluster) walk() *walk {
 			c.pending, c.healthyAfter = c.rng.IntN(4), false
 			return nil
 		},
-		rolled: func(k, app string) bool { return c.pending == 0 },
+		rolled: func(k, app string) (bool, bool) { return c.pending == 0, true },
 		export: func() error {
 			c.exports = append(c.exports, uint32(len(c.restarted)))
 			return nil

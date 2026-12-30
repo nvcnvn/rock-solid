@@ -3,6 +3,7 @@ package main
 import (
 	"bytes"
 	"errors"
+	"io"
 	"log"
 	"os"
 	"path/filepath"
@@ -37,6 +38,12 @@ func TestAMountWhoseStateWriteFailsIsReleasedBeforeItsReplies(t *testing.T) {
 		t.Cleanup(func() { _ = l.Close() })
 		go func() { _ = fuse.NewHolder().Serve(l) }()
 		m, pr, ctx := adoptedMount(t, sock)
+		told, w, err := os.Pipe()
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { told.Close(); w.Close() })
+		m.heldTo = heldTo(w.Fd())
 		m.hold(ctx, pr)
 		<-m.holding
 		m.mail.run(ctx, &core.Event{Kind: core.EvTimer, Timer: mailTimer})
@@ -50,6 +57,11 @@ func TestAMountWhoseStateWriteFailsIsReleasedBeforeItsReplies(t *testing.T) {
 			_ = os.Remove(sock)
 		}
 		m.SetSession(ctx, 8, core.TickFromDuration(time.Second), nil)
+		b := make([]byte, 3)
+		_ = told.SetReadDeadline(time.Now().Add(5 * time.Second))
+		if n, err := io.ReadFull(told, b[:2]); string(b[:n]) != "10" {
+			t.Fatalf("with the holder reachable %v the mounter is told %q (%v), want held, then not", reachable, b[:n], err)
+		}
 		if reachable {
 			if got, err := fuse.Take(sock, m.path); err != nil || len(got) != 0 {
 				closeFds(got)
@@ -185,8 +197,22 @@ func TestAHolderThatExitsMailsHolderLost(t *testing.T) {
 		<-exit
 	}()
 	m, pr, ctx := adoptedMount(t, sock)
+	told, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { told.Close(); w.Close() })
+	m.heldTo = heldTo(w.Fd())
+	says := func(want byte) {
+		b := []byte{0}
+		_ = told.SetReadDeadline(time.Now().Add(5 * time.Second))
+		if _, err := told.Read(b); err != nil || b[0] != want {
+			t.Fatalf("the mounter is told %q (%v), want %q", b, err, want)
+		}
+	}
 	m.hold(ctx, pr)
 	<-m.holding
+	says('1')
 	deadline := time.Now().Add(5 * time.Second)
 	for !m.mail.waiting.Load() && time.Now().Before(deadline) {
 		time.Sleep(time.Millisecond)
@@ -197,6 +223,7 @@ func TestAHolderThatExitsMailsHolderLost(t *testing.T) {
 		t.Fatal("a call was mailed while the holder lives")
 	}
 	close(exit)
+	says('0')
 	deadline = time.Now().Add(5 * time.Second)
 	for !m.mail.waiting.Load() && time.Now().Before(deadline) {
 		time.Sleep(time.Millisecond)

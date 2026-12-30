@@ -34,7 +34,10 @@ const csiUsage = `usage:
       the node's mounts, each a client-role daemon (rock-solid node -role client) of its own; its
       -timeout, how long a daemon may take to mount, stays under kubelet's 2m NodeStage timeout;
       the daemons hand their descriptors to the holder (rock-solid holder), and -state names the
-      staged volumes, whose daemons a restarted mounter starts again to adopt their mounts`
+      staged volumes, whose daemons a restarted mounter starts again to adopt their mounts
+  rock-solid csi ready -socket /path/mounter.sock | -holder /path/holder.sock -state /path/mounts.json
+      exit 0 once a restart of the other client pod loses no mount, as each pod's readiness probe asks: with -socket, the
+      mounter's daemons have taken every staged mount over; with -holder, this holder has every one from its daemon`
 
 // csiConfig is a csi command's settings; which apply depends on Mode.
 type csiConfig struct {
@@ -104,8 +107,12 @@ func parseCSI(args []string) (csiConfig, error) {
 		if cfg.Timeout >= kubeletStageTimeout {
 			return cfg, fmt.Errorf("-timeout %v: a mount must fail here before kubelet gives up at %v", cfg.Timeout, kubeletStageTimeout)
 		}
+	case "ready":
+		if cfg.Holder != "" && cfg.State == "" {
+			return cfg, errors.New("-holder goes with -state")
+		}
 	default:
-		return cfg, fmt.Errorf("mode %q is not controller, node or mounter", cfg.Mode)
+		return cfg, fmt.Errorf("mode %q is not controller, node, mounter or ready", cfg.Mode)
 	}
 	return cfg, nil
 }
@@ -120,11 +127,33 @@ func runCSI(args []string, stderr io.Writer) int {
 	switch cfg.Mode {
 	case "mounter":
 		err = runMounter(cfg)
+	case "ready":
+		if err = clientReady(cfg); err == nil {
+			return 0
+		}
 	default:
 		err = serveCSI(cfg)
 	}
 	_, _ = fmt.Fprintf(stderr, "rock-solid: %v\n", err)
 	return 1
+}
+
+// clientReady is nil once a restart of the node's other client pod loses no mount.
+func clientReady(cfg csiConfig) error {
+	if cfg.Holder == "" {
+		ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+		defer cancel()
+		return csi.NewMountClient(cfg.Socket).Ready(ctx)
+	}
+	held, err := csi.Held(cfg.Holder)
+	if err != nil {
+		return err
+	}
+	paths, err := csi.Unheld(cfg.State, held)
+	if err == nil && len(paths) > 0 {
+		err = fmt.Errorf("not handed to this holder by their daemons yet: %s", strings.Join(paths, ", "))
+	}
+	return err
 }
 
 func serveCSI(cfg csiConfig) error {

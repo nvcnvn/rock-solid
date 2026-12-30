@@ -90,15 +90,15 @@ func TestAResumedWalkNeverRestartsANodesTwoClientPodsTogether(t *testing.T) {
 	w := c.walk()
 	starting, up := 5, time.Time{}
 	w.resume = true
-	w.rolled = func(k, app string) bool {
+	w.rolled = func(k, app string) (bool, bool) {
 		if app == csiNodeApp && starting > 0 {
 			starting--
-			return false
+			return false, false
 		}
 		if app == csiNodeApp && up.IsZero() {
 			up = c.at
 		}
-		return c.pending == 0
+		return c.pending == 0, false
 	}
 	roll := w.roll
 	w.roll = func(k, app string) error {

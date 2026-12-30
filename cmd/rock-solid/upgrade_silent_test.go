@@ -102,3 +102,35 @@ func TestASkippedNodeThatDoesNotAnswerStopsTheWalkAndSaysWhatToDo(t *testing.T) 
 		}
 	}
 }
+
+// A client pod with a readiness probe is followed at once by the other, which its readiness allows; one without, of an older
+// chart, by a wait. A pod is one that is ready, alone and not going.
+func TestTheWalkWaitsBetweenClientPodsOnlyWhereNoProbeTells(t *testing.T) {
+	for _, probed := range []bool{true, false} {
+		c := newUpgradeCluster(t, 1)
+		c.clients, c.state = []string{"worker-a"}, upgradeState{Done: []uint32{1, 2, 3, 4}, Walking: true}
+		w := c.walk()
+		w.resume = true
+		w.rolled = func(string, string) (bool, bool) { return c.pending == 0, probed }
+		slept := 0
+		sleep, roll := w.sleep, w.roll
+		w.sleep = func(d time.Duration) { slept++; sleep(d) }
+		var waits []int
+		w.roll = func(k, app string) error {
+			waits, slept = append(waits, slept), 0
+			err := roll(k, app)
+			c.pending = 0
+			return err
+		}
+		if err := w.run(); err != nil || len(waits) != 2 || (waits[1] == 0) != probed {
+			t.Errorf("probed %v: %v, waits before each pod %v", probed, err, waits)
+		}
+	}
+	for out, want := range map[string][2]bool{
+		"True||5": {true, true}, "True||": {true, false}, "False||5": {}, "": {}, "True|2026-12-30T00:00:00Z|5": {}, "True||5\nTrue||5": {false, true}, "False||\nTrue||": {},
+	} {
+		if ready, probed := podReady(out); ready != want[0] || ready && probed != want[1] {
+			t.Errorf("%q: ready %v, probed %v", out, ready, probed)
+		}
+	}
+}

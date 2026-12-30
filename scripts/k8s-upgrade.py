@@ -126,21 +126,32 @@ def watch(path):
                 buf, p = buf[end:], ev["object"]
                 m, labels = p["metadata"], p["metadata"].get("labels", {})
                 ready = any(c["type"] == "Ready" and c["status"] == "True" for c in p.get("status", {}).get("conditions", []))
+                going = ev["type"] == "DELETED" or bool(m.get("deletionTimestamp"))
+                cs = p.get("status", {}).get("containerStatuses", [])
+                running = bool(cs) and all("running" in c.get("state", {}) for c in cs)
                 out.write(json.dumps({"t": time.time(), "name": m["name"], "app": labels.get("app.kubernetes.io/name", ""), "node": p["spec"].get("nodeName") or "",
-                                      "daemon": labels.get("rock-solid.io/node", ""), "gone": ev["type"] == "DELETED",
-                                      "up": ready and ev["type"] != "DELETED" and not m.get("deletionTimestamp")}) + "\n")
+                                      "daemon": labels.get("rock-solid.io/node", ""),
+                                      "going": going, "ready": ready and not going, "up": running and not going}) + "\n")
 
 
 CLIENTS = ("rock-solid-mounter", "rock-solid-csi-node")
 
 
 def together(events, since, killed):
-    """What is wrong in the pods' events since a time: a slot, a DaemonSet's place on a node, is down while no pod of it is up."""
-    pods, slots, down, restarts, bad = {}, set(), set(), {}, []
+    """What is wrong in the pods' events since a time: a slot, a DaemonSet's place on a node, is down while no pod of it is up,
+    its containers running. A client pod may go only while the node's other one is ready, which its probe says once that holds
+    or serves every mount."""
+    pods, slots, down, restarts, bad, ready, gone = {}, set(), set(), {}, [], {}, set()
     for e in events:
         slot = ("daemon", e["daemon"]) if e["daemon"] else (e["app"], e["node"]) if e["app"] in CLIENTS and e["node"] else None
         if not slot:
             continue
+        if e["going"] and e["name"] not in gone:
+            gone.add(e["name"])
+            other = next((app for app in CLIENTS if e["app"] in CLIENTS and app != e["app"]), None)
+            if other and e["t"] >= since and not any(up and of == (other, e["node"]) for of, up in ready.values()):
+                bad.append(f"the {e['app']} pod of {e['node']} went at {time.strftime('%T', time.gmtime(e['t']))} while its {other} pod was not ready")
+        ready[e["name"]] = (slot, e["ready"])
         pods[e["name"]] = (slot, e["up"])
         slots.add(slot)
         was, down = down, {s for s in slots if not any(up and of == s for of, up in pods.values())}
@@ -163,7 +174,7 @@ def together(events, since, killed):
 
 def selftest():
     def ev(t, name, up, app="", node="", daemon=""):
-        return {"t": t, "name": name, "up": up, "app": app, "node": node, "daemon": daemon}
+        return {"t": t, "name": name, "up": up, "ready": up, "going": not up, "app": app, "node": node, "daemon": daemon}
     m, c = CLIENTS
     start = [ev(1, "m1", True, m, "a"), ev(1, "c1", True, c, "a"), ev(1, "d1", True, daemon="1"), ev(1, "d2", True, daemon="2")]
     def roll(t, name, **k):
@@ -173,6 +184,13 @@ def selftest():
     assert "never restarted" in together(good[:-2], 5, False)[0][0]
     both = sorted(good[:-4] + roll(30, "m1", app=m, node="a") + roll(31, "c1", app=c, node="a"), key=lambda e: e["t"])
     assert any("neither" in b for b in together(both, 5, False)[0])
+    # The plugin's restart takes the mounter's readiness for a while, as it should; a mounter that goes before the new plugin is ready loses mounts.
+    unready = [{**ev(41, "m1x", True, m, "a"), "ready": False}, {**ev(41.5, "c1x", True, c, "a"), "ready": False}]
+    held = sorted(good + unready + [ev(44, "c1x", True, c, "a"), ev(45, "m1x", True, m, "a")], key=lambda e: e["t"])
+    assert together(held, 5, False)[0] == [], together(held, 5, False)
+    early = sorted(good + unready + [ev(43, "m1x", False, m, "a")], key=lambda e: e["t"])
+    early = [e for e in early if not (e["name"] == "c1x" and e["ready"])]
+    assert any("was not ready" in b for b in together(early, 5, False)[0]), together(early, 5, False)
     two = sorted(good[:4] + good[8:] + roll(10, "d1", daemon="1") + roll(11, "d2", daemon="2"), key=lambda e: e["t"])
     assert any("together" in b for b in together(two, 5, False)[0]) and together(two, 5, True)[0] == []
     assert parse("a 1\na 2\n", "a") == (2, None) and parse("a 1\na 3\n", "a")[1] and parse("a 1\n\0\0\0\n", "a")[1] and parse("a 1\na", "a") == (1, None)

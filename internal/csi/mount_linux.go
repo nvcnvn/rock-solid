@@ -21,6 +21,9 @@ func HolderRelease(sock string) func(path string) error {
 	return func(path string) error { return fuse.Release(sock, filepath.Clean(path)) }
 }
 
+// Held is each path the descriptor holder at sock keeps a mount for.
+func Held(sock string) ([]string, error) { return fuse.List(sock) }
+
 // HostFS is NodeFS on the host's mount table.
 type HostFS struct{}
 

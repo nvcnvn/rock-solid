@@ -12,7 +12,10 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"path/filepath"
+	"slices"
 	"strconv"
+	"strings"
 	"sync"
 	"syscall"
 	"time"
@@ -62,6 +65,8 @@ type child struct {
 	err    error
 	// served is set once the daemon's mount served, after which its exit starts a successor.
 	served bool
+	// held is what the daemon last wrote on its HeldFD: whether the holder keeps its mount for a successor.
+	held bool
 	// again is how long after its exit its successor starts: Again, doubled up to maxAgain for
 	// each daemon in a row that exits within maxAgain, as one that cannot adopt does.
 	again   time.Duration
@@ -74,12 +79,63 @@ const maxAgain = time.Minute
 // stopWait is how long an unstage waits for a daemon's exit on SIGTERM before it kills it.
 const stopWait = 10 * time.Second
 
-// ServeHTTP answers POST /mount with a MountRequest: 204 once the mount serves, 409 if its path
+// HeldFD names the environment variable that gives a daemon the descriptor it writes on: '1' once it serves its mount and the
+// holder has it, '0' once the holder does not.
+const HeldFD = "ROCK_SOLID_HELD_FD"
+
+// notReady is each staged mount that a restart of the holder or of its daemon may lose now, in order: its daemon has not taken
+// it over from the one before, or the holder does not have it from that daemon.
+func (m *Mounter) notReady() []string {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	var paths []string
+	for path, c := range m.children {
+		if c.served && !c.held && m.Release != nil {
+			paths = append(paths, path)
+		}
+	}
+	slices.Sort(paths)
+	return paths
+}
+
+// Unheld is each volume the state file at state names as staged whose path is not in held, the holder's keys, in order.
+func Unheld(state string, held []string) ([]string, error) {
+	b, err := os.ReadFile(state)
+	if errors.Is(err, os.ErrNotExist) {
+		return nil, nil
+	}
+	staged := map[string]uint32{}
+	if err == nil {
+		err = json.Unmarshal(b, &staged)
+	}
+	if err != nil {
+		return nil, fmt.Errorf("mounter state %s: %w", state, err)
+	}
+	var paths []string
+	for path := range staged {
+		if !slices.Contains(held, filepath.Clean(path)) {
+			paths = append(paths, path)
+		}
+	}
+	slices.Sort(paths)
+	return paths, nil
+}
+
+// ServeHTTP answers GET /ready: 204 once every staged mount's daemon serves it and the holder keeps it, else 503 naming the
+// mounts. It answers POST /mount with a MountRequest: 204 once the mount serves, 409 if its path
 // holds another volume's mount, 503 if the daemon did not mount it in time, 500 if it could not.
 func (m *Mounter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if r.Method == http.MethodGet && r.URL.Path == "/ready" {
+		if paths := m.notReady(); len(paths) > 0 {
+			http.Error(w, "not taken over by their daemons and the holder yet: "+strings.Join(paths, ", "), http.StatusServiceUnavailable)
+			return
+		}
+		w.WriteHeader(http.StatusNoContent)
+		return
+	}
 	var req MountRequest
 	if r.Method != http.MethodPost || r.URL.Path != "/mount" {
-		http.Error(w, "POST /mount only", http.StatusNotFound)
+		http.Error(w, "POST /mount or GET /ready only", http.StatusNotFound)
 		return
 	}
 	if err := json.NewDecoder(r.Body).Decode(&req); err != nil || req.Path == "" {
@@ -147,9 +203,30 @@ func (m *Mounter) start(volume uint32, path string, served bool, again time.Dura
 		m.children = map[string]*child{}
 	}
 	c := &child{volume: volume, cmd: m.Command(core.ClientNode(m.NodeName, volume), volume, path), done: make(chan struct{}), served: served, again: again, started: time.Now()}
-	if err := startDaemon(c.cmd); err != nil {
+	r, w, err := os.Pipe()
+	if err != nil {
 		return nil, err
 	}
+	c.cmd.ExtraFiles = append(c.cmd.ExtraFiles, w)
+	c.cmd.Env = append(c.cmd.Environ(), fmt.Sprintf("%s=%d", HeldFD, 2+len(c.cmd.ExtraFiles)))
+	err = startDaemon(c.cmd)
+	w.Close()
+	if err != nil {
+		r.Close()
+		return nil, err
+	}
+	go func() {
+		defer r.Close()
+		for b := []byte{0}; ; {
+			_, err := r.Read(b)
+			m.mu.Lock()
+			c.held = err == nil && b[0] == '1'
+			m.mu.Unlock()
+			if err != nil {
+				return
+			}
+		}
+	}()
 	m.children[path] = c
 	m.save()
 	go func() {
@@ -293,6 +370,24 @@ func (m *Mounter) release(path string) error {
 		return nil
 	}
 	return m.Release(path)
+}
+
+// Ready is nil once the mounter answers that every staged mount is taken over.
+func (c *MountClient) Ready(ctx context.Context) error {
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://mounter/ready", nil)
+	if err != nil {
+		return err
+	}
+	r, err := c.c.Do(req)
+	if err != nil {
+		return err
+	}
+	defer r.Body.Close()
+	if r.StatusCode == http.StatusNoContent {
+		return nil
+	}
+	msg, _ := io.ReadAll(io.LimitReader(r.Body, 4096))
+	return fmt.Errorf("mounter: %d: %s", r.StatusCode, bytes.TrimSpace(msg))
 }
 
 // MountClient asks a Mounter over its Unix socket.
