@@ -74,6 +74,7 @@ type Driver struct {
 	conns  []conn
 	lost   []int
 	frees  []core.IOBuf
+	line   line
 	// acceptFails counts the accepts failed in a row on a lasting error.
 	acceptFails int
 	ev          core.Event
@@ -119,10 +120,12 @@ type conn struct {
 	peer   int
 	dialed bool
 	dec    decoder
-	// held is set while c waits for a buffer, since heldAt: stash is what was read but not yet
+	// held is set while c waits for a buffer, since heldAt or the last write it got one for, and waits while it
+	// asks for its client's place in the line: stash is what was read but not yet
 	// decoded; the frames sent since and not yet queued are over, their heads and inline bytes,
 	// and bufs, their data; need is the run it waits for.
 	held   bool
+	waits  bool
 	heldAt core.Tick
 	stash  []byte
 	over   []byte
@@ -160,7 +163,7 @@ func (d *Driver) add(c loop.ConnID, cs conn) {
 	for len(d.conns) <= c.Slot() {
 		d.conns = append(d.conns, conn{peer: -1})
 	}
-	cs.id, cs.open, cs.dec.use = c, true, d.cfg.Use
+	cs.id, cs.open, cs.dec.use, cs.dec.line, cs.dec.conn = c, true, d.cfg.Use, &d.line, c
 	d.conns[c.Slot()] = cs
 }
 
@@ -245,8 +248,8 @@ func (d *Driver) Peers(visit func(id core.NodeID, from netip.Addr)) {
 // Read reads c's frames until none wait or c's read budget for the pass is spent: a hello names
 // its peer, and each message becomes a NetRecv. scratch is the read-ahead the decoder reads small
 // frames into. A bad frame closes c. A held c first queues its frames sent meanwhile and decodes
-// what it read before, and is held again, unread, while the pool still has no buffer for them. A dial
-// is read though its frames wait until its peer's hello, without which none of them goes out.
+// what it read before, and is held again, unread, while the pool still has no buffer for them or a
+// write's turn is another's. A dial is read though its frames wait until its peer's hello, without which none of them goes out.
 func (d *Driver) Read(c loop.ConnID, scratch []byte) {
 	pool := d.L.Context().Pool
 	cs := d.conn(c)
@@ -262,17 +265,21 @@ func (d *Driver) Read(c loop.ConnID, scratch []byte) {
 			return
 		}
 		ok, err := cs.dec.take(pool, &in, &d.f)
+		bad := err == ErrFrame || err == ErrChecksum
+		if cs.waits && (err == nil || bad) {
+			d.advance(cs)
+		}
 		switch {
-		case err == ErrFrame || err == ErrChecksum:
+		case bad || err != nil && (cs.peer < 0 || d.unheard(cs)):
 			d.fail(c, trace.CloseBadFrame)
 			return
 		case err != nil:
 			cs.need = cs.dec.need()
-			if d.hold(c, in) {
-				d.conns[c.Slot()].stash = append(stash[:0], in...)
-			} else {
+			if cs.dec.write && !d.queueUp(c) || !d.hold(c, in) {
 				d.fail(c, trace.CloseNoBuffer)
+				return
 			}
+			cs.stash = append(stash[:0], in...)
 			return
 		case ok:
 			unheard := d.unheard(cs)
@@ -431,8 +438,9 @@ func (d *Driver) closed(c loop.ConnID, deliver bool, why trace.Close, errno unix
 	d.lose(i)
 }
 
-// drop forgets cs, its partial frame and the frames it holds.
+// drop forgets cs, its partial frame and the frames it holds; its client keeps its place in the line for goneFor.
 func (d *Driver) drop(cs *conn) {
+	d.stopAsking(cs)
 	pool := d.L.Context().Pool
 	cs.dec.reset(pool)
 	for _, h := range cs.bufs {
@@ -796,6 +804,7 @@ func (d *Driver) refuse(c loop.ConnID, why trace.Close) bool {
 // their handlers defer wait for the next pass.
 func (d *Driver) Flush() bool {
 	d.free()
+	d.line.expire(d.L.Context().Now)
 	n := len(d.lost)
 	for k := range n {
 		i := d.lost[k]
