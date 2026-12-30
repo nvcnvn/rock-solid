@@ -11,6 +11,7 @@ The documentation, with search: **https://nvcnvn.github.io/rock-solid/**
 [![suite-ltp](https://github.com/nvcnvn/rock-solid/actions/workflows/suite-ltp.yml/badge.svg?branch=main)](https://github.com/nvcnvn/rock-solid/actions/workflows/suite-ltp.yml?query=branch%3Amain)
 [![suite-stress-ng](https://github.com/nvcnvn/rock-solid/actions/workflows/suite-stress-ng.yml/badge.svg?branch=main)](https://github.com/nvcnvn/rock-solid/actions/workflows/suite-stress-ng.yml?query=branch%3Amain)
 [![suite-jepsen-local-fs](https://github.com/nvcnvn/rock-solid/actions/workflows/suite-jepsen-local-fs.yml/badge.svg?branch=main)](https://github.com/nvcnvn/rock-solid/actions/workflows/suite-jepsen-local-fs.yml?query=branch%3Amain)
+[![suite-jepsen](https://github.com/nvcnvn/rock-solid/actions/workflows/suite-jepsen.yml/badge.svg?branch=main)](https://github.com/nvcnvn/rock-solid/actions/workflows/suite-jepsen.yml?query=branch%3Amain)
 
 The last runs on `main` of public file-system test suites; [the test suites page](docs/suites.md) says what each one is, what is left out and how to run it.
 
