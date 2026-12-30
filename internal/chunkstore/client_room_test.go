@@ -2,6 +2,7 @@ package chunkstore
 
 import (
 	"bytes"
+	"slices"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -88,6 +89,63 @@ func TestAClientHasNoMoreWritesOnTheirWayToANodeThanItsLinkHasRoomFor(t *testing
 	h.event(core.Event{Kind: core.EvPeerLost, Peer: core.NodeID{}})
 	h.at(h.ctx.Now + ResendAfter)
 	drain("after the link broke")
+}
+
+// After a break the reads go again at once and one write behind them, however long it waits at the node: what is behind a second
+// is lost at each turn of a node whose clients wait in line. The rest go once the node answers the probe behind that write, which
+// itself may never be answered, as one to a stopped PG is not.
+func TestAfterABreakOneWriteGoesUntilItArrived(t *testing.T) {
+	h := newTClient(t, rtable(1, 2))
+	for i := range uint64(3) {
+		h.write(i+1, i<<20, []byte("w"))
+	}
+	if err := h.c.Read(&h.ctx, 9, testFile, 0, core.BlockSize, &h.out); err != nil {
+		t.Fatal(err)
+	}
+	h.take()
+	h.sent = nil
+	h.event(core.Event{Kind: core.EvPeerLost, Peer: core.NodeID{}})
+	h.at(h.ctx.Now + ResendAfter)
+	var kinds []Kind
+	for _, a := range h.sent {
+		kinds = append(kinds, Kind(a.Msg.Body[1]))
+	}
+	if want := []Kind{KindHello, KindRead, KindWrite, KindRead}; !slices.Equal(kinds, want) {
+		t.Fatalf("after the break went %v, want %v: a hello, the read, a write and a probe", kinds, want)
+	}
+	ps := h.probes()
+	_, first := h.sentBytes()
+	for end := h.ctx.Now + 2*ClientResendAfter; h.ctx.Now < end; {
+		h.at(h.ctx.Now + ClientRetryAfter)
+		ps = append(ps, h.probes()...)
+		if _, ids := h.sentBytes(); len(ids) != 0 {
+			t.Fatalf("writes %d went before write %d arrived", ids, first)
+		}
+	}
+	h.answer(ps[0], readRefused())
+	if _, ids := h.sentBytes(); !slices.Contains(ids, 2) || !slices.Contains(ids, 3) {
+		t.Fatalf("writes %d went once write %d arrived, want 2 and 3 among them", ids, first)
+	}
+}
+
+// The answer to a write first sent since the break shows that it arrived, like a probe's.
+func TestTheFirstAnswerToAWriteAfterABreakLetsTheRestGo(t *testing.T) {
+	h := newTClient(t, rtable(1, 2))
+	h.write(1, 0, []byte("w"))
+	_, as := h.updates()
+	h.answer(as[0], Response{Kind: KindReply, Version: MakeVersion(1, 1)})
+	h.event(core.Event{Kind: core.EvPeerLost, Peer: core.NodeID{}})
+	for i := range uint64(3) {
+		h.write(i+2, i<<20, []byte("w"))
+	}
+	us, as := h.updates()
+	if len(us) != 1 {
+		t.Fatalf("%d writes went on the new connection, want 1", len(us))
+	}
+	h.answer(as[0], Response{Kind: KindReply, Version: MakeVersion(1, 1)})
+	if us, _ := h.updates(); len(us) != 2 {
+		t.Fatalf("%d writes went once the first was answered, want 2", len(us))
+	}
 }
 
 // A probe that is lost in the node, as one is that comes before its disk runs, goes again.

@@ -553,7 +553,9 @@ func (c *Client) OnEvent(ctx *core.Context, ev *core.Event, out *ClientOutput) {
 	case core.EvNetRecv:
 		c.recv(ctx, ev, out)
 	case core.EvPeerLost:
-		c.links = slices.DeleteFunc(c.links, func(l clientLink) bool { return l.peer == ev.Peer })
+		if l := c.linkTo(ev.Peer); l != nil {
+			*l = clientLink{peer: l.peer, linkSends: linkSends{room: c.room}, lost: true, one: true}
+		}
 		for _, slots := range [][]int32{c.writes, c.untaken, c.reads} {
 			for _, s := range slots {
 				op, again := &c.ops[s], ctx.Now+ResendAfter
@@ -596,8 +598,8 @@ func (c *Client) recv(ctx *core.Context, ev *core.Event, out *ClientOutput) {
 	// ponytail: a linear scan per answer, fine while a client keeps a few dozen requests in flight;
 	// a map from ID if it keeps thousands.
 	i := slices.IndexFunc(*slots, func(s int32) bool { return c.ops[s].id == rp.ID })
-	if l := c.linkTo(ev.Peer); l != nil && (i < 0 || !c.ops[(*slots)[i]].again) {
-		l.arrived(rp.ID, i < 0)
+	if l := c.linkTo(ev.Peer); l != nil && (i < 0 || !c.ops[(*slots)[i]].again) && l.arrived(rp.ID, i < 0) {
+		l.one = false
 	}
 	if i < 0 {
 		freeBuf(ctx, ev.Msg.Buf)
@@ -716,7 +718,7 @@ func (c *Client) pump(ctx *core.Context, out *ClientOutput) {
 			next = op.at
 		}
 	}
-	for _, slots := range [][]int32{c.writes, c.reads} {
+	for _, slots := range [][]int32{c.reads, c.writes} {
 		for _, s := range slots {
 			op := &c.ops[s]
 			if op.wait > c.table.Epoch {
@@ -793,8 +795,11 @@ func (c *Client) send(ctx *core.Context, op *clientOp, out *ClientOutput) sendRe
 		return sendHeld
 	}
 	if l == nil {
-		c.links = append(c.links, clientLink{peer: to, linkSends: linkSends{room: c.room}})
+		c.links = append(c.links, clientLink{peer: to, linkSends: linkSends{room: c.room}, lost: true})
 		l = &c.links[len(c.links)-1]
+	}
+	if l.lost {
+		l.lost = false
 		c.frame = AppendHello(c.frame[:0], &Hello{ID: c.readID(), Session: c.cfg.Session, Incarnation: c.cfg.Incarnation})
 		c.emit(to, core.NoBuf, out)
 	}

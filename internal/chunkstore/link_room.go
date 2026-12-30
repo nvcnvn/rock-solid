@@ -39,7 +39,8 @@ func (l *linkSends) add(id core.RequestID, n int) {
 }
 
 // arrived takes the answer to send id, a probe or not: a connection keeps order, so what went before id has arrived too.
-func (l *linkSends) arrived(id core.RequestID, probe bool) {
+// It reports whether id was on its way.
+func (l *linkSends) arrived(id core.RequestID, probe bool) bool {
 	i := slices.IndexFunc(l.sends[l.head:], func(s linkSend) bool { return s.id == id && (s.n == 0) == probe })
 	for _, s := range l.sends[l.head : l.head+i+1] {
 		l.bytes -= s.n
@@ -47,6 +48,7 @@ func (l *linkSends) arrived(id core.RequestID, probe bool) {
 	if l.head += i + 1; l.head == len(l.sends) {
 		l.sends, l.head = l.sends[:0], 0
 	}
+	return i >= 0
 }
 
 func (l *linkSends) probing() bool {

@@ -189,6 +189,10 @@ func TestAClientSaysHelloOnEveryConnection(t *testing.T) {
 	if n := hellos(); n != 1 || Kind(h.sent[0].Msg.Body[1]) != KindHello {
 		t.Fatalf("%d hellos after the connection was lost", n)
 	}
+	ps := h.probes()
+	more, _ = h.updates()
+	us = append(us, more...)
+	h.answer(ps[0], readRefused())
 	more, _ = h.updates()
 	us = append(us, more...)
 	if len(us) != 4 {
