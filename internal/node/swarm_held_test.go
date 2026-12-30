@@ -13,7 +13,8 @@ import (
 
 // overdue reports whether a process still at its job had callsWithin to end it, from from or, if later, from when its
 // file's PG last served no call for a disk the leader holds down by design (heldDown). Placement refills that disk's
-// member degraded_refill_after from its mark, so the wait ends.
+// member degraded_refill_after from its mark, so the wait ends. So does a call on a chunk whose one source is a failed disk
+// that waits out its minute (waitsNormal).
 func (w *swarmRun) overdue(from core.Tick) bool {
 	l, now := w.nodesRun.leader(), w.s.Time()
 	for _, m := range w.mounts {
@@ -32,7 +33,7 @@ func (w *swarmRun) overdue(from core.Tick) bool {
 	return false
 }
 
-// heldStopped reports whether c holds a disk down of a PG that serves no call, the PG of p's file, which is one chunk.
+// heldStopped reports whether c holds a disk down of a PG that serves no call, the PG of p's file, which is one chunk, or down as failed while it alone can serve that chunk.
 func (w *swarmRun) heldStopped(c *meta.Control, p *swarmProc) bool {
 	ino, ok := w.inos[p.fileName()]
 	if !ok {
@@ -40,15 +41,16 @@ func (w *swarmRun) heldStopped(c *meta.Control, p *swarmProc) bool {
 	}
 	pt := c.Table().Pools[0]
 	pg := core.PGID{Pool: runPool, Index: core.PGIndexOf(core.ChunkID{Volume: 1, Inode: core.InodeID(ino)}.Hash(), uint32(len(pt.PGs)))}
-	held, up := false, 0
+	held, failed, up := false, false, 0
+	now := w.s.Node(uint32(w.nodesRun.leader()) + firstVoter).Clock().Read(w.s.Time()).Boot
 	for _, m := range pt.PGs[pg.Index].Members {
-		held = held || heldDown(c.Detector(), m.Disk)
+		held, failed = held || heldDown(c.Detector(), m.Disk), failed || waitsNormal(c.Detector(), m.Disk, now)
 		if m.Mark != chunkstore.MarkDown {
 			up++
 		}
 	}
 	ld := c.Lead(pg)
-	return held && (up < int(pt.MinLive) || ld == nil || !ld.Active)
+	return held && (up < int(pt.MinLive) || ld == nil || !ld.Active) || failed && w.unfoundIn(ino, 0)
 }
 
 // meets514 reports whether a process still at its job waits as issue #514 has it: its file's PG serves with a chunk unfound while the leader

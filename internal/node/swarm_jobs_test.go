@@ -41,10 +41,12 @@ const handWithin core.Tick = 500
 // swarmProc is a process of a swarm run, doing one job for its life: next makes its next call, step
 // says where in the job it is.
 type swarmProc struct {
-	w         *swarmRun
-	m         *swarmMount
-	p         *sim.Process
-	client    uint32
+	w      *swarmRun
+	m      *swarmMount
+	p      *sim.Process
+	client uint32
+	// unfound is one more than the last call during which unfoundDown held.
+	unfound   int
 	slot, job int
 	rng       *core.Rand
 	wake      core.Tick
@@ -172,7 +174,7 @@ func (p *swarmProc) took(i int) bool {
 		}
 		held := (kind == sim.FileRead || kind == sim.FileFsync) && p.m.lossHeld(op.Input[0]>>8, op)
 		p.reports = held && kind == sim.FileRead
-		if !p.m.left(from) && (names || p.m.lostAt[op.Input[0]>>8] < from) && !held && !p.m.refuses(op) {
+		if !p.m.left(from) && (names || p.m.lostAt[op.Input[0]>>8] < from) && !held && !p.m.refuses(op) && p.unfound != i+1 && !p.m.dropsAttrs(op, p.p.AttrErrno, p.p.AttrDropped) {
 			p.w.fail(fmt.Errorf("client %d on mount %d: %s fails EIO, its mount in one session, no write of the file lost since %d and no process relying on a lock of a session before", p.client, p.m.k, swarmCall(op), from))
 			return false
 		}

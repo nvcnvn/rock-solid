@@ -15,7 +15,9 @@ var swarmOpen = flag.Bool("swarm.open", false, "run the swarm run with the ingre
 var openBugs = []struct {
 	issue int
 	out   string
-}{}
+}{
+	{635, "clean_free below 0, with which a full log's cleaner stops for good: 1 is drawn in its place"},
+}
 
 func openBugsString() string {
 	if *swarmOpen {

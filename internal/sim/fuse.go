@@ -421,6 +421,8 @@ type Process struct {
 	// attribute request's.
 	Data             []byte
 	Errno, AttrErrno int32
+	// AttrDropped is whether the file's attributes changed or were dropped while that attribute request was out, so that its answer would have been discarded.
+	AttrDropped bool
 
 	rbase              int64
 	pos, end           int64
@@ -660,7 +662,7 @@ func (p *Process) updateAttributes(fh bool, then func()) {
 			valid, nsec, a, err := fuseproto.DecodeAttrOut(body)
 			switch {
 			case errno != 0:
-				p.AttrErrno = errno
+				p.AttrErrno, p.AttrDropped = errno, in.attrVersion > version
 				p.finishRead(errno)
 				return nil
 			case err != nil:

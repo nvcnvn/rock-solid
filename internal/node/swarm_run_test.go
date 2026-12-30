@@ -17,6 +17,7 @@ const (
 	invSwarmCalls   = "each call of a process succeeds, or fails EIO once its mount left its session or a daemon died with a write of its file, a change also while a process of the mount relies on a lock of a session it left, a read or an fsync also through a handle opened since while no fsync reported that loss to it, and what it reads and finds is what the calls before it made"
 	invSwarmNames   = "the calls on each name fit one order"
 	invSwarmDecided = "each PG a primary has active was decided by that interval's peering on every up member's disk"
+	invSwarmRejoins = "once the faults are over every disk rejoins within slow_disk_window, unless flap damping or its flickers hold it down"
 	invSwarmKernel  = "each mount's kernel takes every reply"
 )
 
@@ -58,13 +59,17 @@ type swarmRun struct {
 	err               error
 	// acked is each version a device answered a mount's chunk write OK with.
 	acked map[chunkstore.ChunkVersion]bool
+	// mountOf is each client's mount, also once its kernel is gone.
+	mountOf map[uint32]*swarmMount
 	// activeIn is the newest interval checkDecided saw each disk lead each PG active in, checkAt when it next looks.
 	activeIn   map[[2]uint32]uint32
 	checkAt    core.Tick
 	decidedErr error
 	// begun is when the faults began, next the plan's next fault, dueAt when an aimed one comes.
-	begun  core.Tick
-	next   int
+	begun core.Tick
+	next  int
+	// bad are the disks with a fault, each until when.
+	bad    []*badDisk
 	dueAt  core.Tick
 	lastAt core.Tick
 	lastK  int
@@ -88,8 +93,16 @@ type swarmCounts struct {
 }
 
 func newSwarmRun(t testing.TB, seed uint64, d swarmDraw, plant func(w *swarmRun)) *swarmRun {
-	w := &swarmRun{purgeRun: newPurgeRunOf(t, seed, purgePlants{}, d.disk), seed: seed, draw: d, lastK: -1, acked: map[chunkstore.ChunkVersion]bool{}, inos: map[string]uint64{}, activeIn: map[[2]uint32]uint32{}, swarmCounts: swarmCounts{skipped: map[int]int{}}}
+	if d.devs != nil {
+		was := devicesOn
+		devicesOn = d.devs
+		t.Cleanup(func() { devicesOn = was })
+	}
+	w := &swarmRun{purgeRun: newPurgeRunOf(t, seed, purgePlants{}, d.disk), seed: seed, draw: d, lastK: -1, acked: map[chunkstore.ChunkVersion]bool{}, mountOf: map[uint32]*swarmMount{}, inos: map[string]uint64{}, activeIn: map[[2]uint32]uint32{}, swarmCounts: swarmCounts{skipped: map[int]int{}}}
 	w.slowDown = true
+	for _, issue := range d.skipped {
+		w.skipped[issue]++
+	}
 	w.planted = func() {
 		if plant != nil {
 			plant(w)
@@ -132,6 +145,7 @@ func (w *swarmRun) newProcs(m *swarmMount) []*swarmProc {
 		} else if p.job != jobLog {
 			p.pace = max(p.pace, swarmPaces[1])
 		}
+		w.mountOf[p.client] = m
 		w.clients++
 		ps = append(ps, p)
 	}
@@ -234,6 +248,35 @@ func (w *swarmRun) inactive() error {
 	return nil
 }
 
+// active waits for every PG to be active: a failed disk whose minute of normal heartbeats ends once the run settled rejoins, and its PGs peer again.
+func (w *swarmRun) active() error {
+	w.until(callsWithin, func() bool { return w.inactive() == nil })
+	return w.inactive()
+}
+
+// downDisk is the first disk the leader has down, but for one it holds down by design (heldDown).
+func (w *swarmRun) downDisk() error {
+	l := w.nodesRun.leader()
+	if l < 0 {
+		return fmt.Errorf("at %d no voter leads", w.s.Time())
+	}
+	c := w.vs[l].h.Control()
+	for _, d := range c.Disks() {
+		if !d.Up && !heldDown(c.Detector(), d.ID) {
+			st, down := c.Detector().Down(d.ID)
+			return fmt.Errorf("at %d disk %d is still down, its faults long over: %+v, by the detector %t: %+v", w.s.Time(), d.ID, d, down, st)
+		}
+	}
+	return nil
+}
+
+// rejoined waits for every disk to be up, slow_disk_window and two heartbeats at most, as the run is quiet by now. waitsNormal takes the minute's start
+// from the detector, so a detector that moves that start on passes it.
+func (w *swarmRun) rejoined() error {
+	w.until(chunkstore.SlowDiskWindow+2*Interval, func() bool { return w.downDisk() == nil })
+	return w.downDisk()
+}
+
 // run plays the seed's run and checks every invariant again at its end: what comes once the run settled can break one too.
 func (w *swarmRun) run() error {
 	err := w.play()
@@ -253,7 +296,8 @@ func (w *swarmRun) play() error {
 	}
 	w.started, w.begun = true, w.s.Time()
 	failed := func() bool { return w.err != nil }
-	w.until(swarmFor, func() bool { w.strike(); return failed() })
+	w.until(swarmFor, func() bool { w.mend(false); w.strike(); return failed() })
+	w.until(swarmQuiet, func() bool { return failed() || w.mend(true) })
 	for i := range w.cuts {
 		w.cuts[i].healAt = 0
 	}
@@ -274,13 +318,16 @@ func (w *swarmRun) play() error {
 		return fmt.Errorf("%s: %w", invWbHeld, err)
 	}
 	// One that fails may leave its process with a file open.
-	for _, check := range []func() error{w.inactive, w.probe, w.closeToOpen, w.readSynced, w.readCut} {
+	for _, check := range []func() error{w.active, w.probe, w.closeToOpen, w.readSynced, w.readCut} {
 		if err := check(); err != nil {
 			return err
 		}
 	}
 	if !w.until(purgeWithin, w.purged) {
 		return fmt.Errorf("at %d a purge entry is left", w.s.Time())
+	}
+	if err := w.rejoined(); err != nil {
+		return fmt.Errorf("%s: %w", invSwarmRejoins, err)
 	}
 	placed, err := w.namesChecked()
 	w.names = placed

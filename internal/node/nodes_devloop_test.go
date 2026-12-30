@@ -39,6 +39,14 @@ type devMachine struct {
 	tabled bool
 }
 
+// blocksOf is the size of node id's k-th disk.
+func (d *runDisk) blocksOf(id uint32, k int) uint64 {
+	if i := id - firstStore; int(i) < len(d.blocks) && k < len(d.blocks[i]) && d.blocks[i][k] != 0 {
+		return d.blocks[i][k]
+	}
+	return runBlocks
+}
+
 // startDevice starts the loop of the node's k-th device on its k-th disk.
 func (sr *storeRep) startDevice(n *sim.Node, k int) *devMachine {
 	dm := &devMachine{sr: sr}
@@ -47,7 +55,11 @@ func (sr *storeRep) startDevice(n *sim.Node, k int) *devMachine {
 	if d := sr.r.disk; d.replay != 0 {
 		store.Log.MaxReplayBytes, store.Log.CompactionStepBytes = d.replay, d.replay
 	}
-	dm.dl = DeviceLoop{Cfg: DeviceConfig{Device: uint64(sr.id)<<8 | uint64(k), Blocks: runBlocks, Class: "ssd", Loop: uint32(k) + 1, Store: store,
+	if d := sr.r.disk; d.step != 0 {
+		store.Log.CompactionStepBytes = d.step
+	}
+	store.CleanFree = sr.r.disk.cleanFree
+	dm.dl = DeviceLoop{Cfg: DeviceConfig{Device: uint64(sr.id)<<8 | uint64(k), Blocks: sr.r.disk.blocksOf(sr.id, k), Class: "ssd", Loop: uint32(k) + 1, Store: store,
 		Seed: n.Fork().Uint64(), Group: runGroup, Ctl: sr.ctls[0]}, plants: sr.r.plants}
 	dm.dl.Cfg.Meta.Shard.Tree = lsm.Config{MaxPiece: 32 << 10, StepBytes: int(store.Log.CompactionStepBytes), Pages: &dm.pages}
 	dm.dl.Cfg.Meta.Shard.Release = sr.r.disk.up.release(sr.id, 0)
@@ -58,7 +70,8 @@ func (sr *storeRep) startDevice(n *sim.Node, k int) *devMachine {
 	}
 	id := n.Start(sim.MachineFunc(dm.bridge), nil)
 	dm.dl.Cfg.Unread = func(peer core.NodeID) bool { return sr.r.s.Unread(id, peer) }
-	dm.l = loop.New(loop.Config{Node: sr.id, ID: uint16(id.Loop), Pool: n.Pool()}, dm.k, dm, dm)
+	// The network comes through the inbox here, unlike the driver's sockets: a node that stood still gets all it was sent at once.
+	dm.l = loop.New(loop.Config{Node: sr.id, ID: uint16(id.Loop), Pool: n.Pool(), InboxSize: 1 << 13}, dm.k, dm, dm)
 	if err := dm.l.AttachDisk(dm.disk); err != nil {
 		sr.r.t.Fatal(err)
 	}
@@ -110,10 +123,29 @@ func (dm *devMachine) OnEvent(ctx *core.Context, ev *core.Event, acts []core.Act
 		dm.mail = dm.mail[1:]
 		f(ctx)
 	}
+	if ev.Kind == core.EvPeerLost {
+		dm.sr.r.s.DetachPeer(core.NodeID{Node: dm.sr.id, Loop: dm.dl.Cfg.Loop}, ev.Peer)
+		dm.detachSends(ctx, ev.Peer)
+	}
 	if ev.Kind != core.EvTimer || ev.Timer != mailTimer {
 		dm.dl.OnEvent(ctx, ev)
 	}
 	return dm.done(ctx, acts)
+}
+
+// detachSends gives each send to peer this pass has not handed the network yet a buffer of its own, as DetachPeer does those it has.
+func (dm *devMachine) detachSends(ctx *core.Context, peer core.NodeID) {
+	for i := range dm.sends {
+		a := &dm.sends[i]
+		if a.Kind != core.ActNetSend || a.Peer != peer || a.Reply || a.Msg.Buf == core.NoBuf {
+			continue
+		}
+		data := ctx.Pool.Bytes(a.Msg.Buf)
+		if b, err := ctx.Pool.Alloc(len(data)); err == nil {
+			copy(ctx.Pool.Bytes(b), data)
+			a.Msg.Buf, a.Reply = b, true
+		}
+	}
 }
 
 func (dm *devMachine) OnLog(ctx *core.Context, _ *loop.Log, ev *disklog.Event, acts []core.Action) []core.Action {
@@ -229,6 +261,11 @@ type runDisk struct {
 	replicas   int
 	writeLimit uint8
 	replay     uint64
+	// step is the most output a merge installs at once, 0 for replay, and cleanFree the store's CleanFree.
+	step      uint64
+	cleanFree int
+	// blocks is the size of each storage disk, by node and device, 0 for runBlocks.
+	blocks     [3][2]uint64
 	checkEvery core.Tick
 	// unmounted has no storage node start a client session.
 	unmounted bool

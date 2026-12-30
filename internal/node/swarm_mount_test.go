@@ -3,6 +3,7 @@ package node
 import (
 	"fmt"
 	"slices"
+	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -42,7 +43,11 @@ type swarmMount struct {
 	// still runs, and leaves each time the mount left a session or its lease ran out.
 	session  uint64
 	leaseEnd core.Tick
-	leaves   []core.Tick
+	// leaseReal is leaseEnd in the run's time, which passes while a stopped node's clock stands.
+	leaseReal core.Tick
+	leaves    []core.Tick
+	// woke is each time the mount's node resumed from a stop.
+	woke []core.Tick
 	// took is each time the mount took a session after one it left, whose locks its processes may still rely on.
 	took []core.Tick
 	// adoptions counts the starts that adopted the mount, and lapsed those of them that took a new
@@ -62,9 +67,14 @@ type swarmMount struct {
 	rp      chunkstore.Response
 }
 
-// sent notes the losses the mount holds and the chunk writes of its output.
+// sent notes the losses the mount holds, the reads that meet an unfound chunk and the chunk writes of its output.
 func (m *swarmMount) sent(c *core.Context) {
 	m.see(m.g, m.w.s.Time())
+	for _, p := range m.procs {
+		if p.op >= 0 && p.p.Busy() && m.w.unfoundDown(m.w.hist.Ops()[p.op]) {
+			p.unfound = p.op + 1
+		}
+	}
 	for i := range m.out.Actions {
 		a := &m.out.Actions[i]
 		if a.Kind != core.ActNetSend || a.Msg.Group() {
@@ -191,18 +201,35 @@ func (m *swarmMount) noteSession(ctx *core.Context, id uint64, left core.Tick) {
 		m.session = id
 	}
 	if left > 0 {
-		m.leaseEnd, m.resumed = ctx.Now+left/4*3, false
+		m.leaseEnd, m.leaseReal, m.resumed = ctx.Now+left/4*3, m.w.s.Time()+left/4*3, false
 	}
 }
 
 // relies reports whether the mount held its session, its lease running, from from until now.
 func (m *swarmMount) relies(from core.Tick) bool {
-	return !m.left(from) && m.w.s.Node(m.node).Clock().Read(m.w.s.Time()).Boot < m.leaseEnd
+	now := m.w.s.Time()
+	return !m.left(from) && m.w.s.Node(m.node).Clock().Read(now).Boot < m.leaseEnd
 }
 
-// left reports whether the mount left a session or its lease ran out since from.
+// left reports whether the mount left a session or its lease ran out since from. A node that stands still or whose daemon is
+// down says so only once it goes on, and its clock may stand too, so there the run's time counts the lease.
 func (m *swarmMount) left(from core.Tick) bool {
+	if (m.resumed || m.leaseEnd != 0 && !m.w.awake(m.node)) && m.w.s.Time() >= m.leaseReal {
+		return true
+	}
 	return len(m.leaves) > 0 && m.leaves[len(m.leaves)-1] >= from
+}
+
+// Resumed notes the resume of the mount's node from a stop.
+func (m *swarmMount) Resumed(ctx *core.Context, acts []core.Action) []core.Action {
+	m.woke = append(m.woke, m.w.s.Time())
+	return m.simMount.Resumed(ctx, acts)
+}
+
+// dropsAttrs reports whether op is a read whose attribute request failed errno EIO as its node resumed from a stop meanwhile: the mount
+// drops the kernel's attributes then, as dropped says of this file's, and an older request's answer would have the kernel read on with old pages (Mount.Resumed).
+func (m *swarmMount) dropsAttrs(op sim.Op, errno int32, dropped bool) bool {
+	return dropped && op.Input[0]&0xff == sim.FileRead && errno == int32(fsclient.EIO) && slices.ContainsFunc(m.woke, func(t core.Tick) bool { return t >= op.Invoke && t <= op.Complete })
 }
 
 // refuses reports whether op, a change, ran while a process of the mount relied on a lock it asked for under a session the
@@ -233,6 +260,73 @@ func (m *swarmMount) refuses(op sim.Op) bool {
 	return false
 }
 
+// unfoundDown reports whether read op touches a chunk its primary left unfound at a version no up member can serve, while a
+// member is down: the copy on that disk may be newer and acknowledged, so the read fails EIO until it is back. A version
+// acknowledged and lost fails the run at its end.
+func (w *swarmRun) unfoundDown(op sim.Op) bool {
+	if op.Input[0]&0xff != sim.FileRead {
+		return false
+	}
+	for at := op.Input[1] / core.ChunkSize; at <= (op.Input[1]+max(op.Input[2], 1)-1)/core.ChunkSize; at++ {
+		if w.unfoundIn(op.Input[0]>>8, at) {
+			return true
+		}
+	}
+	return false
+}
+
+// unfoundIn is unfoundDown of chunk at of file ino, by the primary's own table, as no voter may lead.
+func (w *swarmRun) unfoundIn(ino, at uint64) bool {
+	c := core.ChunkID{Volume: 1, Inode: core.InodeID(ino), Index: uint32(at)}
+	disks := map[uint32]*Device{}
+	for _, sr := range w.ns {
+		for _, dm := range sr.dms {
+			if d := dm.dl.D; d != nil && d.Replica() != nil {
+				disks[d.Replica().Disk()] = d
+			}
+		}
+	}
+	for _, sr := range w.ns {
+		for _, dm := range sr.dms {
+			d := dm.dl.D
+			if d == nil || d.Replica() == nil || len(d.Replica().Table().Pools) == 0 {
+				continue
+			}
+			pgs := d.Replica().Table().Pools[0].PGs
+			pg := core.PGID{Pool: runPool, Index: core.PGIndexOf(c.Hash(), uint32(len(pgs)))}
+			for _, k := range d.Replica().UnfoundKept(pg, nil) {
+				if k.Chunk != c || w.ackedAbove(k) {
+					continue
+				}
+				down, source := false, false
+				for _, m := range pgs[pg.Index].Members {
+					if m.Mark == chunkstore.MarkDown {
+						down = true
+					} else if o := disks[m.Disk]; o != nil {
+						whole := o.Store().Whole(runPool, c)
+						ch, _ := o.Store().Index().Chunk(runPool, c)
+						source = source || whole == k.Version || whole > k.Version && (ch.ListedIn == 0 || ch.Listed != k.Version)
+					}
+				}
+				if down && !source {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+// ackedAbove reports whether a write above version k of its chunk was acknowledged.
+func (w *swarmRun) ackedAbove(k chunkstore.ChunkVersion) bool {
+	for a := range w.acked {
+		if a.Chunk == k.Chunk && a.Version > k.Version {
+			return true
+		}
+	}
+	return false
+}
+
 // calling reports whether a process of the mount waits for a call.
 func (m *swarmMount) calling() bool {
 	for _, p := range m.procs {
@@ -241,4 +335,28 @@ func (m *swarmMount) calling() bool {
 		}
 	}
 	return false
+}
+
+// A read may fail EIO for its attribute request only if its node resumed from a stop during it.
+func TestAReadFailsForItsAttributesOnlyOverAResume(t *testing.T) {
+	m := &swarmMount{woke: []core.Tick{300}}
+	for _, c := range []struct {
+		name     string
+		kind     uint64
+		from, to core.Tick
+		errno    int32
+		dropped  bool
+		ok       bool
+	}{
+		{"over the resume", sim.FileRead, 100, 500, int32(fsclient.EIO), true, true},
+		{"its file's attributes kept", sim.FileRead, 100, 500, int32(fsclient.EIO), false, false},
+		{"its attributes came", sim.FileRead, 100, 500, 0, true, false},
+		{"begun after it", sim.FileRead, 310, 500, int32(fsclient.EIO), true, false},
+		{"ended before it", sim.FileRead, 100, 290, int32(fsclient.EIO), true, false},
+		{"a write", sim.FileWrite, 100, 500, int32(fsclient.EIO), true, false},
+	} {
+		if got := m.dropsAttrs(sim.Op{Invoke: c.from, Complete: c.to, Input: [sim.OpWords]uint64{c.kind}}, c.errno, c.dropped); got != c.ok {
+			t.Errorf("%s: excused %t", c.name, got)
+		}
+	}
 }

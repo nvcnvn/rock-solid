@@ -23,10 +23,14 @@ const (
 // swarmDraw is what a seed draws before its run starts: the faults and jobs that are on, each with
 // chance 1/2, each process's job, the cluster's and the mounts' settings and the plan.
 type swarmDraw struct {
-	faults [swarmFaults]bool
-	jobs   [swarmMounts * swarmProcs]int
-	every  core.Tick
-	disk   runDisk
+	// skipped are the open bugs whose ingredient the draw left out.
+	skipped []int
+	faults  [swarmFaults]bool
+	jobs    [swarmMounts * swarmProcs]int
+	every   core.Tick
+	disk    runDisk
+	// devs is how many disks each storage node has.
+	devs []int
 	// writeBack is what each mount may buffer, 0 for none.
 	writeBack int
 	plan      []fault
@@ -35,6 +39,12 @@ type swarmDraw struct {
 // swarmJitters are how late a message may be in a run: with none, calls that take the same steps keep in step,
 // and one node's calls seldom overtake each other.
 var swarmJitters = [...]core.Tick{0, 500, 5_000}
+
+// swarmDevs are the disks a run's three storage nodes may have, and swarmBlocks a disk's size, runBlocks being the least a log scaled to its disk fits.
+var (
+	swarmDevs   = [...][]int{{1, 2, 1}, {1, 1, 1}, {2, 2, 2}}
+	swarmBlocks = [...]uint64{runBlocks, 2 * runBlocks, 8 * runBlocks}
+)
 
 // swarmSlow are the messages a run has come late, past the calls another connection carries meanwhile.
 var swarmSlow = [...]slowNet{{}, {in: 8, by: 10_000}, {in: 8, by: 50_000}}
@@ -50,6 +60,16 @@ func drawSwarm(seed uint64) swarmDraw {
 	d.disk = runDisk{replicas: 2 + int(rng.Below(2)), writeLimit: []uint8{0, 15}[rng.Below(2)], replay: []uint64{0, 4 << 20}[rng.Below(2)]}
 	d.disk.jitter = swarmJitters[rng.Below(uint64(len(swarmJitters)))]
 	d.disk.slow = swarmSlow[rng.Below(uint64(len(swarmSlow)))]
+	d.devs = swarmDevs[rng.Below(uint64(len(swarmDevs)))]
+	d.disk.step = []uint64{0, 1 << 20, 16 << 20}[rng.Below(3)]
+	if d.disk.cleanFree = []int{0, -1, 2}[rng.Below(3)]; d.disk.cleanFree < 0 && !*swarmOpen {
+		d.disk.cleanFree, d.skipped = 1, append(d.skipped, 635)
+	}
+	for i := range d.disk.blocks {
+		for k := range d.disk.blocks[i] {
+			d.disk.blocks[i][k] = swarmBlocks[rng.Below(uint64(len(swarmBlocks)))]
+		}
+	}
 	if rng.Chance(3, 4) {
 		d.writeBack = swarmWriteBack
 	}
@@ -114,7 +134,7 @@ func (d *swarmDraw) String() string {
 			b.WriteString(" " + faultNames[k] + ",")
 		}
 	}
-	fmt.Fprintf(&b, " one every %d s; %d copies, write_limit %d, replay window %d, write-back %d, messages up to %d us late, slow %+v; jobs:", d.every/1_000_000, d.disk.replicas, d.disk.writeLimit, d.disk.replay, d.writeBack, d.disk.jitter, d.disk.slow)
+	fmt.Fprintf(&b, " one every %d s; %d copies, write_limit %d, replay window %d, merge step %d, clean_free %d, disks %v of %v blocks, write-back %d, messages up to %d us late, slow %+v; jobs:", d.every/1_000_000, d.disk.replicas, d.disk.writeLimit, d.disk.replay, d.disk.step, d.disk.cleanFree, d.devs, d.disk.blocks, d.writeBack, d.disk.jitter, d.disk.slow)
 	for _, j := range d.jobs {
 		b.WriteString(" " + jobNamesOf[j])
 	}

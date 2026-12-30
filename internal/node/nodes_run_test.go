@@ -203,8 +203,8 @@ func newNodesRunOf(t testing.TB, seed uint64, p loopPlants, d runDisk) *nodesRun
 		k := int(r.rng.Below(uint64(len(ctls))))
 		sr := &storeRep{r: r, ctls: append(slices.Clone(ctls[k:]), ctls[:k]...), session: i == 0 && !d.unmounted, devs: devs}
 		var specs []sim.DiskSpec
-		for range devs {
-			specs = append(specs, sim.DiskSpec{Blocks: runBlocks, Settings: sim.DefaultDiskSettings()})
+		for k := range devs {
+			specs = append(specs, sim.DiskSpec{Blocks: d.blocksOf(uint32(firstStore+i), k), Settings: sim.DefaultDiskSettings()})
 		}
 		r.ns = append(r.ns, sr)
 		r.s.AddNode(runClock, specs, sr.boot)
@@ -654,8 +654,10 @@ func (r *nodesRun) settle() error {
 	c := r.vs[r.leader()].h.Control()
 	r.epoch, r.sessions = c.Table().Epoch, c.SessionTable().Version
 	r.until(3*Interval, func() bool { return false })
+	r.awaitRejoins()
 	r.checkReplicas()
 	r.until(chunkstore.NodeDownAfter+2*Interval, func() bool { return false })
+	r.awaitRejoins()
 	r.checkReplicas()
 	return r.inv.Check()
 }
@@ -749,7 +751,7 @@ func (r *nodesRun) restored() error {
 
 // checkReplicas records the first running replica on an up node that reports to a voter other
 // than its node's, holds an epoch or session version older than those committed when the run
-// settled, or whose disk is not up at the leader, unless the leader holds it down by design (heldDown) or found the disk the run slowed slow, with slowDown.
+// settled, or whose disk is not up at the leader, unless the leader holds it down by design (heldDown) or, with slowDown, found the disk the run slowed slow or a disk failed and waits for it to stay normal.
 func (r *nodesRun) checkReplicas() {
 	l := r.leader()
 	if l < 0 {
@@ -779,17 +781,38 @@ func (r *nodesRun) checkReplicas() {
 			}
 			i := slices.IndexFunc(disks, func(de meta.DiskEntry) bool { return de.Log == d.log })
 			slow := r.slowDown && i >= 0 && dl.Cfg.Device == r.slowed && disks[i].Health.Cause == chunkstore.DownSlow
-			if (i < 0 || !disks[i].Up && !slow && !heldDown(det, disks[i].ID)) && r.upErr == nil {
+			if (i < 0 || !disks[i].Up && !slow && !heldDown(det, disks[i].ID) && !(r.slowDown && waitsNormal(det, disks[i].ID, r.s.Node(uint32(l)+firstVoter).Clock().Read(now).Boot))) && r.upErr == nil {
 				r.upErr = fmt.Errorf("at %d device %#x's disk, log %#x, whose replica runs, is down at voter %d: %+v", now, dl.Cfg.Device, d.log, l, disks)
 			}
 		}
 	}
 }
 
+// awaitRejoins waits, for 2 s at most, for the commits that say up of disks the leader's detector holds down no more, once disks failed.
+func (r *nodesRun) awaitRejoins() {
+	r.until(2*Interval, func() bool {
+		l := r.leader()
+		if !r.slowDown || l < 0 {
+			return true
+		}
+		c := r.vs[l].h.Control()
+		return !slices.ContainsFunc(c.Disks(), func(d meta.DiskEntry) bool {
+			_, down := c.Detector().Down(d.ID)
+			return !d.Up && !down
+		})
+	})
+}
+
 // heldDown reports whether det holds disk id down past the run's checks by design: flap damping for flap_window, or its flickers until an operator takes it back.
 func heldDown(det *chunkstore.Detector, id uint32) bool {
 	st, down := det.Down(id)
 	return down && (st.Damped || st.Out)
+}
+
+// waitsNormal reports whether det holds disk id down as failed and it has been normal for less than the slow_disk_window its rejoin waits, which the first heartbeat after it ends.
+func waitsNormal(det *chunkstore.Detector, id uint32, leaderNow core.Tick) bool {
+	st, down := det.Down(id)
+	return down && st.Failed && st.Normal && leaderNow < st.NormalFrom+chunkstore.SlowDiskWindow+2*Interval
 }
 
 // runNodes runs the nodes run at seed with plants p.
