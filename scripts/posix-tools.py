@@ -99,6 +99,20 @@ check("locked-read-after-mtime-set-back", os.pread(fd, 1, 0), b"B")
 with open(f"{b}/in", "rb") as f:
     check("open-after-mtime-set-back", f.read(1), b"B")
 os.close(fd)
+# Access times: set by hand they hold, and on a volume a read does not move them, as each would cost a metadata write.
+write(f"{a}/at", b"z" * 100)
+os.utime(f"{a}/at", ns=(OLD, OLD))
+run("touch", "-a", "-d", "@1100000000", f"{a}/at")
+for m in (a, b):
+    st = os.stat(f"{m}/at")
+    check(f"touch-a-d:{'here' if m == a else 'other-mount'}", (st.st_atime_ns, st.st_mtime_ns), (1_100_000_000 * 10**9, OLD))
+if volume:
+    with open(f"{a}/at", "rb") as f:
+        f.read()
+    check("read-leaves-atime", os.stat(f"{a}/at").st_atime_ns, 1_100_000_000 * 10**9)
+run("touch", "-a", f"{a}/at")
+st = os.stat(f"{a}/at")
+check("touch-a", (st.st_atime_ns > 1_700_000_000 * 10**9, st.st_mtime_ns), (True, OLD))
 
 
 # POSIX ACLs: a volume refuses them in words, never silently, and nobody's access changes; the local directory takes them.

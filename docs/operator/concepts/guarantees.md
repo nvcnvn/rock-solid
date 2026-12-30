@@ -186,6 +186,9 @@ line is linked; this page says what to expect.
       are what the ACL gave the users it named, so `chmod g=` a file its group must not read.
     - **ACLs set under a build from before 2026-12-31** were never enforced and are no longer shown. The upgrade
       changes nobody's access, but check the modes of files you meant to close that way.
+- **Reading a file does not move its access time** (`atime`), as each read would cost a metadata write. It shows
+  when the file was made, or the time a program last set, as `touch -a` and `cp -p` do. So `tmpreaper` and
+  `find -atime` take a file that is read every day for an unused one: go by the modification time instead.
 - **`fallocate` reserves no space.** It sets a file's size, punches holes and zeroes ranges, but a later write
   to the file can still fail with `ENOSPC` when the pool is full.
 - **Quotas are checked against a sum up to 5 s old** on each node, so writers on several nodes can
