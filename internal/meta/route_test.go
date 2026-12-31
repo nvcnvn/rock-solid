@@ -663,10 +663,11 @@ func TestInternalTxnsRepeatedAfterAnElectionFailTheirChecks(t *testing.T) {
 	c.agree()
 }
 
-// A Txn or Read a leader has no room to hold is no answer for its caller: the router sends it again
-// to the same leader after an election wait.
+// A Txn or Read a leader has no room to hold, or this node no buffer to send, is no answer for its caller: the router sends
+// it again to the same leader after an election wait. A commit that failed so lost writes the mount had acknowledged.
 func TestARouterSendsAgainWhatALeaderHadNoRoomToHold(t *testing.T) {
-	for _, read := range []bool{false, true} {
+	for i := range 4 {
+		read, refusal := i%2 == 1, []error{ErrBehind, &core.PoolExhaustedError{Requested: 286}}[i/2]
 		m := oneShard(0)
 		r, err := NewRouter(&m, 1)
 		if err != nil {
@@ -691,9 +692,9 @@ func TestARouterSendsAgainWhatALeaderHadNoRoomToHold(t *testing.T) {
 			t.Fatal(err)
 		}
 		answer(NotLeader{Group: dataGroup, Leader: 2, Node: 1, Term: 3})
-		answer(ErrBehind)
+		answer(refusal)
 		if len(out.Answers)+len(out.Reads)+len(out.Sends) != 0 || len(out.Actions) != 1 || out.Actions[0].At != ctx.Now+electionWait {
-			t.Fatalf("read %v refused ErrBehind: answered %+v %+v, sent %+v, armed %+v", read, out.Answers, out.Reads, out.Sends, out.Actions)
+			t.Fatalf("read %v refused %v: answered %+v %+v, sent %+v, armed %+v", read, refusal, out.Answers, out.Reads, out.Sends, out.Actions)
 		}
 		ctx.Now = out.Actions[0].At
 		out.Reset()
