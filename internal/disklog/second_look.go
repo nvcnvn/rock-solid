@@ -16,7 +16,8 @@ type secondLook struct {
 	from    uint64   // the open sequence number of the first segment opened after the loaded manifest
 	want    bool     // whether a round or a slot found no segment that needs no look
 	reads   [lookReads]lookRead
-	closing bool // whether the log's owner waits for the reads in flight alone to close it
+	told    []uint32 // the segments with the mark of a round the start tells its owner of, which nothing opens before the log is open
+	closing bool     // whether the log's owner waits for the reads in flight alone to close it
 }
 
 type lookRead struct {
@@ -43,6 +44,22 @@ type MisreadError struct {
 // Error names the segment and the record.
 func (e *MisreadError) Error() string {
 	return fmt.Sprintf("segment %d, which read as free when this disk started, holds record %d of its log: that start opened without it, start the disk again", e.Segment, e.LSN)
+}
+
+// startLooks has l look again at each free segment this start read nothing in, and keep the marks of dropped rounds that its owner is to hear of.
+func (r *Recovery) startLooks(l *Log) {
+	for _, m := range r.headerless {
+		l.look.told = append(l.look.told, m.segment)
+	}
+	l.look.from = r.nextSeq
+	for s := range r.segs {
+		if r.segs[s].blank && l.free[s/64]&(1<<(s%64)) != 0 {
+			if l.look.left == nil {
+				l.look.left = make([]uint64, len(l.free))
+			}
+			l.look.left[s/64] |= 1 << (s % 64)
+		}
+	}
 }
 
 func (k *secondLook) alloc(ctx *core.Context) (err error) {
