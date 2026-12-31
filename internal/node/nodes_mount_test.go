@@ -105,7 +105,7 @@ func (m *simMount) Initialized() bool {
 }
 
 func (m *simMount) Owns(t core.TimerID) bool {
-	return t == fsclient.MountTimer || t == fsclient.PollTimer || t == chunkstore.ClientTimer || t == wbReadyTimer
+	return t == fsclient.MountTimer || t == fsclient.PollTimer || t == fsclient.SyncTimer || t == chunkstore.ClientTimer || t == wbReadyTimer
 }
 
 func (m *simMount) SetSession(ctx *core.Context, id uint64, left core.Tick, acts []core.Action) []core.Action {

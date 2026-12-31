@@ -49,8 +49,6 @@ cat >../left-out <<'END'
 ^binfmt_misc02$
 # F_GETLK names the wrong lock, or process 0, after the holder changes part of its locks: issue 658
 ^fcntl(11|19|20|21)(_64)?$
-# stat shows a write's time only once the file is synced or closed: issue 660
-^copy_file_range03$
 # renameat2's flags are refused: issue 657
 ^renameat20[12]$
 # expects epoll to refuse a regular file, which Linux does not do on any FUSE mount

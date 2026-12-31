@@ -823,6 +823,10 @@ func truncScript(t *testing.T, p plants) *fileTrace {
 	of := newTruncRun(t, 920000, p)
 	of.tracePurges()
 	r := stuckRunOf(of, false)
+	// B's writes wait uncommitted for the settles, longer than the short syncAfter of the seeded runs leaves them.
+	for _, d := range r.ds {
+		d.g.m.cfg.syncAfter = 0
+	}
 	f, _ := r.opened()
 	write := func(off int64, n int) {
 		r.call(nodeB, 0, func(p *sim.Process) { p.Write(off, bytes.Repeat([]byte{1}, n)) })

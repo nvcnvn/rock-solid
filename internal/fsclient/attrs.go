@@ -430,6 +430,7 @@ func (m *Machine) lookup(o *op, out *Output) {
 			return
 		}
 		n.lookups++
+		m.showWrites(n)
 		l := &m.looked
 		l.dir, l.child, l.mode, l.until = o.req.NodeID, o.child, o.mode, m.tick+m.cacheFor()
 		l.name = append(l.name[:0], o.req.Name...)
@@ -479,6 +480,9 @@ func (m *Machine) getattr(o *op, out *Output) {
 	n, ok := m.took(o, ino)
 	switch {
 	case ok:
+		if !revalidation(&o.req, ino) {
+			m.showWrites(n)
+		}
 		a = shown(n)
 		if revalidation(&o.req, ino) {
 			n.revalidated(m.handles[o.req.Fh], &a)

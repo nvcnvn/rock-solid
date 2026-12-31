@@ -78,6 +78,10 @@ type node struct {
 	heard     bool
 	lastWrite int64
 	writes    uint64
+	// syncs is set while the file is among the machine's unsyncedFiles, and lost once a flush lost writes, until one is
+	// acknowledged: their time is not stored unasked, as though they were kept. The next fsync or close, which tells of
+	// the loss, stores it.
+	syncs, lost bool
 	// step is how many chunks its next raise of the allocation adds, raised what written was at its last, or the least since.
 	step, raised uint64
 	// dropped is set once a reply may have dropped the kernel's pages of it (dropping); reads then

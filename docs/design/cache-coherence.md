@@ -19,7 +19,7 @@ Tier 1 already beats Longhorn RWX: there is no NFS pod per volume, so no single-
 
 1. An open by path sends `LOOKUP`; the daemon answers with the file's current attributes from the inode's [owner](metastore-keys.md#metastore-keys-and-transactions). If the size or `mtime` changed since the node last cached the file, the kernel drops its old pages (`auto_inval_data`).
 2. Reads are served from the kernel's pages or the ChunkStore; writes go to the daemon's buffer ([Client design](file-frontend.md#client-design)).
-3. On `close`, `fsync` or `fdatasync` the daemon flushes the buffered writes to the ChunkStore and commits the size and `mtime`. The next open on any node sees them.
+3. On `close`, `fsync` or `fdatasync` the daemon flushes the buffered writes to the ChunkStore and commits the size and `mtime`. The next open on any node sees them. A file kept open with none of these is committed [every half minute to five minutes](file-frontend.md#modification-time).
 
 **A lock.** A `flock` or `fcntl` lock first checks the other lock owners on the same mount, in the daemon's memory; then the daemon takes the session's lock key for the file in a MetaStore `Txn`, shared or exclusive. Taking it drops the kernel's attributes of the file, so the next read sees what the previous holder wrote; releasing it first commits the file's buffered writes.
 

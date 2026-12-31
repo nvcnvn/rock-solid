@@ -182,6 +182,8 @@ func (m *Machine) adopt(handles []Handle, out *Output) {
 				m.unheard(a.Ino, EIO)
 			}
 			m.unheld(a.Fh, out)
+		} else if n := m.nodes[a.Ino]; !a.Fenced && n.wrote && !n.lossy {
+			m.wroteUnsynced(n, a.Ino, a.Fh)
 		}
 	}
 }

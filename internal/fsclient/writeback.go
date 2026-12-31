@@ -119,7 +119,8 @@ func (m *Machine) count(o *op, n *node) {
 	answered := !m.mustSync(o) || m.plant.syncOwed
 	n.add(end, o.wctime, answered)
 	n.since.add(end, o.wctime, answered)
-	n.wrote, n.heard, n.lastWrite, n.writes = true, false, max(n.lastWrite, o.now), n.writes+1
+	n.wrote, n.heard, n.lost, n.lastWrite, n.writes = true, false, false, max(n.lastWrite, o.now), n.writes+1
+	m.wroteUnsynced(n, o.req.NodeID, o.req.Fh)
 	m.changed = m.changed || !owed || !was && uncommitted(n)
 	n.entry.Ino = o.req.NodeID
 	m.keep(n)
@@ -167,12 +168,16 @@ func (m *Machine) flushDone(o *op, n *node, out *Output) {
 	e, landed := o.flushErr, n.wb.landed
 	o.flush, o.flushed, o.flushErr, m.changed = false, 0, 0, true
 	if e != 0 {
+		n.lost = true
 		if n.wrote && m.unheard(m.dataIno(o), e) {
 			lower(n, m.dataIno(o), landed, out)
 		}
 		m.tellLoss(o, e)
 		if !m.plant.clearedUntold {
 			m.tellNow()
+		}
+		if o.syncs {
+			o.errno = e
 		}
 	}
 	m.unbuffer(n)
