@@ -707,9 +707,7 @@ func (r *Recovery) resumeLanes() {
 // lane from there, and would miss a record appended to seg now.
 func (r *Recovery) maybeOlder(seg uint32) bool {
 	info := &r.segs[seg]
-	return info.seq < r.nextSeq && slices.ContainsFunc(r.scan, func(q uint32) bool {
-		return r.segs[q].state == segQuarantined && r.segs[q].newest > info.newest
-	})
+	return info.seq < r.nextSeq && slices.ContainsFunc(r.quarantined, func(q uint32) bool { return r.segs[q].newest > info.newest })
 }
 
 // appendable reports whether a lane may append to used segment seg past the last record the log keeps there, and
