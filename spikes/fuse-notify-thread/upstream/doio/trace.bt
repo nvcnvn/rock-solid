@@ -1,0 +1,14 @@
+#!/usr/bin/env bpftrace
+// Every fill, request, page drop and attribute answer of regular files on FUSE mounts: time(ns, monotonic) thread event inode ...
+config = { max_strlen = 64; perf_rb_pages = 4096; }
+fentry:vmlinux:fuse_fill_write_pages { printf("%llu %d FILL %lu pos %lld n %lu\n", nsecs(monotonic), tid, args.mapping->host->i_ino, args.pos, args.ii->count); }
+fexit:vmlinux:fuse_fill_write_pages { printf("%llu %d FILLED %lu pos %lld n %lld\n", nsecs(monotonic), tid, args.mapping->host->i_ino, args.pos, retval); }
+fentry:vmlinux:fuse_send_readpages { $f = args.ia->ap.folios[0]; printf("%llu %d READ %lu page %lu n %lu\n", nsecs(monotonic), tid, args.file->f_inode->i_ino, $f->index, args.count); }
+fentry:vmlinux:invalidate_inode_pages2 { printf("%llu %d DROP %lu\n", nsecs(monotonic), tid, args.mapping->host->i_ino); }
+fexit:vmlinux:invalidate_inode_pages2 { printf("%llu %d DROPPED %lu rc %d\n", nsecs(monotonic), tid, args.mapping->host->i_ino, retval); }
+fentry:vmlinux:fuse_change_attributes_i { $i = (struct fuse_inode *)args.inode;
+  printf("%llu %d ATTR %lu mtime %lu.%09u was %ld.%09u size %lu ver %lu inode %lu %s\n", nsecs(monotonic), tid, args.inode->i_ino, args.attr->mtime, args.attr->mtimensec,
+    args.inode->i_mtime_sec, args.inode->i_mtime_nsec, args.attr->size, args.attr_version, $i->attr_version, (args.attr_version != 0 && $i->attr_version > args.attr_version) ? "DISCARDED" : ""); }
+fexit:vmlinux:fuse_write_update_attr { printf("%llu %d WROTE %lu to %lld n %lld\n", nsecs(monotonic), tid, args.inode->i_ino, args.pos, args.written); }
+tracepoint:fuse:fuse_request_send { printf("%llu %d SEND %llu op %d\n", nsecs(monotonic), tid, args.unique, args.opcode); }
+tracepoint:fuse:fuse_request_end { printf("%llu %d END %llu err %d\n", nsecs(monotonic), tid, args.unique, args.error); }

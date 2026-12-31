@@ -19,6 +19,7 @@ rock-solid code.
 - `writeback-marking/`: a deadlock in the other fix discussed, marking the folios as under writeback, with its test
   program and a small change that avoids it.
 - `lock-tests/`: the same race seen by programs that lock what they read and write, SQLite among them.
+- `doio/`: the race by the load of LTP's `iogen01`, on a rock-solid mount, with a trace of the kernel at a hit (issue #664).
 
 Results on v7.4-rc7 and v6.12.122, with and without the fix, are in the patch's notes. Stale reads
 without it, 30 s per case, read() / mapping: A 288 / 12,496, B 596 / 1,354, C 0 / 0, D 65,387 / 21,446
