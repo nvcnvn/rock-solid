@@ -93,6 +93,10 @@ type node struct {
 	// hold pages from before a change that left the stored mtime where it was (unseen).
 	dropped bool
 	reads   span
+	// seen is the stored attributes whose changes the kernel's pages all have: those of its last answer with the stored mtime,
+	// given at seenAt, or what commits of the node's own that no other node's came before made of them (keeps).
+	seen   meta.Attr
+	seenAt core.Tick
 	// lossy is set once a handle of it took a loss, until an open finds none untold.
 	lossy    bool
 	size     uint64
@@ -324,6 +328,18 @@ func (n *node) revalidated(h *handle, a *meta.Attr) {
 	}
 }
 
+// keepsFor is how long a read is given the mtime the kernel holds in place of the stored one.
+const keepsFor core.Tick = 1_000_000
+
+// keeps is the whole rule by which a read's answer keeps the mtime the kernel holds: only if the attributes stored are the
+// very ones its pages are known to match (seen), the kernel is owed no other mtime (reported), and it was given the stored
+// one less than a second ago. All else gives the read the stored mtime, which drops the pages. Each drop spared matters: a
+// page dropped between a write()'s fill and its WRITE is read back old, for as long as the kernel discards the answers with
+// a newer mtime (issue #664).
+func (m *Machine) keeps(n *node) bool {
+	return n.seen == n.attr && (n.reported == 0 || m.plant.owedIsSeen) && m.tick-n.seenAt < keepsFor
+}
+
 // statted sets the mtime a, n's attributes shown to a stat while a process of the node holds a lock of the
 // file, is to have while its reads are owed one: a mapping its caller makes next asks for no attributes of
 // its own (fuse_file_mmap), so the stat's answer is what drops the old pages. It is the one reads are shown, so
@@ -393,9 +409,12 @@ func (s *span) overlaps(lo, hi uint64, pid uint32) bool {
 
 // dropping notes that a reply gives the kernel attributes a of n, which drop its pages of n when
 // it holds the inode, past held lookups, at another size or mtime (fuse_change_attributes).
-func dropping(n *node, a *meta.Attr, held uint64) {
+func (m *Machine) dropping(n *node, a *meta.Attr, held uint64) {
 	n.dropped = n.dropped || n.lookups > held && (a.Size != n.size || a.Mtime != n.mtime)
 	n.size, n.told, n.mtime, n.top, n.unknown = a.Size, a.Size, a.Mtime, max(n.top, a.Mtime), false
+	if a.Mtime == n.attr.Mtime {
+		n.seen, n.seenAt = n.attr, m.tick
+	}
 }
 
 func (m *Machine) node(ino uint64) *node {

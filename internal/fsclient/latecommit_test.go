@@ -90,6 +90,7 @@ var (
 // and send the commit of its size, which stays on its way.
 func lateCommit(t *testing.T, flock, locks bool) (h *mount, ino, fh uint64, commit *meta.Txn) {
 	h = newMount(t, Config{})
+	h.m.plant.ownUnchecked = true // the commit's check of the mtime refuses it too
 	ino, fh = h.create(meta.RootInode, "log")
 	h.appendTo(ino, fh, 0, "base")
 	h.ok(h.sync(fuseproto.OpFsync, ino, fh))

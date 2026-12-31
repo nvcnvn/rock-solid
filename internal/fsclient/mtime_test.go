@@ -63,14 +63,14 @@ func TestAWriteMovesTheShownMtimeOnceASecondAndForNoRead(t *testing.T) {
 	h.ok(h.write(ino, fh, 0, words(1, 0, 64)))
 	h.ok(h.sync(fuseproto.OpFsync, ino, fh))
 	h.now += 5e9
+	held := h.mtime(ino)
 	h.ok(h.write(ino, fh, 0, words(2, 0, 64)))
-	stored := h.attr(ino).Mtime
 	_, _, a, err := fuseproto.DecodeAttrOut(h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpGetattr, NodeID: ino, Fh: fh, OpFlags: fuseproto.GetattrFh})))
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got := int64(a.Mtime)*1e9 + int64(a.MtimeNsec); got != stored {
-		t.Fatalf("a read was shown %d, not the stored %d", got, stored)
+	if got := int64(a.Mtime)*1e9 + int64(a.MtimeNsec); got != held {
+		t.Fatalf("a read was shown %d, not the %d the kernel held", got, held)
 	}
 	was, moved := h.mtime(ino), 0
 	for range 100 {

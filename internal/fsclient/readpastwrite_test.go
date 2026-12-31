@@ -69,6 +69,7 @@ func readBesideAWrite(t *testing.T, planted bool, adv *core.Rand) (got, wrote []
 	wrote = bytes.Repeat([]byte{2}, sim.PageSize)
 	a.Write(0, wrote)
 	answer()
+	h.ctx.Now += keepsFor // Until then a read keeps the mtime the kernel holds (keeps).
 	c.Read(2*sim.PageSize, sim.PageSize)
 	answer()
 	b.Read(0, sim.PageSize)

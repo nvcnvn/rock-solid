@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"encoding/binary"
 	"errors"
+	"slices"
 	"unicode"
 	"unicode/utf8"
 
@@ -627,6 +628,14 @@ func (f *FS) Touch(inode, size uint64, t int64) error {
 	k := f.key(inode, InodeAttr, nil)
 	f.op(CheckField(k, AttrSize, size))
 	f.op(Update(k, AttrMtime, Bump, TimeField(t)))
+	return f.end()
+}
+
+// Unmoved has the Txn just built fail its checks unless inode's times are still a's: every change of a file moves
+// one of them, a commit of writes the mtime alone.
+func (f *FS) Unmoved(inode uint64, a *Attr) error {
+	k := f.key(inode, InodeAttr, nil)
+	f.Txn.Ops = slices.Insert(f.Txn.Ops, 0, CheckField(k, AttrMtime, TimeField(a.Mtime)), CheckField(k, AttrCtime, TimeField(a.Ctime)))
 	return f.end()
 }
 

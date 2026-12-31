@@ -240,6 +240,9 @@ type plants struct {
 	// an attribute request of the file is in hand, and setBackUnseen takes a file whose mtime
 	// another node set back after a write for unchanged.
 	lockKeepsAttrs, lockKeepsSize, truncHeldSize, sizeOwn, appendAtKernel, keyDropsAsked, setBackUnseen bool
+	// ownUnchecked has a commit whose node keeps the kernel's mtime not compare the file's times, setattrKeepsSeen has a
+	// SETATTR's answer count as one that drops the pages, and owedIsSeen has a kernel owed another mtime kept at its own.
+	ownUnchecked, setattrKeepsSeen, owedIsSeen bool
 	// piecesApart places each WRITE of an append at the end alone, and undoCuts takes the kernel's undoing
 	// of a failed direct write for a program's truncate, undoFlagAlone only of one without O_DIRECT.
 	piecesApart, undoCuts, undoFlagAlone bool
@@ -493,6 +496,7 @@ type op struct {
 	lsess    uint64
 	intr     bool
 	carried  uint64
+	alone    bool   // its commit fails if another node changed the file since the attributes it was built from
 	left     uint64 // the inode stepReread or stepShown reads
 	unheard  bool   // a new owner asked for the opens since a CREATE that cuts its file registered it
 	dropped  bool

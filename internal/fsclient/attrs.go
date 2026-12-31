@@ -476,6 +476,7 @@ func (m *Machine) getattr(o *op, out *Output) {
 	}
 	var a meta.Attr
 	var valid timeout
+	var kept bool
 	var born fuseproto.Time
 	n, ok := m.took(o, ino)
 	switch {
@@ -486,11 +487,16 @@ func (m *Machine) getattr(o *op, out *Output) {
 		a = shown(n)
 		if revalidation(&o.req, ino) {
 			n.revalidated(m.handles[o.req.Fh], &a)
+			if kept = m.keeps(n) && a.Mtime != n.mtime; kept {
+				a.Mtime = n.mtime
+			}
 		} else if n.owed && m.lockHeld(ino) && !m.plant.statUnderLockStored {
 			m.statted(n, &a)
 		}
-		dropping(n, &a, 0)
-		_, valid = m.timeouts(ino, a.Mode)
+		m.dropping(n, &a, 0)
+		if _, valid = m.timeouts(ino, a.Mode); kept {
+			valid = timeout{}
+		}
 	case removedDir(m.nodes[ino], o):
 		a = m.nodes[ino].attr
 		a.Nlink = 0
@@ -831,7 +837,7 @@ func fuseAttr(ino uint64, a *meta.Attr) fuseproto.Attr {
 // within a volume, but every volume numbers its first files alike. The kernel wants the root's to be
 // 0, and one that changes under an inode it holds makes the inode bad (fuse_iget, fs/fuse/inode.c).
 func (m *Machine) entry(ino uint64, a *meta.Attr) fuseproto.Entry {
-	dropping(m.node(ino), a, 1)
+	m.dropping(m.node(ino), a, 1)
 	ev, av := m.timeouts(ino, a.Mode)
 	var gen uint64
 	if m.cfg.Exported && ino != meta.RootInode {

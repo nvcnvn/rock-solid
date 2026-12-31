@@ -933,21 +933,34 @@ func (m *Machine) commit(o *op, out *Output) {
 			if m.plant.coveredKept {
 				n.entry = Entry{Ino: ino}
 			}
-			m.build(o, o.fs.Touch(ino, a.Size, meta.Mtime(0, n.lastWrite, n.kept())), out)
+			m.build(o, m.alone(o, n, ino, &a, o.fs.Touch(ino, a.Size, meta.Mtime(0, n.lastWrite, n.kept()))), out)
 			return
 		}
-		m.build(o, m.extend(o, ino, &a, &b), out)
+		m.build(o, m.alone(o, n, ino, &a, m.extend(o, ino, &a, &b)), out)
 	case -1:
 		if o.foreign() {
 			m.unanswered(o, trace.FileUnanswered)
 			m.recommit(o, out)
 			return
 		}
-		m.stored(n, &o.attr)
+		seen := o.alone && m.keeps(n)
+		if m.stored(n, &o.attr); seen {
+			n.seen = n.attr
+		}
 		m.committed(o, n)
 		m.answered(o, trace.FileCommitted, o.attr.Size)
 		m.empty(o, out)
 	}
+}
+
+// alone has commit o of n, whose Txn err says was built from attributes a, fail its checks if another node changed the
+// file since a, where reads keep the kernel's mtime (keeps): the commit's answer does not tell of such a change.
+// A program's close compares nothing, so that nodes closing a file at once each commit with their first Txn.
+func (m *Machine) alone(o *op, n *node, ino uint64, a *meta.Attr, err error) error {
+	if o.alone = m.keeps(n) && (o.req.Opcode != fuseproto.OpFlush || ownCommit(o)); !o.alone || err != nil || m.plant.ownUnchecked {
+		return err
+	}
+	return o.fs.Unmoved(ino, a)
 }
 
 // claims has n claim c alone, which the state a successor adopts tells of (Handle.Lost).

@@ -417,6 +417,14 @@ ShowsOwed(n, f) == "owed" \in kpo[n] /\ (f.rd \/ (LockedStatSeen /\ lk = n))
 Moved(n, why) == [fetch EXCEPT ![n] = IF @.st = "ok" THEN [@ EXCEPT !.st = why] ELSE @]
 \* A stored mtime commit: no kernel holds the new mtime.
 MtimeMoves == kmt' = [m \in Nodes |-> FALSE] /\ kpo' = [m \in Nodes |-> {}]
+\* n's own commit: its kernel's pages hold the writes it carries, so a read there is answered with the mtime its kernel
+\* holds, where that was the stored one until the commit landed: the commit compares the stored times with those it
+\* started from (OwnChecks), as its answer does not show another node's commit it landed on. A kernel owed an mtime lacks a
+\* write though it holds the stored one (OwnOwesNone). Every drop spared matters,
+\* as one between a write's fill of a page and its WRITE lets a READ put the old bytes back.
+OwnChecks == TRUE
+OwnOwesNone == TRUE
+OwnMoves(n) == kmt' = [m \in Nodes |-> m = n /\ (kmt[n] \/ ~OwnChecks) /\ (OwnOwesNone => "owed" \notin kpo[n])] /\ kpo' = [m \in Nodes |-> {}]
 \* Tier 2 turns on with no recall: the owner commits a new mtime of a file open on one
 \* node, as other nodes may have cached it under Tier 1 since its holder last committed,
 \* which no recall of the holder marks.
@@ -703,7 +711,7 @@ FlushBuf(n, bump) ==
     /\ size' = DSize(n)
     /\ buf' = [buf EXCEPT ![n] = [r \in Regions |-> 0]]
     /\ IF bump \/ DSize(n) > size \/ \E r \in Regions : buf[n][r] # 0
-       THEN MtimeMoves ELSE UNCHANGED <<kmt, kpo>>
+       THEN OwnMoves(n) ELSE UNCHANGED <<kmt, kpo>>
 
 \* Close floors once n's flush stores its buffer and commits: each region holding n's own
 \* write, buffered or stored, is n's floor there. Taken from what the flush must store, not
@@ -775,6 +783,12 @@ Owes(n, cl) ==
 \* daemon last fetched, which a getxattr or a commit does with no word to the kernel, passes here
 \* where it hides a write: the code compares with what its replies showed the kernel, checked by
 \* TestALockCarriesAWriteWhoseMtimeWasSetBackAfterAFetchTheKernelNeverSaw.
+\* Its answer ends what OwnMoves claims: the kernel takes the mtime with no page dropped, though it may have discarded the
+\* answer before it, which told of another node's write. So the one it is given is no stored one, and the next read's drops
+\* the pages. A negative configuration replaces the first with the second. That the kernel can discard an answer is not
+\* modelled: a page it kept so is one it has yet to be shown the mtime of.
+SetattrKeepsOwn == FALSE
+SetattrKeptOwn == TRUE
 SetTimes(n) ==
     /\ ~tier2 /\ budget.s > 0 /\ Open(n) /\ Serving(n) /\ iw[n] /\ dr[n].st = "no" /\ app[n].st = "none"
     /\ ~cm[n].on
@@ -782,7 +796,7 @@ SetTimes(n) ==
     /\ store' = Flushed(n) /\ size' = DSize(n)
     /\ buf' = [buf EXCEPT ![n] = [r \in Regions |-> 0]]
     /\ iw' = [iw EXCEPT ![n] = FALSE]
-    /\ kmt' = [m \in Nodes |-> m # n /\ kmt[m]]
+    /\ kmt' = [m \in Nodes |-> IF m = n THEN SetattrKeepsOwn ELSE kmt[m]]
     /\ kpo' = [m \in Nodes |-> IF SetBackSeen /\ m # n /\ kmt[m] THEN {"owed"} ELSE {}]
     /\ hist' = [hist EXCEPT !.bufd[n] = {}, !.closed = Owes(n, Superseded(@, Buffered(n)))]
     /\ UNCHANGED <<sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg, hc, hd, pc, attr,
@@ -796,7 +810,7 @@ Fdatasync(n) ==
     /\ store' = Flushed(n)
     /\ size' = DSize(n)
     /\ buf' = [buf EXCEPT ![n] = [r \in Regions |-> 0]]
-    /\ IF size' # size THEN MtimeMoves ELSE UNCHANGED <<kmt, kpo>>
+    /\ IF size' # size THEN OwnMoves(n) ELSE UNCHANGED <<kmt, kpo>>
     /\ hist' = [hist EXCEPT !.bufd[n] = {}, !.closed = LetGo(n, @)]
     /\ UNCHANGED <<sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg, hc, hd, pc, attr,
                    ksize, fetch, dflags, iw, oq, wq, lease, paused, evicted, fenced, rereg, budget>>
@@ -1609,7 +1623,7 @@ CommitLand(n) ==
           /\ hist' = [hist EXCEPT !.closed = [Superseded(@, {r \in S : store'[r] = cm[n].sn[r]}) EXCEPT ![n] = hist.closed[n]],
                                   !.failed = @ \ back, !.back = @ \cup back,
                                   !.bufd[n] = @ \ {w.id : w \in {x \in hist.acked : x.id <= cm[n].sn[x.r]}}]
-    /\ IF cm[n].mt THEN MtimeMoves ELSE UNCHANGED <<kmt, kpo>>
+    /\ IF cm[n].mt THEN OwnMoves(n) ELSE UNCHANGED <<kmt, kpo>>
     /\ PurgeFirst
     /\ UNCHANGED <<sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg, hc, hd, pc, attr,
                    ksize, fetch, dflags, buf, iw, oq, wq, lease, paused, evicted, fenced, rereg,

@@ -602,6 +602,10 @@ recall/neg-writer-no-mtime.cfg	19
 recall/ci-late-commit.cfg	300
 recall/ci-late-commit-cut.cfg	253
 recall/ci-late-commit-modes.cfg	222
+recall/ci-own-commit.cfg	103
+recall/neg-own-commit-kept.cfg	6
+recall/neg-own-commit-owed.cfg	3
+recall/neg-setattr-keeps-own.cfg	10
 sessions/ci-evict.cfg	26
 sessions/ci-faults.cfg	68
 sessions/ci-fence.cfg	394

@@ -645,6 +645,9 @@ func (m *Machine) attrSet(o *op, n *node, ino uint64, out *Output) {
 		// and drops them, so the lock's next holder reads that commit.
 		a.Mtime--
 		n.size, n.told, n.mtime, n.top, n.unknown = a.Size, a.Size, a.Mtime, a.Mtime, false
+		if !m.plant.setattrKeepsSeen {
+			n.seen = meta.Attr{}
+		}
 	} else {
 		_, valid = m.timeouts(ino, a.Mode)
 	}
