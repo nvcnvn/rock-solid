@@ -3,6 +3,7 @@ package disklog
 import (
 	"fmt"
 	"math/bits"
+	"slices"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 )
@@ -141,14 +142,15 @@ func (l *Log) freeCount() uint32 {
 }
 
 // firstFree is the lowest free segment no TRIM is discarding, as a segment allocated again waits for
-// one issued, so a late discard cannot erase its new records, and that needs no second look.
+// one issued, so a late discard cannot erase its new records, and that needs no second look, nor,
+// before the log is open, holds the mark of a round this start tells its owner of (Recovery.Headerless).
 func (l *Log) firstFree() (uint32, bool) {
 	for w, set := range l.freeMap() {
 		if l.look.left != nil {
 			set &^= l.look.left[w]
 		}
 		for ; set != 0; set &= set - 1 {
-			if s := uint32(w*64 + bits.TrailingZeros64(set)); len(l.trims.issued) == 0 || !l.trimmed(s) {
+			if s := uint32(w*64 + bits.TrailingZeros64(set)); (len(l.trims.issued) == 0 || !l.trimmed(s)) && (l.opened || !slices.Contains(l.look.told, s)) {
 				return s, true
 			}
 		}

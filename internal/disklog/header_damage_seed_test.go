@@ -385,7 +385,7 @@ func (d *damageRun) recoverShort() (res *recovered, short bool) {
 // check holds what replay and the slots gave to what the run acknowledged, then frees each slot of a round
 // nobody was told of, as the store's index does.
 func (d *damageRun) check(res *recovered) {
-	floor, replayed := res.durable, map[uint64]bool{}
+	floor, replayed, there := res.durable, map[uint64]bool{}, map[uint64]bool{}
 	for _, ix := range res.loaded.Indexes {
 		floor = min(floor, ix.ReplayLSN)
 	}
@@ -404,7 +404,8 @@ func (d *damageRun) check(res *recovered) {
 			}
 		}
 	}
-	maps.DeleteFunc(d.recs, func(_ core.LBA, p placed) bool { return p.lsn > res.durable || replayed[p.lsn] })
+	told := func(lsn uint64) bool { return lsn > res.durable || res.headerless != 0 && lsn >= res.headerless }
+	maps.DeleteFunc(d.recs, func(_ core.LBA, p placed) bool { return told(p.lsn) || replayed[p.lsn] })
 	for _, a := range d.began {
 		d.intact(a, false)
 	}
@@ -415,6 +416,7 @@ func (d *damageRun) check(res *recovered) {
 			if e.Kind != disklog.EntrySlot && e.Kind != disklog.EntryWrite {
 				continue
 			}
+			there[e.Version] = true
 			lsn, acked := d.acked[e.Version]
 			if d.dropped[e.Version] || acked && lsn != ev.LSN || !acked && !d.issued[e.Version] {
 				d.t.Fatalf("seed %d: LSN %d replays version %d: acknowledged %v at LSN %d, dropped by an earlier open %v", d.seed, ev.LSN, e.Version, acked, lsn, d.dropped[e.Version])
@@ -434,12 +436,18 @@ func (d *damageRun) check(res *recovered) {
 			d.t.Fatalf("seed %d: opened at LSN %d without LSN %d, which recovery does not name lost", d.seed, res.durable, lsn)
 		}
 	}
+	for v, lsn := range d.acked {
+		// A start's own record may have taken the LSN since, where one before was cut short.
+		if lsn > floor && !there[v] && !told(lsn) {
+			d.t.Fatalf("seed %d: version %d, acknowledged as LSN %d, is gone with no word", d.seed, v, lsn)
+		}
+	}
 	for v := range d.issued {
 		d.dropped[v] = true
 	}
 	clear(d.issued)
 	for v, lsn := range d.acked {
-		if lsn > res.durable {
+		if told(lsn) && !there[v] {
 			d.dropped[v] = true
 			delete(d.acked, v)
 		}
