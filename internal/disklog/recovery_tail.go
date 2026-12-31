@@ -89,7 +89,7 @@ func (r *Recovery) take(ctx *core.Context, d *DecodedRecord, seg, block uint32, 
 		torn = false // Its data rotted, or a sector of its header, and a start before replayed it so.
 	}
 	switch {
-	case d.Record.Durable < r.known:
+	case d.Record.Durable < r.known || r.behindUnseen(seg, block):
 		r.disown(d, seg, block)
 		return
 	case torn && !r.gapped && lsn == r.expected && r.gaveUp(lsn):
@@ -558,6 +558,13 @@ func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
 		r.fail(ctx, &CorruptError{LSN: g}, out)
 		return
 	}
+	// A record from before a start is said to be lost where it lies. One that such records name durable and that lies nowhere is acknowledged, and nobody is told.
+	for lsn := g; lsn <= r.unseenDurable; lsn++ {
+		if _, ok := r.landed[lsn]; !ok {
+			r.fail(ctx, &CorruptError{LSN: lsn}, out)
+			return
+		}
+	}
 	if l := r.unprovenLost(); l != 0 && !r.markProof(l) {
 		if len(r.unread) > 0 {
 			r.fail(ctx, r.unreadError(), out)
@@ -694,7 +701,7 @@ func (r *Recovery) resumeLanes() {
 			continue
 		}
 		seg := st.segs[len(st.segs)-1]
-		if r.maybeOlder(seg) && !r.resumesBehind {
+		if r.segs[seg].unseen != 0 || r.maybeOlder(seg) && !r.resumesBehind {
 			continue
 		}
 		if next, ok := r.appendable(seg); ok {

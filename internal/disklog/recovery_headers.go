@@ -340,6 +340,9 @@ func (r *Recovery) disown(d *DecodedRecord, seg, block uint32) {
 	for i := range r.lanes {
 		r.lanes[i].tail = slices.DeleteFunc(r.lanes[i].tail, func(t tailRecord) bool { return t.seg == seg && t.end == end })
 	}
+	if d.knows() < r.known { // else it says what another start's own record does, and the log may go on behind it
+		r.segs[seg].unseen = block
+	}
 	if !r.loseOutranked(d, seg) {
 		r.halves = append(r.halves, foundHeader{segment: seg, block: block})
 	}

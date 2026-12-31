@@ -47,3 +47,20 @@ func TestAStartCutShortDoesNotWriteOverWhatItHadToTell(t *testing.T) {
 		}
 	}
 }
+
+// Once the log is open its owner was told, and the segment of the dropped round is one like any other free: the next round that opens a segment takes it.
+func TestTheSegmentOfADroppedRoundIsUsedOnceTheLogIsOpen(t *testing.T) {
+	h := slotHarness(t, core.BlocksPerChunk, 24, testConfig(0))
+	h.byLog = true
+	h.put(disklog.Hot, h.chunkWrite(1, 0, 1, 1))
+	seg := h.laneOpen("hot")
+	h.crashLanding()
+	h.disk.Put(h.geo.LBA(seg, 0), make([]byte, core.BlockSize))
+	if res := h.reopen(); res.headerless == 0 || h.laneOpen("hot") == seg {
+		t.Fatalf("setup: headerless LSN %d, the start's own record in segment %d", res.headerless, h.laneOpen("hot"))
+	}
+	h.put(disklog.Cold, h.chunkWrite(2, 0, 1, 1))
+	if got := h.laneOpen("cold"); got != seg {
+		t.Errorf("the cold lane opened segment %d, want %d, free again", got, seg)
+	}
+}
