@@ -68,13 +68,15 @@ line is linked; this page says what to expect.
   the file is opened again by path. A lock refreshes only the file it locks, so a program that locks one
   file to guard others, such as SQLite's multiplex VFS, can read stale data on a second node.
   ([What is not free](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/file-frontend-ops.md#what-is-not-free))
-- **On one node, a read can return bytes older than a write that already returned,** when another
-  process on that node reads the same part of the file during the write. It is rare, but a
-  read-modify-write in that moment loses an update. To avoid it, have every program lock the whole file
-  around its reads and writes (`flock`, or SQLite's default rollback journal), or read only after the
-  writer's `close` or `fsync` returned. `fcntl` locks on parts of a file, and SQLite in WAL mode, do not
-  fully protect against it. Checking the file (`stat`, `ls -l`) while it is being written gives it more chances to happen, up
-  to one a second. Reads on other nodes are not affected. An NFS mount does not do this. The cause
+- **On one node, a read can return bytes older than a write that already returned,** when several processes
+  there read and write one file at the same time without locking all of it: programs that lock parts of a
+  file (`fcntl` ranges), SQLite in WAL mode, or programs that use no lock. The stored bytes are right and a
+  later read returns them, but a program that changes what it read and writes it back can lose an update.
+  It is rare: about 4 in a million reads in a test where four processes write one file without a pause, each
+  locking only its own part. To rule it out today, have every program lock the whole file around
+  its reads and writes (`flock`, or SQLite's default rollback journal). An `fsync` does not rule it out while another process
+  writes the file. Checking the file often (`stat`, `ls -l`) while it is being written gives it more
+  chances to happen. Reads on other nodes are not affected. An NFS mount does not do this. The cause
   is in the Linux kernel's FUSE code, and a fix is under discussion there ([thread](https://lore.kernel.org/all/Eq05cu9EzQ3dZTBObjuspshYMltxDEZU6M9Q@devguards.com/T/)).
   ([The fill window](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/fill-window.md#what-tier-1-leaves-open))
 - **`sync` and `syncfs` make nothing durable on a mount:** Linux does not pass them to a FUSE filesystem, so
