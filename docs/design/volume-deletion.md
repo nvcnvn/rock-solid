@@ -49,5 +49,5 @@ The disks that must report are every disk the record holds and has not gone when
 | What | Where |
 | --- | --- |
 | Volume deletion protocol | `models/voldel/voldel.tla`; each negative configuration leaves out one rule ([rules](../../scripts/model-rules.tsv)) |
-| Volume deletion records | `meta.FS.DeleteVolume`, `meta.FS.DropVolume` (`internal/meta/fsops.go`) |
+| Volume deletion records | `meta.FS.DeleteVolume`, `meta.FS.DropVolume` (`internal/meta/volumeops.go`) |
 | A disk's sweep | `chunkstore.Sweeper` (`sweep.go`, `SweepScan`), run by `internal/node` (`sweep.go`, `SweepIdle`), its waits shared with the purger (`purgewait.go`) |
