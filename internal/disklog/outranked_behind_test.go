@@ -100,3 +100,60 @@ func unseenWrites(t *testing.T, depth int, old, since uint32, how, starts int, p
 	}
 	return ""
 }
+
+// One start gets zeros for the heads of two segments in use, and its own record opens the first of them again, behind the second in the lane. The second
+// holds acknowledged writes, of which only the oldest knows less than that record (one was in flight with it), or the record of another start, with the
+// same LSN. Every later start opens the disk with each write acknowledged since, and says what it finds of the others in the second is lost.
+func TestADiskOpensWhereAStartsRecordComesBehindASegmentItDidNotSee(t *testing.T) {
+	t.Parallel()
+	for i := range 4 * 3 {
+		old, since := uint32(i%4), uint32(i/4)
+		cfg := testConfig(0)
+		cfg.CommitDepth = 2
+		h := slotHarness(t, 64, 24, cfg)
+		h.byLog = true
+		h.put(disklog.Hot, h.chunkWrite(1, 0, 62, 1)) // the lane's segment is full
+		h.submit(disklog.Hot, h.chunkWrite(2, 0, 40, 1))
+		if old > 0 {
+			h.submit(disklog.Hot, h.chunkWrite(10, 0, 40, 1))
+			h.run()
+			for v := uint32(1); v < old; v++ {
+				h.put(disklog.Hot, h.chunkWrite(10+v, 0, 1, 1))
+			}
+			h.crashLanding()
+		} else {
+			h.stepWrites()
+			head := h.geo.LBA(h.laneOpen("hot"), 0)
+			h.disk.CrashSectors(func(_ int, l core.LBA, _ int) bool { return l != head }) // the start's record goes to another segment than such a round
+			h.reopen()
+			h.crashLanding()
+		}
+		first, second := h.geo.LBA(2, 0), h.geo.LBA(3, 0)
+		zeros := make([]byte, core.BlockSize)
+		h.wrong = map[core.LBA][]byte{first: zeros, first + 1: zeros, second: zeros, second + 1: zeros}
+		if res := h.recover(disklog.ModeOpen); res.err != nil || res.holds(10) || h.laneOpen("hot") != 2 || len(h.disk.Durable(second+1)) == 0 {
+			t.Fatalf("setup: %d unseen: %v, hot in segment %d, want 2", old, res, h.laneOpen("hot"))
+		}
+		for v := range since {
+			h.put(disklog.Hot, h.chunkWrite(20+v, 0, 1, 1))
+		}
+		clear(h.wrong)
+		for start := range uint32(2) {
+			h.crashLanding()
+			res := h.recover(disklog.ModeOpen)
+			if res.err != nil || !res.holds(1) || len(res.outranked) != int(old) {
+				t.Fatalf("%d unseen, %d since, start %d: %v, outranked %v", old, since, start+1, res, lsnsOf(res.outranked))
+			}
+			for v := range since {
+				if !res.holds(20 + v) {
+					t.Errorf("%d unseen, start %d: write %d of %d since is gone: %v", old, start+1, v, since, res)
+				}
+			}
+			for v := range old {
+				if res.holds(10 + v) {
+					t.Errorf("%d since, start %d: write %d of %d from before is back: %v", since, start+1, v, old, res)
+				}
+			}
+		}
+	}
+}
