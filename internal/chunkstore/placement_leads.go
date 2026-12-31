@@ -66,3 +66,36 @@ func (pl *placer) orderNew() {
 		}
 	}
 }
+
+// leadMoves is the most PGs of a pool one table hands to another of their members to lead.
+const leadMoves = 4
+
+// evenLeads hands up to leadMoves unpinned PGs to a member further below its share of leads, the widest gaps first, and returns how many. Every PG must be recovered and its members unchanged since, so all are up and none is leaving, and no hand-over meets a copy, a member behind or a member's restart, and the next ones wait until these have recovered. A gap of one leadUnit or less stays, so no lead goes back.
+func (pl *placer) evenLeads() int {
+	if pl.pool.Data > 0 {
+		return 0
+	}
+	for i := range pl.entries {
+		e := &pl.entries[i]
+		if !e.Recovered || !slices.Equal(e.Members, pl.base[i].Members) {
+			return 0
+		}
+	}
+	over := pl.leadsOver()
+	for n := range leadMoves {
+		pg, to, widest := -1, 0, leadUnit
+		for i := range pl.entries {
+			if pl.entries[i].Pinned {
+				continue
+			}
+			if place, gap := pl.betterLead(&pl.entries[i], over); gap > widest {
+				pg, to, widest = i, place, gap
+			}
+		}
+		if pg < 0 {
+			return n
+		}
+		pl.handLead(&pl.entries[pg], to, over)
+	}
+	return leadMoves
+}

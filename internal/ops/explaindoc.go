@@ -539,3 +539,15 @@ func (st *Status) floorUnnamed(d *DiskStatus) bool {
 	i := slices.IndexFunc(st.PGs, func(p PGStatus) bool { return p.Pool == f.Pool && p.PG == f.PG })
 	return f.Held && f.Gated && i >= 0 && !slices.ContainsFunc(st.PGs[i].Members, func(m PGMember) bool { return m.Disk == d.Disk })
 }
+
+// led counts the PGs of pool that disk leads: its first member up serves a PG's reads.
+func (st *Status) led(pool, disk uint32) int {
+	n := 0
+	for i := range st.PGs {
+		p := &st.PGs[i]
+		if j := slices.IndexFunc(p.Members, func(m PGMember) bool { return m.Mark == "up" }); p.Pool == pool && j >= 0 && p.Members[j].Disk == disk {
+			n++
+		}
+	}
+	return n
+}

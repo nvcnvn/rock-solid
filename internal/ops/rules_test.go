@@ -842,8 +842,8 @@ func TestExplainPoolGivesEachDisksGrantGapAndReserve(t *testing.T) {
 	c.down(3, 5_000_000)
 	s, err := c.status().Explain("pool", "1")
 	for _, want := range []string{"\ngrants   at most 0.0 MiB in all\n",
-		"\ndisk 1   grant gap 10.0 MiB, log reserve 2.0 MiB, 6 members\n",
-		"\ndisk 2   grant gap 0.0 MiB, log reserve 2.0 MiB, 6 members: the pool grants nothing while it stays 0\n",
+		"\ndisk 1   grant gap 10.0 MiB, log reserve 2.0 MiB, 6 members, leads 4 PGs\n",
+		"\ndisk 2   grant gap 0.0 MiB, log reserve 2.0 MiB, 6 members, leads 2 PGs: the pool grants nothing while it stays 0\n",
 		"\ndisk 3   down, outside the grant cap, 6 members\n"} {
 		if err != nil || !strings.Contains(s, want) {
 			t.Fatalf("explain pool lacks %q: %v\n%s", want, err, s)

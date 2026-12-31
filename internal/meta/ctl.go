@@ -434,6 +434,9 @@ func (c *Control) Step(in *ControlInputs, token uint64, out *ControlOutput) erro
 	for i, cp := range n.pools {
 		pin[i] = c.poolInputs(cp, ds)
 		pin[i].Stuck = c.stuckPGs(cp.ID)
+		if j, ok := c.tablePool(cp.ID); ok && in.Moves > 0 && c.table.Pools[j].Recovered() {
+			pin[i].Whole = c.watch.Whole(&c.table.Pools[j])
+		}
 	}
 	c.pin = pin
 	c.det.View(&c.table, pin)

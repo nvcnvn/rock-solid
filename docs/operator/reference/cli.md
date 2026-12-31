@@ -327,7 +327,7 @@ included, exits 64 (`EX_USAGE`), a code no command gives for anything else ([Hea
 ## pg give-up, pg edit, pg pin, pg unpin
 
 - `rock-solid pg give-up <pool> <pg>`: give up what a PG's lost disks alone held
-- `rock-solid pg edit <pool> <pg> <disk,...>`: reorder a PG's members, primary first, unpinned
+- `rock-solid pg edit <pool> <pg> <disk,...>`: reorder a PG's members, primary first, unpinned, so that placement may order them again
 - `rock-solid pg pin <pool> <pg> [<disk,...>]`: pin a PG, in that order if given
 - `rock-solid pg unpin <pool> <pg>`: unpin a PG
 
