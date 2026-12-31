@@ -126,7 +126,7 @@ func TestAWriteAfterAStartThatMisreadALanesNewestHeaderIsKept(t *testing.T) {
 }
 
 // A header that never reads again costs each lane one segment, however many starts misread it and however often the power cuts the round that
-// opens the new one, and none once a manifest lists the segment set aside.
+// opens the new one, also where a manifest lists the segment set aside before the lane writes again.
 func TestASegmentSetAsideCostsALaneOneSegment(t *testing.T) {
 	for _, l := range resumeLanes()[:2] {
 		t.Run(l.name, func(t *testing.T) {
@@ -187,9 +187,18 @@ func TestASegmentSetAsideCostsALaneOneSegment(t *testing.T) {
 			t.Fatal(res)
 		}
 		free := disklog.FreeSegments(h.log)
-		h.put(disklog.Cold, h.chunkWrite(61, 0, 1, 61))
-		if got := disklog.FreeSegments(h.log); got != free {
-			t.Errorf("%d segments are free after a write past a manifest that lists the segment set aside, want %d", got, free)
+		for v := range uint32(4) {
+			h.put(disklog.Cold, h.chunkWrite(61+v, 0, 1, uint64(61+v)))
+			if got := disklog.FreeSegments(h.log); got != free-1 {
+				t.Errorf("%d segments are free after write %d past a manifest that lists the segment set aside, want %d", got, v+1, free-1)
+			}
+			if v == 1 {
+				h.checkpointAll()
+			}
+			h.crashLanding()
+			if res := h.recover(disklog.ModeOpen); res.err != nil {
+				t.Fatal(res)
+			}
 		}
 	})
 }
@@ -234,6 +243,45 @@ func TestAWriteAfterAStartThatMissedTheCheckpointOfASetAsideSegmentIsKept(t *tes
 		if res := h.recover(disklog.ModeOpen); res.err != nil || !res.holds(9+writes) {
 			t.Errorf("%d acknowledged writes, the last is gone: %v", writes, res)
 		}
+	}
+}
+
+// One start misreads the header of a lane's newest segment and sets it aside, and a checkpoint lists it so before the lane writes again. The next start
+// reads every block well, and the lane takes a write. The start after misreads the one round that names the checkpoint, begins from the one before, and
+// replays the lane from the segment set aside: it finds the write, or says that something is missing, and the next one, which reads well, has it.
+func TestAWriteOfALaneBehindAListedSegmentSetAsideIsNotMissedUnsaid(t *testing.T) {
+	for _, l := range resumeLanes() {
+		t.Run(l.name, func(t *testing.T) {
+			h, head := movedOn(t, l)
+			h.wrong = map[core.LBA][]byte{head: make([]byte, core.BlockSize)}
+			if res := h.recover(disklog.ModeOpen); res.err != nil || len(res.quarantined) != 1 {
+				t.Fatalf("start 1: %v", res)
+			}
+			h.checkpointAll()
+			other, name := disklog.Cold, "cold"
+			if l.name == "cold" {
+				other, name = disklog.Hot, "hot"
+			}
+			h.put(other, h.chunkWrite(60, 0, 1, 60))
+			round := h.geo.LBA(h.laneOpen(name), 0)
+			h.crashLanding()
+			clear(h.wrong)
+			if res := h.recover(disklog.ModeOpen); res.err != nil || !res.holds(60) {
+				t.Fatalf("start 2: %v", res)
+			}
+			l.write(h, 61, 1)
+			acked := h.acked()
+			h.crashLanding()
+			h.wrong = map[core.LBA][]byte{round: make([]byte, core.BlockSize), round + 1: make([]byte, core.BlockSize)}
+			if res := h.recover(disklog.ModeOpen); res.err == nil && res.durable < acked && len(res.lostRecords) == 0 {
+				t.Errorf("start 3 misses LSN %d, acknowledged, and says nothing: %v", acked, res)
+			}
+			clear(h.wrong)
+			h.crashLanding()
+			if res := h.recover(disklog.ModeOpen); res.err != nil || res.durable < acked || len(res.lostRecords) > 0 {
+				t.Errorf("start 4 reads every block well, and LSN %d is gone: %v", acked, res)
+			}
+		})
 	}
 }
 
