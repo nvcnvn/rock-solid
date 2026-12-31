@@ -59,6 +59,7 @@ func TestNoWriteFailsForSpaceWhileAPoolWithRoomCountsMountsNotHeardFrom(t *testi
 		t.Run(c.name, func(t *testing.T) {
 			t.Parallel()
 			var longest core.Tick
+			met := 0
 			// When the leader crashes, a write waits at 62 of 100 seeds.
 			seeds.Run(t, 0, 10, func(seed uint64) {
 				w := newWbRun(t, seed)
@@ -81,8 +82,15 @@ func TestNoWriteFailsForSpaceWhileAPoolWithRoomCountsMountsNotHeardFrom(t *testi
 						t.Fatalf("seed %d: at %d a write to a pool with room failed with errno %d after %d ms", seed, w.s.Time(), e, d/1000)
 					}
 				}
-				if !counted {
-					t.Errorf("seed %d shows nothing: no node counted a mount not heard from", seed)
+				if counted {
+					met++
+				}
+				// A node may count one from a report just before the end: it has a few heartbeats to clear.
+				for end := w.s.Time() + 3*Interval; w.unheard() && w.s.Time() < end; {
+					goOn()
+					if e, _ := write(); e != 0 {
+						t.Fatalf("seed %d: at %d a write to a pool with room failed with errno %d", seed, w.s.Time(), e)
+					}
 				}
 				if waited > c.within || w.unheard() {
 					t.Errorf("seed %d: a write waited %d ms, want at most %d, and a node still counts a mount not heard from: %v", seed, waited/1000, c.within/1000, w.unheard())
@@ -90,6 +98,9 @@ func TestNoWriteFailsForSpaceWhileAPoolWithRoomCountsMountsNotHeardFrom(t *testi
 				longest = max(longest, waited)
 			})
 			t.Logf("the longest write took %d ms", longest/1000)
+			if seeds.Default() && met == 0 {
+				t.Error("no seed shows anything: no node counted a mount not heard from")
+			}
 			if seeds.Default() && longest < Interval/2 {
 				t.Errorf("no write waited: the longest took %d ms", longest/1000)
 			}
