@@ -23,7 +23,7 @@ undisk() { for l in "${L[@]}"; do sudo losetup -d $l; done; rm -f "$D"/disk? "$D
 rd() { for l in "${L[@]}"; do awk '{printf "%s ", $1}' /sys/block/$(basename $l)/stat; done; }
 leads() { "$1" explain pool 1 --nodes $nodes --kubectl none 2>&1 | grep '^disk'; }
 # without the view: from the status JSON's PGs
-ledjson() { "$W/new" status --json --nodes $nodes --kubectl none 2>/dev/null | jq -c '[(.pgs // [])[] | [.members[] | select(.mark=="up")][0].disk] | group_by(.) | map({(.[0]|tostring): length}) | add'; }
+ledjson() { "$W/new" status -o json --nodes $nodes --kubectl none 2>/dev/null | jq -c '[(.pgs // [])[] | [.members[] | select(.mark=="up")][0].disk] | group_by(.) | map({(.[0]|tostring): length}) | add'; }
 fresh() { up "$1" -format
   until timeout 20 "$1" pool 1 -ctl $ctl -preset rep3 >/dev/null 2>&1; do sleep 1; done
   "$1" volume create -pool 1 -size 1099511627776 -ctl $ctl -peers $peers -timeout 60s
@@ -51,8 +51,8 @@ done
 wait %1 2>/dev/null
 sed -n '/^{/,$p' "$W/lat.json" | jq -r '.jobs[0]|"while leads move: read p99.9 \(.read.clat_ns.percentile["99.900000"]/1000|floor) us max \(.read.clat_ns.max/1000|floor) us; write p99.9 \(.write.clat_ns.percentile["99.900000"]/1000|floor) us max \(.write.clat_ns.max/1000|floor) us; errors \(.error)"'
 sleep 60; echo "leads $(ledjson)"; leads "$W/new"
-t=$("$W/new" status --json --nodes $nodes --kubectl none | jq '[.pgs[].interval]|add'); sleep 30
-echo "intervals over 30 s settled: $t -> $("$W/new" status --json --nodes $nodes --kubectl none | jq '[.pgs[].interval]|add')"
+t=$("$W/new" status -o json --nodes $nodes --kubectl none | jq '[.pgs[].interval]|add'); sleep 30
+echo "intervals over 30 s settled: $t -> $("$W/new" status -o json --nodes $nodes --kubectl none | jq '[.pgs[].interval]|add')"
 sudo fio --name=lat --filename="$W/m/f" --size=2g --rw=randrw --bs=4k --direct=1 --ioengine=io_uring --iodepth=4 --time_based --runtime=30 --output-format=json | sed -n '/^{/,$p' | jq -r '.jobs[0]|"settled, same load: read p99.9 \(.read.clat_ns.percentile["99.900000"]/1000|floor) us max \(.read.clat_ns.max/1000|floor) us; write p99.9 \(.write.clat_ns.percentile["99.900000"]/1000|floor) us max \(.write.clat_ns.max/1000|floor) us"'
 bench "new run 1" 60; bench "new run 2" 60
 cap 3000; bench "new, disks capped at 3000 reads/s, run 1" 20; bench "new, capped, run 2" 20
