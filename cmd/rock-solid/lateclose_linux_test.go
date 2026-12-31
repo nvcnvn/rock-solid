@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"runtime"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -98,11 +99,13 @@ func mapped(path string) ([]byte, error) {
 // own, and returns the mounts. It skips without root and RS_FUSE_DIR.
 func twoMounts(t *testing.T) (mnts [2]string) {
 	t.Helper()
-	return twoMountsBy(t, func(args string, out *output) { startNode(t, args, out) })
+	mnts, _ = twoMountsBy(t, func(args string, out *output) { startNode(t, args, out) })
+	return mnts
 }
 
-// twoMountsBy is twoMounts whose second mount's node start runs.
-func twoMountsBy(t *testing.T, start func(args string, out *output)) (mnts [2]string) {
+// twoMountsBy is twoMounts whose second mount's node start runs, and a call that logs what a wait on the first mount hangs on and
+// ends its daemon.
+func twoMountsBy(t *testing.T, start func(args string, out *output)) (mnts [2]string, tell func()) {
 	t.Helper()
 	base0 := os.Getenv("RS_FUSE_DIR")
 	switch {
@@ -119,13 +122,13 @@ func twoMountsBy(t *testing.T, start func(args string, out *output)) (mnts [2]st
 		t.Cleanup(func() { _ = os.Remove(mnts[i]) })
 	}
 	dir := testDir(t)
-	base := freeBase(t, 5)
+	base := freeBase(t, 6)
 	pc, _ := runCtlOn(t, dir, base, true)
 	dev := filepath.Join(dir, "two-mounts-dev")
 	device(t, dev, false)
 	var outs [2]output
 	args := fmt.Sprintf("-ctl 1=127.0.0.1:%d -group %d", base, ctlGroup)
-	startNode(t, fmt.Sprintf("-node 2 %s -listen 127.0.0.1:%d -device %s -mount 1:%s", args, base+1, dev, mnts[0]), &outs[0])
+	first := startNode(t, fmt.Sprintf("-node 2 %s -listen 127.0.0.1:%d -admin 127.0.0.1:%d -device %s -mount 1:%s", args, base+1, base+5, dev, mnts[0]), &outs[0])
 	start(fmt.Sprintf("-node 3 %s -listen 127.0.0.1:%d -peers 2=127.0.0.1:%d -role client -mount 1:%s", args, base+3, base+1, mnts[1]), &outs[1])
 	t.Cleanup(func() {
 		for _, mnt := range mnts {
@@ -150,7 +153,28 @@ func twoMountsBy(t *testing.T, start func(args string, out *output)) (mnts [2]st
 	if !within(60*time.Second, func() bool { return mounted(mnts[0]) && mounted(mnts[1]) }) {
 		t.Fatalf("the nodes never mounted; they said:\n%s\n%s", outs[0].String(), outs[1].String())
 	}
-	return mnts
+	return mnts, func() {
+		t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+		nodes := fmt.Sprintf("%s,127.0.0.1:%d", pc.facts.ln.Addr(), base+5)
+		for _, args := range [][]string{{"status"}, {"explain", "mount", "1"}, {"facts", "node-1"}, {"facts", "node-2"}} {
+			var said bytes.Buffer
+			_, code, err := dispatch(append(args, "-nodes", nodes, "-kubectl", "none"), strings.NewReader(""), &said, &said)
+			t.Logf("$ rock-solid %s (exit %d, %v)\n%s", strings.Join(args, " "), code, err, said.String())
+		}
+		stacks := make([]byte, 4<<20)
+		t.Logf("the test and the control plane:\n%s", stacks[:runtime.Stack(stacks, true)])
+		_ = first.Process.Signal(unix.SIGQUIT)
+		ended := make(chan struct{})
+		go func() { _ = first.Wait(); close(ended) }()
+		select {
+		case <-ended:
+		case <-time.After(20 * time.Second):
+			t.Log("the first mount's daemon goes on 20 s after SIGQUIT")
+		}
+		for i := range outs {
+			t.Logf("node %d said:\n%s", i+2, outs[i].String())
+		}
+	}
 }
 
 // On a control plane, a storage node and a client node, both mounting volume 1: what a program

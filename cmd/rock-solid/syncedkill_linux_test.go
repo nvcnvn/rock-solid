@@ -322,7 +322,7 @@ func TestEachSyncedWriteSurvivesItsDaemonsKill(t *testing.T) {
 // write was the last to write, or a later one still in flight.
 func TestSyncedWritesInFlightSurviveADaemonsKill(t *testing.T) {
 	const page, pages, files = 4096, 2048, 2
-	mnts := twoMounts(t)
+	mnts, tell := twoMountsBy(t, func(args string, out *output) { startNode(t, args, out) })
 	r := newDeepRing(t)
 	var fd, plain [files]int
 	name := func(m, f int) string { return filepath.Join(mnts[m], fmt.Sprint("load", f)) }
@@ -401,7 +401,16 @@ func TestSyncedWritesInFlightSurviveADaemonsKill(t *testing.T) {
 	<-done
 	bad := 0
 	for f := range files {
-		b, err := os.ReadFile(name(0, f))
+		var b []byte
+		var err error
+		read := make(chan struct{})
+		go func() { b, err = os.ReadFile(name(0, f)); close(read) }()
+		select {
+		case <-read:
+		case <-time.After(2 * time.Minute):
+			tell()
+			t.Fatalf("a read of file %d on the other node has no answer 2 minutes after the kill", f)
+		}
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -18,7 +18,7 @@ import (
 func heldMounts(t *testing.T, first string) (mnts [2]string, restart func(keeps string) (pid int), sock string) {
 	t.Helper()
 	sock = filepath.Join(t.TempDir(), "holder.sock")
-	return twoMountsBy(t, func(args string, out *output) {
+	mnts, _ = twoMountsBy(t, func(args string, out *output) {
 		go runHolder([]string{"-socket", sock}, out)
 		if !within(10*time.Second, func() bool { _, err := os.Stat(sock); return err == nil }) {
 			t.Fatalf("the holder never listened: %s", out.String())
@@ -60,7 +60,8 @@ func heldMounts(t *testing.T, first string) (mnts [2]string, restart func(keeps 
 			return pid
 		}
 		restart(first)
-	}), restart, sock
+	})
+	return mnts, restart, sock
 }
 
 // A synced write by io_uring past the end is the first call to report what its daemon's crash lost. Linux truncates the
