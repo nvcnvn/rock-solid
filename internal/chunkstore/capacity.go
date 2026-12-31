@@ -484,6 +484,20 @@ func (w *Watcher) Lead(t *Table, pg core.PGID) *LeadState {
 	return nil
 }
 
+// Whole reports whether each PG of pt, the pool's committed table, is led active in its current interval by the primary's latest report, with no chunk unfound and no copy lacking.
+func (w *Watcher) Whole(pt *PoolTable) bool {
+	for j := range pt.PGs {
+		i, ok := w.find(core.PGID{Pool: pt.ID, Index: uint32(j)})
+		if !ok || !w.pgs[i].heard {
+			return false
+		}
+		if l := &w.pgs[i].lead; l.PGCount != uint32(len(pt.PGs)) || !l.Active || l.Interval != pt.PGs[j].Interval || l.Unfound > 0 || l.Lacking > 0 {
+			return false
+		}
+	}
+	return true
+}
+
 func pgCount(t *Table, pool core.PoolID) uint32 {
 	if p := t.pool(pool); p != nil {
 		return uint32(len(p.PGs))
