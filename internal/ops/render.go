@@ -679,7 +679,7 @@ func (st *Status) Explain(kind, name string) (string, error) {
 				b.WriteString(fmt.Sprintf("%s, outside the grant cap, %d members\n", st.Disks[j].Mark, d.Members))
 				continue
 			}
-			b.WriteString(fmt.Sprintf("grant gap %s, log reserve %s, %d members", mib(d.Gap*core.BlockSize), mib(d.Reserve*core.BlockSize), d.Members))
+			b.WriteString(fmt.Sprintf("grant gap %s, log reserve %s, %d members, leads %d PGs", mib(d.Gap*core.BlockSize), mib(d.Reserve*core.BlockSize), d.Members, st.led(p.Pool, d.Disk)))
 			if d.Gap == 0 {
 				b.WriteString(": the pool grants nothing while it stays 0")
 			}
@@ -832,6 +832,18 @@ func (st *Status) sourceText(p *PGStatus, m PGMember) string {
 		return "for what it holds: not of the copies it lacks, which recovery writes to it" + failing
 	}
 	return "yes: up, holds every kept version clean" + failing
+}
+
+// led counts the PGs of pool that disk leads: its first member up serves a PG's reads.
+func (st *Status) led(pool, disk uint32) int {
+	n := 0
+	for i := range st.PGs {
+		p := &st.PGs[i]
+		if j := slices.IndexFunc(p.Members, func(m PGMember) bool { return m.Mark == "up" }); p.Pool == pool && j >= 0 && p.Members[j].Disk == disk {
+			n++
+		}
+	}
+	return n
 }
 
 // reprotectHeld notes that cannot_reprotect is held while PGs copy, at the value last evaluated while no PG copied.
