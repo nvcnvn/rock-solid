@@ -55,6 +55,7 @@ First(ws) == {w \in ws : \A x \in ws : w.id >= x.id}
 \* The writes of node n whose commit moves the mtime alone, as another node's raised the size past them.
 CoveredClaims(n) == {w \in writes : w.n = n /\ w.st = "size" /\ w.b < size[w.i] /\ Free(n, w.i)}
 
+\* A truncate up that settled its gap and then failed with an error stays in writes and never commits: its node may start one to another size.
 \* One that failed a check, or left the files as they were, is no step, but its node commits its covered writes before
 \* it (ClientAside), so that no purge may zero them since. Their bytes are in the file already.
 Txn(l) ==
@@ -63,7 +64,7 @@ Txn(l) ==
                                  \/ FreeOrphan(i) /\ took' = "FreeOrphan"
                                  \/ TruncateDown(i, l.f[i].size) /\ took' = "TruncateDown"
                                  \/ /\ l.up
-                                    /\ \E n \in Nodes : /\ l.n = n /\ ~\E w \in writes : w.n = n /\ w.i = i /\ w.st = "up"
+                                    /\ \E n \in Nodes : /\ l.n = n /\ ~\E w \in writes : w.n = n /\ w.i = i /\ w.st = "up" /\ w.b = l.f[i].size - 1
                                                         /\ TruncateUp(n, i, l.f[i].size)
                                     /\ took' = "TruncateUp"
             \/ \E w \in writes : /\ By(l, w.n)
