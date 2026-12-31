@@ -277,6 +277,7 @@ recall/neg-fenced-commit-lands	meta.notRefused	TestAFencedSessionsTxnIsRefusedAt
 recall/neg-gap-unsettled	fsclient.unsettled	TestADeadClientsBytesAreGoneBeforeAnySizeCoversThem
 recall/neg-grace-by-time	open	Cache modes under the seeded run
 recall/neg-grant-keeps-attrs	fsclient.lockKeepsAttrs	TestPlantedBugsFailTheMixedClientsRun
+recall/neg-grant-keeps-pages	fsclient.lockKeepsPages	TestTwoReadersUnderALockReadTheLastHoldersWrites
 recall/neg-grant-keeps-size	fsclient.lockKeepsSize	TestAReadUnderTheLockWithNoGetattrSeesThePreviousHoldersRelease
 recall/neg-grant-trunc-held-size	fsclient.truncHeldSize	TestReviewATruncateUnderTheLockCutsThePreviousHoldersBytes
 recall/neg-keep-cache	open	Cache modes under the seeded run

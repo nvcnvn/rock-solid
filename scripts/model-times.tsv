@@ -555,6 +555,7 @@ recall/neg-fenced-commit-lands.cfg	2
 recall/neg-gap-unsettled.cfg	5
 recall/neg-grace-by-time.cfg	1
 recall/neg-grant-keeps-attrs.cfg	1
+recall/neg-grant-keeps-pages.cfg	1
 recall/neg-grant-keeps-size.cfg	1
 recall/neg-grant-trunc-held-size.cfg	1
 recall/neg-keep-cache.cfg	1

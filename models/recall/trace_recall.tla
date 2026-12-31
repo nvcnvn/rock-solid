@@ -334,10 +334,21 @@ TraceNext ==
 
 TraceSpec == TraceInit /\ [][TraceNext]_<<vars, tvs>>
 
+\* The writes that storage, a daemon or a commit in flight still holds. No step asks of another whether it was lost or
+\* spared, as its bytes come back from nowhere.
+Held == LET ids(f) == {f[r] : r \in Regions}
+        IN  ids(store) \cup UNION {ids(buf[n]) \cup ids(cm[n].sn) \cup hist.bufd[n] : n \in Nodes}
+
+\* A fenced node takes no step at the owner but the landing of a commit it sent before, and Late asks nothing of its opens,
+\* drains and settles. Whether they landed before the fence is told by no line, and multiplied the states with each fence.
+AskNamed == [n \in Nodes |-> IF fenced[n] THEN [ask[n] EXCEPT !.asks = 0, !.opens = 0, !.dr = "no", !.gaps = {}] ELSE ask[n]]
+HandlesNamed == [n \in Nodes |-> IF fenced[n] THEN <<>> ELSE <<hc[n], dflags[n]>>]
+
 \* A state's name leaves out what allows or forbids no line: the coverage name, what the kernels hold,
-\* the floors of reads, when a purge ran, and the budgets, which the data module makes ample.
-TraceView == <<store, size, members, hc, dflags, buf, iw, lease, fenced, hist.acked, hist.failed, hist.spared, hist.bufd,
-               cut, drain, dr, stale, tf.lost, lk, rel, cm, mark, line, ask>>
+\* the floors of reads, when a purge ran, the budgets, which the data module makes ample, what a fenced node
+\* asked for (AskNamed, HandlesNamed), and the fate of writes nothing holds.
+TraceView == <<store, size, members, HandlesNamed, buf, iw, lease, fenced, hist.acked, hist.failed \cap Held, hist.spared \cap Held,
+               hist.bufd, cut, drain, dr, stale, tf.lost, lk, rel, cm, mark, line, AskNamed>>
 
 Progress == IF line > TLCGet(1) THEN TLCSet(1, line) /\ PrintT(<<"line", line>>) ELSE TRUE
 TraceIncomplete == line <= Len(Trace)

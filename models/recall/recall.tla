@@ -31,9 +31,12 @@
 \* than any write: no property sees those bytes, which the file never had there, as wrong
 \* (the window step 4 of cache-coherence.md names). A mapping's pages are the kernel's,
 \* refreshed only when the node takes attributes, and its reads are checked apart from
-\* read()'s. A POSIX lock of the whole file (flock or fcntl, one key) carries
+\* read()'s. The kernel stores an answer's size and mtime before it drops the pages, and another reader can
+\* get in between (OvertakenRead). A POSIX lock of the whole file (flock or fcntl, one key) carries
 \* the writes its holders let go of to the next holder on any node: a release commits the
-\* holder's buffered writes, and a grant drops what the node cached of the file's attributes.
+\* holder's buffered writes, and a grant drops what the node cached of the file, attributes and pages. The
+\* key, the drop and the grant's answer are one step: no process relies on the lock before the last, and
+\* a page filled between the first and the last holds what the last holder left or newer.
 \* The session's key is the node's: other processes of the node take and let go of the lock
 \* under it with no word to the owner, also while a release's commit is in flight. A commit is
 \* one step, but under SplitCommit, where the daemon sends it, it lands at the owner, and its
@@ -494,6 +497,15 @@ ReadCached(n, r) ==
                    amsg, hc, hd, attr, ksize, kmt, kpo, dflags, buf, iw, oq, wq, lease, paused,
                    evicted, fenced, rereg, budget>>
 
+\* A second reader of node n gets region r wrong under the lock while the kernel, which has stored the taken
+\* answer's size ks and mtime, has yet to drop the pages (fuse_change_attributes_i lets go of fi->lock before
+\* invalidate_inode_pages2): it finds the attributes current, or its own answer is discarded as overtaken, and
+\* reads the page held before (issue #676). A drop still to come as a grant is answered needs no step of its
+\* own: the grant has dropped those pages.
+DropGap == TRUE
+OvertakenRead(n, ks, s) ==
+    DropGap /\ \E r \in Regions : StaleLock(n, r, ReadValAt(n, r, pc[n], ks, s))
+
 \* The daemon answers the attribute request; the kernel takes the answer unless its
 \* attribute version moved since it sent the request, then reads unless a stat sent it. A
 \* read whose answer a write on its own node dropped is the window step 4 leaves open, and
@@ -522,7 +534,8 @@ AttrReply(n) ==
                  !.staleCTO = @ \/ (f.rd /\ v < hist.floor[n][f.r]),
                  !.zero = @ \/ (f.rd /\ v = 0 /\ f.r \in Unstored),
                  !.staleOwn = @ \/ (f.rd /\ OwnNewer(n, f.r, v) /\ ~(~take /\ OwnAppend(n, f.r))),
-                 !.staleLock = @ \/ (f.rd /\ f.st \in {"ok", "open", "settle"} /\ StaleLock(n, f.r, v)),
+                 !.staleLock = @ \/ (f.rd /\ f.st \in {"ok", "open", "settle"} /\ StaleLock(n, f.r, v))
+                                 \/ (take /\ OvertakenRead(n, ks, s)),
                  !.mfl[n] = IF take /\ mp[n] THEN Floors ELSE @,
                  !.mlk[n] = @ \/ (take /\ mp[n] /\ lk = n)]
     /\ fetch' = [fetch EXCEPT ![n] = NoFetch]
@@ -1507,12 +1520,16 @@ LockFree == IF lk = "none" THEN TRUE ELSE fenced[lk]
 \* release or a close, as an open's floor. A read in flight began before the grant, which asks nothing of it.
 \* The key names a fenced node that held it, and so has the owner refuse that node's commit from then on. A lock
 \* promises nothing against a node that held none, whose commit may still land (fsclient's
-\* TestAFencedWritersLateCommitUnderAnotherNodesLock).
+\* TestAFencedWritersLateCommitUnderAnotherNodesLock). Each taking of a free key is this step, however the
+\* daemon learns of it. The owners a daemon lists are no state here: one whose unlock landed with its answer lost
+\* stays listed beside a free key, and a key the session then finds it took is a Grant, never a Settle.
+GrantDropsPages == TRUE
 Grant(n) ==
     /\ budget.k > 0 /\ LockFree /\ Open(n) /\ Serving(n) /\ fetch[n].st = "none"
     /\ lk' = n /\ rel' = NoRel
     /\ budget' = [budget EXCEPT !.k = @ - 1]
     /\ attr' = IF GrantDropsAttrs THEN [attr EXCEPT ![n] = FALSE] ELSE attr
+    /\ pc' = IF GrantDropsPages THEN [pc EXCEPT ![n] = [r \in Regions |-> NoPage]] ELSE pc
     /\ hist' = [hist EXCEPT !.lfl[n] = [r \in Regions |->
                                IF buf[n][r] = 0 \/ LandedBuf(n, r) THEN SetMax({hist.closed[m][r] : m \in Nodes \ {n}})
                                ELSE 0],
@@ -1520,7 +1537,7 @@ Grant(n) ==
     /\ cm' = [m \in Nodes |-> IF lk # m \/ ~cm[m].on THEN cm[m]
                               ELSE IF FencedRefused THEN NoCommit ELSE [cm[m] EXCEPT !.over = TRUE]]
     /\ UNCHANGED <<store, size, sizeq, members, wrote, mode, pend, epoch, grace, rmsg, amsg,
-                   hc, hd, pc, kvars, dflags, buf, iw, oq, wq, lease, paused, evicted, fenced,
+                   hc, hd, kvars, dflags, buf, iw, oq, wq, lease, paused, evicted, fenced,
                    rereg, tier2, held, avars, mp, tvars, mark>>
 
 \* (not SplitCommit) The holder lets go: the daemon commits its buffered writes, the size, and the
