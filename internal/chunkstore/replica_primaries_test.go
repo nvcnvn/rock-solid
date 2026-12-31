@@ -80,6 +80,9 @@ func (a *authority) inputs(c *rcluster) *Inputs {
 	a.acts, a.seen = len(c.activations), len(c.asks)
 	if a.moves {
 		in.Moves = 1
+		for i := range in.Pools {
+			in.Pools[i].Whole = true
+		}
 	}
 	in.Recovered = c.table.reported(nil, c.recovered, a.plant)
 	in.plant = a.plant

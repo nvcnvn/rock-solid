@@ -694,7 +694,7 @@ func (st *Status) Explain(kind, name string) (string, error) {
 				b.WriteString(fmt.Sprintf("%s, outside the grant cap, %d members\n", st.Disks[j].Mark, d.Members))
 				continue
 			}
-			b.WriteString(fmt.Sprintf("grant gap %s, log reserve %s, %d members", mib(d.Gap*core.BlockSize), mib(d.Reserve*core.BlockSize), d.Members))
+			b.WriteString(fmt.Sprintf("grant gap %s, log reserve %s, %d members, leads %d PGs", mib(d.Gap*core.BlockSize), mib(d.Reserve*core.BlockSize), d.Members, st.led(p.Pool, d.Disk)))
 			if d.Gap == 0 {
 				b.WriteString(": the pool grants nothing while it stays 0")
 			}

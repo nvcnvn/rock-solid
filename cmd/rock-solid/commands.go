@@ -44,7 +44,7 @@ var commands = []command{
 	{"disk failed", "", "list the devices nodes left failed at start, with each one's path and reason"},
 	{"pool", "<pool>", "create or change a pool"},
 	{"pg give-up", "<pool> <pg>", "give up what a PG's lost disks alone held"},
-	{"pg edit", "<pool> <pg> <disk,...>", "reorder a PG's members, primary first, unpinned"},
+	{"pg edit", "<pool> <pg> <disk,...>", "reorder a PG's members, primary first, unpinned, so that placement may order them again"},
 	{"pg pin", "<pool> <pg> [<disk,...>]", "pin a PG, in that order if given"},
 	{"pg unpin", "<pool> <pg>", "unpin a PG"},
 	{"volume create", "", "make a filesystem volume"},

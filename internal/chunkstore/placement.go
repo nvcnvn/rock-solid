@@ -166,12 +166,13 @@ type Table struct {
 	Pools []PoolTable
 }
 
-// PoolInputs is a pool as placement reads it: its settings, its disks, a member on any other disk having left the pool, and its Stuck PGs.
+// PoolInputs is a pool as placement reads it: its settings, its disks, a member on any other disk having left the pool, and its Stuck PGs, and whether every PG is whole by its primary's latest report (Watcher.Whole), without which none changes its lead.
 type PoolInputs struct {
 	ID    core.PoolID
 	Pool  Pool
 	Disks []Disk
 	Stuck []StuckPG
+	Whole bool
 }
 
 // StuckPG is a Stuck PG of a pool, with the interval and Short of its primary's latest report (LeadState).
@@ -200,7 +201,7 @@ type PGGiveUp struct {
 	GiveUp
 }
 
-// Inputs are what the next table is computed from beside the previous one: the pools, the PGs whose primary asks for a new interval, the activations and recoveries reported, operators' edits and give-ups, and how many balance moves the table may make.
+// Inputs are what the next table is computed from beside the previous one: the pools, the PGs whose primary asks for a new interval, the activations and recoveries reported, operators' edits and give-ups, and how many balance moves the table may make, none also holding every PG's lead where it is.
 type Inputs struct {
 	Now         core.Tick
 	Pools       []PoolInputs
@@ -252,7 +253,7 @@ type placementPlants struct {
 	reportAcrossSplit bool
 }
 
-// Next computes the table after prev: live marks, settings, splits, asks and activations, leaving members removed on a recovered report for their PG's current interval while its other members stay up and none asked to end it, reports and edits ignored in a pool it splits since they name the parent's PG numbers, every missing member refilled, then up to in.Moves balance moves, and each give-up of a PG's current interval whose members, marks and activation the rest leaves as they were. It reports the moves it made. Past in.Budget it makes no moves and holds each pool whose head changes whole, then the other PGs' changes in pool and PG order from in.From, wrapping round, up to the first that would exceed it, which it returns for the next table to start from, leaving that PG and the rest as prev has them.
+// Next computes the table after prev: live marks, settings, splits, asks and activations, leaving members removed on a recovered report for their PG's current interval while its other members stay up and none asked to end it, reports and edits ignored in a pool it splits since they name the parent's PG numbers, every missing member refilled, then up to in.Moves balance moves or, in a pool that needs none, up to leadMoves PGs handed to another member to lead (evenLeads), and each give-up of a PG's current interval whose members, marks and activation the rest leaves as they were. It reports the moves it made, of members and leads. Past in.Budget it makes no moves and holds each pool whose head changes whole, then the other PGs' changes in pool and PG order from in.From, wrapping round, up to the first that would exceed it, which it returns for the next table to start from, leaving that PG and the rest as prev has them.
 func Next(prev *Table, in *Inputs) (Table, int, *core.PGID) {
 	next, moves := compute(prev, in)
 	if in.Budget <= 0 || next.cut(prev, in) == nil {
@@ -446,6 +447,9 @@ func nextPool(old *PoolTable, in *PoolInputs, all *Inputs, moved int) (PoolTable
 	}
 	pl.orderNew()
 	moves := pl.balance(max(0, all.Moves-moved))
+	if moves == 0 && all.Moves > moved && in.Whole && !split && !settings && !slices.Contains(asked, true) && !slices.ContainsFunc(gaveUp, func(g *GiveUp) bool { return g != nil }) {
+		moves = pl.evenLeads()
+	}
 	for i := range pl.entries {
 		e, b := &pl.entries[i], &base[i]
 		// A give-up commits interval k+1 as a copy of k, else peering of k+1 skips k without reaching k's members.

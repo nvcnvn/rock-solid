@@ -37,7 +37,8 @@ Loop devices and partitions: [Small or unusual setups](../concepts/guarantees.md
    `kubectl -n rock-solid delete pod -l rock-solid.io/node=<id>`. Externally, add `-device` to the node's
    command line and restart it.
 3. **Check:** `rock-solid explain node node-<id>` lists the new disk up. Placement moves PGs onto it over
-   the next minutes; `explain pool 1` shows each disk's share.
+   the next minutes; `explain pool 1` shows each disk's share, and how many PGs it
+   leads, which is its share of the reads.
 
 ## Drain and remove a disk
 
