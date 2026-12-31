@@ -19,8 +19,8 @@ type resumeSeen struct {
 
 // misreadHeads has reads of the first blocks of one or two segments fail, or return damage or zeros, until heal: of the header, mostly of a segment
 // behind the replay point, which a start sets aside; or with flying, mostly of both blocks, one read, of a segment that a round of the power cut opened,
-// so that the start sees nothing there. It reports the segments whose first record is among them.
-func (h *harness) misreadHeads(r *core.Rand, flying bool) (said string, records []uint32, heal func()) {
+// so that the start sees nothing there. It reports the segments whose first record is among them, and those whose header is.
+func (h *harness) misreadHeads(r *core.Rand, flying bool) (said string, records, headers []uint32, heal func()) {
 	var used, behind, fresh []uint32
 	for s := uint32(1); s < h.geo.SegmentCount; s++ {
 		u, _ := h.log.Usage(s)
@@ -54,12 +54,14 @@ func (h *harness) misreadHeads(r *core.Rand, flying bool) (said string, records 
 				said += fmt.Sprintf(" %d+%d %s", s, b, how)
 				if b == 1 {
 					records = append(records, s)
+				} else {
+					headers = append(headers, s)
 				}
 			}
 		}
 	}
 	healReads := h.failReads(fail...)
-	return said, records, func() { healReads(); clear(h.wrong) }
+	return said, records, headers, func() { healReads(); clear(h.wrong) }
 }
 
 // freeBehind frees a segment behind the replay point that no lane has open, as the cleaner does, so that a lane opens it over old records.
@@ -108,7 +110,8 @@ func runResume(t *testing.T, seed uint64, flying bool, plant func(*disklog.Recov
 	own := map[uint64]bool{}     // the LSNs of starts' own records
 	pieces := map[uint64]bool{}  // the LSNs of a checkpoint's records
 	segOf := map[uint64]uint32{}
-	missed := false // whether a start misread a block
+	noted := uint64(0) // the newest LSN whose record the test knows
+	missed := false    // whether a start misread a block
 	h.unwinds = true
 	defer func() {
 		stop := recover()
@@ -144,6 +147,7 @@ func runResume(t *testing.T, seed uint64, flying bool, plant func(*disklog.Recov
 	h.onEvent = func(ev disklog.Event) {
 		if ev.Kind == disklog.Durable {
 			segOf[ev.LSN], own[ev.LSN] = ev.Segment, false
+			noted = ev.LSN
 			pieces[ev.LSN] = !slices.ContainsFunc(ev.Entries, func(e disklog.Entry) bool { return e.Kind != disklog.EntryBlob })
 		}
 	}
@@ -190,11 +194,14 @@ func runResume(t *testing.T, seed uint64, flying bool, plant func(*disklog.Recov
 	round(r.Range(3, 8))
 	for n := range 5 {
 		durable, heal, misread := h.acked(), func() {}, r.Chance(1, 2) && !seen.steady
+		for ; noted < durable; noted++ {
+			own[noted+1] = true // The log named a checkpoint by itself, in a record that tells nobody anything.
+		}
 		sent := cut()
 		var bad string
-		var records []uint32
+		var records, headers []uint32
 		if misread {
-			bad, records, heal = h.misreadHeads(r, flying)
+			bad, records, headers, heal = h.misreadHeads(r, flying)
 		}
 		res := h.recover(disklog.ModeOpen)
 		said += fmt.Sprintf("\nstart %d, misreading [%s ]: %v, quarantined %v", n+1, bad, res, res.quarantined)
@@ -212,7 +219,8 @@ func runResume(t *testing.T, seed uint64, flying bool, plant func(*disklog.Recov
 		}
 		seen.outranked += len(res.outranked)
 		missed = missed || misread || bad != ""
-		if len(res.lostRecords) > 0 && (len(records) > 0 || !slices.ContainsFunc(res.lostRecords, func(l disklog.LostRecord) bool { return !own[l.LSN] && !pieces[l.LSN] })) {
+		inMisread := func(l disklog.LostRecord) bool { return slices.Contains(headers, segOf[l.LSN]) }
+		if len(res.lostRecords) > 0 && (len(records) > 0 || !slices.ContainsFunc(res.lostRecords, func(l disklog.LostRecord) bool { return !inMisread(l) }) || !slices.ContainsFunc(res.lostRecords, func(l disklog.LostRecord) bool { return !own[l.LSN] && !pieces[l.LSN] })) {
 			seen.lost++
 			heal()
 			h.crashLanding()
@@ -224,6 +232,9 @@ func runResume(t *testing.T, seed uint64, flying bool, plant func(*disklog.Recov
 		}
 		next := res.durable + 1
 		for ; next <= durable && segOf[next] == 0; next++ {
+		}
+		for durable > res.durable && own[durable] && (segOf[durable] == 0 && misread || slices.Contains(slices.Concat(headers, records), segOf[durable])) {
+			durable-- // Nobody was told of a record of the log's own, which this start misread.
 		}
 		if misread && res.headerless != 0 && (len(records) > 0 || durable-min(res.durable, durable) <= uint64(h.cfg.CommitDepth)) || slices.Contains(records, segOf[next]) {
 			for ; durable > res.durable; durable-- {
@@ -242,7 +253,14 @@ func runResume(t *testing.T, seed uint64, flying bool, plant func(*disklog.Recov
 			}
 		}
 		for idx := range gone {
-			if res.holds(idx) {
+			i := slices.IndexFunc(res.replayed, func(ev disklog.Event) bool {
+				return slices.ContainsFunc(ev.Entries, func(e disklog.Entry) bool { return e.Chunk == chunkOf(idx) })
+			})
+			if i >= 0 && misread && own[res.replayed[i].LSN] && slices.Contains(records, segOf[res.replayed[i].LSN]) {
+				seen.unsaid++
+				return nil // This start misread the record that the one before wrote over the round's LSN: docs/design/lost-records.md, "Open".
+			}
+			if i >= 0 {
 				return fmt.Errorf("chunk %d, which an earlier start opened without, is back%s", idx, said)
 			}
 		}
@@ -265,6 +283,7 @@ func runResume(t *testing.T, seed uint64, flying bool, plant func(*disklog.Recov
 				segOf[u.Newest], own[u.Newest] = s, true // the start's own record
 			}
 		}
+		noted = h.log.DurableLSN()
 		round(r.Below(5))
 		if misread {
 			seen.healed++
