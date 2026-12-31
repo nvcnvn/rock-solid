@@ -23,6 +23,8 @@ type simMount struct {
 	out    fsclient.MountOutput
 	kern   *sim.Mount
 	frames [][]byte
+	// dropped are the page drops that ended, for the pass at wbDropTimer.
+	dropped []uint64
 	// mounted is set once the mount is attached to its kernel.
 	mounted bool
 	wbBye
@@ -105,7 +107,7 @@ func (m *simMount) Initialized() bool {
 }
 
 func (m *simMount) Owns(t core.TimerID) bool {
-	return t == fsclient.MountTimer || t == fsclient.PollTimer || t == fsclient.SyncTimer || t == chunkstore.ClientTimer || t == wbReadyTimer
+	return t == fsclient.MountTimer || t == fsclient.PollTimer || t == fsclient.SyncTimer || t == chunkstore.ClientTimer || t == wbReadyTimer || t == wbDropTimer
 }
 
 func (m *simMount) SetSession(ctx *core.Context, id uint64, left core.Tick, acts []core.Action) []core.Action {
@@ -153,7 +155,15 @@ func (m *simMount) OnEvent(ctx *core.Context, ev *core.Event, acts []core.Action
 	}
 	m.replied(c, ev)
 	m.out.Reset()
-	m.g.OnEvent(c, ev, &m.out)
+	if ev.Kind == core.EvTimer && ev.Timer == wbDropTimer {
+		ended := m.dropped
+		m.dropped = nil
+		for _, token := range ended {
+			m.g.DropDone(c, token, &m.out)
+		}
+	} else {
+		m.g.OnEvent(c, ev, &m.out)
+	}
 	acts = m.flush(c, acts)
 	m.drain()
 	return acts, nil
@@ -190,6 +200,14 @@ func (m *simMount) drain() {
 // flush has the mount write its replies to the kernel and make its actions.
 func (m *simMount) flush(c *core.Context, acts []core.Action) []core.Action {
 	m.g.Flush(c, &m.out, func(fsclient.Opener) *fsclient.Creds { return &fsclient.Creds{Call: fsclient.CallTruncate} }, m.write, m.reply)
+	for _, dr := range m.out.Drops {
+		if err := m.kern.Drop(dr.AppendDrop(nil), func() { m.dropped = append(m.dropped, dr.Token) }); err != nil {
+			m.tb.Fatal(err)
+		}
+	}
+	if len(m.dropped) > 0 {
+		acts = append(acts, core.Action{Kind: core.ActSetTimer, Timer: wbDropTimer, At: c.Now + 1})
+	}
 	m.flushed(c)
 	return append(acts, m.out.Actions...)
 }
@@ -212,6 +230,9 @@ type mountServer struct {
 
 // wbReadyTimer has the mount serve one request the kernel queued.
 const wbReadyTimer core.TimerID = 0x77627264
+
+// wbDropTimer brings the mount the ends of its page drops.
+const wbDropTimer core.TimerID = 0x77626470
 
 func (s *mountServer) Ready() bool { return len(s.m.frames) > 0 }
 

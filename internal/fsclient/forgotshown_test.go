@@ -121,29 +121,28 @@ func TestALockCarriesAWriteAfterASuccessorReadAnMtimeItsKernelNeverSaw(t *testin
 	wantCounter(t, h, k, r)
 }
 
-// A restart costs an open file its cached pages once: the first read that asks for the attributes drops them,
+// A restart costs an open file, its lock held all along, its cached pages once: the first read that asks for the attributes drops them,
 // and those after it find the mtime where it was. With no restart none does.
 func TestARestartDropsAnOpenFilesPagesOnce(t *testing.T) {
 	h, k, _ := pagedFile(t, 4)
 	r := k.Process(1)
 	r.Open("f", 2)
 	h.kernel(k, -1)
+	r.Lock(true)
+	h.kernel(k, -1)
 	round := func() int {
 		h.kreads = 0
-		r.Lock(true)
-		h.kernel(k, -1)
 		for pg := range int64(4) {
 			r.Read(pg*sim.PageSize, 8)
 			h.kernel(k, -1)
 		}
-		r.Lock(false)
-		h.kernel(k, -1)
 		return h.kreads
 	}
 	all := round()
 	for restarts, want := range []int{0, all, all} {
 		if restarts > 0 {
 			h.successor(h.m.Handles(nil), h.m.Locks(nil))
+			h.deliver(k)
 		}
 		for i := range 4 {
 			if got := round(); got != want {

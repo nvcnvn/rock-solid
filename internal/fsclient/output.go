@@ -2,6 +2,7 @@ package fsclient
 
 import (
 	"github.com/nvcnvn/rock-solid/internal/core"
+	"github.com/nvcnvn/rock-solid/internal/fuseproto"
 	"github.com/nvcnvn/rock-solid/internal/meta"
 )
 
@@ -24,6 +25,14 @@ type Read struct {
 	After core.Tick
 }
 
+// Drop asks that the kernel drop its attributes and pages of file Ino (AppendDrop), and DropDone for
+// Token once it has. The kernel waits there for each page a READ or WRITE in hand holds locked, so
+// the loop that answers those never writes it.
+type Drop struct{ Token, Ino uint64 }
+
+// AppendDrop appends d's notification, one FUSE frame.
+func (d Drop) AppendDrop(dst []byte) []byte { return fuseproto.AppendInvalInode(dst, d.Ino, 0, 0) }
+
 // TxnSend is a Txn to send, which stays unchanged until TxnDone settles Token.
 type TxnSend struct {
 	Token uint64
@@ -41,9 +50,10 @@ type Output struct {
 	Txns    []TxnSend
 	Chunks  []ChunkCall
 	Openers []Opener
+	Drops   []Drop
 }
 
 // Reset empties the output for reuse.
 func (o *Output) Reset() {
-	o.Replies, o.Data, o.Reads, o.Txns, o.Chunks, o.Openers = o.Replies[:0], o.Data[:0], o.Reads[:0], o.Txns[:0], o.Chunks[:0], o.Openers[:0]
+	o.Replies, o.Data, o.Reads, o.Txns, o.Chunks, o.Openers, o.Drops = o.Replies[:0], o.Data[:0], o.Reads[:0], o.Txns[:0], o.Chunks[:0], o.Openers[:0], o.Drops[:0]
 }

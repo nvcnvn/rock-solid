@@ -44,6 +44,9 @@ func (p *Process) Lock(write bool) {
 			p.m.send(r, reply)
 			return nil
 		}
+		if errno == 0 {
+			h.locked = write
+		}
 		p.finish([OpWords]uint64{uint64(errno)})
 		return nil
 	}

@@ -46,6 +46,7 @@ func TestALockCarriesAnFdatasyncedWriteOfAHolderThatDied(t *testing.T) {
 
 			dead := otherNode(h)
 			dead.m.plant = p
+			h.m.plant.lockKeepsPages = p.datasyncUnstamped
 			fh := dead.open(ino).Fh
 			dead.ok(dead.send(lk(fuseproto.OpSetlkw, ino, fh, 1, 0, wholeFile, fuseproto.LockWrite, false)))
 			syncs(dead, ino, fh, words(9, 0, 8))

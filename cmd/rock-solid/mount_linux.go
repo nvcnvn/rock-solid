@@ -50,6 +50,9 @@ type mount struct {
 	detached                 bool
 	callersLogged            bool
 	unorderedLogged          bool
+	// dropper makes the mount's drops, and dropped are those that ended, for the loop's next pass.
+	dropper *fuse.Dropper
+	dropped []uint64
 }
 
 // heldTo is where the daemon tells the mounter that started it whether the holder has its mount (csi.HeldFD), 0 for no mounter.
@@ -70,8 +73,27 @@ func newMount(cfg nodeConfig, td *tcp.Driver, pr *node.Process) *mount {
 	if fd, err := strconv.Atoi(os.Getenv(csi.HeldFD)); err == nil {
 		m.heldTo = heldTo(fd)
 	}
-	m.Daemon = fuse.New(fuse.Config{Volume: cfg.Mount, Inc: rand.Uint64(), StateFailed: m.unhold})
+	m.Daemon = fuse.New(fuse.Config{Volume: cfg.Mount, Inc: rand.Uint64(), StateFailed: m.unhold, Drop: m.drop})
+	m.dropper = fuse.NewDropper(m.holder, m.path)
 	return m
+}
+
+// drop makes dr beside the loop and mails its end.
+func (m *mount) drop(dr fsclient.Drop) {
+	m.dropper.Drop(dr, func(err error) {
+		log.Printf("mount %s: the kernel did not drop its pages of inode %#x, whose lock waits; trying again in a second: %v", m.path, dr.Ino, err)
+	}, func() {
+		m.mail.post(func(*core.Context) { m.dropped = append(m.dropped, dr.Token) })
+	})
+}
+
+// drops hands the daemon the drops that ended.
+func (m *mount) drops(ctx *core.Context, acts []core.Action) []core.Action {
+	for _, token := range m.dropped {
+		acts = m.DropDone(ctx, token, acts)
+	}
+	m.dropped = m.dropped[:0]
+	return acts
 }
 
 // Owns reports whether timer t is the mount's.
@@ -161,6 +183,7 @@ func (m *mount) hold(ctx *core.Context, p *node.Process) {
 	go func(holder string, dev int, done chan struct{}) {
 		c, err := fuse.HoldOpen(holder, m.path, []int{dev, state})
 		if err == nil {
+			m.dropper.Held.Store(true)
 			m.heldTo.say('1')
 		}
 		close(done)
@@ -175,6 +198,7 @@ func (m *mount) hold(ctx *core.Context, p *node.Process) {
 		}
 		_, _ = c.Read(make([]byte, 1))
 		c.Close()
+		m.dropper.Held.Store(false)
 		m.heldTo.say('0')
 		log.Printf("mount %s: the holder %s closed its connection; holding it again", m.path, holder)
 		m.mail.post(p.HolderLost)
@@ -201,6 +225,7 @@ func (m *mount) unhold(err error) error {
 	}
 	log.Printf("mount %s: %v; released from the holder, so it ends with this process", m.path, err)
 	defer m.heldTo.say('0')
+	defer m.dropper.Held.Store(false)
 	return m.release(m.holder, m.holding)
 }
 
@@ -301,6 +326,9 @@ func (m *mount) attach(ctx *core.Context) error {
 		return err
 	}
 	if err := m.Attach(ctx, dev); err != nil {
+		return errors.Join(fmt.Errorf("mount %s: %w", m.path, err), fuse.Unmount(dev, m.path))
+	}
+	if err := m.dropper.Attach(dev); err != nil {
 		return errors.Join(fmt.Errorf("mount %s: %w", m.path, err), fuse.Unmount(dev, m.path))
 	}
 	c, err := m.drv.l.AddConn(dev.Fd, true)

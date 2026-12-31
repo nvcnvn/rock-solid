@@ -881,7 +881,11 @@ func (h *mount) frame(k *sim.Mount, fr []byte) {
 // deliver writes the machine's replies to kernel k.
 func (h *mount) deliver(k *sim.Mount) {
 	for _, b := range h.replies {
-		if err := k.Write(b); err != nil {
+		write := k.Write
+		if bytes.Equal(b[:16], Drop{}.AppendDrop(nil)[:16]) && binary.LittleEndian.Uint64(b[24:]) == 0 {
+			write = func(b []byte) error { return k.Drop(b, func() {}) }
+		}
+		if err := write(b); err != nil {
 			h.t.Fatal(err)
 		}
 	}

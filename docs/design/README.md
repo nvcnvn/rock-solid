@@ -67,6 +67,7 @@ The files in reading order, each with its sections:
 - [Attribute answers](attribute-answers.md)
   - One fetch for all that wait · Answers the kernel takes unchecked
 - [The fill window of a cached write](fill-window.md)
+- [The page drop of a lock's grant](lock-page-drop.md)
   - A new mtime at a write over read-back bytes · What Tier 1 leaves open · sendfile and splice
 - [Old handles in a write-shared file](old-handles.md)
   - What step 4 leaves open · Kernel fixes narrow windows, and nothing waits for them · Uncached volumes

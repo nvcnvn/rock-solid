@@ -35,6 +35,14 @@ the network and is slower, never lost. In a simulation of four nodes with 35 to 
 disk, every write was answered, the slowest after 1.3 to 1.5 s, and no read was refused. If one disk is much slower than the
 others, writes that wait for it can fill that room and hold up other writes to the disks it shares data with.
 
+### File locks
+
+Taking a file's lock (`flock` or `fcntl`) took about 0.5 ms in a test, and it empties the node's cache of that file, so the next
+reads come from the storage nodes, also when no other node wrote. A program that locks and unlocks a large file for every
+read is slow for that reason: in the same test it read 1 MiB under a new lock 190 to 280 times a second. Keep the lock over
+several reads where you can: only the first one finds the cache empty.
+([Why](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/lock-page-drop.md#what-it-costs))
+
 ## Sizing
 
 - **Nodes:** three storage nodes for `rep3`, one per host, plus one or three voters (they can share the

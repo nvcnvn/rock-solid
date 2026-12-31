@@ -230,6 +230,16 @@
 - **Why:** the Markdown is written for GitHub, where a list nests at 2 spaces and a list item may follow a paragraph line directly. Python-Markdown nests at 4 and folds such an item into the paragraph, so the build adds the extension and a blank line before each such item.
 - **Remove when:** the site's renderer follows CommonMark's list rules.
 
+## Workaround: a lock's grant drops the file's pages, through the holder (#676)
+- **Where:** `granted` and `DropDone` in `internal/fsclient/locks.go`; `internal/frontend/fuse/drop_linux.go`; `Mount.Drop` and `late` in `internal/sim/fuse.go`
+- **Why:** Linux stores an attribute answer's new `mtime` before it drops the pages, so a second reader in between gets old bytes under the lock ([The page drop of a lock's grant](design/lock-page-drop.md)).
+- **Remove when:** the oldest supported kernel lets no reader see the new attributes before the old pages are gone: `TestAKernelPageDropLeavesNoOldBytesToReadersAtOnce` then logs 0 old reads with the attributes dropped alone. The grant then drops the attributes only, from the loop, and the kernel keeps the pages of a file no other node wrote.
+
+## Workaround: seeded runs without locks have no page-drop gap, and the others excuse a read in it (#681)
+- **Where:** `NoGap` set in `bootDaemon` (`internal/fsclient/rundaemon_test.go`) for every run but the mixed one; `History.BesideDrop` in `internal/sim/history.go`, with `owed`, `kept` and `locked` in `internal/sim/fuse.go`, asked in `internal/fsclient/mixrun_test.go`, `internal/node/swarm_files_test.go` and `internal/node/nodes_wb_test.go`
+- **Why:** a read under no lock does not wait for the page drop another process's answer still owes, so it can miss a close before its open, and a write another process of its node made past the page cache ([What the page drop leaves open](design/lock-page-drop.md#what-it-leaves-open)). Excusing each such read would hide an open that always keeps the cache, so the runs without locks run without the gap.
+- **Remove when:** #681 is fixed; then the runs pass with the gap and no excuse, among them, in `internal/fsclient`: seeds 322215572629 of `TestAMountsHistoriesKeepTheirInvariantsAcrossCrashes`, 322215572437 of `TestTheMountsAdoptionRunMakesEachNameOnce`, 322215572407 of `TestTheMountsRunKeepsItsInvariantsMovingDirectoriesAcrossEachOther` (`-seeds.first=322215572400`), 322224848338 of `TestAMountsHistoriesKeepTheirInvariantsWritingBack`, 214816565613 of `TestTheMountsAdoptionRunKeepsItsInvariantsWithKeptBuffers` and 64444969717 of `TestTheMountsSizedRunKeepsItsInvariants`.
+
 ## Workaround: a read beside an unsynchronized write held off (#185)
 - **Where:** `TestAReadAfterAWriteWhosePageLeftTheCacheReturnsItBesideALaterWrite` skipped in `internal/fsclient/open_test.go`; the own-writes check's `droppedReads` in `internal/fsclient/runchecks_test.go`
 - **Why:** a page read back old in a write's fill window stays cached when the kernel discards the attribute answer that carries the new `mtime`, a Tier 1 limit no daemon answer can close ([What Tier 1 leaves open](design/fill-window.md#what-tier-1-leaves-open)).

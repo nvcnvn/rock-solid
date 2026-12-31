@@ -37,6 +37,8 @@ type truncGhost struct {
 	inos []uint64
 	// slow is the first purge from settleFrom that ended past purgeWait after its last cut.
 	slow error
+	// turns is, by file and daemon, the time drains have waited their turn.
+	turns map[uint64]*[maxClients]turn
 	// truncates counts the cuts seen, words the words of reads checked against them, and settles the
 	// settles, which cut nothing, and clears the punches the daemons sent; settle is each file's last.
 	truncates, words, settles, clears int
@@ -54,6 +56,46 @@ type cut struct {
 	// ctime is the file's then, and took when each daemon first held attributes of it or later, 0 until then.
 	ctime int64
 	took  [maxClients]core.Tick
+}
+
+// turn is the time drains of a file waited in one daemon for a WRITE or another request that held the
+// file before them: from is when one that still waits came, 0 for none, and sum the waits that ended since the
+// file's last cut.
+type turn struct{ from, sum core.Tick }
+
+// noteTurns notes the drains of d that wait their turn.
+func (d *daemon) noteTurns() {
+	g, now := &d.r.tg, d.r.s.Time()
+	for ino, on := range g.pending {
+		if s, ok := g.settle[ino]; !on && (!ok || s.purged != 0) {
+			continue
+		}
+		waits := slices.ContainsFunc(d.g.m.ops, func(o *op) bool {
+			return o.req.Opcode == opDrain && o.req.NodeID == ino && o.step == 0
+		})
+		if g.turns[ino] == nil {
+			g.turns[ino] = &[maxClients]turn{}
+		}
+		switch t := &g.turns[ino][d.k]; {
+		case waits && t.from == 0:
+			t.from = now
+		case !waits && t.from != 0:
+			t.sum, t.from = t.sum+now-t.from, 0
+		}
+	}
+}
+
+// waited is how long the drains of ino's last cut waited their turn in the daemon where they waited
+// longest, at most purgeWait. The requests ahead of a drain, each of a few round trips, are as many as the
+// processes writing past the file's end there, which no bound of the purge's own steps covers.
+func (g *truncGhost) waited(ino uint64) core.Tick {
+	var most core.Tick
+	if ts := g.turns[ino]; ts != nil {
+		for _, t := range ts {
+			most = max(most, t.sum)
+		}
+	}
+	return min(most, purgeWait)
 }
 
 // noteTaken notes, for each file a process of d's holds, the cuts whose ctime the attributes d's machine
@@ -162,6 +204,7 @@ func (r *fsRun) observe() {
 		case settles && (!settled || last.purged != 0):
 			g.settles++
 			g.settle[ino] = cut{at: now, size: p.Start}
+			delete(g.turns, ino)
 		case !settles && settled && last.purged == 0:
 			last.purged = now
 			g.settle[ino] = last
@@ -180,6 +223,7 @@ func (r *fsRun) observe() {
 			g.truncates++
 			cs = append(cs, cut{at: now, asked: asked, size: p.Start, ctime: a.Ctime})
 			g.cuts[ino] = cs
+			delete(g.turns, ino)
 		}
 		if seen && a.Size > was && len(cs) > 0 && g.err == nil {
 			if c, bound := cs[len(cs)-1], r.grown(ino, cs[len(cs)-1]); a.Size > bound {
@@ -200,9 +244,10 @@ func (r *fsRun) observe() {
 	g.inos = live
 }
 
-// late notes c, a purge of ino that just ended, if it is the first from settleFrom past purgeWait.
+// late notes c, a purge of ino that just ended, if it is the first from settleFrom past purgeWait, less
+// the time its drains waited their turn.
 func (g *truncGhost) late(r *fsRun, ino uint64, c cut) {
-	if c.at >= settleFrom && c.purged-c.at > purgeWait && g.slow == nil {
+	if c.at >= settleFrom && c.purged-c.at-g.waited(ino) > purgeWait && g.slow == nil {
 		g.slow = r.inodeErrorf(ino, "inode %#x's purge from %d, put at %d, ended at %d", ino, c.size, c.at, c.purged)
 	}
 }
@@ -566,7 +611,7 @@ const (
 func newTruncRun(t testing.TB, seed uint64, p plants) *fsRun {
 	r := newFSRunJitter(t, seed, p, truncJitter)
 	r.truncating, r.purging, r.tape = true, true, sim.NewTape(r.s)
-	r.tg = truncGhost{size: map[uint64]uint64{}, start: map[uint64]uint64{}, pending: map[uint64]bool{}, cuts: map[uint64][]cut{}, explained: map[int]bool{}, settle: map[uint64]cut{}, attr: map[uint64]meta.Attr{}, changed: map[uint64]core.Tick{},
+	r.tg = truncGhost{size: map[uint64]uint64{}, start: map[uint64]uint64{}, pending: map[uint64]bool{}, cuts: map[uint64][]cut{}, explained: map[int]bool{}, settle: map[uint64]cut{}, turns: map[uint64]*[maxClients]turn{}, attr: map[uint64]meta.Attr{}, changed: map[uint64]core.Tick{},
 		writes: map[uint64]*ghostWrite{}, byIno: map[uint64][]*ghostWrite{}}
 	return r
 }
@@ -873,7 +918,7 @@ func (r *fsRun) settled() error {
 			}
 		}
 		for _, c := range r.lastPurges(ino) {
-			if c.purged == 0 && r.s.Time()-max(c.at, settleFrom) > purgeWait {
+			if c.purged == 0 && r.s.Time()-max(c.at, settleFrom)-r.tg.waited(ino) > purgeWait {
 				return r.inodeErrorf(ino, "inode %#x's purge from %d has been pending since %d", ino, c.size, c.at)
 			}
 		}

@@ -26,7 +26,7 @@ const (
 	invErrno        = "every system call of the run succeeds, or fails EIO under a fault injected while it ran, or, a read or copy, since its handle opened, or, writing back, any call but an open or a write that does not sync ENOSPC under a refused flush since its handle opened or last failed, or a write or copy ENOSPC under a full disk's refusal of its bytes while it ran"
 	invLossReported = "a write lost after it was acknowledged fails the next fsync or close of each handle of its file open on its node then, and the next fsync of one opened before an fsync reported it"
 	invLive         = "once faults heal, no system call or request waits longer than liveWait, or than that past the end of the purge it may wait for or the file's last change, or than callWait in all"
-	invSettled      = "once faults heal, no purge entry stays pending longer than purgeWait after its last cut"
+	invSettled      = "once faults heal, no purge entry stays pending longer than purgeWait after its last cut, beside its drains' wait for their turn"
 	invIDs          = "a fenced session's chunk client numbers its requests above every ID the old one took"
 	invReadErr      = "a Read answered with an error that lasts fails its request, and one answered with any other goes again"
 	invOrphanOpen   = "an orphaned inode is never freed while a live session has it open"
@@ -82,7 +82,8 @@ const (
 	// liveWait is how long, at the end of the quiet time, a system call or a request in a machine
 	// may have waited.
 	liveWait = core.Tick(100_000)
-	// purgeWait is how long a purge entry may be pending after its last cut, from settleFrom.
+	// purgeWait is how long a purge entry may be pending after its last cut, from settleFrom, beside the
+	// time its drains waited their turn: under ReclaimGap and PurgeIdle, so no purge waits on either.
 	purgeWait = core.Tick(100_000)
 	// callWait is how long a system call or a request may wait from settleFrom, whatever purges end
 	// meanwhile.
@@ -92,6 +93,8 @@ const (
 	runLease                = core.Tick(1_000_000)
 	maxCut                  = 2 * runLease
 	leaseTimer core.TimerID = 0x66736c73
+	// dropTimer brings a daemon the ends of its page drops.
+	dropTimer core.TimerID = 0x66736470
 )
 
 // daemonLease is a daemon's session lease as its holder counts it, on both clocks: runLease less

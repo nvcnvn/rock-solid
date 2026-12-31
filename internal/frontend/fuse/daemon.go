@@ -79,6 +79,9 @@ type Config struct {
 	// drop it: a successor would adopt an older list of the handles the kernel holds. An error,
 	// or none set, stops the mount with no further reply.
 	StateFailed func(error) error
+	// Drop makes a drop of the mount beside the loop, whose end is DropDone's, also once the
+	// connection is gone and the device closed.
+	Drop func(fsclient.Drop)
 }
 
 // Daemon serves one mount on one event loop: it reads the device's requests into the filesystem
@@ -366,7 +369,17 @@ func (d *Daemon) flush(ctx *core.Context, acts []core.Action) []core.Action {
 	if d.kept != nil {
 		d.punched = cmp.Or(d.punched, d.kept.giveBack())
 	}
+	for _, dr := range d.out.Drops {
+		d.cfg.Drop(dr)
+	}
 	return append(acts, d.out.Actions...)
+}
+
+// DropDone takes the end of the drop of token.
+func (d *Daemon) DropDone(ctx *core.Context, token uint64, acts []core.Action) []core.Action {
+	d.out.Reset()
+	d.g.DropDone(ctx, token, &d.out)
+	return d.flush(ctx, acts)
 }
 
 // opener reads the credentials of p's process from /proc, or the call its thread waits in, nil when

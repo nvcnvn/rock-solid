@@ -29,11 +29,13 @@ type MountOutput struct {
 	Replies []byte
 	Data    []core.IOBuf
 	Openers []Opener
+	// Drops are the page drops to make beside the loop, once Flush returned.
+	Drops []Drop
 }
 
 // Reset empties the output for reuse.
 func (o *MountOutput) Reset() {
-	o.Actions, o.Replies, o.Data, o.Openers = o.Actions[:0], o.Replies[:0], o.Data[:0], o.Openers[:0]
+	o.Actions, o.Replies, o.Data, o.Openers, o.Drops = o.Actions[:0], o.Replies[:0], o.Data[:0], o.Openers[:0], o.Drops[:0]
 }
 
 // Mount is the half of one FUSE mount's daemon that does no I/O: it serves the kernel's request
@@ -705,6 +707,14 @@ func (g *Mount) Flush(ctx *core.Context, out *MountOutput, creds func(Opener) *C
 	g.forgetSent()
 }
 
+// DropDone takes the end of the Drop of token.
+func (g *Mount) DropDone(ctx *core.Context, token uint64, out *MountOutput) {
+	g.out = out
+	if g.m != nil {
+		g.feed(ctx, func(o *Output) { g.m.DropDone(ctx, token, o) })
+	}
+}
+
 // feed runs f on the machine and makes the calls its output asks for, the chunk calls first, as
 // their data aliases the request's frame or the machine's memory only until they are made.
 func (g *Mount) feed(ctx *core.Context, f func(o *Output)) {
@@ -727,6 +737,7 @@ func (g *Mount) feed(ctx *core.Context, f func(o *Output)) {
 		g.read(ctx, rd)
 	}
 	g.out.Openers = append(g.out.Openers, o.Openers...)
+	g.out.Drops = append(g.out.Drops, o.Drops...)
 	if at := g.m.SyncDue(); at != g.syncAt {
 		if g.syncAt = at; at != 0 {
 			g.out.Actions = append(g.out.Actions, core.Action{Kind: core.ActSetTimer, Timer: SyncTimer, At: at})

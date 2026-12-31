@@ -2,7 +2,6 @@ package fsclient
 
 import (
 	"encoding/binary"
-	"errors"
 	"fmt"
 	"slices"
 
@@ -96,6 +95,8 @@ type daemon struct {
 	stopFor  core.Tick
 	stop     clock.Stop
 	stopLost bool
+	// dropped are the page drops that ended, for the pass at dropTimer.
+	dropped []uint64
 	// renewing is set from a resume until its leaseTimer, whose pass renews the lease, as a node's
 	// renewal is answered in a pass of its own, after which the mount takes the lease.
 	renewing bool
@@ -201,6 +202,7 @@ func (r *fsRun) bootDaemon(n *sim.Node, k int) {
 	}
 	// The kernel counts its timeouts in jiffies, which follow CLOCK_MONOTONIC.
 	d.mount = r.kernel.Mount(func() core.Tick { return n.Clock().Read(r.s.Time()).Mono }, r.hist)
+	d.mount.NoGap = r.mix == nil // Issue #681: reads under no lock get old bytes in the gap, and only the mixed run locks.
 	if r.adversary != nil {
 		d.mount.Adversary(r.adversary.Fork())
 	}
@@ -294,6 +296,7 @@ func (d *daemon) pass(ctx *core.Context, acts []core.Action, f func()) (out []co
 	d.r.seeOwnCommits(d)
 	if d.r.truncating && d.g.m != nil {
 		d.noteTaken()
+		d.noteTurns()
 	}
 	d.endCloses()
 	d.wholePass()
@@ -343,6 +346,7 @@ func (d *daemon) flush() {
 		d.g.Flush(d.ctx, &d.out, d.opener, func() {}, d.reply)
 		d.g.checkKept()
 	}
+	d.drop()
 	for i := range d.out.Actions {
 		d.point(false)
 		d.act(&d.out.Actions[i])
@@ -765,6 +769,8 @@ func (d *daemon) onEvent(ctx *core.Context, ev *core.Event, acts []core.Action) 
 		_, _, tok, _ := meta.Peek(&ev.Msg)
 		switch {
 		case ev.Kind == core.EvTimer && ev.Timer == leaseTimer:
+		case ev.Kind == core.EvTimer && ev.Timer == dropTimer:
+			d.drops()
 		case ev.Kind == core.EvTimer && ev.Timer == readTimer:
 			d.armed = false
 			held := d.held
@@ -860,76 +866,6 @@ func (d *daemon) answer(ev *core.Event, tok uint64) {
 		r.transient++
 	default:
 		r.lasting++
-	}
-}
-
-// reply writes a reply to the mount, or takes a setup reply and sends setup's next request.
-func (d *daemon) reply(frame []byte) {
-	if u := binary.LittleEndian.Uint64(frame[8:]); !d.setups[u&^fuseproto.UniqueResend] {
-		// Setup's requests, which the kernel never sent, open files it may not hold.
-		switch err := d.mount.Write(frame); {
-		case errors.Is(err, sim.ErrWedged):
-			if d.r.wedgedErr == nil {
-				d.r.wedgedErr = fmt.Errorf("daemon %d at %d µs: %w", d.k, d.ctx.Now, err)
-			}
-		case err != nil && !errors.Is(err, sim.ErrNoInode):
-			panic(fmt.Sprintf("the mount refused a reply: %v", err))
-		}
-		// The kernel counts the timeout in jiffies, at CLOCK_BOOTTIME's slewed rate, at its slowest
-		// bootSlowest thousandths of the raw clock's, which may be the one that ends the lease.
-		if t, left := d.mount.Longest(), d.h.Left(leaseGrantor, lease.Now(d.ctx)); t*1000/bootSlowest > left && d.r.timeoutErr == nil {
-			d.r.timeoutErr = fmt.Errorf("daemon %d gave a timeout of %d µs, up to %d µs of its raw clock, with %d µs of its lease left", d.k, t, t*1000/bootSlowest, left)
-		}
-		return
-	}
-	h, body, err := fuseproto.DecodeReply(frame)
-	if err != nil {
-		panic(err)
-	}
-	d.waiting, d.advance = false, true
-	rq := d.steps[d.step-1]
-	if rq.Opcode == fuseproto.OpRename && h.Error == 0 && rq.NodeID != rq.NewDir {
-		d.r.dirMoves++
-	}
-	if h.Error != 0 && d.ready {
-		// A fault failed a churn request, which may still apply.
-		if name := d.r.rename(rq.Name); name != "" {
-			if len(name) > NameMax {
-				panic(fmt.Sprintf("daemon %d's churn failed until its file's name passed NameMax, last with errno %d", d.k, -h.Error))
-			}
-			d.steps = append(d.steps[:d.step], createStep(name))
-		}
-		// While a process relies on a lock of a session the mount left, the mount refuses every
-		// change at once: the create waits for the next churn rather than failing again in a loop.
-		d.parked = len(d.g.m.leftLocks) != 0
-		d.advance = !d.parked
-		return
-	}
-	if rq.Opcode == fuseproto.OpCreate || rq.Opcode == fuseproto.OpMknod {
-		if h.Error != 0 {
-			panic(fmt.Sprintf("setup's create of %q failed with errno %d", rq.Name, -h.Error))
-		}
-		e, err := fuseproto.DecodeEntry(body[:min(len(body), 128)])
-		if err != nil {
-			panic(err)
-		}
-		if g := d.r.gaps[string(rq.Name)]; len(g) > 0 && g[len(g)-1][1] == 0 {
-			g[len(g)-1][1] = d.r.s.Time()
-		}
-		d.r.names[e.NodeID] = string(rq.Name)
-		for i := range d.r.files {
-			if f := &d.r.files[i]; f.name == string(rq.Name) {
-				f.ino = e.NodeID
-			}
-		}
-		if rq.Opcode == fuseproto.OpMknod {
-			return
-		}
-		o, err := fuseproto.DecodeOpen(body[128:])
-		if err != nil {
-			panic(err)
-		}
-		d.steps = append(d.steps, fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: e.NodeID, Fh: o.Fh})
 	}
 }
 

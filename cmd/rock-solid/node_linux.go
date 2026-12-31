@@ -352,6 +352,7 @@ func (m *nodeMachine) OnEvent(ctx *core.Context, ev *core.Event, acts []core.Act
 	}
 	acts = m.nl.OnEvent(ctx, e, acts)
 	if m.mnt != nil {
+		acts = m.mnt.drops(ctx, acts)
 		m.mnt.do(ctx, &m.nl)
 	} else if m.nl.Err != nil {
 		m.p.Stop()

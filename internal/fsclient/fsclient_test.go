@@ -52,7 +52,10 @@ type mount struct {
 	call Call
 	// keepOpeners, or held, keeps the openers the machine asks for in openers, unanswered.
 	keepOpeners bool
-	openers     []Opener
+	// keepDrops keeps the drops the machine asks for in drops, not made; else each is done at once, its frame among replies.
+	keepDrops bool
+	drops     []Drop
+	openers   []Opener
 	// noPID sends every request of a sim.Mount with PID 0, as the kernel does for a thread outside
 	// the mounter's PID namespace (pid_nr_ns in fuse_get_req); kreads counts the READs it sent.
 	noPID  bool
@@ -206,16 +209,24 @@ func (h *mount) serve() {
 				h.regs = append(h.regs, rd)
 			}
 		}
+		for _, d := range o.Drops {
+			if h.keepDrops {
+				h.drops = append(h.drops, d)
+				continue
+			}
+			h.replies = append(h.replies, d.AppendDrop(nil))
+			h.m.DropDone(&h.ctx, d.Token, &h.out)
+		}
 		if h.held {
 			h.reads = append(h.reads, o.Reads...)
 			h.sent = append(h.sent, o.Txns...)
 			h.openers = append(h.openers, o.Openers...)
-			if h.lookedNow(o.Chunks) {
+			if h.lookedNow(o.Chunks) || len(o.Drops) > 0 {
 				continue
 			}
 			return
 		}
-		if len(o.Reads)+len(o.Txns)+len(o.Chunks)+len(o.Openers) == 0 {
+		if len(o.Reads)+len(o.Txns)+len(o.Chunks)+len(o.Openers)+len(o.Drops) == 0 {
 			return
 		}
 		for _, p := range o.Openers {
@@ -344,8 +355,8 @@ func (h *mount) attr(ino uint64) meta.Attr {
 
 // invalidated reports an inval_inode of ino among the replies since the test last cleared them.
 func (h *mount) invalidated(ino uint64) bool {
-	want := fuseproto.AppendInvalInode(nil, ino, -1, 0)
-	return slices.ContainsFunc(h.replies, func(b []byte) bool { return bytes.Equal(b, want) })
+	attrs, pages := fuseproto.AppendInvalInode(nil, ino, -1, 0), Drop{Ino: ino}.AppendDrop(nil)
+	return slices.ContainsFunc(h.replies, func(b []byte) bool { return bytes.Equal(b, attrs) || bytes.Equal(b, pages) })
 }
 
 func (h *mount) setAttr(ino uint64, b meta.Attr) {

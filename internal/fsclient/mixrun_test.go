@@ -161,6 +161,9 @@ func newMixRun(t testing.TB, seed uint64, p plants) *fsRun {
 	m := &mixRun{procs: map[*runProc]*mixProc{}, val: map[uint64]uint64{}, closes: map[uint64]map[int][]rangeClose{},
 		commits: map[uint64][]counted{}, appends: map[uint64][]appendRec{}}
 	r.mix = m
+	for _, d := range r.ds {
+		d.mount.NoGap = false // They booted before the run was mixed.
+	}
 	n := 3 + int(r.rng.Below(2))
 	for k := 2; k < n; k++ {
 		r.ds = append(r.ds, nil)
@@ -559,7 +562,7 @@ func (r *fsRun) logRead(pr *runProc, s *mixProc, i int) {
 // rangeChecked checks a read within range s.read against the range's last clean close before the
 // read's handle opened: its words are that close's handle's or a later one's, and it stops short
 // only under a fault that may cut it. A read after its kernel dropped an attribute answer is not
-// checked.
+// checked, nor one beside a page drop (issue #681).
 func (r *fsRun) rangeChecked(pr *runProc, s *mixProc, i int) {
 	m, op := r.mix, r.hist.Ops()[i]
 	cs := m.closes[s.ino][s.read]
@@ -567,7 +570,7 @@ func (r *fsRun) rangeChecked(pr *runProc, s *mixProc, i int) {
 	for j >= 0 && cs[j].at >= pr.openAt {
 		j--
 	}
-	if j < 0 || attrsDropped(pr, pr.openAt) {
+	if j < 0 || attrsDropped(pr, pr.openAt) || r.hist.BesideDrop(i) {
 		return
 	}
 	m.ranged++

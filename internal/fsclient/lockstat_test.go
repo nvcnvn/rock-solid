@@ -82,11 +82,11 @@ func TestAMappingAfterAStatUnderTheLockCarriesAHiddenWrite(t *testing.T) {
 	}
 }
 
-// Planted statUnderLockStored, the mapping returns the page from before each such write.
+// Planted statUnderLockStored, and a grant that leaves the pages, the mapping returns the page from before each such write.
 func TestAStatUnderTheLockShownTheStoredMtimeLeavesAnOldMappedPage(t *testing.T) {
 	for _, c := range hiddenWrites {
 		h, k, w, r := markedFile(t, 1)
-		h.m.plant.statUnderLockStored = true
+		h.m.plant.statUnderLockStored, h.m.plant.lockKeepsPages = true, true
 		r.Read(0, 8)
 		h.kernel(k, -1)
 		c.do(h, k, w, r, 8)

@@ -23,8 +23,8 @@ line is linked; this page says what to expect.
   here). A `copy_file_range` into a file opened with either flag is the exception: call `fsync` after it.
   ([Modification time](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/file-frontend.md#modification-time))
 - **`flock` and `fcntl` locks hold across nodes,** and a process that takes a file's lock reads what
-  every earlier holder, on any node, wrote under it (with `read` or `pread`; `sendfile` and `mmap` need one step
-  more, [below](#what-does-not-yet)).
+  every earlier holder, on any node, wrote under it (with `read`, `pread` or `mmap`; if the file grew, `sendfile` and `mmap`
+  need one step more to reach its new end, [below](#what-does-not-yet)).
   ([Locks](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/cache-coherence.md#locks))
 - **A node cut off from the control plane stops writing** before the cluster hands its work elsewhere: its
   session lease runs out first, counted on two clocks. A mount whose session was fenced fails every call on
@@ -146,6 +146,8 @@ line is linked; this page says what to expect.
   Linux's truncate. The other node's bytes past the old end are then cut off.
 - **A write or hole punch in flight when the daemon crashes is carried out again by the next one,** so it can
   land over what another node wrote in between.
+- **Taking a file's lock empties the node's cache of that file,** unless another process of the node holds the
+  lock already ([what that costs](performance.md#file-locks)).
 - **A byte-range `fcntl` lock locks the whole file.**
 - **In a rare case a file stays locked though no process holds the lock.** A second copy of a lock request,
   delayed for seconds by a lost connection and a change of the metadata leader, can take the lock again
@@ -153,12 +155,11 @@ line is linked; this page says what to expect.
   `EAGAIN`, for as long as the mount lives. It ends when any process on the first node locks or unlocks the
   file again, or when that node's pod with the volume is deleted and its mount ends.
   ([Daemon restart](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/file-frontend-ops.md#daemon-restart-and-upgrade))
-- **A read under a lock can miss an earlier holder's writes while another process on the reader's node
-  writes the same file without the lock:** the node's kernel then throws away the file's new size and
-  modification time, and serves the bytes it cached before the lock. A counter kept in a file and raised
-  under `fcntl` loses increments so. Have every process that writes the file hold a write lock of the whole
+- **A read under a lock can stop short of what an earlier holder added while another process on the reader's
+  node writes the same file without the lock:** the node's kernel then throws away the file's new size. Bytes
+  inside the old size are right. Have every process that writes the file hold a write lock of the whole
   file while it writes, of the same kind the readers take (`flock` and `fcntl` locks never conflict); that
-  includes `truncate`, `chmod`, `chown`, `touch`, `fallocate`, `copy_file_range` and opening with
+  includes `truncate`, `fallocate`, `copy_file_range` and opening with
   `O_TRUNC`. No mount option turns it off. ([Locks](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/cache-coherence.md#locks))
   A write made on another node without the lock can be missed too, by reads under the lock through a file
   already open, for up to 1 s (the attribute timeout), even after that write's `fsync` or `close` returned.
@@ -170,10 +171,10 @@ line is linked; this page says what to expect.
   that created it here still waits for that call. An open here by the new name, begun in that same moment, can
   show the file shorter than the other node left it, for up to 1 s, and an append without a lock then writes over
   the end of it.
-- **`sendfile`, `splice` and `mmap` can give old bytes of a file another node changed,** even under the file's
-  lock, when the program opened the file before that change. The Linux kernel hands them the pages the node
+- **`sendfile`, `splice` and `mmap` can give old bytes of a file another node changed,** when the
+  program opened the file before that change and holds no lock of it. The Linux kernel hands them the pages the node
   has in memory, and does not check first whether the file changed, as it does before a `read`. If the file
-  grew, `sendfile` also stops at its old end. It matters to programs that keep files open and send or map
+  grew, `sendfile` also stops at its old end, under the file's lock too. It matters to programs that keep files open and send or map
   them, such as nginx with both `sendfile` and `open_file_cache` on; one that opens the file by path each time
   gets the current bytes. To avoid it, take the lock and then read one byte with `pread`, or ask for the
   file's size with `fstat`, as Python's `mmap` does: a `sendfile` after that, and a mapping of the file, new
@@ -217,7 +218,8 @@ line is linked; this page says what to expect.
 - **Adding or replacing a storage node restarts every other daemon,** which learns the storage nodes from
   its command line ([Add or replace a storage node](../how-to/nodes.md#add-or-replace-a-storage-node)).
 - **Deleting a node's `rs-csi-node` pod** drops what the descriptor holder keeps, so after that a daemon
-  crash or a mounter restart ends the node's mounts.
+  crash or a mounter restart ends the node's mounts. One that a program was just taking a file's lock on can hang
+  instead ([what to do](../how-to/troubleshoot.md#io-hangs-on-a-mount-after-its-mounter-restarted)).
 - **Metadata restore is offline** and loses every change since the export
   ([Back up and restore metadata](../how-to/backup.md)); the control plane itself is not restored. A voter
   whose disk is lost is replaced, one at a time

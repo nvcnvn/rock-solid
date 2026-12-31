@@ -12,6 +12,7 @@ func writtenAndSynced(t *testing.T, plant func(p *plants)) (h *mount, k *sim.Mou
 	h, k, w, r = markedFile(t, 2)
 	if plant != nil {
 		plant(&h.m.plant)
+		h.m.plant.lockKeepsPages = true // It would hide the plant from a read under the lock.
 	}
 	ino = h.m.handles[r.Fh()].ino
 	h.now += 5e9
@@ -296,9 +297,9 @@ func TestAWriteOverReadBackBytesDropsThePagesWhateverCommitLandsAfter(t *testing
 // time the commit stored.
 func TestAnUnlocksCommitKeepsThePagesAndAStatShowsItsTime(t *testing.T) {
 	h, k, w, r, ino := writtenAndSynced(t, nil)
-	r.Read(0, 2*sim.PageSize)
-	h.kernel(k, -1)
 	w.Lock(true)
+	h.kernel(k, -1)
+	r.Read(0, sim.PageSize)
 	h.kernel(k, -1)
 	w.Write(sim.PageSize, words(9, sim.PageSize, sim.PageSize))
 	h.kernel(k, -1)

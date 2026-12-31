@@ -93,6 +93,12 @@ type Mount struct {
 	closing map[uint64]bool
 	// undoing are the processes whose failed direct call the kernel undoes (Undoing).
 	undoing map[uint32]undo
+	// late are the page drops of reads that stored an answer's new size or mtime and have yet to drop
+	// the pages, which run at the daemon's next Read: other processes read those pages meanwhile
+	// (issue #676). ponytail: an open's drops and a LOOKUP's are at once; the kernel has the gap there too.
+	late []func()
+	// NoGap is a kernel that lets no reader in between, for tests of what the daemon alone decides.
+	NoGap bool
 	// resends counts the daemons that adopted the mount, each of which had the kernel resend its requests.
 	resends int
 
@@ -145,6 +151,8 @@ type page struct {
 	uptodate bool
 	locked   bool
 	drop     bool
+	// owed says that the kernel holds an answer's new size or mtime and has yet to drop the page (Mount.late).
+	owed bool
 	// writes counts the cached WRITEs out that hold the page, until their replies.
 	writes int
 }
@@ -176,6 +184,7 @@ func (m *Mount) initReply(errno int32, body []byte) error {
 // Read takes the oldest request the daemon has not read, as a read of /dev/fuse does, or under
 // the adversary the one it picks (Mount.Adversary).
 func (m *Mount) Read() ([]byte, bool) {
+	m.DropLate()
 	if len(m.queue) == 0 {
 		return nil, false
 	}
@@ -333,22 +342,28 @@ func (m *Mount) expired(expiry core.Tick) bool { return expiry == 0 || expiry < 
 // attributes from a request sent before a later local change are dropped, and a changed size, or
 // with auto_inval_data a changed mtime, drops every page.
 func (p *Process) changeAttributes(in *inode, a *fuseproto.Attr, expiry core.Tick, version uint64) {
+	if p.storeAttributes(in, a, expiry, version) {
+		in.invalidate(0, -1)
+	}
+}
+
+// storeAttributes is changeAttributes up to where fuse_change_attributes_i lets go of fi->lock, and
+// reports whether the caller has the pages still to drop.
+func (p *Process) storeAttributes(in *inode, a *fuseproto.Attr, expiry core.Tick, version uint64) bool {
 	m := p.m
 	inval := in.size != a.Size || m.autoInval && (in.mtime != a.Mtime || in.mtimeNsec != a.MtimeNsec)
 	if version != 0 && in.attrVersion > version || in.sizeUnstable {
 		if inval && m.hist != nil {
 			p.attrDrop = m.hist.s.Time()
 		}
-		return
+		return false
 	}
 	in.stale = false
 	m.attrVersion++
 	in.attrVersion = m.attrVersion
 	in.expiry = expiry
 	in.size, in.mtime, in.mtimeNsec = a.Size, a.Mtime, a.MtimeNsec
-	if inval {
-		in.invalidate(0, -1)
-	}
+	return inval
 }
 
 // updateSize follows fuse_write_update_attr (file.c), after a write of written bytes ending at end.
@@ -442,6 +457,8 @@ type handle struct {
 	flags  uint32
 	direct bool
 	mapped bool
+	// kept is an open answered with keep_cache, and locked the process's lock of the file.
+	kept, locked bool
 }
 
 // Process starts a process recorded in the history as client.
@@ -613,7 +630,7 @@ func (p *Process) open(in *inode, flags uint32, stale func()) {
 
 // opened holds in open as the reply o has it and ends the call.
 func (p *Process) opened(in *inode, o fuseproto.Open, flags uint32) {
-	p.file, in.opens = &handle{in: in, fh: o.Fh, flags: flags, direct: o.Flags&fuseproto.OpenDirectIO != 0}, in.opens+1
+	p.file, in.opens = &handle{in: in, fh: o.Fh, flags: flags, direct: o.Flags&fuseproto.OpenDirectIO != 0, kept: o.Flags&fuseproto.OpenKeepCache != 0}, in.opens+1
 	if o.Flags&fuseproto.OpenKeepCache == 0 {
 		in.invalidate(0, -1)
 	}
@@ -669,8 +686,18 @@ func (p *Process) updateAttributes(fh bool, then func()) {
 				p.finishRead(eio)
 				return err
 			}
-			p.changeAttributes(in, &a, m.expiry(valid, nsec), version)
-			then()
+			if !p.storeAttributes(in, &a, m.expiry(valid, nsec), version) {
+				then()
+				return nil
+			}
+			for _, pg := range in.pages {
+				if pg != nil {
+					pg.owed = true
+				}
+			}
+			if m.late = append(m.late, func() { in.invalidate(0, -1); then() }); m.NoGap {
+				m.DropLate()
+			}
 			return nil
 		})
 }
@@ -690,6 +717,9 @@ func (p *Process) readCached() {
 		case pg == nil || !pg.uptodate:
 			p.readPage(i, p.m.readahead(in, i))
 			return
+		}
+		if pg.owed && p.file.kept && !p.file.locked {
+			p.m.hist.beside(p.op)
 		}
 		p.copyPage(&pg.data)
 	}

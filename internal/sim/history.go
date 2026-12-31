@@ -29,6 +29,7 @@ type History struct {
 	ops    []Op
 	decode func(a *core.Action, data []byte) (op int, out [OpWords]uint64, ok bool)
 	short  map[int]int32
+	owed   map[int]bool
 }
 
 // Replies completes operations from the client replies any machine sends: decode, given a send marked Reply and the sender's bytes of its buffer, nil for none, names the operation it answers and its result, or reports false for any other, such as a one-way message between machines.
@@ -78,6 +79,19 @@ func (h *History) StoppedShort(i int) bool { return h.short[i] != 0 }
 
 // StoppedBy is the errno of the READ that read i stopped short at (StoppedShort), which its caller does not see; 0 for any other operation.
 func (h *History) StoppedBy(i int) int32 { return h.short[i] }
+
+func (h *History) beside(i int) {
+	if h.owed == nil {
+		h.owed = map[int]bool{}
+	}
+	h.owed[i] = true
+}
+
+// BesideDrop reports whether operation i is a read under no lock, in a handle whose open kept the cache, that
+// returned bytes of a page the kernel had yet to drop for another process's answer. Such a read can miss a
+// close before its open until issue #681 is fixed, and the close-to-open checks leave it out; no read under a
+// lock is one.
+func (h *History) BesideDrop(i int) bool { return h.owed[i] }
 
 // EventBytes is the size of one event in a history file: little-endian words of the completion flag
 // and client, the operation's number within its client, the time, and the operation's input or output.

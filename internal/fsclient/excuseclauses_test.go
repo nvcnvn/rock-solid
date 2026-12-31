@@ -187,6 +187,51 @@ func TestADrainWhoseReadFailedTookNoCut(t *testing.T) {
 	}
 }
 
+// A purge may take longer than purgeWait only by the time its drain waited in a mount for a request that held
+// the file before it, up to purgeWait more.
+func TestAPurgeIsExcusedOnlyWhileItsDrainWaitsItsTurn(t *testing.T) {
+	for _, c := range []struct {
+		name         string
+		behind       bool
+		waits, after core.Tick
+		wants        bool
+	}{
+		{"behind a write", true, purgeWait - 10, 20, true},
+		{"behind a write, and longer than purgeWait after it", true, 10, purgeWait + 10, false},
+		{"behind a write for ever", true, 2 * purgeWait, 20, false},
+		{"behind nothing", false, purgeWait - 10, 20, false},
+	} {
+		h := newMount(t, Config{})
+		ino, fh := h.create(meta.RootInode, "f")
+		h.ok(h.write(ino, fh, 0, pattern(8192)))
+		r := &fsRun{s: sim.New(1, sim.DefaultSettings())}
+		r.hist = sim.NewHistory(r.s, 2)
+		r.s.Advance(settleFrom + 10)
+		start := r.s.Time()
+		r.tg = truncGhost{pending: map[uint64]bool{ino: true}, turns: map[uint64]*[maxClients]turn{}}
+		d := &daemon{r: r, k: 1, g: &Mount{m: h.m}}
+		h.held = true
+		if c.behind {
+			h.write(ino, fh, core.ChunkSize, pattern(8192))
+		}
+		h.m.Drain(&h.ctx, h.ask(ino), &h.out)
+		h.serve()
+		d.noteTurns()
+		r.s.Advance(r.s.Time() + c.waits)
+		h.held = false
+		for _, tx := range h.sent {
+			h.answerTxn(tx)
+		}
+		h.serve()
+		d.noteTurns()
+		r.s.Advance(r.s.Time() + c.after)
+		r.tg.late(r, ino, cut{at: start, purged: start + c.waits + c.after})
+		if got := r.tg.slow == nil; got != c.wants {
+			t.Errorf("%s: excused %v, want %v", c.name, got, c.wants)
+		}
+	}
+}
+
 // A word of a crashed client's write is stale only past what that client committed, whose Txn may
 // land after the crash and end at any WRITE the kernel split the write into, and only to a read
 // called after the crash: one that waited on its device meanwhile may have read it before.

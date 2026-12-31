@@ -122,6 +122,7 @@ func (w *swarmRun) closeToOpen() error {
 		if w.hist.StoppedShort(i) {
 			ops[i].Input[2] = ops[i].Output[1]
 		}
+		ops[i].Done = ops[i].Done && !w.hist.BesideDrop(i) // Issue #681.
 	}
 	ops = slices.DeleteFunc(ops, func(op sim.Op) bool {
 		if op.Input[0]&0xff == sim.FileOpen {

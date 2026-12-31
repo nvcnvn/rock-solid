@@ -40,6 +40,7 @@ func TestAReadAfterALapseSeesACloseThoughAnOlderFetchIsAnsweredInIt(t *testing.T
 			h.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: ino, Fh: fh})
 			var now core.Tick
 			k := sim.NewMount(func() core.Tick { return now }, sim.NewHistory(sim.New(1, sim.DefaultSettings()), 16))
+			k.NoGap = true
 			h.m.left = meta.SessionLease
 			h.kernel(k, -1)
 			p, q := k.Process(0), k.Process(1)

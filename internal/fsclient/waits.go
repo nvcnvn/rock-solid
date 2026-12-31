@@ -16,9 +16,10 @@ const (
 	waitTxn
 	waitChunk
 	waitOpener
+	waitDrop
 )
 
-var waitNames = [...]string{waitRead: "read", waitTxn: "txn", waitChunk: "chunk", waitOpener: "opener"}
+var waitNames = [...]string{waitRead: "read", waitTxn: "txn", waitChunk: "chunk", waitOpener: "opener", waitDrop: "drop"}
 
 // got is one read's answer: the first key's value, and every key and value for a scan.
 type got struct {

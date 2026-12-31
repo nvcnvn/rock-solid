@@ -90,6 +90,9 @@ func (m *mount) adoptFds(ctx *core.Context, p *node.Process, fds []int) (lost, k
 	if err == nil {
 		err = m.Adopt(ctx, fuse.Device{Fd: fds[0]}, &st, fds[1], inc)
 	}
+	if err == nil {
+		err = m.dropper.Attach(fuse.Device{Fd: fds[0]})
+	}
 	if err != nil {
 		closeFds(fds[:1])
 		return 0, 0, err

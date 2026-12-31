@@ -233,13 +233,14 @@ type plants struct {
 	// names no version that does.
 	succeedsUnseen bool
 	// lockKeepsAttrs takes a lock key without dropping the kernel's attributes of the file,
+	// lockKeepsPages with the attributes dropped alone, never its pages,
 	// lockKeepsSize without dropping the daemon's own, so its READ judges by the size held before
 	// the grant, truncHeldSize judges a SETATTR's resize by the size held, sizeOwn commits the node's own end as the size, below
 	// another node's committed end, and appendAtKernel writes an O_APPEND WRITE at the offset the
 	// kernel sent, and keyDropsAsked drops the kernel's attributes as a settle finds a key while
 	// an attribute request of the file is in hand, and setBackUnseen takes a file whose mtime
 	// another node set back after a write for unchanged.
-	lockKeepsAttrs, lockKeepsSize, truncHeldSize, sizeOwn, appendAtKernel, keyDropsAsked, setBackUnseen bool
+	lockKeepsAttrs, lockKeepsPages, lockKeepsSize, truncHeldSize, sizeOwn, appendAtKernel, keyDropsAsked, setBackUnseen bool
 	// ownUnchecked has a commit whose node keeps the kernel's mtime not compare the file's times, setattrKeepsSeen has a
 	// SETATTR's answer count as one that drops the pages, and owedIsSeen has a kernel owed another mtime kept at its own.
 	ownUnchecked, setattrKeepsSeen, owedIsSeen bool
@@ -492,7 +493,9 @@ type op struct {
 	// until the key settles, and retrying once a settle of the key goes again after a refusal that
 	// clears (settleAgain); lpoll is how long a SETLKW held out by another session waits to read
 	// the keys again, and ppoll how long an extension has waited polling its file's pending purge entry.
-	lmode    byte
+	lmode byte
+	// kept is granted's, while the grant waits for its file's drop.
+	kept     bool
 	lsess    uint64
 	intr     bool
 	carried  uint64

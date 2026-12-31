@@ -61,6 +61,8 @@ type fileLocks struct {
 	key     byte
 	unsure  bool
 	adopted bool
+	// dropped says that the kernel dropped its pages of the file since the session took the key.
+	dropped bool
 	refused error
 	busy    *op
 	waiting []*op
@@ -383,9 +385,8 @@ func (m *Machine) holders(o *op) []meta.Holder {
 // the session's key changes first through FS.Lock or FS.Unlock: another session's live key
 // answers EAGAIN after a random wait of PurgePoll to twice that, so that two nodes' processes
 // retrying on one schedule fall out of step, or holds a SETLKW, which reads the keys again,
-// waiting longer each time up to LockPollMax, until its holder releases or is fenced. Taking the key drops the kernel's attributes of the file, which
-// another node may have written while the session held no key, so a read fetches them and drops
-// the pages they show changed; weakening it first commits the
+// waiting longer each time up to LockPollMax, until its holder releases or is fenced. Taking the key drops what the kernel holds of the file, which
+// another node may have written while the session held no key, before the grant is answered; weakening it first commits the
 // file's writes, as NFS flushes data under a lock at its release, so the next holder reads them.
 func (m *Machine) setlk(o *op, out *Output) {
 	fl := m.fileLocks(o.req.NodeID, lockKind(&o.req), true)
@@ -553,6 +554,13 @@ func (m *Machine) setlk(o *op, out *Output) {
 		m.granted(o, fl, false, out)
 	case 3:
 		m.fail(o, EAGAIN, out)
+	case 4:
+		if o.lsess != m.cfg.Session {
+			m.failFor(o, causeSession, EIO, out)
+			return
+		}
+		fl.dropped = true
+		m.granted(o, fl, o.kept, out)
 	}
 }
 
@@ -637,18 +645,24 @@ func (m *Machine) committing(ino uint64) bool {
 
 func ownCommit(o *op) bool { return o.req.Unique == 0 && o.req.Opcode == fuseproto.OpFlush }
 
-// keyTaken drops the kernel's attributes of o's file and the node's own, so its next READ, as a
-// direct handle's or a copy's that no GETATTR goes before, and O_APPEND write fetch them, once the
-// session takes the file's lock key. A settle, which finds the key already held, spares the
-// kernel's while it holds an attribute request of the file that the kernel sent finding the ones
+// keyTaken drops the node's attributes of o's file, so its next READ, as a direct handle's or a
+// copy's that no GETATTR goes before, and O_APPEND write fetch them, once the session takes the
+// file's lock key, and has the first grant under it wait until the kernel dropped its attributes and
+// pages (granted), also under a key a settle finds beside listed owners: one of them may have let go in an
+// unlock that landed unanswered, and another node written since. For those owners the settle drops the
+// kernel's attributes at once, and spares them while it holds an attribute request of the file that the kernel sent finding the ones
 // it held expired (asksAttr), as Resumed does: the answer, fetched after the key, carries what the
 // key's last holders let go of, and a drop would make the kernel discard it and read on with its
 // old size (issue #321). A grant spares nothing: the kernel may hold an answer written before the
 // key whose thread has not woken, which only a drop makes it discard.
+// ponytail: each taking of the key drops every page, also when no other node wrote since this one let
+// go; comparing the stored attributes with those at the release would keep them, for one read more.
 func (m *Machine) keyTaken(o *op, settle bool, out *Output) {
 	n := m.node(o.req.NodeID)
 	if !m.plant.lockKeepsAttrs {
-		if m.plant.keyDropsAsked || !settle || !m.asksAttr(o.req.NodeID, 0) {
+		fl := m.fileLocks(o.req.NodeID, lockKind(&o.req), true)
+		fl.dropped = m.plant.lockKeepsPages
+		if (fl.dropped || settle && len(fl.owners) > 0) && (m.plant.keyDropsAsked || !settle || !m.asksAttr(o.req.NodeID, 0)) {
 			out.Replies = fuseproto.AppendInvalInode(out.Replies, o.req.NodeID, -1, 0)
 		}
 		n.appendFetch = true
@@ -687,11 +701,32 @@ func (m *Machine) granted(o *op, fl *fileLocks, kept bool, out *Output) {
 		}
 		return
 	}
+	if lockMode(o.req.Lock.Type) != 0 && fl.key != 0 && !fl.dropped && !m.plant.lockKeepsAttrs {
+		fl.busy, o.step, o.lsess, o.kept = o, 4, m.cfg.Session, kept
+		if n := m.node(o.req.NodeID); n.lookups > 0 {
+			n.dropped = true
+		}
+		out.Drops = append(out.Drops, Drop{Token: m.token(o, -1, waitDrop), Ino: o.req.NodeID})
+		return
+	}
 	if kept {
 		m.covered(o, fl)
 	}
 	m.holds(o, fl)
 	m.empty(o, out)
+}
+
+// DropDone takes the end of the Drop of token: the kernel holds no page of the file from before it, or
+// holds the file no more.
+func (m *Machine) DropDone(ctx *core.Context, token uint64, out *Output) {
+	m.pool, m.tick = ctx.Pool, ctx.Now
+	w, ok := m.waits[token]
+	if !ok {
+		return
+	}
+	delete(m.waits, token)
+	w.o.pending--
+	m.run(w.o, out)
 }
 
 // holds has o's owner hold in memory what o asks for.

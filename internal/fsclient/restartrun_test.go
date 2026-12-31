@@ -70,7 +70,7 @@ func newRestartRun(t *testing.T, seed uint64, p plants, logging bool) *restartRu
 		cfg = buffers
 	}
 	r.a, r.k, r.ino = pagedFileOn(t, cfg, 4)
-	r.a.m.plant = p
+	r.a.m.plant, r.k.NoGap = p, p.lockKeepsPages
 	r.users = []*sim.Process{r.k.Process(1), r.k.Process(2)}
 	r.reader = r.k.Process(3)
 	r.reader.Open("f", 2)
@@ -507,16 +507,17 @@ func TestTheRestartRunReadsNoOldPageUnderTheLock(t *testing.T) {
 }
 
 // Planted, a successor that shows its kernel the stored mtime leaves it an old page (issue #603), as does
-// one that counts the first it reads as shown, and a daemon that keeps off the last it showed alone (issue #606).
+// one that counts the first it reads as shown, and a daemon that keeps off the last it showed alone (issue #606),
+// each with a grant that leaves the pages, on a kernel with no gap to see that by.
 func TestAnMtimeTheKernelMayHoldFailsTheRestartRun(t *testing.T) {
 	for _, c := range []struct {
 		name   string
 		p      plants
 		caught int // of 6000 seeds
 	}{
-		{"adoptedTrusted", plants{adoptedTrusted: true}, 417},
-		{"readTakenAsShown", plants{readTakenAsShown: true}, 21},
-		{"lastShownOnly", plants{lastShownOnly: true}, 32},
+		{"adoptedTrusted", plants{adoptedTrusted: true, lockKeepsPages: true}, 417},
+		{"readTakenAsShown", plants{readTakenAsShown: true, lockKeepsPages: true}, 21},
+		{"lastShownOnly", plants{lastShownOnly: true, lockKeepsPages: true}, 32},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			if !seeds.Catch(t, nil, 1, seeds.For(c.caught, 6000), func(seed uint64) (bool, error) {

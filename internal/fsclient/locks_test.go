@@ -312,7 +312,7 @@ func TestALockTakingTheKeyDropsTheKernelsCacheOfTheFile(t *testing.T) {
 // successor replaces h's daemon by one that adopts handles hs and locks ls, as a restart does.
 func (h *mount) successor(hs []Handle, ls []Lock) {
 	h.reads, h.sent = nil, nil
-	p, as := plants{freesFirst: h.m.plant.settleFreesFirst, lockNoWriter: h.m.plant.lockNoWriter, adoptedTrusted: h.m.plant.adoptedTrusted}, h.m.Appends(nil)
+	p, as := plants{freesFirst: h.m.plant.settleFreesFirst, lockNoWriter: h.m.plant.lockNoWriter, adoptedTrusted: h.m.plant.adoptedTrusted, lockKeepsPages: h.m.plant.lockKeepsPages}, h.m.Appends(nil)
 	inc := h.m.inc
 	lost := h.m.Unreported(nil)
 	h.m = New(h.m.cfg)

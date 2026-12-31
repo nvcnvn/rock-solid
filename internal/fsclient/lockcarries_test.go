@@ -140,10 +140,10 @@ func TestAnUnlockWaitingOnItsCommitIsAnsweredAcrossANewSession(t *testing.T) {
 
 // Another node commits the counter page the kernel holds, and a process of the holder's node
 // writes past the size, its WRITE in flight across the holder's lock and read: the kernel
-// discards the read's GETATTR answer (FUSE_I_SIZE_UNSTABLE) and serves the old page, the gap Locks
-// in docs/design/cache-coherence.md leaves. With the writer holding the whole file's write lock
-// around its write, the holder's lock waits for it and the read returns the commit.
-func TestAWriterHoldingTheWholeFilesLockLetsALockedReadSeeTheCommit(t *testing.T) {
+// discards the read's GETATTR answer (FUSE_I_SIZE_UNSTABLE), and the read returns the commit all the
+// same, as the grant dropped the page. So it does with the writer holding the whole file's write lock
+// around its write.
+func TestALockedReadSeesTheCommitBesideAWritePastTheSize(t *testing.T) {
 	for _, locked := range []bool{false, true} {
 		h, k, ino := pagedFile(t, 1)
 		r, w := k.Process(1), k.Process(2)
@@ -179,7 +179,7 @@ func TestAWriterHoldingTheWholeFilesLockLetsALockedReadSeeTheCommit(t *testing.T
 			r.Read(0, 8)
 			h.kernel(k, -1)
 		}
-		if fresh := bytes.Equal(r.Data, words(8, 0, 8)); fresh != locked {
+		if fresh := bytes.Equal(r.Data, words(8, 0, 8)); !fresh {
 			t.Errorf("writer locked %v: the read under the lock returned %x, the commit %v", locked, r.Data, fresh)
 		}
 	}
@@ -232,11 +232,10 @@ func TestASetattrAfterACommitLeavesItToTheLocksNextHolder(t *testing.T) {
 }
 
 // A same-size truncate after the grant whose SETATTR answer lands while the holder's read has its
-// GETATTR out hides the other node's commit when it runs under no lock: the kernel discards the
-// GETATTR's answer, sent before the SETATTR answer moved attr_version, and the read goes on with
-// its old page, as with a write outside the lock. Under a whole-file write lock of its own the
-// truncate waits for the holder, and the read sees the commit.
-func TestASetattrBesideTheLockedReadsGetattrHidesTheCommitOutsideTheLock(t *testing.T) {
+// GETATTR out hides no commit of another node: the kernel discards the GETATTR's answer, sent before
+// the SETATTR answer moved attr_version, but the grant dropped the old page. Under a whole-file write
+// lock of its own the truncate waits for the holder.
+func TestALockedReadSeesTheCommitBesideASetattr(t *testing.T) {
 	for _, locked := range []bool{false, true} {
 		h, k, ino := pagedFile(t, 1)
 		r, c := k.Process(1), k.Process(2)
@@ -268,7 +267,7 @@ func TestASetattrBesideTheLockedReadsGetattrHidesTheCommitOutsideTheLock(t *test
 			h.frame(k, getattr)
 			h.kernel(k, -1)
 		}
-		if fresh := bytes.Equal(r.Data, words(8, 0, 8)); fresh != locked {
+		if fresh := bytes.Equal(r.Data, words(8, 0, 8)); !fresh {
 			t.Errorf("truncate locked %v: the read under the lock returned %x, the commit %v", locked, r.Data, fresh)
 		}
 		if locked {

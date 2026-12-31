@@ -477,7 +477,9 @@ zero it to make room: it may hold the last clean copy of some chunks.
 ### I/O hangs on a mount after its mounter restarted
 
 A mounter restarted while requests waited on its mount, such as during [Add or replace a storage
-node](nodes.md#add-or-replace-a-storage-node), can leave them hung. Abort the mount's connection on that
+node](nodes.md#add-or-replace-a-storage-node), can leave them hung. So can the end of a mount's daemon and
+its descriptor holder at the same moment, as when a node's `rs-csi-node` pod is killed, if a program was just taking a
+file's lock: the mount then hangs instead of ending. Abort the mount's connection on that
 node (`echo 1 > /sys/fs/fuse/connections/<n>/abort`) and restart its pods. Restart mounters while no I/O is
 stuck on their mounts.
 

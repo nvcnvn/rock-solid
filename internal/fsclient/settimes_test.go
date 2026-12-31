@@ -214,10 +214,10 @@ func TestALockCarriesAWriteWhoseMtimeWasSetBack(t *testing.T) {
 	}
 }
 
-// Planted setBackUnseen, a read under the lock returns the page from before such a write.
+// Planted setBackUnseen, and a grant that leaves the pages, a read under the lock returns the page from before such a write.
 func TestAMtimeSetBackUnseenLeavesAnOldPageUnderTheLock(t *testing.T) {
 	h, k, _, r := markedFile(t, 2)
-	h.m.plant.setBackUnseen = true
+	h.m.plant.setBackUnseen, h.m.plant.lockKeepsPages = true, true
 	ino := h.m.handles[r.Fh()].ino
 	r.Read(0, 8)
 	h.kernel(k, -1)
@@ -330,7 +330,7 @@ func TestALockCarriesAHiddenWriteWhateverMovedTheTimesSince(t *testing.T) {
 }
 
 // A change of the ctime alone, on either node, costs the readers of a cached file nothing: rounds of
-// a stat and a read through a handle open since before it, once a lock's grant dropped the kernel's
+// a stat and a read through a handle open since before it, once a drain dropped the kernel's
 // attributes, find every page, and their attributes are cached again.
 func TestAChangeOfTheCtimeAloneKeepsThePagesCached(t *testing.T) {
 	xattr := func(ino uint64) fuseproto.Request {
@@ -369,8 +369,9 @@ func TestAChangeOfTheCtimeAloneKeepsThePagesCached(t *testing.T) {
 				node = otherNode(h)
 			}
 			node.ok(node.send(change(ino)))
-			r.Lock(true)
-			h.kernel(k, -1)
+			if err := k.Write(fuseproto.AppendInvalInode(nil, ino, -1, 0)); err != nil {
+				t.Fatal(err)
+			}
 			h.kreads = 0
 			for range 5 {
 				round()

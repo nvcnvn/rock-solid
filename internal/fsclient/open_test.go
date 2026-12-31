@@ -531,7 +531,7 @@ func TestAReadWhoseGetattrRidesALookupSentBeforeALaterGetattrReturnsTheNodesWrit
 // then the write end; want is what w wrote.
 func writeWhosePageLeftTheCache(t *testing.T, noPID bool) (h *mount, k *sim.Mount, w, r, o *sim.Process, want []byte) {
 	h, k, ino := pagedFile(t, 3)
-	h.noPID = noPID
+	h.noPID, k.NoGap = noPID, true
 	w, r, o = k.Process(1), k.Process(2), k.Process(3)
 	w.Open("f", 2)
 	r.Open("f", 0)
