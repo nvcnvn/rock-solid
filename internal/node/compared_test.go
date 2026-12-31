@@ -32,7 +32,7 @@ func (r *nodesRun) metaReplicas() (shs []*meta.Shard, nodes []uint32) {
 func TestAQuickRestartIsCompared(t *testing.T) {
 	const away = core.Tick(100_000)
 	replayed := 0
-	for seed := uint64(1); seed <= 3; seed++ {
+	for seed := uint64(1); seed <= 6; seed++ {
 		r, w := newFlapRun(t, seed)
 		step := func(within core.Tick, done func() bool) bool {
 			return r.until(within, func() bool { w.step(); return done() })

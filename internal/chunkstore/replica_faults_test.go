@@ -616,6 +616,8 @@ func (f *faultRun) tend(all bool) {
 		}
 		switch st := c.reps[m].Store(); {
 		case !c.s.Node(uint32(m)).Up() || f.gone[m]:
+		case all && st.Serving() && st.Full() && st.ReplayFloor().Gated && f.downMarked(m):
+			f.gone[m] = true // #670: down until its held write is decided, which waits for it to be up
 		case st.Serving():
 			if f.fails[m] > 0 && st.Err() == nil && c.reps[m].Store().Log() != nil {
 				f.failing[m] = false

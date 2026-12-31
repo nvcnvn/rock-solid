@@ -444,6 +444,7 @@ func nextPool(old *PoolTable, in *PoolInputs, all *Inputs, moved int) (PoolTable
 	for i := range pl.entries {
 		pl.refill(&pl.entries[i], &base[i], short[i])
 	}
+	pl.orderNew()
 	moves := pl.balance(max(0, all.Moves-moved))
 	for i := range pl.entries {
 		e, b := &pl.entries[i], &base[i]
