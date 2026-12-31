@@ -206,7 +206,10 @@ func TestRecoverReadsEachLaneFromItsOwnStart(t *testing.T) {
 		}
 		h.put(disklog.Hot, h.write(3, 1, 6))
 		h.close()
-		wantCorrupt(t, h.recover(disklog.ModeOpen), merges[1]) // merges[0] gave its LSN to the start's own record.
+		// Their LSNs went to the start's own record and the write since: both are lost, and said to be.
+		if res = h.recover(disklog.ModeOpen); res.err != nil || !slices.Equal(lsnsOf(res.outranked), merges) || !res.holds(3) {
+			t.Fatalf("per stream, merge records newest: %v, outranked %v, want %v", res, lsnsOf(res.outranked), merges)
+		}
 	}
 }
 

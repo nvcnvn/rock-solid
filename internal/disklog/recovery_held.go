@@ -552,7 +552,7 @@ func (r *Recovery) heldMarks(l *Log) markState {
 	for i, s := range r.outrankedIn {
 		h := markHold{segment: s, until: r.durable + 1}
 		if next, _ := r.keptEnd(s); next == 1 && r.segs[s].live == 0 {
-			h.outranked = r.outranked[i].LSN
+			h.outranked = min(r.outranked[i].LSN, r.durable)
 		}
 		held.holds = append(held.holds, h)
 	}

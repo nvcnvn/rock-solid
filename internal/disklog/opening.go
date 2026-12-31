@@ -157,6 +157,13 @@ func (d *DecodedRecord) over(o *DecodedRecord) bool {
 	return d.knows() > o.knows()
 }
 
+// behindOutranked reports a place behind a record from before a start in its segment. What lies there is from before that start too, whatever it knows,
+// as no lane goes on in such a segment: taken for the log's, it would go over what was written since, or tie with it.
+func (r *Recovery) behindOutranked(seg, block uint32) bool {
+	at := r.segs[seg].outranked
+	return at != 0 && at < block && !r.trustsBehind
+}
+
 // learn takes in what record d, the next of the log, says of the records before it.
 func (r *Recovery) learn(d *DecodedRecord) {
 	r.known = d.knows()
