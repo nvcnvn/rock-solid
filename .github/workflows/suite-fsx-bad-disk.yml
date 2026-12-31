@@ -1,0 +1,27 @@
+# fsx while one of three disks fails: scripts/suites/fsx-bad-disk.sh, started by hand (docs/suites.md).
+name: suite-fsx-bad-disk
+
+on: workflow_dispatch
+
+# One run of one job at a time, so that all the suites together hold at most 15 runners.
+concurrency: suite-fsx-bad-disk
+
+permissions:
+  contents: read
+
+jobs:
+  fsx-bad-disk:
+    strategy:
+      fail-fast: false
+      max-parallel: 1
+      matrix:
+        fault: [dead, corrupt]
+    runs-on: ubuntu-latest
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-go@b7ad1dad31e06c5925ef5d2fc7ad053ef454303e # v7.0.0
+        with:
+          go-version-file: go.mod
+      - run: sudo apt-get update -q && sudo apt-get install -yq autoconf automake curl dmsetup jq libtool-bin gcc make xfslibs-dev uuid-dev libattr1-dev libacl1-dev libaio-dev liburing-dev libcap-dev
+      - run: scripts/suites/fsx-bad-disk.sh ${{ matrix.fault }}
