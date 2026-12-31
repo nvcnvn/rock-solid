@@ -16,7 +16,7 @@ sudo mkdir /var/lib/rs-suite # fails if an earlier run's cluster is still there:
 sudo mkdir -p /mnt/rs
 cd /var/lib/rs-suite
 sudo chown "$(id -u)" .
-truncate -s 8G disk1 disk2 disk3
+truncate -s 16G disk1 disk2 disk3 # fs_racer filled the volume of three of 8G, and the next tests failed for want of space
 
 ctl=1=127.0.0.1:7000
 peers=11=127.0.0.1:7110,12=127.0.0.1:7120,13=127.0.0.1:7130
