@@ -223,6 +223,9 @@ func PassUnread(r *Recovery) { r.passUnread = true }
 // ForgetKept plants the bug of erasing the header that alone proves a record kept with a rotted block.
 func ForgetKept(r *Recovery) { r.forgetKept = true }
 
+// TrustsBehind plants the bug of taking a record for the log's that lies behind one from before a start.
+func TrustsBehind(r *Recovery) { r.trustsBehind = true }
+
 // ResumesBehind plants the bug of a lane going on in a segment older than one the start set aside.
 func ResumesBehind(r *Recovery) { r.resumesBehind = true }
 

@@ -82,6 +82,10 @@ type segInfo struct {
 	slots      uint16
 	marks      uint16
 	markNewest uint64
+	// outranked is the block of the last record found here so far to be from before a start, 0 for none.
+	outranked uint32
+	// gap is set where the replay point passed a record that no other ends in front of: a start may have missed it, and no lane goes on behind it.
+	gap bool
 }
 
 // firstRecord is the record header of this log at block 1, of whatever segment sequence.
@@ -261,6 +265,7 @@ type Recovery struct {
 	oneWord, erasesAtOnce  bool
 	passUnread, forgetKept bool
 	resumesBehind          bool
+	trustsBehind           bool
 }
 
 // Recover starts recovering the log on a disk of diskBlocks blocks, with IO IDs counting up from firstIO, taking its read buffers from the pool at once and a window for each lane past the hot and slot ones when Replay starts. It flushes the device before it reads: a write that failed before a restart or a rebuild may sit in the drive's cache, which reads see until a flush decides whether it lands, so recovery reads only what the drive decided.
@@ -865,7 +870,10 @@ func (r *Recovery) advance(ctx *core.Context, s int, out *Output) {
 		if !rebuilt {
 			r.settleMarks(st, h.Record.LSN)
 		}
-		r.maxDurable = max(r.maxDurable, h.Record.Durable)
+		lsn, before := h.Record.LSN, r.behindOutranked(seg, pos)
+		if !before {
+			r.maxDurable = max(r.maxDurable, h.Record.Durable)
+		}
 		d, err := decodeRotten(img, place, left, st.ents[:0])
 		if err == nil && !r.slotsValid(&d, seg) {
 			err = ErrMalformed
@@ -876,18 +884,20 @@ func (r *Recovery) advance(ctx *core.Context, s int, out *Output) {
 		}
 		err = r.claim(&d, seg, pos, h.Layout.HeaderBlocks, h.writeBlocks(), n, err)
 		d.rebuilt = rebuilt
-		lsn := h.Record.LSN
-		r.maxKnown = max(r.maxKnown, lsn)
-		st.tail = append(st.tail, tailRecord{seg: seg, lsn: lsn, end: pos + n})
+		if !before {
+			r.maxKnown = max(r.maxKnown, lsn)
+		}
 		r.landed[lsn] = landedWhole
+		st.tail = append(st.tail, tailRecord{seg: seg, lsn: lsn, end: pos + n})
 		st.pos = pos + n
 		if err != nil {
 			r.badData(bad, lsn, blobLost(&d, err))
 		}
-		stale := err == nil && (d.Record.Durable < st.known || r.outrun(st, &d))
+		stale := err == nil && (before || d.Record.Durable < st.known || r.outrun(st, &d))
 		switch {
 		case err != nil || stale || lsn <= st.lastLSN && d.knows() <= st.known:
 			if stale {
+				r.segs[seg].outranked = pos
 				st.tail = st.tail[:len(st.tail)-1] // No lane goes on behind it.
 				if r.loseOutranked(&d, seg) {
 					break
@@ -899,6 +909,9 @@ func (r *Recovery) advance(ctx *core.Context, s int, out *Output) {
 			}
 			r.found = append(r.found, f)
 		case lsn <= r.minReplay:
+			if i := len(st.tail) - 2; pos > 1 && (i < 0 || st.tail[i].seg != seg || st.tail[i].end != pos) {
+				r.segs[seg].gap = true
+			}
 			st.lastLSN = lsn
 			r.known = max(r.known, d.knows())
 		default:

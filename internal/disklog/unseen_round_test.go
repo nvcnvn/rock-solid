@@ -211,15 +211,19 @@ func TestARoundTornInASegmentSetAsideStaysGone(t *testing.T) {
 }
 
 // A start's own record goes behind the mark of a round in doubt that opened the segment. The next start misreads both blocks in front, and so writes one of
-// the same LSN in the segment before. The two say the same: every later start opens, with each write acknowledged.
+// the same LSN in the segment before, of its lane or the cold one. The two say the same: every later start opens, with each write acknowledged behind either.
 func TestTwoStartsRecordsOfOneLSNAreNoCorruption(t *testing.T) {
 	t.Parallel()
-	for i := range 3 * 3 * 3 {
-		header, record, writes := []string{"fails", "zeros", "damaged"}[i%3], []string{"fails", "zeros", "damaged"}[i/3%3], i/9
+	for i := range 3 * 3 * 3 * 2 {
+		header, record, writes := []string{"fails", "zeros", "damaged"}[i%3], []string{"fails", "zeros", "damaged"}[i/3%3], i/9%3
+		live, name := disklog.Hot, "hot"
+		if i >= 27 {
+			live, name = disklog.Cold, "cold"
+		}
 		h := slotHarness(t, 64, 24, testConfig(0))
 		h.byLog = true
-		h.put(disklog.Hot, h.chunkWrite(1, 0, 50, 1))
-		first := h.laneOpen("hot")
+		h.put(live, h.chunkWrite(1, 0, 50, 1))
+		first := h.laneOpen(name)
 		h.submit(disklog.Hot, h.chunkWrite(2, 0, 20, 2))
 		h.stepWrites()
 		second := h.laneOpen("hot")
@@ -233,19 +237,25 @@ func TestTwoStartsRecordsOfOneLSNAreNoCorruption(t *testing.T) {
 		h.wrong = map[core.LBA][]byte{}
 		healReads := h.failReads(h.misreads(head+1, record, h.misreads(head, header, nil))...)
 		two := h.recover(disklog.ModeOpen)
-		if header == "zeros" && record == "zeros" && (two.err != nil || h.log.DurableLSN() != own || h.laneOpen("hot") != first) {
-			t.Fatalf("setup: %v, hot in segment %d up to LSN %d, want %d and %d", two, h.laneOpen("hot"), h.log.DurableLSN(), first, own)
+		if header == "zeros" && record == "zeros" && (two.err != nil || h.log.DurableLSN() != own || h.laneOpen(name) != first) {
+			t.Fatalf("setup: %v, the lane in segment %d up to LSN %d, want %d and %d", two, h.laneOpen(name), h.log.DurableLSN(), first, own)
 		}
 		for v := range uint32(writes) {
 			if two.err == nil {
-				h.put(disklog.Hot, h.chunkWrite(10+v, 0, 1, 10))
+				h.put(live, h.chunkWrite(10+v, 0, 1, 10))
 			}
 		}
 		h.crashLanding()
 		healReads()
 		clear(h.wrong)
-		if res := h.recover(disklog.ModeOpen); res.err != nil || !res.holds(1) || two.err == nil && writes > 0 && !res.holds(9+uint32(writes)) {
-			t.Errorf("header %s, record %s, %d writes since: %v after %v", header, record, writes, res, two)
+		res := h.recover(disklog.ModeOpen)
+		if res.err != nil || !res.holds(1) || len(res.outranked) > 0 {
+			t.Errorf("header %s, record %s, %d writes since in lane %s: %v, outranked %v, after %v", header, record, writes, name, res, lsnsOf(res.outranked), two)
+		}
+		for v := range uint32(writes) {
+			if two.err == nil && !res.holds(10+v) {
+				t.Errorf("header %s, record %s: write %d of %d since in lane %s is gone: %v after %v", header, record, v, writes, name, res, two)
+			}
 		}
 	}
 }

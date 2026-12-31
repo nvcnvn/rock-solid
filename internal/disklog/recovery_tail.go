@@ -89,7 +89,7 @@ func (r *Recovery) take(ctx *core.Context, d *DecodedRecord, seg, block uint32, 
 		torn = false // Its data rotted, or a sector of its header, and a start before replayed it so.
 	}
 	switch {
-	case d.Record.Durable < r.known:
+	case d.Record.Durable < r.known || r.behindOutranked(seg, block):
 		r.disown(d, seg, block)
 		return
 	case torn && !r.gapped && lsn == r.expected && r.gaveUp(lsn):
@@ -715,7 +715,7 @@ func (r *Recovery) maybeOlder(seg uint32) bool {
 func (r *Recovery) appendable(seg uint32) (next uint32, ok bool) {
 	next, ok = r.keptEnd(seg)
 	// The lane would append over a hole hiding a lost record, or one outranked, which a replay before the next checkpoint must find again.
-	return next, ok && !slices.Contains(r.outrankedIn, seg) && !slices.ContainsFunc(r.holes, func(h hole) bool { return h.used && h.seg == seg })
+	return next, ok && !r.segs[seg].gap && !slices.Contains(r.outrankedIn, seg) && !slices.ContainsFunc(r.holes, func(h hole) bool { return h.used && h.seg == seg })
 }
 
 // newestBefore is the newest LSN a record at a block of seg may have, by those found behind it: in its lane, or in the segment alone where its own

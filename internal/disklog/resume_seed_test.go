@@ -131,6 +131,7 @@ func runResume(t *testing.T, seed uint64, flying bool, plant func(*disklog.Recov
 		h.crashLanding()
 		res := h.recover(disklog.ModeOpen)
 		if res.err != nil {
+			err = fmt.Errorf("the log stops, %w, and the next start refuses the disk: %v%s", misread, res, said)
 			return
 		}
 		lost := func(idx uint32, lsn uint64) bool {
