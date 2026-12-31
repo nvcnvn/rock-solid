@@ -69,7 +69,7 @@ func newSoleRunOn(t *testing.T, replicas, minLive, disks int, real bool) *soleRu
 			}
 		}
 		var empty Table
-		tbl, _, _ = Next(&empty, &Inputs{Pools: a.pools()})
+		tbl, _, _ = Next(&empty, &Inputs{Pools: a.pools(), plant: placementPlants{pickOrder: true}})
 	}
 	c := newSoleCluster(t, tbl, disks, nil)
 	if real {

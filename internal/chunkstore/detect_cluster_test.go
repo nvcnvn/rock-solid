@@ -67,7 +67,7 @@ func newDClusterOf(t *testing.T, pgs, seed uint64, set sim.Settings, real bool, 
 			}
 		}
 		var empty Table
-		tbl, _, _ = Next(&empty, &Inputs{Pools: a.pools()})
+		tbl, _, _ = Next(&empty, &Inputs{Pools: a.pools(), plant: placementPlants{pickOrder: true}})
 	}
 	if len(geos) == 0 {
 		geo, err := disklog.GeometryFor(diskBytes)

@@ -795,7 +795,7 @@ func runPrimaryRunIn(t *testing.T, seed uint64, plant *peerPlant, crashLeaving b
 			}
 		}
 		var empty Table
-		tbl, _, _ = Next(&empty, &Inputs{Pools: a.pools()})
+		tbl, _, _ = Next(&empty, &Inputs{Pools: a.pools(), plant: placementPlants{pickOrder: true}})
 	}
 	geos, drawn := primaryDisks(seed, plant == nil && rot == nil && !real && !resend && others == 0, rot.geometry(t))
 	c := newRClusterOnDisks(t, tbl, s, func(cfg *Config) {

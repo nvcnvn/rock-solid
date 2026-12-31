@@ -250,6 +250,8 @@ type placementPlants struct {
 	// reportAcrossSplit has Table.Reported keep a report sent under another pg_count of its pool,
 	// from before a split, as if it named a PG of the table's numbering.
 	reportAcrossSplit bool
+	// pickOrder leaves a new PG's members as pick placed them, disk 0 first in PG 0: the start scripted runs are written for.
+	pickOrder bool
 }
 
 // Next computes the table after prev: live marks, settings, splits, asks and activations, leaving members removed on a recovered report for their PG's current interval while its other members stay up and none asked to end it, reports and edits ignored in a pool it splits since they name the parent's PG numbers, every missing member refilled, then up to in.Moves balance moves, and each give-up of a PG's current interval whose members, marks and activation the rest leaves as they were. It reports the moves it made. Past in.Budget it makes no moves and holds each pool whose head changes whole, then the other PGs' changes in pool and PG order from in.From, wrapping round, up to the first that would exceed it, which it returns for the next table to start from, leaving that PG and the rest as prev has them.
@@ -443,6 +445,9 @@ func nextPool(old *PoolTable, in *PoolInputs, all *Inputs, moved int) (PoolTable
 	}
 	for i := range pl.entries {
 		pl.refill(&pl.entries[i], &base[i], short[i])
+	}
+	if !all.plant.pickOrder {
+		pl.orderNew()
 	}
 	moves := pl.balance(max(0, all.Moves-moved))
 	for i := range pl.entries {
