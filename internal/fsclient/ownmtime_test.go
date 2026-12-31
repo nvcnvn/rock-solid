@@ -197,6 +197,27 @@ func TestAStatTakenForTheOwedMtimeHidesAnothersWrite(t *testing.T) {
 	}
 }
 
+// A punch by a node whose clock is behind the file's mtime sets no time back: its answer brings the kernel no attributes,
+// and the node's next commit could store the mtime the kernel holds over a page from before another node's write.
+func TestAPunchUnderAnMtimeAheadOfTheClockHidesNoOthersWrite(t *testing.T) {
+	h, k, w, r, ino := writtenAndSynced(t, nil)
+	w.Utimes(h.now + 5e9)
+	h.kernel(k, -1)
+	r.Read(0, 8)
+	h.kernel(k, -1)
+	h.now = k.Mtime(ino) // The clock of the punch reads what the kernel holds.
+	counterElsewhere(h, ino)
+	w.Punch(sim.PageSize, sim.PageSize)
+	h.kernel(k, -1)
+	r.Lock(true)
+	h.kernel(k, -1)
+	r.Read(0, 8)
+	h.kernel(k, -1)
+	if want := words(8, 0, 8); !bytes.Equal(r.Data, want) {
+		t.Errorf("the read under the lock returned %x, not %x, which the other node committed", r.Data, want)
+	}
+}
+
 // Whatever another node did to the file while a commit of this one was in flight, and whichever call commits, a read under
 // the lock returns the other's write.
 func TestALockCarriesAWriteBesideACommitInFlight(t *testing.T) {

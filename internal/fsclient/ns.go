@@ -525,6 +525,9 @@ func (m *Machine) setattr(o *op, out *Output) {
 			f = append(f, meta.Field{Off: meta.AttrAtime, V: meta.TimeField(b.Atime)})
 		}
 		switch {
+		case o.req.Opcode == fuseproto.OpFallocate:
+			// Its answer brings the kernel no attributes, so one set back could be the one the kernel holds.
+			b.Mtime = meta.Mtime(a.Mtime, o.now, n.kept())
 		case s.Valid&fuseproto.AttrMtimeNow != 0:
 			b.Mtime = o.now
 		case s.Valid&fuseproto.AttrMtime != 0:
