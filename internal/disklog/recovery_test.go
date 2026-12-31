@@ -201,7 +201,7 @@ func TestRecoverCrashInTheRoundThatOpensASegment(t *testing.T) {
 				last = 22
 			}
 			h.wantLSNs(res, lsnRange(1, last))
-			if d, err := h.headerAt(129); record && !header && err == nil && len(d.Entries) > 0 {
+			if record && !header && string(h.read(129, 1)[:4]) == "RSRC" {
 				t.Fatal("the record of a segment whose header never landed was not dropped")
 			}
 			wantUsage := []disklog.SegmentUsage{{Segment: 1, State: disklog.SegmentUsed, Live: 42, Newest: 21}}
@@ -216,8 +216,8 @@ func TestRecoverCrashInTheRoundThatOpensASegment(t *testing.T) {
 			}
 			n.live = res.index
 			h.put(disklog.Hot, h.chunkWrite(30, 0, 1, 99))
-			if sh := h.segmentHeader(2); (sh.Seq == 2) != (header && record) {
-				t.Fatalf("header %v, record %v: segment 2 has seq %d, want 2 where its round landed whole, and another where the segment is opened anew", header, record, sh.Seq)
+			if sh := h.segmentHeader(h.laneOpen("hot")); (sh.Seq == 2) != (header && record) {
+				t.Fatalf("header %v, record %v: the lane's segment has seq %d, want 2 where its round landed whole, and another where the segment is opened anew", header, record, sh.Seq)
 			}
 			res = h.reopen()
 			h.wantLSNs(res, lsnRange(1, last+1))
