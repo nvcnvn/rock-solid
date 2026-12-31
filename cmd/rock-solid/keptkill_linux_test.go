@@ -151,8 +151,19 @@ func TestARollbackTellsOfTheKeptWritesAndTheNextUpgradeKeepsItsOwn(t *testing.T)
 	}
 	k.write(t, aligned(2, 4096), 0)
 	restart("nothing")
-	if err := k.f.Sync(); err == nil {
+	told := k.f.Sync()
+	// A write the node had no grant of space for is stored before its answer, so the crash loses none.
+	got, err := os.ReadFile(filepath.Join(mnts[0], "f"))
+	if err != nil || len(got) != 8192 {
+		t.Fatalf("the other node reads %d bytes, %v", len(got), err)
+	}
+	stored := bytes.Equal(got, k.want)
+	t.Logf("the crash lost the last write: %v; the fsync after it: %v", !stored, told)
+	if !stored && told == nil {
 		t.Fatal("the release before says nothing of the writes it lost")
+	}
+	if stored && told != nil {
+		t.Fatalf("the release before tells of a loss, and the write is stored: %v", told)
 	}
 	k.write(t, aligned(3, 4096), 0)
 	if err := k.f.Sync(); err != nil {
