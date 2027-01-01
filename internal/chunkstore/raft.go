@@ -390,7 +390,7 @@ func (s *Store) raftBytes() uint64 { return 2 * s.cfg.Log.MaxReplayBytes }
 
 // fullDue reports whether a full shard applied a commit no checkpoint begun for it saw, and records
 // that commit: one checkpoint compacts what it applied, and another would compact nothing more
-// until its commit moves, as a follower's whose leader is gone does not. A shard on the round
+// until it applies another, as a follower's whose leader is gone does not. A shard on the round
 // driver asks through RemoteFull.
 func (s *Store) fullDue() bool {
 	if s.raft == nil {

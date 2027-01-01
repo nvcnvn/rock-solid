@@ -76,3 +76,28 @@ func TestACheckpointRewritesTheOldTailAfterASnapshotNameRound(t *testing.T) {
 		t.Fatalf("after the rewrite the old tail's blob at LSN %d is not dead: dead %v", old[0].ref.LSN, dead)
 	}
 }
+
+// A full shard has entries 1..4 durable with hard state commit 1, and asks for a checkpoint at
+// commit 1, which compacts to 1. A later commit-only Ready applies commit 2 without a round, so
+// the storage's hard state still names commit 1, as it does until the next round writes it. The
+// shard must still ask for a checkpoint for the commit it applied at 2, or it stays full with no
+// checkpoint due.
+func TestAFullShardAsksForACheckpointForEachCommitItApplied(t *testing.T) {
+	st := NewStorage()
+	rs := NewRounds(3, st, 1<<20)
+	st.Append(entries(1, 4, 1, 100))
+	st.SetHardState(raftpb.HardState{Term: 1, Vote: 1, Commit: 1})
+	rs.SetShare(100)
+	if !rs.FullDue(1) {
+		t.Fatal("a full shard that applied its first commit asked for no checkpoint")
+	}
+	if err := rs.Compact(1, raftpb.ConfState{Voters: []uint64{1}}); err != nil {
+		t.Fatal(err)
+	}
+	if !rs.Full() {
+		t.Fatalf("the shard retains %d bytes of its share 100, want it full", rs.Retained())
+	}
+	if !rs.FullDue(2) {
+		t.Fatalf("a full shard that applied commit 2 asked for no checkpoint: its storage hard state still names commit %d", st.HardState().Commit)
+	}
+}

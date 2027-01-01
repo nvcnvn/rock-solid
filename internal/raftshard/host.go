@@ -155,7 +155,7 @@ type unnamedOwner struct {
 // rounds durable and not yet taken, with their payload bytes, done its newest round reported
 // durable that its storage takes, rw its full rewrite, if one is going out, and cut the compaction, with its
 // configuration, waiting for that rewrite to read the entries it drops (0 for none); kickedAt is
-// the commit at which fullDue last found it full, if kicked.
+// the applied index at which fullDue last found it full, if kicked.
 type hosted struct {
 	owner     uint32
 	st        *Storage
@@ -519,17 +519,16 @@ func (h *Host) MailShares(total uint64) {
 
 // FullDue reports whether owner's shard, which applied index applied, retains share or more and
 // applied a commit FullDue has not reported for it yet: a checkpoint then compacts what it can,
-// and none more is taken for it until its commit moves.
+// and none more is taken for it until it applies another, which needs no round.
 func (h *Host) FullDue(owner uint32, applied, share uint64) bool {
 	return h.shard(owner).fullDue(applied, share)
 }
 
 func (hd *hosted) fullDue(applied, share uint64) bool {
-	c := hd.st.HardState().Commit
-	if hd.kicked && hd.kickedAt == c || applied < c || hd.retained() < share {
+	if hd.kicked && hd.kickedAt == applied || applied < hd.st.HardState().Commit || hd.retained() < share {
 		return false
 	}
-	hd.kicked, hd.kickedAt = true, c
+	hd.kicked, hd.kickedAt = true, applied
 	return true
 }
 
