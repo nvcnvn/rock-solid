@@ -527,8 +527,8 @@ func TestRoundsAreFullAtTheShareTheOwnerMailed(t *testing.T) {
 }
 
 // TestRoundsForgetAReplicaRoundTheLogFails checks a replica's round the log fails, as one the
-// store's stall fails for room, leaves nothing behind once the replica starts again, its round
-// numbers from 1: the shard retains none of its entry bytes, and a snapshot round in the runs
+// store's stall fails for room, leaves nothing behind once the replica starts again and gives
+// its next round the same number: the shard retains none of its entry bytes, and a snapshot round in the runs
 // that failed holds ReplayLSN no longer after a later round of the same number is durable.
 func TestRoundsForgetAReplicaRoundTheLogFails(t *testing.T) {
 	pool := sim.NewPool(1<<20, 0)

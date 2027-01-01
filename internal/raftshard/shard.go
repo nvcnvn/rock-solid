@@ -112,7 +112,7 @@ type Shard struct {
 	rn    *raft.RawNode
 	base  core.Tick
 	armed core.Tick
-	// rounds counts the rounds taken, round is the one in flight or 0, rd its Ready, with the hard state the round writes, waited the ticks credited while it is in flight, and hangs the rounds in a row that ran past its hang threshold, up to maxHungShift.
+	// rounds is the newest round's number, going on from the storage's, as one a replica started again on it numbered anew would pass for one taken before; round is the one in flight or 0, rd its Ready, with the hard state the round writes, waited the ticks credited while it is in flight, and hangs the rounds in a row that ran past its hang threshold, up to maxHungShift.
 	rounds uint64
 	round  uint64
 	rd     raft.Ready
@@ -196,7 +196,7 @@ func newShard(cfg Config, p plants) (*Shard, error) {
 		return nil, err
 	}
 	cfg.Peers = slices.Clone(cfg.Peers)
-	s := &Shard{cfg: cfg, rn: rn, plant: p, rng: rand.New(rand.NewPCG(cfg.Seed, 1)), conf: base.ConfState, applied: base.Index, confAt: base.Index, removed: cfg.Storage.Removed(), fort: make([]fortified, len(cfg.Peers)), hs: rn.BasicStatus().HardState}
+	s := &Shard{cfg: cfg, rn: rn, plant: p, rng: rand.New(rand.NewPCG(cfg.Seed, 1)), conf: base.ConfState, applied: base.Index, confAt: base.Index, removed: cfg.Storage.Removed(), fort: make([]fortified, len(cfg.Peers)), hs: rn.BasicStatus().HardState, rounds: cfg.Storage.took}
 	cfg.Storage.build = s.snapshot
 	return s, nil
 }
