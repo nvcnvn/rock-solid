@@ -1,238 +1,78 @@
 # Guarantees and limits
 
-What holds today, what does not yet, and what changes on a small or unusual setup. The design behind each
-line is linked; this page says what to expect.
+What you can rely on today, and what you can't yet. Each row links to the details.
 
 ## What holds
 
-- **An acknowledged write is on every up copy of its PG.** A write returns once every live member holds
-  it, and a PG with fewer than `min_live` live members refuses writes, and reads, rather than accept them
-  onto too few copies. Under `rep3` (`min_live` 2) data survives the loss of any two disks or nodes, and
-  keeps taking writes with one down. ([Writes and min_live](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/pools.md#pools-and-redundancy))
-- **Reads see only acknowledged writes,** and every chunk has one order of writes, applied once.
-  ([Data layer](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/chunkstore.md#data-layer-chunkstore))
-- **Close-to-open consistency across nodes:** a file closed on one node and opened on another shows every
-  write made before the close, and an open by path finds the file a create or rename committed before it.
-  ([Cache coherence](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/cache-coherence.md#cache-coherence-tiers))
-- **`fsync`, `fdatasync` and a write through `O_SYNC` or `O_DSYNC`, or with `RWF_SYNC` or `RWF_DSYNC`, promise
-  two things once they return:** the bytes are on every up copy, and other nodes see them. A machine that dies
-  right after loses nothing they covered, and whoever then opens the file or takes its lock on another node
-  reads it, so a database can be started again on any node. A program there that had the file open all along
-  reads it within a second. NFS promises the same: the server stores the data at the call, and clients check for
-  a change at an open, a lock, or when their cached attributes run out (after 3 to 60 s by default, against 1 s
-  here). A `copy_file_range` into a file opened with either flag is the exception: call `fsync` after it.
-  ([Modification time](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/file-frontend.md#modification-time))
-- **`flock` and `fcntl` locks hold across nodes,** and a process that takes a file's lock reads what
-  every earlier holder, on any node, wrote under it (with `read`, `pread` or `mmap`; if the file grew, `sendfile` and `mmap`
-  need one step more to reach its new end, [below](#what-does-not-yet)).
-  ([Locks](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/cache-coherence.md#locks))
-- **A node cut off from the control plane stops writing** before the cluster hands its work elsewhere: its
-  session lease runs out first, counted on two clocks. A mount whose session was fenced fails every call on
-  files opened before the fence with `EIO`, and the application must reopen them. A call in hand at that
-  moment, such as creating a file, also answers `EIO` and may or may not have happened: check before you
-  repeat it. `git` repeats a failed create without a word, so a clone may stop with "File exists"; clone again
-  into a fresh folder.
-  ([Sessions and fencing](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/sessions.md#sessions-and-fencing))
-- **A PVC's size is a quota** on the sum of its files' sizes: a write past it fails with `ENOSPC`, and `df`
-  shows it as the volume's size.
-- **A write fails with `ENOSPC` only when the volume or its pool is full.** Just after the control plane changed
-  its leader, a write to a pool with little room waits instead: a few seconds as a rule, up to 35 s if a mount
-  died at the same time. It waits longer only if the leader changes again, or loses its lease for a moment, as when
-  its disk hangs, its machine pauses or its hardware clock changes speed, which starts the 35 s over, or while a
-  storage node that is up does not confirm that the dead mount is shut out. `rock-solid status` says meanwhile that the pool has room and for how
-  many mounts its writes wait.
-- **A file a program keeps open and writes to does not look idle,** though it never calls `fsync` or `close`. On the
-  node that writes, `stat` shows the time of the last write, at most two seconds behind. On other nodes `stat`
-  shows the new time, and the new size, about 30 seconds after a write that made the file longer, and about
-  5 minutes after a write inside it; `fsync`, `close` or an unlock shows them at once. A file whose time is later than
-  the writing node's clock, set by a program or by a node whose clock is ahead, keeps that time until then on every
-  node. The time never goes back unless a program sets it. It can still move once, by a second or less, when the file
-  is closed. Each new time makes the writing node read the
-  file's cached data again, so checking or opening a large file every second while it is being written slows its
-  readers there.
-  ([Modification time](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/file-frontend.md#modification-time))
-- **`stat` shows when a file was made** (its birth time), except for files made by a build from before
-  2026-12-23, which show none.
-- **A mount survives its daemon's restart,** through the descriptor holder in the CSI node plugin pod.
-- **What a pod wrote last is there once its volume is unmounted,** files it had mapped included. If the
-  cluster does not answer within 8 seconds, the daemon stops all the same and its log names the files.
-  On kernels before 6.16 this does not cover writes through a shared mapping (`mmap`) that the program
-  did not `msync` before it exited.
-- **A planned stop can't lose data by itself:** `node maintenance` and `node safe-to-stop` refuse a stop
-  that would take a chunk's last clean copy or a metadata group's majority.
+| Promise | In short |
+| --- | --- |
+| **A write that was answered is on every copy that is up** | With three copies, data survives the loss of any two disks or machines, and writing goes on with one down. With too few copies left, reads and writes stop instead of risking data ([pools](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/pools.md#pools-and-redundancy)) |
+| **Close, then open: you see it** | A file closed on one node and opened on another shows every write made before the close ([how](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/cache-coherence.md#cache-coherence-tiers)) |
+| **`fsync` means stored and visible** | The bytes are on every copy that is up, and other nodes see them, so a database can start again on any node ([detail](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/limits.md#what-fsync-promises)) |
+| **Locks hold across nodes** | Who takes a file's lock (`flock`, `fcntl`) reads what earlier holders wrote under it ([how](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/cache-coherence.md#locks)) |
+| **A cut-off node stops writing** | It stops before others take over its work. Files open there fail with `EIO` and must be opened again ([detail](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/limits.md#a-node-cut-off-from-the-control-plane)) |
+| **A PVC's size is its limit** | A write past it fails with `ENOSPC`; `df` shows it. A write fails for space only when the volume or the pool is full ([detail](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/limits.md#when-a-write-fails-for-space)) |
+| **A mount survives its daemon's restart** | And a daemon crash alone loses no write, if the next daemon takes over within about 10 seconds ([detail](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/limits.md#writes-that-were-not-synced)) |
+| **An unmount writes everything back** | If the cluster does not answer within 8 seconds, the daemon stops and its log names the files ([detail](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/limits.md#what-an-unmount-writes-back)) |
+| **A planned stop can't lose data by itself** | `node maintenance` and `node safe-to-stop` refuse a stop that would take the last good copy |
+
+`stat` shows when a file was made, and a file being written shows a new modification time, with a delay on other nodes
+([detail](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/limits.md#modification-times-of-an-open-file)).
 
 ## What does not, yet
 
-- **A file kept open does not see another node's writes at once:** a read through a handle opened before
-  another node's write may return the bytes its node cached, for up to the attribute timeout (1 s), until
-  the file is opened again by path. A lock refreshes only the file it locks, so a program that locks one
-  file to guard others, such as SQLite's multiplex VFS, can read stale data on a second node.
-  ([What is not free](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/file-frontend-ops.md#what-is-not-free))
-- **On one node, a read can return bytes older than a write that already returned,** when several processes
-  there read and write one file at the same time without locking all of it: programs that lock parts of a
-  file (`fcntl` ranges), SQLite in WAL mode, or programs that use no lock. The stored bytes are right and a
-  later read returns them, but a program that changes what it read and writes it back can lose an update.
-  It is rare: about 4 in a million reads in a test where four processes write one file without a pause, each
-  locking only its own part. To rule it out today, have every program lock the whole file around
-  its reads and writes (`flock`, or SQLite's default rollback journal). An `fsync` does not rule it out while another process
-  writes the file. Checking the file often (`stat`, `ls -l`) while it is being written gives it more
-  chances to happen. Reads on other nodes are not affected. An NFS mount does not do this. The cause
-  is in the Linux kernel's FUSE code, and a fix is under discussion there ([thread](https://lore.kernel.org/all/Eq05cu9EzQ3dZTBObjuspshYMltxDEZU6M9Q@devguards.com/T/)).
-  ([The fill window](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/fill-window.md#what-tier-1-leaves-open))
-- **`sync` and `syncfs` make nothing durable on a mount:** Linux does not pass them to a FUSE filesystem, so
-  bytes a node still buffers are lost if it dies. Use `fsync` or `fdatasync` on each file.
-  ([Client design](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/file-frontend.md#client-design))
-- **Writes that were not synced can be lost, and the next `fsync` says so.** A full pool or a node cut off from
-  the cluster can lose writes a program made but had not synced. The program is told at its
-  next `fsync` or `close` (`EIO`, or `ENOSPC` for space). Check the result of both, as on any filesystem.
-    - **A daemon crash alone loses none:** the next daemon takes the mount over with them. They are lost if none
-      does before the mount's session ends, about 10 seconds after the crash, if you went back to a
-      build from before this, or for the files past 8,192 with such writes at once.
-    - **The first `fsync` of the file on that node fails,** whichever program calls it, or the first write
-      through `O_SYNC` or `O_DSYNC`, whose own bytes are then stored all the same. So a database whose
-      checkpoint syncs files other processes wrote, such as PostgreSQL, learns of the loss.
-      A write through `O_SYNC` or `O_DSYNC` can also return fewer bytes than it was given, with no error: the
-      next one, or the next `fsync`, then fails. Write the rest, as after any short write, and check that call too.
-    - **Until then every read of the file on that node fails with `EIO`,** and so does `lseek` to its end: the
-      stored bytes are older than a write the program was told had worked. Cutting the file to 0 bytes ends it too.
-    - **A program that reads its file before it syncs it does not start until you run one command.** SQLite in
-      WAL mode is one, and restarting it does not help. A log file nobody syncs stays unreadable the same way.
-      [What to run, and what databases need](../how-to/troubleshoot.md#a-files-reads-fail-with-eio-after-lost-writes).
-    - **After that `fsync`,** programs that open the file read what reached the disks. One that had it open
-      before gets `EIO` until its own `fsync` has failed or it opens the file again.
-    - **Rarely, all of this happens though nothing was lost.** A change of the metadata leader or a broken
-      connection took the answer of a call that made the file longer or filled a hole in it (a write, `truncate`,
-      `fallocate`, `copy_file_range`); another node changed the file during that call and then truncated it; and the
-      daemon here restarted before it had heard of that truncate. It then counts as lost what the truncate cut off.
-      The file is right, and no synced write is missing. The error looks the same as for a real loss, so treat it
-      as one: the steps linked above end it.
-    - **Lost bytes past the file's end can turn up later.** They may have reached the disks though the file's new
-      size did not, and can be read once a program makes the file longer. Only cutting the file below its last
-      synced size is sure to remove them. After any other `truncate`, or an open with `O_TRUNC` of a file with
-      no synced bytes, they can come back if a program on another node had written further along the file before
-      they were written. They show when that program syncs or closes the file, however much later that is.
-    - **Known gaps.** `stat` and `fstat` may show the older, smaller size with no error, and a program that adds
-      at that size, as SQLite does, or appends after such a `stat`, writes over the place of the lost bytes. A
-      read can end short with no error just before the failure. After a full pool the file keeps its size, and the lost bytes read as zeros once
-      reported. While a program is still to be told, `mmap` of the newly opened file fails (`ENODEV`) if shared,
-      and can show old bytes if private. A node remembers 65,536 such files; past that it forgets the oldest,
-      and its log says how many.
+### Can lose data or show old data
 
-  ([Lost writes](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/lost-writes.md#lost-writes))
-- **Appending to one file from several nodes needs the file's lock** around each append (`flock` or
-  `fcntl`), as on NFS; without it two nodes' records can land over each other. Under the lock each record
-  lands whole after the previous holder's, but the file offset the append leaves (`lseek(fd, 0, SEEK_CUR)`)
-  can fall short of where the record went.
-  A node whose processes keep passing the lock among themselves can keep another node's waiter waiting.
-  ([Locks](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/cache-coherence.md#locks))
-- **After an `O_DIRECT` write that fails, any part of it may be in the file, at its place.** This includes one
-  with `O_DSYNC`, whose part can also make the file longer and follow zeros where the rest was to go, or, where
-  a node that crashed had written to that place and not synced it, those bytes. What was acknowledged before it
-  stays, on every node.
-  ([Failed direct writes](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/failed-direct-writes.md#failed-direct-writes))
-- **A large `O_DIRECT` append cut by a daemon restart can land in the wrong place,** when the call is so
-  large that Linux had not sent all of it yet (about 8 MiB). The next `fsync` fails with `EIO`; write the
-  record again.
-- **On an `O_DIRECT` file, some programs' `ftruncate` can fail with `EIO`:** those that call it through
-  io_uring, and every program on a node where `kernel.yama.ptrace_scope` is 3. The same holds without
-  `O_DIRECT` through a descriptor opened after a daemon's crash or a full pool lost writes to the file and before an
-  `fsync` reported it. After a failed write Linux
-  sends a truncate of its own that looks the same, and there the daemon can't tell the two apart. Read the file's size (`fstat`), then call it again. Once the system has refused the daemon that
-  look at a program, the mount's log and its `callers` fact (`rock-solid facts <node>`) say so.
-  In those same cases, and for 32-bit programs, one very rare loss is left. All of this must happen: the file
-  is open with `O_DIRECT`; another node adds to it; a write past the old end then fails on this node;
-  and either Linux had thrown away the new size it was just told (another write on the node ended at the same
-  moment) and fails the write by itself, as for a bad buffer, or the daemon restarts between the failure and
-  Linux's truncate. The other node's bytes past the old end are then cut off.
-- **A write or hole punch in flight when the daemon crashes is carried out again by the next one,** so it can
-  land over what another node wrote in between.
-- **Taking a file's lock empties the node's cache of that file,** unless another process of the node holds the
-  lock already ([what that costs](performance.md#file-locks)).
-- **A byte-range `fcntl` lock locks the whole file.**
-- **In a rare case a file stays locked though no process holds the lock.** A second copy of a lock request,
-  delayed for seconds by a lost connection and a change of the metadata leader, can take the lock again
-  after the program let it go. No data is lost, but other nodes' requests for that lock wait, or fail with
-  `EAGAIN`, for as long as the mount lives. It ends when any process on the first node locks or unlocks the
-  file again, or when that node's pod with the volume is deleted and its mount ends.
-  ([Daemon restart](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/file-frontend-ops.md#daemon-restart-and-upgrade))
-- **A read under a lock can stop short of what an earlier holder added while another process on the reader's
-  node writes the same file without the lock:** the node's kernel then throws away the file's new size. Bytes
-  inside the old size are right. Have every process that writes the file hold a write lock of the whole
-  file while it writes, of the same kind the readers take (`flock` and `fcntl` locks never conflict); that
-  includes `truncate`, `fallocate`, `copy_file_range` and opening with
-  `O_TRUNC`. No mount option turns it off. ([Locks](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/cache-coherence.md#locks))
-  A write made on another node without the lock can be missed too, by reads under the lock through a file
-  already open, for up to 1 s (the attribute timeout), even after that write's `fsync` or `close` returned.
-  So the lock protects only what every writer writes under it.
-  Without a lock, any change of the file by another process on the reader's node (a write, `truncate`,
-  `fallocate`, `copy_file_range`, `chmod`, `chown`, `touch`), and more rarely an `ln` or a `stat` of it, can
-  hide another node's close from one `read` made at that moment through a file already open; the next `read`
-  sees it. One rare case also reaches a new open: another node renames a file and writes it while the program
-  that created it here still waits for that call. An open here by the new name, begun in that same moment, can
-  show the file shorter than the other node left it, for up to 1 s, and an append without a lock then writes over
-  the end of it.
-- **`sendfile`, `splice` and `mmap` can give old bytes of a file another node changed,** when the
-  program opened the file before that change and holds no lock of it. The Linux kernel hands them the pages the node
-  has in memory, and does not check first whether the file changed, as it does before a `read`. If the file
-  grew, `sendfile` also stops at its old end, under the file's lock too. It matters to programs that keep files open and send or map
-  them, such as nginx with both `sendfile` and `open_file_cache` on; one that opens the file by path each time
-  gets the current bytes. To avoid it, take the lock and then read one byte with `pread`, or ask for the
-  file's size with `fstat`, as Python's `mmap` does: a `sendfile` after that, and a mapping of the file, new
-  or old, show the current bytes. While a process on the node holds the file's lock, `stat` and `fstat` there can
-  show a modification time up to about 1 ms late. Opening the file again after taking the lock works too, for
-  what is sent or mapped through the new open. But when another process on the node runs `chmod`, `chown`,
-  `touch` or `truncate` on the file at the moment of that open, the new open can show the old size as well,
-  until the one-byte `pread`. Or turn `sendfile` off, so the program copies with plain reads.
-  ([`sendfile` and `splice`](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/fill-window.md#sendfile-and-splice))
-- **A `read` in progress while its node sleeps can fail with `EIO`:** a laptop's suspend or a VM paused for a
-  second or more, when another program on that node opens or looks at the same file at that moment. Nothing is
-  lost: read again. Without this the read could return what the file held before the pause. An `lseek` to the
-  file's end can fail the same way, and so can an `ftruncate` of a set-user-ID or set-group-ID file. A `write` or an
-  `fsync` does not, unless the pause outlasted the node's session.
-- **After a node lost its session, a change that failed with `EIO` there can still appear** a moment later,
-  as on an NFS soft mount, where a call that timed out can still run on the server. A program that takes the
-  file's lock never sees that: once it holds the lock and has looked at the file, nothing the earlier holder
-  sent can land. It matters only to programs that tell each other of the error some other way, without a lock.
-  ([How a session ends](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/sessions.md#how-a-session-ends))
-- **Access control lists (ACLs) are refused:** `setfacl` fails with "Operation not supported", as on an NFS 4.2
-  mount. Share files through `chmod` and groups instead, or a pod's `fsGroup`.
-    - **Copying a file that has an ACL** with `cp -p`, `cp -a` or `rsync -A` copies its bytes and mode, then fails
-      with the same words; `tar --acls` only warns, for every file it unpacks. Check the copy's mode: its group bits
-      are what the ACL gave the users it named, so `chmod g=` a file its group must not read.
-    - **ACLs set under a build from before 2026-12-31** were never enforced and are no longer shown. The upgrade
-      changes nobody's access, but check the modes of files you meant to close that way.
-- **Reading a file does not move its access time** (`atime`), as each read would cost a metadata write. It shows
-  when the file was made, or the time a program last set, as `touch -a` and `cp -p` do. So `tmpreaper` and
-  `find -atime` take a file that is read every day for an unused one: go by the modification time instead.
-- **`fallocate` reserves no space.** It sets a file's size, punches holes and zeroes ranges, but a later write
-  to the file can still fail with `ENOSPC` when the pool is full.
-- **Quotas are checked against a sum up to 5 s old** on each node, so writers on several nodes can
-  overshoot a PVC's size by a few seconds' writes.
-- **Rolling upgrades only between builds that keep the wire:** daemons of two builds talk only while
-  the newer keeps the chunk store's, the metadata's and the admin requests' messages as they were; one
-  that changes them needs everything stopped ([Builds that change a
-  wire](../how-to/upgrade.md#builds-that-change-a-wire)). `rock-solid upgrade` stops at the first node
-  when they differ.
-- **No authentication or encryption** between daemons or on the admin port: anyone who reaches a port can
-  read and write any volume ([Security](security.md)).
-- **Adding or replacing a storage node restarts every other daemon,** which learns the storage nodes from
-  its command line ([Add or replace a storage node](../how-to/nodes.md#add-or-replace-a-storage-node)).
-- **Deleting a node's `rs-csi-node` pod** drops what the descriptor holder keeps, so after that a daemon
-  crash or a mounter restart ends the node's mounts. One that a program was just taking a file's lock on can hang
-  instead ([what to do](../how-to/troubleshoot.md#io-hangs-on-a-mount-after-its-mounter-restarted)).
-- **Metadata restore is offline** and loses every change since the export
-  ([Back up and restore metadata](../how-to/backup.md)); the control plane itself is not restored. A voter
-  whose disk is lost is replaced, one at a time
-  ([Replace a control-plane voter](../how-to/nodes.md#replace-a-control-plane-voter)), but with one voter,
-  losing its disk loses the cluster; with three, losing two at once does.
-- **A deleted PVC's space returns** only once every disk is up or declared lost and a lost disk's PGs
-  have refilled on the others; a pool with no disk to refill them on keeps it.
-- **Every StorageClass writes to pool 1,** whatever its pool says.
-- **A grown PVC's new size reaches a node's mount when the node next mounts it,** once every pod there
-  using it has stopped; a running mount keeps the old size. A PVC never shrinks.
-- **Not built:** block volumes, per-file cache modes for files written from several nodes at once, erasure
-  coding, snapshots, S3. Shared-writable `mmap` across nodes and hard links across directories are not
-  planned for the first release. ([Roadmap](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/roadmap.md#roadmap-and-open-questions))
+| Limit | What to do | More |
+| --- | --- | --- |
+| Rare failures can hit known bugs, some of which lose data | Keep a copy elsewhere | [open bugs](https://github.com/nvcnvn/rock-solid/issues?q=is%3Aopen+label%3Arare-fault) |
+| Writes not yet synced can be lost when a node is cut off or the pool is full. The next `fsync` or `close` fails, and until an `fsync` has, reads of the file there fail with `EIO` | Call `fsync` and check its result. SQLite in WAL mode then needs [one command](../how-to/troubleshoot.md#a-files-reads-fail-with-eio-after-lost-writes) | [detail](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/limits.md#writes-that-were-not-synced) |
+| `sync` and `syncfs` store nothing | `fsync` each file | [detail](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/limits.md#sync-and-syncfs) |
+| Several processes on one node that share a file can read old data, and lose an update if they write it back | Lock the whole file (`flock`). In SQLite, use the default journal, not WAL | [#223](https://github.com/nvcnvn/rock-solid/issues/223), [#681](https://github.com/nvcnvn/rock-solid/issues/681), [detail](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/limits.md#several-processes-of-one-node-on-one-file) |
+| A file kept open shows another node's writes up to 1 second late | Open it again, or take its lock | [detail](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/limits.md#a-file-kept-open) |
+| `sendfile`, `splice` and `mmap` can give old bytes of a file another node changed | Open the file again, or turn `sendfile` off | [#380](https://github.com/nvcnvn/rock-solid/issues/380), [detail](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/limits.md#sendfile-splice-and-mmap) |
+| Appends from several nodes can land over each other | Take the file's lock for each append | [detail](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/limits.md#appends-from-several-nodes) |
+| A lock protects only what every writer writes under it | Have every program that writes the file lock all of it | [detail](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/limits.md#reads-under-a-lock-beside-writers-without-one) |
+| A write in flight when a daemon crashes is done again, maybe over another node's newer one | Lock files that several nodes write | [detail](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/limits.md#a-write-in-flight-at-a-daemon-crash) |
+| A large `O_DIRECT` append cut by a daemon restart can land in the wrong place; the next `fsync` fails | Write the record again | [detail](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/limits.md#a-large-direct-append-cut-by-a-restart) |
+| A failed `O_DIRECT` write may be there in part | Write it again | [detail](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/limits.md#a-direct-write-that-fails) |
+
+### Behaves differently from a local disk
+
+| Limit | More |
+| --- | --- |
+| A `fcntl` lock of a part of a file locks all of it | |
+| Taking a lock empties the node's cache of the file, so the next reads are slower | [cost](performance.md#file-locks) |
+| Rarely, a file stays locked though nobody holds the lock | [detail](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/limits.md#a-lock-nobody-holds) |
+| `lslocks` shows no locks of a mount | [#656](https://github.com/nvcnvn/rock-solid/issues/656) |
+| A call can fail with `EIO` and still have happened: look before you repeat it | [detail](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/limits.md#a-failed-change-that-still-appears) |
+| A read can fail with `EIO` when its laptop or VM was asleep: read again | [detail](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/limits.md#a-read-while-its-node-sleeps) |
+| `ftruncate` can fail with `EIO` on a file open with `O_DIRECT`, and in a very rare case cut off another node's bytes | [detail](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/limits.md#ftruncate-on-a-direct-file) |
+| ACLs are refused: use `chmod`, groups or `fsGroup` | [detail](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/limits.md#access-control-lists) |
+| Reading a file does not change its access time, so clean-up tools must go by the modification time | [detail](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/limits.md#access-times) |
+| `fallocate` reserves no space | [#208](https://github.com/nvcnvn/rock-solid/issues/208), [detail](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/limits.md#fallocate) |
+| `du` shows sparse files at their full size | [#209](https://github.com/nvcnvn/rock-solid/issues/209) |
+| Programs on several nodes can pass a PVC's size by a few seconds' writes | |
+
+### Running the cluster
+
+| Limit | More |
+| --- | --- |
+| No login and no encryption: whoever reaches a port can read and write every volume | [Security](security.md) |
+| Some upgrades need everything stopped; `rock-solid upgrade` stops at the first node and says so | [Upgrade](../how-to/upgrade.md#builds-that-change-a-wire) |
+| With disks down, some calls can hang | [#503](https://github.com/nvcnvn/rock-solid/issues/503), [#496](https://github.com/nvcnvn/rock-solid/issues/496) |
+| Adding or replacing a storage node restarts every other daemon | [Nodes](../how-to/nodes.md#add-or-replace-a-storage-node) |
+| After you delete a node's `rs-csi-node` pod, a daemon crash there ends the node's mounts, or hangs one | [#682](https://github.com/nvcnvn/rock-solid/issues/682), [what to do](../how-to/troubleshoot.md#io-hangs-on-a-mount-after-its-mounter-restarted) |
+| Restoring metadata needs a stop and loses every change since the export; the control plane itself is not restored | [Backup](../how-to/backup.md) |
+| With one voter, losing its disk loses the cluster; with three, losing two at once does | [Replace a voter](../how-to/nodes.md#replace-a-control-plane-voter) |
+| The space of a deleted PVC comes back only once every disk is up, or declared lost and its data copied again | |
+| Every StorageClass writes to pool 1 | |
+| A grown PVC shows its new size on a node only after its pods there stopped and it is mounted again. A PVC never shrinks | |
+
+### Not built
+
+Block volumes, snapshots, erasure coding and S3, and caching for files written from several nodes at once ([roadmap](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/roadmap.md#roadmap-and-open-questions)).
+Writable shared `mmap` across nodes and hard links across directories are not planned for the first release.
 
 ## Small or unusual setups
 

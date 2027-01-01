@@ -74,6 +74,7 @@ The files in reading order, each with its sections:
 - [Sessions and fencing](sessions.md)
   - Happy paths · Promises · The control plane owns every session · Counting the lease · How a session ends · Why it is safe, and how long it takes · Failure classes · Map
 - [Failed direct writes](failed-direct-writes.md): Who sent it · What the kernel's truncate cuts · A caller that can't be told · Rejected
+- [File behavior in detail](limits.md): what each promise of a mount covers to the letter, and what each limit means for a program
 - [Lost writes](lost-writes.md): who is told of an acknowledged write the mount lost, what reads return, the file's size, and what the rules leave open
 - [What a crash keeps](kept-buffers.md): write-back buffers that outlive the daemon in the holder's memory
   - The rule · Promises · The memory · An append sent again · A daemon that dies on what a buffer holds · What it costs · Decisions · Failure classes · Map
