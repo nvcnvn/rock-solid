@@ -115,6 +115,7 @@ func (n *node) moved(o *op) {
 		n.shift = 0
 	}
 	n.shift, n.next = max(n.shift+o.from, o.req.Offset)-o.from, o.from+uint64(o.req.Size)
+	n.strays(o)
 }
 
 func (m *Machine) placeAt(o *op, off, low uint64) {

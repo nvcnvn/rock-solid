@@ -19,7 +19,8 @@ import (
 // with the descriptors the key holds, none if it holds none; a release is the op and the key, whose
 // descriptors the holder closes; a list is the op alone, answered with each key held, in order,
 // each ended by a NUL; a drop is the op, an inode number and the key, answered once the kernel of the
-// mount held there dropped the file's pages (Dropper). A message the kernel cut short, of more descriptors than maxHeld
+// mount held there dropped the file's pages (Dropper); a raise is a drop with the size the kernel's own is
+// brought up to first after the inode. A message the kernel cut short, of more descriptors than maxHeld
 // or a longer key than the holder reads, is refused. The holder never parses what it holds.
 const (
 	holderVersion byte = 1
@@ -28,6 +29,7 @@ const (
 	opRelease     byte = 'R'
 	opList        byte = 'L'
 	opDrop        byte = 'D'
+	opRaise       byte = 'S'
 	answerOK      byte = 0
 	answerRefused byte = 1
 )
@@ -104,10 +106,10 @@ func (h *Holder) serve(c *net.UnixConn) {
 			delete(h.held, key)
 			h.mu.Unlock()
 			_, _ = c.Write([]byte{holderVersion, answerOK})
-		case opDrop:
+		case opDrop, opRaise:
 			closeAll(fds)
 			answer := answerOK
-			if h.drop(key) != nil {
+			if h.drop(b[1], key) != nil {
 				answer = answerRefused
 			}
 			_, _ = c.Write([]byte{holderVersion, answer})

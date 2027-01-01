@@ -150,6 +150,10 @@ type node struct {
 	// refetch is set when the session lease runs again while the file is open, or the node takes a
 	// lock key of it, until a fetch sent since takes its attributes: its next READ fetches them first.
 	refetch bool
+	// astray is set by an O_APPEND WRITE placed elsewhere than the kernel put it in its page, until the kernel is asked to drop the
+	// page by the Drop of token mending, 0 for none. reach is an offset the kernel's size is no short of since.
+	astray         bool
+	mending, reach uint64
 }
 
 type handle struct {

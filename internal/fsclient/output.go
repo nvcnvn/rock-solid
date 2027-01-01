@@ -2,7 +2,6 @@ package fsclient
 
 import (
 	"github.com/nvcnvn/rock-solid/internal/core"
-	"github.com/nvcnvn/rock-solid/internal/fuseproto"
 	"github.com/nvcnvn/rock-solid/internal/meta"
 )
 
@@ -28,10 +27,8 @@ type Read struct {
 // Drop asks that the kernel drop its attributes and pages of file Ino (AppendDrop), and DropDone for
 // Token once it has. The kernel waits there for each page a READ or WRITE in hand holds locked, so
 // the loop that answers those never writes it.
-type Drop struct{ Token, Ino uint64 }
-
-// AppendDrop appends d's notification, one FUSE frame.
-func (d Drop) AppendDrop(dst []byte) []byte { return fuseproto.AppendInvalInode(dst, d.Ino, 0, 0) }
+// Size, unless 0, is the stored size, which the kernel's own is short of: a byte stored at its end brings that up to it first.
+type Drop struct{ Token, Ino, Size uint64 }
 
 // TxnSend is a Txn to send, which stays unchanged until TxnDone settles Token.
 type TxnSend struct {

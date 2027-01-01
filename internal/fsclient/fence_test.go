@@ -878,11 +878,17 @@ func (h *mount) frame(k *sim.Mount, fr []byte) {
 	h.deliver(k)
 }
 
+// isDrop reports whether b is what a Drop has written.
+func isDrop(b []byte) bool {
+	hd, body, err := fuseproto.DecodeReply(b[:binary.LittleEndian.Uint32(b)])
+	return err == nil && hd.Unique == 0 && (hd.Error == fuseproto.NotifyStore || hd.Error == fuseproto.NotifyInvalInode && binary.LittleEndian.Uint64(body[8:]) == 0)
+}
+
 // deliver writes the machine's replies to kernel k.
 func (h *mount) deliver(k *sim.Mount) {
 	for _, b := range h.replies {
 		write := k.Write
-		if bytes.Equal(b[:16], Drop{}.AppendDrop(nil)[:16]) && binary.LittleEndian.Uint64(b[24:]) == 0 {
+		if isDrop(b) {
 			write = func(b []byte) error { return k.Drop(b, func() {}) }
 		}
 		if err := write(b); err != nil {

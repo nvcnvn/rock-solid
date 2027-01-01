@@ -358,6 +358,7 @@ func (m *Machine) landed(o *op, n *node, out *Output) {
 			m.syncWrite(o, out)
 			return
 		}
+		n.grew(o)
 		out.Replies = fuseproto.AppendWrite(out.Replies, o.req.Unique, o.req.Size)
 		m.end(o, out)
 		return

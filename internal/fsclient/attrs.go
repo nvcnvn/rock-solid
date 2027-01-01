@@ -464,6 +464,9 @@ func (m *Machine) getattr(o *op, out *Output) {
 		}
 	}
 	if o.step == 0 {
+		if m.mends(o, out) {
+			return
+		}
 		m.fetch(o, ino, false, out)
 		if o.req.Opcode == fuseproto.OpStatx && o.req.StatxMask&fuseproto.StatxBtime != 0 {
 			m.get(o, birthSlot, ino, meta.InodeBirth, nil, out)
@@ -763,7 +766,7 @@ func skipped(h *handle, scan []meta.KV, resume bool) bool {
 // the size from them without a GETATTR to fail.
 func (m *Machine) timeouts(ino, mode uint64) (entry, attr timeout) {
 	t := m.cacheFor()
-	if m.node(ino).owed || m.unreported.of(ino) != nil || m.untold(m.node(ino), ino) {
+	if m.node(ino).owed || m.untrusted(m.node(ino)) || m.unreported.of(ino) != nil || m.untold(m.node(ino), ino) {
 		t = 0
 	}
 	a := timeout{uint64(t) / 1_000_000, uint32(uint64(t)%1_000_000) * 1000}

@@ -53,8 +53,8 @@ func (d *Dropper) Drop(dr fsclient.Drop, failed func(error), done func()) {
 	go func() {
 		d.sem <- struct{}{}
 		defer func() { <-d.sem }()
-		for !d.Held.Load() || d.asks(dr.Ino) != nil {
-			err := Device{Fd: d.fd}.Write(dr.AppendDrop(nil))
+		for !d.Held.Load() || d.asks(dr) != nil {
+			err := Device{Fd: d.fd}.drop(dr)
 			if err == nil || errors.Is(err, ErrGone) {
 				break
 			}
@@ -65,15 +65,31 @@ func (d *Dropper) Drop(dr fsclient.Drop, failed func(error), done func()) {
 	}()
 }
 
-// asks has the holder make the drop of file ino. A connection from before the holder's restart fails,
+// drop writes each of dr's notifications.
+func (d Device) drop(dr fsclient.Drop) error {
+	for b := dr.AppendDrop(nil); len(b) > 0; {
+		n := binary.LittleEndian.Uint32(b)
+		if err := d.Write(b[:n]); err != nil {
+			return err
+		}
+		b = b[n:]
+	}
+	return nil
+}
+
+// asks has the holder make drop dr. A connection from before the holder's restart fails,
 // and the next is tried, last a new one.
-func (d *Dropper) asks(ino uint64) error {
+func (d *Dropper) asks(dr fsclient.Drop) error {
+	op, body := opDrop, binary.LittleEndian.AppendUint64(nil, dr.Ino)
+	if dr.Size > 0 {
+		op, body = opRaise, binary.LittleEndian.AppendUint64(body, dr.Size)
+	}
 	for {
 		c, pooled, err := d.conn()
 		if err != nil {
 			return err
 		}
-		_, _, err = exchange(c, opDrop, string(binary.LittleEndian.AppendUint64(nil, ino))+d.key, nil)
+		_, _, err = exchange(c, op, string(body)+d.key, nil)
 		if err == nil {
 			select {
 			case d.idle <- c:
@@ -106,13 +122,21 @@ func (d *Dropper) conn() (c *net.UnixConn, pooled bool, err error) {
 	return c, false, nil
 }
 
-// drop makes the drop b names, an inode and the mount's key, on a copy of the device held under it.
-func (h *Holder) drop(b string) error {
-	if len(b) < 8 {
-		return ErrHolder
+// drop makes the drop b names, an inode, for an opRaise the size, and the mount's key, on a copy of the device held under it.
+func (h *Holder) drop(op byte, b string) error {
+	var dr fsclient.Drop
+	fields := []*uint64{&dr.Ino}
+	if op == opRaise {
+		fields = append(fields, &dr.Size)
+	}
+	for _, v := range fields {
+		if len(b) < 8 {
+			return ErrHolder
+		}
+		*v, b = binary.LittleEndian.Uint64([]byte(b[:8])), b[8:]
 	}
 	h.mu.Lock()
-	fds, fd, err := h.held[b[8:]], -1, ErrHolder
+	fds, fd, err := h.held[b], -1, ErrHolder
 	if len(fds) > 0 {
 		fd, err = unix.FcntlInt(uintptr(fds[0]), unix.F_DUPFD_CLOEXEC, 0)
 	}
@@ -121,5 +145,5 @@ func (h *Holder) drop(b string) error {
 		return err
 	}
 	defer unix.Close(fd)
-	return Device{Fd: fd}.Write(fsclient.Drop{Ino: binary.LittleEndian.Uint64([]byte(b[:8]))}.AppendDrop(nil))
+	return Device{Fd: fd}.drop(dr)
 }

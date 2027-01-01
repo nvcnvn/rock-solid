@@ -88,6 +88,25 @@ func TestMalformedRepliesAreErrors(t *testing.T) {
 	}
 }
 
+// The layout is struct fuse_notify_store_out (include/uapi/linux/fuse.h): the node, the offset, the size in 32 bits, 32 of padding.
+func TestAStoreNotification(t *testing.T) {
+	frame := AppendStore(nil, 7, 1<<40, []byte{9, 8})
+	want := le.AppendUint64(le.AppendUint64([]byte{42, 0, 0, 0, 4, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0}, 7), 1<<40)
+	if want = append(want, 2, 0, 0, 0, 0, 0, 0, 0, 9, 8); !bytes.Equal(frame, want) {
+		t.Fatalf("encoded %x, not %x", frame, want)
+	}
+	h, b, err := DecodeReply(frame)
+	if err != nil || h != (OutHeader{Error: NotifyStore}) {
+		t.Fatalf("header %+v, %v", h, err)
+	}
+	if ino, off, data, err := DecodeStore(b); err != nil || ino != 7 || off != 1<<40 || !bytes.Equal(data, []byte{9, 8}) {
+		t.Errorf("decoded %d %d %x, %v", ino, off, data, err)
+	}
+	if _, _, _, err := DecodeStore(b[:len(b)-1]); err != ErrReply {
+		t.Errorf("a body one byte short decodes: %v", err)
+	}
+}
+
 func FuzzDecodeReply(f *testing.F) {
 	for _, frame := range golden(f) {
 		f.Add(frame)
@@ -101,6 +120,12 @@ func FuzzDecodeReply(f *testing.F) {
 			if !bytes.Equal(re, frame) {
 				t.Fatalf("%s re-encoded %x from %x", name, re, frame)
 			}
+		}
+		if h.Unique == 0 && h.Error == NotifyStore {
+			if ino, off, data, err := DecodeStore(b); err == nil {
+				again("store", AppendStore(nil, ino, off, data))
+			}
+			return
 		}
 		if h.Unique == 0 && h.Error == NotifyInvalInode {
 			if ino, off, n, err := DecodeInvalInode(b); err == nil {

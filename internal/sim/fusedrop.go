@@ -1,6 +1,7 @@
 package sim
 
 import (
+	"encoding/binary"
 	"errors"
 	"slices"
 
@@ -10,11 +11,24 @@ import (
 
 // Drop is a write of an inval_inode of every page of node ino by a thread of its own: the attributes go
 // stale at once, and done runs when each page locked now is unlocked and dropped, at once for a node
-// the kernel does not hold.
-func (m *Mount) Drop(frame []byte, done func()) error {
-	_, body, err := fuseproto.DecodeReply(frame)
+// the kernel does not hold. A store may come ahead of it in frames, which raises the size (fuse_notify_store, dev.c);
+// the byte it puts in a page goes with the page.
+func (m *Mount) Drop(frames []byte, done func()) error {
+	first := min(binary.LittleEndian.Uint32(frames), uint32(len(frames)))
+	h, body, err := fuseproto.DecodeReply(frames[:first])
 	if err != nil {
 		return err
+	}
+	if h.Error == fuseproto.NotifyStore {
+		ino, off, data, err := fuseproto.DecodeStore(body)
+		if err != nil {
+			return err
+		}
+		if in, end := m.inodes[ino], off+uint64(len(data)); in != nil && end > in.size {
+			m.attrVersion++
+			in.attrVersion, in.size = m.attrVersion, end
+		}
+		return m.Drop(frames[first:], done)
 	}
 	ino, off, n, err := fuseproto.DecodeInvalInode(body)
 	if err != nil || off != 0 || n > 0 {

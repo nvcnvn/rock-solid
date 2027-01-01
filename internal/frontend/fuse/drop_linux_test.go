@@ -267,6 +267,36 @@ func TestADaemonKilledDuringADropExits(t *testing.T) {
 	}
 }
 
+// A drop that carries the stored size has the kernel hold that size once it is made, where its own was short of it, by the holder
+// and without. Needs root and RS_FUSE_DIR.
+func TestADropBringsTheKernelsSizeUp(t *testing.T) {
+	f := newOneFile(t)
+	fd := f.open(t)
+	sock := heldAt(t, f.dev)
+	for i, held := range []bool{true, false} {
+		d := dropperOf(t, f.dev, sock, "k")
+		d.Held.Store(held)
+		_ = readV(fd)
+		before, want := f.reads.Load(), uint64(4096*(i+1)+100)
+		done := make(chan struct{})
+		d.Drop(fsclient.Drop{Ino: 2, Size: want}, func(err error) { t.Errorf("held %v: %v", held, err) }, func() { close(done) })
+		<-done
+		if held != (len(d.idle) == 1) {
+			t.Errorf("held %v: the holder made %d drops", held, len(d.idle))
+		}
+		var st unix.Statx_t
+		if err := unix.Statx(fd, "", unix.AT_EMPTY_PATH|unix.AT_STATX_DONT_SYNC, unix.STATX_SIZE, &st); err != nil {
+			t.Fatal(err)
+		}
+		if st.Size != want {
+			t.Errorf("held %v: the kernel's size is %d, not %d", held, st.Size, want)
+		}
+		if _ = readV(fd); f.reads.Load() == before {
+			t.Errorf("held %v: the page was not dropped", held)
+		}
+	}
+}
+
 // A drop through the holder drops the file's pages, and one of a holder that knows no such request, or
 // that holds nothing, is made all the same. Needs root and RS_FUSE_DIR.
 func TestADropIsMadeWithTheHolderAndWithout(t *testing.T) {

@@ -247,6 +247,9 @@ type plants struct {
 	// ownUnchecked has a commit whose node keeps the kernel's mtime not compare the file's times, setattrKeepsSeen has a
 	// SETATTR's answer count as one that drops the pages, and owedIsSeen has a kernel owed another mtime kept at its own.
 	ownUnchecked, setattrKeepsSeen, owedIsSeen bool
+	// straysKept leaves the kernel the page an append went astray in, straysShort its size too, straysAnswered answers attribute
+	// requests while the page is being dropped, and straysTimed gives a LOOKUP's answer a timeout before.
+	straysKept, straysShort, straysAnswered, straysTimed bool
 	// piecesApart places each WRITE of an append at the end alone, and undoCuts takes the kernel's undoing
 	// of a failed direct write for a program's truncate, undoFlagAlone only of one without O_DIRECT.
 	piecesApart, undoCuts, undoFlagAlone bool
@@ -323,6 +326,8 @@ type Machine struct {
 	pool core.BufPool
 	// appends are the O_APPEND WRITEs placed and in hand, or not yet known to be answered.
 	appends []placed
+	// mendWaits are the attribute requests that wait for a page drop another asked for.
+	mendWaits []mendWait
 	// left is the session lease's time left at the call in hand, parked the READs whose
 	// chunks, and the LOOKUPs and GETATTRs whose fetch, answered once it had run out, to read again
 	// when it runs, and ran seq when it last ran again, before which every fetch is stale.
@@ -686,6 +691,7 @@ func (m *Machine) empty(o *op, out *Output) {
 	default:
 		m.synced(o, trace.FileSynced)
 		if o.write {
+			m.node(o.req.NodeID).grew(o)
 			out.Replies = fuseproto.AppendWrite(out.Replies, o.req.Unique, o.req.Size)
 			break
 		}

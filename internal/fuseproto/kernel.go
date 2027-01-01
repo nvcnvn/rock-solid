@@ -22,6 +22,7 @@ type OutHeader struct {
 const (
 	NotifyInvalInode = notifyInvalInode
 	NotifyInvalEntry = notifyInvalEntry
+	NotifyStore      = notifyStore
 	NotifyResend     = notifyResend
 )
 
@@ -214,6 +215,14 @@ func DecodeInitOut(b []byte) (InitOut, error) {
 		return InitOut{}, ErrReply
 	}
 	return decodeInitOut(b), nil
+}
+
+// DecodeStore decodes the body of a store notification, its data aliasing b.
+func DecodeStore(b []byte) (ino, off uint64, data []byte, err error) {
+	if len(b) < 24 || uint64(len(b)-24) != le.Uint64(b[16:]) {
+		return 0, 0, nil, ErrReply
+	}
+	return le.Uint64(b), le.Uint64(b[8:]), b[24:], nil
 }
 
 // DecodeInvalInode decodes the body of an inval_inode notification.

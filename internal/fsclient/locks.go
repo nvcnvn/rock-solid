@@ -731,6 +731,7 @@ func (m *Machine) DropDone(ctx *core.Context, token uint64, out *Output) {
 	}
 	delete(m.waits, token)
 	w.o.pending--
+	m.mended(w.o.req.NodeID, token, out)
 	m.run(w.o, out)
 }
 
