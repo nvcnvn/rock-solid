@@ -39,6 +39,26 @@ $ rock-solid exporter --nodes 10.0.0.1:9401,10.0.0.1:9400 --kubectl none --liste
 **Check:** in Prometheus, `rock_solid_state` reads 0, and `rock_solid_exporter_last_read_age_seconds` stays
 under 45.
 
+## Command line or browser
+
+Both read the same facts and give the same verdict, so use the one you like. The browser is better for looking around, the
+command line for scripts and for changes.
+
+| You want to | Command line | Browser (`rock-solid ui`) |
+| --- | --- | --- |
+| See if all is well | `rock-solid status` | Overview |
+| Keep watching | `rock-solid status --watch` | refreshes by itself |
+| Know why something is wrong | `rock-solid explain disk 4`, or `pg`, `pool`, `mount`, `node`, `group`, `volume` | click on it |
+| See what happened last night | no | Timeline |
+| Put a node in maintenance, refill it, hold its refill or take it out of service | `rock-solid node maintenance`, `refill`, `hold`, `out-of-service` | Nodes and disks, when started with `--ctl` |
+| Empty or remove a disk | `rock-solid disk drain`, `disk remove` | shows the drain command to run |
+| Create or grow a pool or a volume | `rock-solid pool`, `volume create`, `volume resize` | no |
+| Upgrade, back up, restore | `rock-solid upgrade`, `meta export`, `meta restore` | no |
+| Use it in a script | exit code, `-o json` | no |
+
+On Kubernetes, volumes come from claims, so you need neither to create one. Every command and flag:
+[command line reference](../reference/cli.md).
+
 ## From a script or a terminal
 
 `rock-solid status` exits with the state, so a script can act on it:
