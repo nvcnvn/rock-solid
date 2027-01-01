@@ -54,59 +54,40 @@ verdict as a document (with `--watch`, one per line). Each command reads the nod
 
 ## In a browser
 
-`rock-solid ui` serves what `status` reads as a web page, refreshed every 2 s. It finds the nodes with the
-same flags as `status`, so it runs wherever `status` does, a laptop included:
+**When:** you want to see the cluster at a glance, or follow a problem by clicking.
+
+`rock-solid ui` shows in a web page what `status` prints, refreshed every 2 seconds. Nothing is installed on the cluster: run it
+where you run `status`, such as your laptop.
 
 ```sh
-rock-solid ui --nodes 10.0.0.1:9400 --kubectl none
+rock-solid ui --nodes 10.0.0.1:9400
 ```
 
-It prints the URL to open, `http://127.0.0.1:9411/?token=...`, with a token drawn at each start: the page
-answers only with it, and only at its own address (`127.0.0.1` or `localhost` and its port). Opened, the
-page keeps the token in a cookie and drops it from the address bar, so a link you copy holds none. From
-another machine, forward the port (`ssh -L 9411:127.0.0.1:9411 <host>`) and open the printed URL.
-`--listen host:port` serves on another address, the one the browser will open (not `0.0.0.0`), and then
-serves no node action unless `--actions` is given: see [Security](../concepts/security.md). Node actions go
-to the voters `--ctl` names, and are off without it. `--from` shows saved answers or a support bundle, a
-directory every 2 s; the timeline then reads the bundle's own recorder files and Kubernetes events.
+Open the URL it prints. It holds a key that changes at each start, and the page works only with it. For a cluster without Kubernetes add
+`--kubectl none`. From another machine, forward the port first: `ssh -L 9411:127.0.0.1:9411 <host>`.
 
-What it shows:
+| Your question | Where to look |
+| --- | --- |
+| Is my data safe, and what should I do now? | **Overview:** the state in one sentence, what is wrong now, what is coming up, free space, speed. A click on any item explains it |
+| Which machine or drive has a problem? | **Nodes and disks:** state, fill, speed, errors, wear and temperature, and the newest entries of the audit log |
+| Can I lose this drive? | **A disk:** what depends on it, how full and worn it is, and the command that empties it |
+| Which pods use a volume, and is it slow? | **Volumes:** claim, size and pods, and each mount's state, answer time and files that lost writes |
+| Is this piece of data fully copied? | **A PG:** each copy, up to date or behind, and what happens next |
+| Would the file metadata survive one more loss? | **A metadata group:** its voters and whether one more may go |
+| What happened last night? | **Timeline:** restarts, lost links, operator commands and Kubernetes events of the last hour, day or week, and the command that saves them for a bug report |
 
-- **Overview:** what `status -o json` holds: the state with its margin, next deadline and action, Now and
-  Coming up, nodes, disks, PGs, metadata groups and mounts by state, capacity, each pool's latency (the
-  slowest acknowledgement p99 a PG primary reports of its disks) beside its bytes read and written a second
-  over the last minute, rebuilds, and the cluster map beside each node's own report. Throughput is what the
-  pool's disks did, so a write counts once per copy, recovery included, and a disk two pools share counts
-  in both. Any item or node opens `explain`'s answer for it.
-- **A PG** (from `explain -o json`, as are a disk and a group): its copies, each up to date or behind, the
-  mounts it serves and what happens next.
-- **A disk:** its state, never worse than the overview's on the same facts, with each concern: down,
-  failing, near or at its write limit, past its rated endurance, outside its temperature thresholds, its
-  merges or cleaner stopped, or writes waiting 30 seconds for room in its log (`disk_work_stuck`), in maintenance, or a PG its loss would leave with fewer clean copies than its pool keeps; and, only
-  informing, not reported by its node (shown grey, healthy as far as reported), wearing fast, reaching its
-  rated endurance within a year, or draining. Then the status items behind those concerns, the PGs left
-  with one copy if it fails (while it is down, the PGs short now and when the rebuild starts), its fill,
-  segments, write amplification and wear, and its drain command.
-- **A metadata group:** its voters, each up to date, catching up or cut off from the leader, and whether
-  it can lose one more node. The groups tile opens every group, worst first.
-- **Nodes and disks** (both tiles): each node's cluster map mark, Kubernetes status and whether the UI
-  read it, apart, since they can disagree, its release and errors, and its node actions; each disk's
-  state, fill, acknowledgment latency, errors, SMART wear and temperature; and the audit log's newest
-  entries.
-- **Volumes** (the mounts and volumes tiles): each volume's claim, size, its pool's free bytes and its
-  state, the worst of its pool's PGs and of its mounts; then each mount with the pods on its node that use
-  the claim, its state, p99 answer time and requests a second over its last 10 s, open handles, bytes in
-  write-back buffers, the file handles whose next request fails and the files that lost writes after
-  their last close, which the daemon's log names. Pods, claims, sizes and volumes no
-  node mounts come from Kubernetes, so without it only mounted volumes show.
-- **Timeline:** the last hour, day or week on one UTC axis, with your local time beside: what each node's
-  flight recorder kept (links lost, PGs peering again, new placement tables, restarts and stand-stills),
-  the operators' commands from the audit log and Kubernetes' events, each with what it means, and bursts
-  of them told as incidents step by step. It says how far back each node's recorder reaches and gives the
-  `support-bundle` command that saves the window, with what its redaction hides.
-- **Actions:** each says what it does, shows its command line, previews what the leader would change (or
-  why it refuses), and runs only the previewed command; with no control-plane leader read, they are
-  disabled.
+**Without Kubernetes,** only mounted volumes show, and no claims or pods.
+
+**To act from the page,** such as putting a node in maintenance, name the voters with `--ctl`. Each action shows its command and what it
+would change before you run it. Without `--ctl` the page only reads.
+
+**On another address,** `--listen host:port` serves the page to others, without actions unless you add `--actions`. Whoever has the URL
+can then read the cluster's state: see [Security](../concepts/security.md).
+
+**To look at a support bundle,** give it with `--from` in place of `--nodes`.
+
+Two figures are easy to misread. Throughput counts what the drives did: a write counts once per copy, and repairs count too. And a node can be
+up for the cluster but unreadable for the page, or the other way round, so both are shown.
 
 ## Disk health
 

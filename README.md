@@ -28,7 +28,7 @@ file is kept three times, so one machine can fail.
 - One, two or three copies of the data. With three on three machines, one can fail and the volume keeps working.
 - File locks (`flock`, `fcntl`) that hold across nodes.
 - A volume stays mounted while its daemon restarts.
-- `rock-solid status` says in plain words what is wrong and whether data is at risk.
+- `rock-solid status`, or `rock-solid ui` in your browser, says in plain words what is wrong and whether data is at risk ([the web page](docs/operator/how-to/monitoring.md#in-a-browser)).
 
 ## What doesn't, yet
 
