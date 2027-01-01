@@ -558,6 +558,19 @@ OwnerFree == ~grace \/ ~GraceBlocksOpens
 \* only with keep_cache: a cached open whose attributes equal those of the node's previous
 \* cached open (Tier 1), as writes inside a write-shared file commit no mtime. Taking the
 \* attributes drops the pages if they differ (auto_inval_data).
+\* An open answered without keep_cache has the kernel drop the pages in the opener's own call, before any request
+\* comes through its handle: the answer, the drop and that request are one step. An open answered in between, which
+\* finds the attributes equal to this one's, is answered without keep_cache too, and drops the pages itself, so it is
+\* an OpenMore of its own. Answered with it (KeepsAtAnswer), it reads the page this one has yet to drop (issue #681).
+\* OvertakenOpen is that reading, in this open's own step: no second handle is in the state. Nor is what proves the drop
+\* done: the daemon takes a request of the opener's own for it, and a RELEASE or a mapped page's WRITE is none
+\* (docs/design/lock-page-drop.md).
+\* A read in an older handle can still do so, as OvertakenRead: no open answer drops the page for it.
+KeepsAtAnswer == FALSE
+OvertakenOpen(n, m) ==
+    KeepsAtAnswer /\ m # "WS" /\ "open" \notin kpo[n] /\ \E r \in Regions :
+        /\ pc[n][r] # NoPage
+        /\ ReadVal(n, r, pc[n], DSize(n)) < SetMax({hist.closed[m2][r] : m2 \in Nodes \ {n}})
 OpenAttrs(n, m, first) ==
     LET lr == ~first /\ Flags(m).reval
     IN /\ pc' = IF ~KeepCacheCheck THEN pc
@@ -578,6 +591,7 @@ Opened(n, m) ==
        ELSE hc' = [hc EXCEPT ![n] = @ + 1] /\ UNCHANGED hd
     /\ OpenAttrs(n, m, TRUE)
     /\ hist' = [hist EXCEPT !.mfl[n] = IF mp[n] THEN Floors ELSE @,
+                            !.staleCTO = @ \/ OvertakenOpen(n, m),
                             !.floor[n] = [r \in Regions |->
                                             SetMax({hist.closed[m2][r] : m2 \in Nodes \ {n}})]]
 
@@ -621,7 +635,8 @@ OpenMore(n) ==
        THEN hd' = [hd EXCEPT ![n] = @ + 1] /\ UNCHANGED hc
        ELSE hc' = [hc EXCEPT ![n] = @ + 1] /\ UNCHANGED hd
     /\ OpenAttrs(n, IF dflags[n].reval THEN "WS" ELSE "RS", FALSE)
-    /\ hist' = [hist EXCEPT !.mfl[n] = IF mp[n] THEN Floors ELSE @]
+    /\ hist' = [hist EXCEPT !.mfl[n] = IF mp[n] THEN Floors ELSE @,
+                            !.staleCTO = @ \/ OvertakenOpen(n, IF dflags[n].reval THEN "WS" ELSE "RS")]
     /\ UNCHANGED <<store, size, sizeq, members, wrote, mode, pend, epoch, grace, rmsg,
                    amsg, dflags, buf, iw, oq, wq, lease, paused, evicted, fenced,
                    rereg, budget>>

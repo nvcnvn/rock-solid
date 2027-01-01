@@ -280,6 +280,7 @@ recall/neg-grant-keeps-attrs	fsclient.lockKeepsAttrs	TestPlantedBugsFailTheMixed
 recall/neg-grant-keeps-pages	fsclient.lockKeepsPages	TestTwoReadersUnderALockReadTheLastHoldersWrites
 recall/neg-grant-keeps-size	fsclient.lockKeepsSize	TestAReadUnderTheLockWithNoGetattrSeesThePreviousHoldersRelease
 recall/neg-grant-trunc-held-size	fsclient.truncHeldSize	TestReviewATruncateUnderTheLockCutsThePreviousHoldersBytes
+recall/neg-keep-at-answer	fsclient.keepsAtAnswer	TestAnOpenKeepsNoPageAnEarlierOpenHasYetToDrop
 recall/neg-keep-cache	open	Cache modes under the seeded run
 recall/neg-late-attrs	fsclient.lateReadTaken	TestALateReadsAttributesTakenCutARead
 recall/neg-late-commit	fsclient.lateTxnTaken	TestALateAnswerOfTheNodesOwnTxnTakenCutsARead
