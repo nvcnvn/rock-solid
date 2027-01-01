@@ -66,6 +66,10 @@ rock-solid ui --nodes 10.0.0.1:9400
 Open the URL it prints. It holds a key that changes at each start, and the page works only with it. For a cluster without Kubernetes add
 `--kubectl none`. From another machine, forward the port first: `ssh -L 9411:127.0.0.1:9411 <host>`.
 
+![The web page of a cluster with one machine down: degraded, data safe, and when the rebuild starts](../images/ui.png)
+
+Here a machine is down. The page says that the data is safe, what is short, and when the cluster starts to rebuild if it stays away.
+
 | Your question | Where to look |
 | --- | --- |
 | Is my data safe, and what should I do now? | **Overview:** the state in one sentence, what is wrong now, what is coming up, free space, speed. A click on any item explains it |

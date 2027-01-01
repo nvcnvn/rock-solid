@@ -30,6 +30,8 @@ file is kept three times, so one machine can fail.
 - A volume stays mounted while its daemon restarts.
 - `rock-solid status`, or `rock-solid ui` in your browser, says in plain words what is wrong and whether data is at risk ([the web page](docs/operator/how-to/monitoring.md#in-a-browser)).
 
+![The web page of a cluster with one machine down: degraded, data safe, and when the rebuild starts](docs/operator/images/ui.png)
+
 ## What doesn't, yet
 
 Rare failures can still lose data, nothing asks for a login, and some upgrades need the whole cluster stopped.

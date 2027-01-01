@@ -146,6 +146,12 @@ command that explains it, and a summary. Its exit code is the state (here 1, Deg
 where to start reading; after its first full read `status` saves the node list and finds the nodes again
 by itself. [Troubleshoot](how-to/troubleshoot.md) walks through the output.
 
+### The same in a browser
+
+In a second terminal, run `rock-solid ui --nodes 127.0.0.1:9401,127.0.0.1:9400 --kubectl none`. Open the URL
+it prints, and click an item under **Now** to see why the cluster is degraded. Ctrl-C ends it.
+[What each page shows](how-to/monitoring.md#in-a-browser).
+
 ## Clean up
 
 ```console
