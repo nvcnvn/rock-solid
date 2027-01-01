@@ -569,7 +569,8 @@ func (m *Machine) open(o *op, out *Output) {
 }
 
 // handOut gives o a handle of ino, answering an OPEN, or a CREATE with ino's entry; keep_cache
-// only when the attributes are those of the node's previous open, and direct I/O while the file has
+// only when the attributes are those of the node's previous open and the pages from before them are known gone (returned), as an
+// open still dropping them leaves them to this one's reads (issue #681), and direct I/O while the file has
 // a loss no FSYNC reported or a handle not told of one (untold). An open registered under a session
 // the mount has since left fails EIO, as its handle would.
 func (m *Machine) handOut(o *op, n *node, ino uint64, create bool, out *Output) {
@@ -581,7 +582,8 @@ func (m *Machine) handOut(o *op, n *node, ino uint64, create bool, out *Output) 
 		n.sess, n.opens = m.cfg.Session, 0
 	}
 	var flags uint32
-	if n.opened == n.attr && !create {
+	same := n.opened == n.attr && n.openedAs == n.reported
+	if same && (n.emptied || m.plant.keepsAtAnswer) && !create || m.plant.keepsAlways {
 		flags = fuseproto.OpenKeepCache
 	}
 	if m.unreported.of(ino) != nil || m.untold(n, ino) {
@@ -591,7 +593,9 @@ func (m *Machine) handOut(o *op, n *node, ino uint64, create bool, out *Output) 
 		n.unknown = true // The kernel holds an mtime of a predecessor's, which looked the file up.
 	}
 	n.dropped = n.dropped || flags&fuseproto.OpenKeepCache == 0 && n.lookups > 0 && n.opened != meta.Attr{}
-	n.opened = n.attr
+	if !same {
+		n.opened, n.openedAs, n.opening, n.emptied = n.attr, n.reported, o.seq, false
+	}
 	fh := m.resent(&o.req)
 	if fh == 0 {
 		if n.opens++; n.opens == 1 {
@@ -605,8 +609,11 @@ func (m *Machine) handOut(o *op, n *node, ino uint64, create bool, out *Output) 
 		o.opening = 0
 		m.note(o, trace.FileOpened, ino, 0)
 	}
-	if n.owed && flags&fuseproto.OpenKeepCache == 0 {
-		m.handles[fh].drops = n.hides
+	if flags&fuseproto.OpenKeepCache == 0 {
+		m.handles[fh].empties = n.opening
+		if n.owed {
+			m.handles[fh].drops = n.hides
+		}
 	}
 	if direct := flags&fuseproto.OpenDirectIO != 0; m.handles[fh].direct != direct {
 		m.handles[fh].direct, m.changed = direct, true

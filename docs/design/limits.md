@@ -63,13 +63,14 @@ did not `msync` before it exited.
 another node's write may return the bytes its node cached, for up to the attribute timeout (1 s), until
 the file is opened again by path. A lock refreshes only the file it locks, so a program that locks one
 file to guard others, such as SQLite's multiplex VFS, can read stale data on a second node.
+When several processes of a node read the file at once, one can get the old bytes a moment longer than that.
 ([What is not free](file-frontend-ops.md#what-is-not-free))
 
 ### Several processes of one node on one file
 
 **On one node, a read can return bytes older than a write that already returned,** when several processes
 there read and write one file at the same time without locking all of it: programs that lock parts of a
-file (`fcntl` ranges), SQLite in WAL mode, or programs that use no lock. The stored bytes are right and a
+file (`fcntl` ranges), SQLite in WAL mode, or programs that use no lock. The program that made the write can get them too. The stored bytes are right and a
 later read returns them, but a program that changes what it read and writes it back can lose an update.
 It is rare: about 4 in a million reads in a test where four processes write one file without a pause, each
 locking only its own part. To rule it out today, have every program lock the whole file around

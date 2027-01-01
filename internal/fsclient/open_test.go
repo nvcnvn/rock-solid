@@ -14,16 +14,19 @@ import (
 
 func TestAnOpenAfterAChangeDropsTheCache(t *testing.T) {
 	h := newMount(t, Config{})
-	ino, _ := h.create(meta.RootInode, "f")
+	ino, fh := h.create(meta.RootInode, "f")
+	h.read(ino, fh, 0, 8)
 	if o := h.open(ino); o.Flags&fuseproto.OpenKeepCache == 0 {
 		t.Fatal("an open of an unchanged file dropped the cache")
 	}
 	b := h.attr(ino)
 	b.Ctime++
 	h.setAttr(ino, b)
-	if o := h.open(ino); o.Flags&fuseproto.OpenKeepCache != 0 {
+	o := h.open(ino)
+	if o.Flags&fuseproto.OpenKeepCache != 0 {
 		t.Fatal("an open after another node's change kept the cache")
 	}
+	h.read(ino, o.Fh, 0, 8)
 	if o := h.open(ino); o.Flags&fuseproto.OpenKeepCache == 0 {
 		t.Fatal("a second open with no change between dropped the cache")
 	}

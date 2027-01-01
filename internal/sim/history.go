@@ -29,7 +29,9 @@ type History struct {
 	ops    []Op
 	decode func(a *core.Action, data []byte) (op int, out [OpWords]uint64, ok bool)
 	short  map[int]int32
-	owed   map[int]bool
+	owed   map[int]*besideRead
+	// wrote is the number of each cached write's last WRITE.
+	wrote map[int]uint64
 }
 
 // Replies completes operations from the client replies any machine sends: decode, given a send marked Reply and the sender's bytes of its buffer, nil for none, names the operation it answers and its result, or reports false for any other, such as a one-way message between machines.
@@ -80,18 +82,50 @@ func (h *History) StoppedShort(i int) bool { return h.short[i] != 0 }
 // StoppedBy is the errno of the READ that read i stopped short at (StoppedShort), which its caller does not see; 0 for any other operation.
 func (h *History) StoppedBy(i int) int32 { return h.short[i] }
 
-func (h *History) beside(i int) {
-	if h.owed == nil {
-		h.owed = map[int]bool{}
-	}
-	h.owed[i] = true
+// besideRead is a read that copied pages the kernel had yet to drop, with where its least word lies.
+type besideRead struct {
+	pages   []besidePage
+	leastAt uint64
 }
 
-// BesideDrop reports whether operation i is a read under no lock, in a handle whose open kept the cache, that
-// returned bytes of a page the kernel had yet to drop for another process's answer. Such a read can miss a
-// close before its open until issue #681 is fixed, and the close-to-open checks leave it out; no read under a
-// lock is one.
-func (h *History) BesideDrop(i int) bool { return h.owed[i] }
+type besidePage struct {
+	page int64
+	read uint64
+	got  core.Tick
+}
+
+func (h *History) beside(i int, page int64, pg *page) {
+	if h.owed == nil {
+		h.owed = map[int]*besideRead{}
+	}
+	if h.owed[i] == nil {
+		h.owed[i] = &besideRead{}
+	}
+	h.owed[i].pages = append(h.owed[i].pages, besidePage{page, pg.read, pg.got})
+}
+
+// BesideDrop reports whether operation i is a read under no lock that returned bytes of a page the kernel had
+// yet to drop for another process's call. Such a read can miss a change made since its handle's open, never a
+// close before that open; no read under a lock is one.
+func (h *History) BesideDrop(i int) bool { return h.owed[i] != nil }
+
+// ReadBack reports whether BesideDrop's read i took its least word, and its first zero if that is before end, from
+// pages it returned beside their drop whose READ the kernel sent before write w's last WRITE and had answered since w began. Such a
+// READ brings a page the write has filled back with the bytes from before it (docs/design/fill-window.md); one sent
+// after the WRITE has to wait for it, and old bytes in its answer are the daemon's fault.
+func (h *History) ReadBack(i int, least bool, end uint64, w int) bool {
+	b := h.owed[i]
+	if b == nil {
+		return false
+	}
+	back := func(at uint64) bool {
+		return slices.ContainsFunc(b.pages, func(p besidePage) bool {
+			return p.page == int64(at/PageSize) && p.read < h.wrote[w] && p.got >= h.ops[w].Invoke
+		})
+	}
+	zero := h.ops[i].Output[3]
+	return (!least || back(b.leastAt)) && (zero >= end || back(zero))
+}
 
 // EventBytes is the size of one event in a history file: little-endian words of the completion flag
 // and client, the operation's number within its client, the time, and the operation's input or output.

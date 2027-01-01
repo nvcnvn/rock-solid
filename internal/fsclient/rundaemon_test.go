@@ -202,7 +202,7 @@ func (r *fsRun) bootDaemon(n *sim.Node, k int) {
 	}
 	// The kernel counts its timeouts in jiffies, which follow CLOCK_MONOTONIC.
 	d.mount = r.kernel.Mount(func() core.Tick { return n.Clock().Read(r.s.Time()).Mono }, r.hist)
-	d.mount.NoGap = r.mix == nil // Issue #681: reads under no lock get old bytes in the gap, and only the mixed run locks.
+	d.mount.Lag(r.lag.Fork())
 	if r.adversary != nil {
 		d.mount.Adversary(r.adversary.Fork())
 	}
@@ -332,6 +332,9 @@ func (d *daemon) pass(ctx *core.Context, acts []core.Action, f func()) (out []co
 	}
 	for fr, ok := d.mount.Read(); ok; fr, ok = d.mount.Read() {
 		d.frames = append(d.frames, fr)
+	}
+	if after, ok := d.mount.LagEnd(); ok {
+		d.acts = append(d.acts, core.Action{Kind: core.ActSetTimer, Timer: lagTimer, At: d.ctx.Now + after})
 	}
 	return d.acts
 }
@@ -768,7 +771,7 @@ func (d *daemon) onEvent(ctx *core.Context, ev *core.Event, acts []core.Action) 
 		d.renew(ev.Kind == core.EvResumed)
 		_, _, tok, _ := meta.Peek(&ev.Msg)
 		switch {
-		case ev.Kind == core.EvTimer && ev.Timer == leaseTimer:
+		case ev.Kind == core.EvTimer && (ev.Timer == leaseTimer || ev.Timer == lagTimer):
 		case ev.Kind == core.EvTimer && ev.Timer == dropTimer:
 			d.drops()
 		case ev.Kind == core.EvTimer && ev.Timer == readTimer:

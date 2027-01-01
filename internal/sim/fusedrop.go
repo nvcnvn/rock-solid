@@ -4,6 +4,7 @@ import (
 	"errors"
 	"slices"
 
+	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
 )
 
@@ -46,11 +47,62 @@ func (m *Mount) Drop(frame []byte, done func()) error {
 	return nil
 }
 
-// DropLate has each read that stored new attributes drop the pages, and go on.
+// lateDrop is a page drop a thread has yet to make, from until on, and go on.
+type lateDrop struct {
+	until core.Tick
+	f     func()
+}
+
+// maxLag bounds how long a page drop waits with Lag: the reader and an opener's two round trips fit in it.
+const maxLag = core.Tick(20_000)
+
+// Lag has a quarter of the page drops that leave a gap wait up to maxLag for their thread, drawn from rng, as one the
+// kernel preempts does, rather than to the daemon's next Read; the daemon reads again at LagEnd.
+func (m *Mount) Lag(rng *core.Rand) { m.lag = rng }
+
+// LagEnd is how long from now the first page drop still waiting is to be made, and false if none is.
+func (m *Mount) LagEnd() (core.Tick, bool) {
+	if len(m.late) == 0 {
+		return 0, false
+	}
+	end := m.late[0].until
+	for _, l := range m.late {
+		end = min(end, l.until)
+	}
+	return max(end-m.now(), 1), true
+}
+
+// dropLate has the pages of in dropped at the daemon's next Read or later (Lag), then runs then: both at once
+// where there is no page to read meanwhile, or with NoGap.
+func (m *Mount) dropLate(in *inode, then func()) {
+	gap := false
+	for _, pg := range in.pages {
+		if pg != nil {
+			pg.owed, gap = true, true
+		}
+	}
+	if !gap {
+		then()
+		return
+	}
+	l := lateDrop{f: func() { in.invalidate(0, -1); then() }}
+	if m.lag != nil && !m.NoGap && m.lag.Chance(1, 4) {
+		l.until = m.now() + core.Tick(m.lag.Below(uint64(maxLag)))
+	}
+	if m.late = append(m.late, l); m.NoGap {
+		m.DropLate()
+	}
+}
+
+// DropLate has each call that is yet to drop pages, and whose thread runs, drop them and go on.
 func (m *Mount) DropLate() {
 	late := m.late
 	m.late = nil
-	for _, f := range late {
-		f()
+	for _, l := range late {
+		if l.until > m.now() {
+			m.late = append(m.late, l)
+			continue
+		}
+		l.f()
 	}
 }

@@ -185,6 +185,9 @@ type plants struct {
 	// lateReadTaken stores the attributes a read brings over later ones taken while it was in flight,
 	// and lateTxnTaken those the answer of the node's own Txn does.
 	lateReadTaken, lateTxnTaken bool
+	// keepsAtAnswer counts the page drop of an open as done once the open is answered, and keepsAlways
+	// answers every open with keep_cache.
+	keepsAtAnswer, keepsAlways bool
 	// ctimeAlone has a rename's or setxattr's answer raise the held ctime and leave the rest as it was.
 	ctimeAlone bool
 	// cutUnmarked has the answer of the node's own call bring another node's cut unmarked, so an
@@ -744,9 +747,14 @@ func (m *Machine) Request(ctx *core.Context, now int64, r *fuseproto.Request, ou
 		m.node(r.NodeID).last = m.seq
 	}
 	m.mutating(o)
-	if h := m.handles[r.Fh]; h != nil && r.Opcode == fuseproto.OpWrite && !mapped(r) {
-		direct := r.Flags&openDirect != 0 // Before any refusal, as the kernel undoes a refused one too (mayUndo).
-		h.odirect, m.changed = direct, m.changed || h.odirect != direct
+	if h := m.handles[r.Fh]; h != nil && !mapped(r) {
+		if n := m.nodes[h.ino]; n != nil && r.Opcode != fuseproto.OpRelease {
+			n.returned(h)
+		}
+		if r.Opcode == fuseproto.OpWrite {
+			direct := r.Flags&openDirect != 0 // Before any refusal, as the kernel undoes a refused one too (mayUndo).
+			h.odirect, m.changed = direct, m.changed || h.odirect != direct
+		}
 	}
 	if m.fenced(r) || len(m.leftLocks) > 0 && changes(r) {
 		m.failFor(o, causeSession, EIO, out)

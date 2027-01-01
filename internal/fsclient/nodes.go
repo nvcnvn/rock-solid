@@ -65,8 +65,13 @@ type node struct {
 	// attrLost is the unique, without UniqueResend, of the last revalidation of the file a resume
 	// dropped while it was in hand (Mount.Resumed); 0 if none.
 	attrLost uint64
-	// opened is the attributes its last open saw, which say whether the kernel's pages are current.
-	opened meta.Attr
+	// opened is the attributes its last open saw and openedAs its reported then, which say whether the kernel's pages are
+	// current. opening is the sequence of the first open that saw these, and emptied says that the kernel is known to have
+	// dropped the pages for one that did.
+	opened   meta.Attr
+	openedAs int64
+	opening  uint64
+	emptied  bool
 	// claim is what the node claims of the size, and since what it will claim once the Txn under way that stores a size
 	// lands (carries, sizeStored). wrote and lastWrite say whether a write is yet to have its mtime committed and the wall-clock
 	// time the last was sent. writes counts every write acknowledged, which a commit compares: one sent before the last can be
@@ -174,6 +179,8 @@ type handle struct {
 	open, failed uint64
 	// drops is the node's hides when its open had the kernel drop the file's pages while owed.
 	drops uint64
+	// empties is the node's opening when its open had the kernel drop the file's pages, until a request came through it.
+	empties uint64
 	// count is the entries a directory handle returned, the last of its own names last, empty
 	// while it returned only "." and "..".
 	count uint64
@@ -312,6 +319,16 @@ func (n *node) unseen() {
 func (m *Machine) readersFlush(r *fuseproto.Request) bool {
 	h := m.handles[r.Fh]
 	return r.Opcode == fuseproto.OpFlush && r.Unique != 0 && h != nil && h.readOnly
+}
+
+// returned notes a request through h, no mapped page's nor a RELEASE. The kernel drops the pages for an open without keep_cache
+// before open returns (fuse_open, fs/fuse/file.c), so a request the opener makes through the handle says that it did. A RELEASE
+// does not: the kernel opens and releases a handle of its own for lsattr and file_getattr(2) (fs/fuse/ioctl.c) and drops no page,
+// where a close(2) sends a FLUSH first. A mapped page's WRITE goes through a writable handle the kernel picks.
+func (n *node) returned(h *handle) {
+	if h.empties != 0 {
+		n.emptied, h.empties = n.emptied || h.empties == n.opening, 0
+	}
 }
 
 // reached notes a request through h, which the kernel sends once h's open is done with the pages.

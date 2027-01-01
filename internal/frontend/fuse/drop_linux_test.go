@@ -27,6 +27,9 @@ type oneFile struct {
 	hold  atomic.Bool
 	held  chan uint64
 	reads atomic.Uint64
+	// drops answers an OPEN without keep_cache, and seen counts the OPENs and the FLUSHes and RELEASEs of a handle.
+	drops                    atomic.Bool
+	opens, flushes, releases atomic.Uint64
 }
 
 func newOneFile(t *testing.T) *oneFile {
@@ -81,7 +84,18 @@ func (f *oneFile) serve() {
 			}
 			reply = fuseproto.AppendAttr(nil, r.Unique, 3600, 0, &a)
 		case fuseproto.OpOpen:
-			reply = fuseproto.AppendOpen(nil, r.Unique, fuseproto.Open{Fh: 1, Flags: fuseproto.OpenKeepCache})
+			f.opens.Add(1)
+			o := fuseproto.Open{Fh: 1, Flags: fuseproto.OpenKeepCache}
+			if f.drops.Load() {
+				o.Flags = 0
+			}
+			reply = fuseproto.AppendOpen(nil, r.Unique, o)
+		case fuseproto.OpFlush:
+			f.flushes.Add(1)
+			reply = fuseproto.AppendEmpty(nil, r.Unique)
+		case fuseproto.OpRelease:
+			f.releases.Add(1)
+			reply = fuseproto.AppendEmpty(nil, r.Unique)
 		case fuseproto.OpRead:
 			f.reads.Add(1)
 			if f.hold.Load() {

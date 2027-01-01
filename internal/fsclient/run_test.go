@@ -95,6 +95,10 @@ const (
 	leaseTimer core.TimerID = 0x66736c73
 	// dropTimer brings a daemon the ends of its page drops.
 	dropTimer core.TimerID = 0x66736470
+	// lagTimer has a daemon read its device once a page drop that waited for its thread is due.
+	lagTimer core.TimerID = 0x66736c67
+	// lagSeed sets the source of the waits of page drops apart from the run's others.
+	lagSeed = 0x6c6167
 )
 
 // daemonLease is a daemon's session lease as its holder counts it, on both clocks: runLease less
@@ -148,6 +152,8 @@ type fsRun struct {
 	plant plants
 	// unready plants a mount set up in the last 5 s of the faults, or after, that never becomes ready.
 	unready bool
+	// lag draws how long a kernel's page drops wait (sim.Mount.Lag), from the seed apart from rng.
+	lag *core.Rand
 	// kernel is the release every mount plays, and adversary, when set, the source of the
 	// liberties each takes (sim.Mount.Adversary), both drawn from the seed apart from rng.
 	kernel    sim.Kernel
@@ -389,7 +395,7 @@ func newFSRunOn(t testing.TB, seed uint64, p plants, jitter core.Tick, draw func
 	set.PoolBytes = 64 << 20
 	set.PartitionNum, set.PartitionDen = 1, 4000
 	set.SlewClocks()
-	r := &fsRun{t: t, s: sim.New(seed, set), rng: core.NewRand(sim.Salted(seed)), plant: p, last: map[uint64]map[uint64]bool{}, freed: map[uint64]meta.Purge{},
+	r := &fsRun{t: t, s: sim.New(seed, set), rng: core.NewRand(sim.Salted(seed)), lag: core.NewRand(sim.Salted(seed) ^ lagSeed), plant: p, last: map[uint64]map[uint64]bool{}, freed: map[uint64]meta.Purge{},
 		creates: map[uint64]string{}, sizes: map[uint64]int64{}, mtimes: map[uint64]int64{}, gaps: map[string][][2]core.Tick{}, names: map[uint64]string{}, freedReads: map[int]bool{}, droppedReads: map[int]bool{},
 		inodes: map[uint64]bool{}, orphaned: map[uint64]bool{}, stored: map[storedPair]bool{}, diskRun: diskRun{fillRng: disks.rng, atLimit: map[sentWrite]bool{}, copied: map[uint64]int64{}}, sizeRun: sizeRun{sizing: size != 0, volSize: size}, keptRun: keptRun{keptRng: core.NewRand(sim.Salted(seed) ^ keptSeed)}}
 	r.files = [2]runFile{{name: "a"}, {name: "b"}}
@@ -795,6 +801,7 @@ func TestPlantedMountBugsFailTheMountsRun(t *testing.T) {
 		{plants{dropRefused: true}, 5, seeds.For(6, 59), invLive},
 		{plants{retryLasting: true}, 0, seeds.For(58, 59), invReadErr},
 		{plants{entryCached: true}, 0, seeds.For(29, 59), invCloseToOpen},
+		{plants{keepsAlways: true}, 7, seeds.For(11, 59), invCloseToOpen},
 		{plants{datasyncUnstamped: true}, 2, seeds.For(5, 59), invCloseToOpen},
 		{plants{lastingMissing: true}, 0, seeds.For(57, 59), invErrno},
 		{plants{noRegister: true}, 0, seeds.For(49, 59), invOrphanOpen},

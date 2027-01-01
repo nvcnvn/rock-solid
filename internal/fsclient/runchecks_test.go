@@ -407,7 +407,8 @@ func (r *fsRun) closeToOpen() error {
 // the size a file a process held had at such a crash (crashLost). Nor is a read during which the kernel discarded an
 // attribute answer that showed a change (droppedReads): a page another thread read back old in a
 // write's fill window then stays cached, a Tier 1 limit until a kernel fix (issue #185,
-// design/fill-window.md#what-tier-1-leaves-open). A read of a file its owner may have freed under a fence its daemon
+// design/fill-window.md#what-tier-1-leaves-open). Nor are bytes of a page read back so during that write while the
+// thread that took the new mtime has yet to drop it (ReadBack); a page whose READ went out after the write is checked. A read of a file its owner may have freed under a fence its daemon
 // has not taken is checked: it may fail, and may not end at the size for the purge entry the free left.
 func (r *fsRun) ownWrites() error {
 	if r.truncating {
@@ -417,6 +418,7 @@ func (r *fsRun) ownWrites() error {
 	type wrote struct {
 		ino, off, end, id uint64
 		invoke, complete  core.Tick
+		op                int
 	}
 	var writes [maxClients][]wrote
 	for i, op := range ops {
@@ -424,7 +426,7 @@ func (r *fsRun) ownWrites() error {
 		switch op.Input[0] & 0xff {
 		case sim.FileWrite:
 			if op.Done && op.Output[0] == 0 && op.Output[1] > 0 {
-				writes[k] = append(writes[k], wrote{ino, op.Input[1], op.Input[1] + op.Output[1], op.Input[3] >> 32, op.Invoke, op.Complete})
+				writes[k] = append(writes[k], wrote{ino, op.Input[1], op.Input[1] + op.Output[1], op.Input[3] >> 32, op.Invoke, op.Complete, i})
 			}
 		case sim.FileRead:
 			off, got, least, zero := op.Input[1], op.Output[1], op.Output[2], op.Output[3]
@@ -439,7 +441,7 @@ func (r *fsRun) ownWrites() error {
 					least >= w.id && r.crashLost(k, w.ino, zero, w.invoke, op.Complete) {
 					continue
 				}
-				if least < w.id || zero < off+got {
+				if (least < w.id || zero < off+got) && !r.hist.ReadBack(i, least < w.id, off+got, w.op) {
 					return r.inodeErrorAt(ino, i, "%s\nover a write of [%d, %d) by handle %d on its node", appendOp(nil, i, r.hist.Ops()[i]), w.off, w.end, w.id)
 				}
 			}
@@ -522,7 +524,9 @@ func (r *fsRun) unfaulted() []sim.Op {
 // they are, and mapped reads through a mapping made before such an open are dropped: the kernel
 // serves a mapping's cached pages without asking the daemon (fuse_file_vm_ops' filemap_fault), as
 // the design's exception for mapped pages says, while a mapping made after it is sized by an fstat
-// that revalidates the attributes, and so drops changed pages, as a read does.
+// that revalidates the attributes, and so drops changed pages, as a read does. A read beside another
+// process's page drop is held to its handle's own open alone: the kernel finds the attributes that process
+// stored current and reads the page it has yet to drop (docs/design/lock-page-drop.md).
 func (r *fsRun) reopened(ops []sim.Op) ([]sim.Op, []int) {
 	type handle struct {
 		ino                       uint64
@@ -533,6 +537,14 @@ func (r *fsRun) reopened(ops []sim.Op) ([]sim.Op, []int) {
 	hs := map[uint32]*handle{}
 	for i, op := range ops {
 		k, h := r.nodeOf[op.Client], hs[op.Client]
+		if h != nil && r.hist.BesideDrop(i) {
+			if h.since > h.open {
+				h.since = h.open
+				out, at = append(out, openAt(op.Client, h.ino, h.open)), append(at, i)
+			}
+			out, at = append(out, op), append(at, i)
+			continue
+		}
 		switch op.Input[0] & 0xff {
 		case sim.FileOpen:
 			delete(hs, op.Client)
@@ -567,13 +579,17 @@ func (r *fsRun) reopened(ops []sim.Op) ([]sim.Op, []int) {
 			}
 			if b > h.since {
 				h.since = b
-				out = append(out, sim.Op{Client: op.Client, Invoke: b, Complete: b, Done: true, Input: [sim.OpWords]uint64{sim.FileOpen}, Output: [sim.OpWords]uint64{0, h.ino}})
-				at = append(at, i)
+				out, at = append(out, openAt(op.Client, h.ino, b)), append(at, i)
 			}
 		}
 		out, at = append(out, op), append(at, i)
 	}
 	return out, at
+}
+
+// openAt is client's open of ino at t, returned at once.
+func openAt(client uint32, ino uint64, t core.Tick) sim.Op {
+	return sim.Op{Client: client, Invoke: t, Complete: t, Done: true, Input: [sim.OpWords]uint64{sim.FileOpen}, Output: [sim.OpWords]uint64{0, ino}}
 }
 
 // faulted reports whether a fault that may fail a system call was injected on client node k from

@@ -811,7 +811,7 @@ func TestACutOfADeletedFileIsNotPending(t *testing.T) {
 	r.ended = true
 	f := &r.files[0]
 	late := func() error {
-		r.tg.settle, r.tg.cuts = nil, map[uint64][]cut{f.ino: {{at: settleFrom - 1, size: 8}}}
+		r.tg.settle, r.tg.turns, r.tg.cuts = nil, nil, map[uint64][]cut{f.ino: {{at: settleFrom - 1, size: 8}}}
 		return r.settled()
 	}
 	if late() == nil {

@@ -93,10 +93,12 @@ type Mount struct {
 	closing map[uint64]bool
 	// undoing are the processes whose failed direct call the kernel undoes (Undoing).
 	undoing map[uint32]undo
-	// late are the page drops of reads that stored an answer's new size or mtime and have yet to drop
-	// the pages, which run at the daemon's next Read: other processes read those pages meanwhile
-	// (issue #676). ponytail: an open's drops and a LOOKUP's are at once; the kernel has the gap there too.
-	late []func()
+	// late are the page drops of reads that stored an answer's new size or mtime and of opens answered
+	// without FOPEN_KEEP_CACHE, each yet to drop the pages, which run at the daemon's next Read, or later
+	// (Lag): other processes read those pages meanwhile (issues #676 and #681). ponytail: a LOOKUP's drop is at
+	// once; the kernel has the gap there too.
+	late []lateDrop
+	lag  *core.Rand
 	// NoGap is a kernel that lets no reader in between, for tests of what the daemon alone decides.
 	NoGap bool
 	// resends counts the daemons that adopted the mount, each of which had the kernel resend its requests.
@@ -153,6 +155,9 @@ type page struct {
 	drop     bool
 	// owed says that the kernel holds an answer's new size or mtime and has yet to drop the page (Mount.late).
 	owed bool
+	// read is the number of the READ that filled the page, if one did, and got when it was answered.
+	read uint64
+	got  core.Tick
 	// writes counts the cached WRITEs out that hold the page, until their replies.
 	writes int
 }
@@ -457,8 +462,8 @@ type handle struct {
 	flags  uint32
 	direct bool
 	mapped bool
-	// kept is an open answered with keep_cache, and locked the process's lock of the file.
-	kept, locked bool
+	// locked is the process's lock of the file.
+	locked bool
 }
 
 // Process starts a process recorded in the history as client.
@@ -630,11 +635,13 @@ func (p *Process) open(in *inode, flags uint32, stale func()) {
 
 // opened holds in open as the reply o has it and ends the call.
 func (p *Process) opened(in *inode, o fuseproto.Open, flags uint32) {
-	p.file, in.opens = &handle{in: in, fh: o.Fh, flags: flags, direct: o.Flags&fuseproto.OpenDirectIO != 0, kept: o.Flags&fuseproto.OpenKeepCache != 0}, in.opens+1
-	if o.Flags&fuseproto.OpenKeepCache == 0 {
-		in.invalidate(0, -1)
+	p.file, in.opens = &handle{in: in, fh: o.Fh, flags: flags, direct: o.Flags&fuseproto.OpenDirectIO != 0}, in.opens+1
+	done := func() { p.finish([OpWords]uint64{0, in.id, uint64(o.Flags)}) }
+	if o.Flags&fuseproto.OpenKeepCache != 0 {
+		done()
+		return
 	}
-	p.finish([OpWords]uint64{0, in.id, uint64(o.Flags)})
+	p.m.dropLate(in, done)
 }
 
 // read follows fuse_file_read_iter (file.c): a direct handle reads from the daemon, a cached one
@@ -690,14 +697,7 @@ func (p *Process) updateAttributes(fh bool, then func()) {
 				then()
 				return nil
 			}
-			for _, pg := range in.pages {
-				if pg != nil {
-					pg.owed = true
-				}
-			}
-			if m.late = append(m.late, func() { in.invalidate(0, -1); then() }); m.NoGap {
-				m.DropLate()
-			}
+			m.dropLate(in, then)
 			return nil
 		})
 }
@@ -718,8 +718,8 @@ func (p *Process) readCached() {
 			p.readPage(i, p.m.readahead(in, i))
 			return
 		}
-		if pg.owed && p.file.kept && !p.file.locked {
-			p.m.hist.beside(p.op)
+		if pg.owed && !p.file.locked {
+			p.m.hist.beside(p.op, i, pg)
 		}
 		p.copyPage(&pg.data)
 	}
@@ -746,7 +746,7 @@ func (p *Process) readPage(i, n int64) {
 	in := h.in
 	pgs := make([]*page, n)
 	for k := range pgs {
-		pgs[k] = &page{locked: true}
+		pgs[k] = &page{locked: true, read: m.unique + 2}
 		in.setPage(i+int64(k), pgs[k])
 	}
 	version := m.attrVersion
@@ -759,7 +759,7 @@ func (p *Process) readPage(i, n int64) {
 			if errno == 0 {
 				for k, pg := range pgs {
 					copy(pg.data[:], body[min(len(body), k*PageSize):])
-					pg.uptodate = true
+					pg.uptodate, pg.got = true, m.hist.s.Time()
 				}
 				if end := uint64(i*PageSize) + uint64(len(body)); int64(len(body)) < n*PageSize &&
 					m.k.cutsAtShortRead(version, in.attrVersion) && end < in.size && !in.sizeUnstable {
@@ -818,7 +818,7 @@ func (p *Process) finishRead(errno int32) {
 		}
 		p.m.hist.short[p.op], errno = errno, 0
 	}
-	least, zero := ^uint64(0), uint64(p.rbase)+uint64(len(p.Data))
+	least, leastAt, zero := ^uint64(0), uint64(0), uint64(p.rbase)+uint64(len(p.Data))
 	for i := 0; i < len(p.Data); i += 8 {
 		var w [8]byte
 		copy(w[:], p.Data[i:])
@@ -827,10 +827,13 @@ func (p *Process) finishRead(errno int32) {
 		case v == 0:
 			zero = min(zero, at)
 		case uint32(v) != uint32(at/8):
-			least = 0
-		default:
-			least = min(least, v>>32)
+			least, leastAt = 0, at
+		case v>>32 < least:
+			least, leastAt = v>>32, at
 		}
+	}
+	if b := p.m.hist.owed[p.op]; b != nil {
+		b.leastAt = leastAt
 	}
 	p.finish([OpWords]uint64{uint64(errno), uint64(len(p.Data)), least, zero})
 }
@@ -879,6 +882,10 @@ func (p *Process) sendWrite() {
 	m, h := p.m, p.file
 	in := h.in
 	start, count := p.reqStart, p.reqCount
+	if m.hist.wrote == nil {
+		m.hist.wrote = map[int]uint64{}
+	}
+	m.hist.wrote[p.op] = m.unique + 2
 	m.send(&fuseproto.Request{Opcode: fuseproto.OpWrite, NodeID: in.id, PID: p.client, Fh: h.fh, Offset: uint64(start),
 		Size: uint32(count), Flags: h.flags, Data: p.wdata[start-p.wbase : start-p.wbase+count]}, func(errno int32, body []byte) error {
 		size, err := fuseproto.DecodeWrite(body)

@@ -7,8 +7,9 @@ import (
 )
 
 // A process that reads a page another process's answer has yet to drop gets the bytes from before a close
-// ahead of its open. The history marks that read for the checks to leave out (issue #681), but never one
-// under the file's lock, which must see what its earlier holders wrote.
+// ahead of its open, here as the daemon answered the open with keep_cache after that close. The history marks
+// that read, which a check of what an older handle sees leaves out, but never one under the file's lock, which
+// must see what its earlier holders wrote.
 func TestAReadUnderALockBesideAPageDropIsNotExcused(t *testing.T) {
 	for _, c := range []struct{ locked, letGo, excused bool }{{false, false, true}, {true, false, false}, {true, true, true}} {
 		m := newMounts(t, 1, 2, func(d *daemon) { d.attrTTL, d.keep = 1, keepAlways })
