@@ -439,6 +439,8 @@ func (a *RoundShard) Mail(ctx *core.Context, m *loop.Mail, out []core.Action) []
 		a.recovered(ctx)
 	case loop.MailFlush:
 		a.beginFlush(m.Base)
+	case loop.MailStepFlush:
+		a.beginStepFlush(m.Base)
 	case loop.MailPiece:
 		if a.flushing {
 			a.fail(a.state.Tree().PieceDurable(m.Ref))
@@ -590,6 +592,30 @@ func (a *RoundShard) beginFlush(cp uint64) {
 	if a.snapTaken && !a.snapNaming {
 		a.snapFlush = a.snapFrozen || a.plant.snapAnyFlush
 	}
+	a.carry()
+}
+
+// beginStepFlush begins a flush of the tree's merge steps alone for step checkpoint cp: the runs
+// keep the mark of the last due one, so the log compacts no further. A memtable a failed flush left
+// frozen is written with its own mark, as beginFlush does.
+func (a *RoundShard) beginStepFlush(cp uint64) {
+	if a.shard == nil || a.err != nil || a.state.Tree().Frozen() {
+		a.beginFlush(cp)
+		return
+	}
+	a.cp = cp
+	if err := a.state.Tree().BeginStepFlush(); err != nil {
+		a.fail(err)
+		a.piece()
+		return
+	}
+	a.carry()
+}
+
+// carry names the runs the flush just begun carries, asks for the manifest to be named in a
+// segment header if it holds a restored snapshot, and replies the flush's first piece.
+func (a *RoundShard) carry() {
+	tree, cp := a.state.Tree(), a.cp
 	a.flushing = true
 	a.l.Reply(a.id, loop.Reply{Kind: loop.ReplyRuns, Owner: a.cfg.Owner, LSN: cp, Refs: slices.Clone(tree.CarriedRuns()), Bounds: slices.Clone(tree.Bounds())})
 	if a.snapFlush {
@@ -618,7 +644,7 @@ func (a *RoundShard) piece() {
 
 // checkpointed takes the manifest of the checkpoint it flushed under as durable: it reports the
 // pieces its tree no longer names, compacts its log to the mark, writes again what holds the
-// replay floor at base back, and goes on merging; a manifest holding a restored snapshot instead
+// replay floor at base back, unless base is 0, as after a step checkpoint, and goes on merging; a manifest holding a restored snapshot instead
 // has the replica write snapNameRound.
 func (a *RoundShard) checkpointed(base uint64) {
 	if !a.flushing || a.err != nil {
@@ -635,7 +661,9 @@ func (a *RoundShard) checkpointed(base uint64) {
 		a.writeSnapName()
 	}
 	a.fail(a.rs.Compact(a.mark, a.conf))
-	a.rs.Rewrite(base)
+	if base > 0 {
+		a.rs.Rewrite(base)
+	}
 	a.merge()
 }
 
@@ -661,7 +689,7 @@ func (a *RoundShard) merge() {
 		steps++
 	}
 	if steps > 0 && tree.StepUnnamed() {
-		a.l.Reply(a.id, loop.Reply{Kind: loop.ReplyFull, Owner: a.cfg.Owner})
+		a.l.Reply(a.id, loop.Reply{Kind: loop.ReplyStep, Owner: a.cfg.Owner})
 	}
 	if costs := tree.RunCosts(nil); !reflect.DeepEqual(costs, a.costs) {
 		a.costs = costs

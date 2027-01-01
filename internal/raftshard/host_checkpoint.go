@@ -15,7 +15,17 @@ import (
 // (RemotePiece, WritePieces), and the checkpoint ends only once none is Flushing. Its number is base,
 // or the next after the last one given: a checkpoint begun right after one that failed may have the
 // same base, and a shard's late reply to the failed one must stay stale.
-func (h *Host) BeginFlush(base uint64) {
+func (h *Host) BeginFlush(base uint64) { h.beginFlush(base, MailFlush) }
+
+// BeginStepFlush asks each shard on the round driver that waits for its merge step to be named
+// (RemoteStep) for its part of the step checkpoint the log has begun, as BeginFlush does.
+func (h *Host) BeginStepFlush() {
+	if h.StepWaiting() {
+		h.beginFlush(0, MailStepFlush)
+	}
+}
+
+func (h *Host) beginFlush(base uint64, kind MailKind) {
 	h.lastCP = max(base, h.lastCP+1)
 	h.cp = h.lastCP
 	if h.plantBaseNumbers {
@@ -23,9 +33,26 @@ func (h *Host) BeginFlush(base uint64) {
 	}
 	for i := range h.remote {
 		rs := &h.remote[i]
-		rs.flush = &remoteFlush{}
-		h.mail = append(h.mail, Mail{Kind: MailFlush, Loop: rs.loop, Shard: rs.id, Owner: rs.owner, Base: h.cp})
+		if kind == MailStepFlush && !rs.step {
+			continue
+		}
+		rs.step, rs.flush = false, &remoteFlush{}
+		h.mail = append(h.mail, Mail{Kind: kind, Loop: rs.loop, Shard: rs.id, Owner: rs.owner, Base: h.cp})
 	}
+}
+
+// RemoteStep takes the ask of owner's shard on the round driver for a checkpoint to name a merge
+// step its tree installed (loop.ReplyStep).
+func (h *Host) RemoteStep(owner uint32) {
+	if r, ok := h.remoteAt[owner]; ok {
+		h.remote[r].step = true
+	}
+}
+
+// StepWaiting reports whether a shard on the round driver asked for a checkpoint to name a merge
+// step since the last one begun.
+func (h *Host) StepWaiting() bool {
+	return slices.ContainsFunc(h.remote, func(rs remoteShard) bool { return rs.step })
 }
 
 // WritePieces hands the log, as pieces of the running checkpoint, those the shards on the round
@@ -84,7 +111,37 @@ func (h *Host) pieceDurable(t disklog.Ticket, ref disklog.BlobRef) bool {
 	return true
 }
 
-// FlushFailed ends the shards on the round driver's part of a due checkpoint that failed. Which of
+// Checkpointed mails each shard on the round driver that flushed under the running checkpoint
+// that its manifest is durable, naming the runs it wrote, base the base of the due manifest before
+// it, or 0 after a step one: the shard compacts to what its mark recorded, and writes again what it keeps at or before
+// base, as Rewrite does for a hosted shard when the next checkpoint begins; its tree then
+// reports the pieces the manifest left out (RemoteDead). The first manifest naming a replica, or
+// one a shard asked for (RemoteName), asks the log to name it in a segment header
+// (disklog.Log.NameNewest), as only one a header names is the one a restart loads, so a round the
+// shard starts after the mail is durable only once a restart loads that manifest or a later one;
+// so does the first manifest leaving out a removed one, so a restart
+// soon restores it no more, and Retry writes a round to open that segment (name).
+func (h *Host) Checkpointed(base uint64) {
+	h.cp = 0
+	if h.leaving {
+		h.leaving, h.naming = false, true
+		h.Log.NameNewest()
+	}
+	for i := range h.remote {
+		rs := &h.remote[i]
+		if rs.flush == nil {
+			continue
+		}
+		if !rs.named && rs.rep != (disklog.Replica{}) || rs.flush.name {
+			rs.named = true
+			h.Log.NameNewest()
+		}
+		rs.keep(rs.flush)
+		h.mail = append(h.mail, Mail{Kind: MailCheckpointed, Loop: rs.loop, Shard: rs.id, Base: base})
+	}
+}
+
+// FlushFailed ends the shards on the round driver's part of a checkpoint that failed. Which of
 // the pieces a shard wrote are dead only its tree knows, as it keeps the runs and merge steps it
 // wrote whole for the next checkpoint to name: every piece it was mailed stays live until the shard
 // replies it dead (RemoteDead). The log itself drops one it was not, as that lands after the failure.

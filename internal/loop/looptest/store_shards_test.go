@@ -120,6 +120,7 @@ var mailKinds = [...]loop.MailKind{
 	raftshard.MailCheckpointed: loop.MailCheckpointed,
 	raftshard.MailShare:        loop.MailShare,
 	raftshard.MailFlush:        loop.MailFlush,
+	raftshard.MailStepFlush:    loop.MailStepFlush,
 	raftshard.MailPiece:        loop.MailPiece,
 	raftshard.MailFlushFailed:  loop.MailFlushFailed,
 	raftshard.MailRun:          loop.MailRun,
@@ -193,6 +194,8 @@ func (m storeShardsMachine) OnReply(_ *loop.Log, r loop.Reply) {
 		m.sh.r.S.RemoteReplay(r.Owner, r.LSN)
 	case loop.ReplyFull:
 		m.sh.r.S.RemoteFull()
+	case loop.ReplyStep:
+		m.sh.r.S.RemoteStep(r.Owner)
 	case loop.ReplyPiece:
 		m.sh.r.S.RemotePiece(r.Owner, r.LSN, r.Data, r.Root)
 	case loop.ReplyRuns:

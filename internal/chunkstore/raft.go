@@ -169,9 +169,12 @@ func (s *Store) RemoteCosts(owner uint32, costs []disklog.RunCost) {
 }
 
 // RemoteFull takes a shard on the round driver's ask for a due checkpoint: full, it applied a
-// commit no checkpoint compacted, as raftshard.Rounds.FullDue reports it, or its tree installed a
-// merge step no manifest names.
+// commit no checkpoint compacted, as raftshard.Rounds.FullDue reports it.
 func (s *Store) RemoteFull() { s.remoteFull = true }
+
+// RemoteStep takes the ask of owner's shard on the round driver for a step checkpoint, as its tree
+// installed a merge step no manifest names (loop.ReplyStep).
+func (s *Store) RemoteStep(owner uint32) { s.raft.RemoteStep(owner) }
 
 // RemoveRemote forgets owner's shard on the round driver, taken off its loop with every blob of it
 // reported dead, the newest at lsn: its owner goes to no new shard while that blob can replay.
@@ -241,7 +244,7 @@ func (s *Store) shardOf(owner uint32) int {
 }
 
 func (s *Store) stepUnnamed() bool {
-	return s.ix.Tree().StepUnnamed() || slices.ContainsFunc(s.shards, func(r raftShard) bool { return r.sh.Tree().StepUnnamed() })
+	return s.ix.Tree().StepUnnamed() || s.raft != nil && s.raft.StepWaiting() || slices.ContainsFunc(s.shards, func(r raftShard) bool { return r.sh.Tree().StepUnnamed() })
 }
 
 // beginShards begins each shard tree's part of a checkpoint whose base is durable and appends
@@ -253,7 +256,8 @@ func (s *Store) stepUnnamed() bool {
 // all follow that checkpoint's base, where the replay floor stays.
 // Either names each shard on the round driver with the replay LSN it last reported, as its rounds
 // may predate any checkpoint's base, and the runs the newest manifest names; a due one asks it to
-// flush its tree (beginRemote) once the log has begun the checkpoint.
+// flush its tree, and a step one its merge steps if it waits on one (beginRemote), once the log has
+// begun the checkpoint.
 func (s *Store) beginShards(ctx *core.Context, due bool, durable uint64, idx []disklog.CheckpointIndex) ([]disklog.CheckpointIndex, error) {
 	if s.raft == nil {
 		return idx, nil
@@ -303,8 +307,8 @@ func (s *Store) beginShards(ctx *core.Context, due bool, durable uint64, idx []d
 
 // shardsCheckpointed ends each shard tree's flush once the manifest is durable, reports the
 // pieces it made dead, those of removed shards' trees included, and compacts each shard to the
-// index its tree was marked at; after a due one, it mails each shard on the round driver that
-// flushed under it to do the same.
+// index its tree was marked at; it mails each shard on the round driver that flushed under it to do
+// the same.
 func (s *Store) shardsCheckpointed(ctx *core.Context, out *Output) {
 	for i := range s.cpShards {
 		r := &s.shards[i]
@@ -324,7 +328,11 @@ func (s *Store) shardsCheckpointed(ctx *core.Context, out *Output) {
 	s.piecesDead(s.removedPieces)
 	s.removedPieces = s.removedPieces[:0]
 	if s.raft != nil {
-		s.raft.Checkpointed(s.lastBase)
+		base := s.lastBase
+		if s.cpBase == 0 {
+			base = 0
+		}
+		s.raft.Checkpointed(base)
 		out.Mail = s.raft.Mail(out.Mail)
 	}
 	if s.cpBase != 0 {
@@ -344,7 +352,7 @@ func (s *Store) shardFlushesFailed() {
 }
 
 // beginRemote asks each shard on the round driver to flush its tree under the due checkpoint the
-// log has just begun, and takes the pieces of removed shards' trees, which that checkpoint leaves
+// log has just begun, or its merge steps under a step one, and takes the pieces of removed shards' trees, which that checkpoint leaves
 // out, as dead once it ends.
 func (s *Store) beginRemote(due bool, out *Output) {
 	if s.raft == nil {
@@ -353,8 +361,10 @@ func (s *Store) beginRemote(due bool, out *Output) {
 	s.removedPieces = s.raft.Gone(s.removedPieces)
 	if due {
 		s.raft.BeginFlush(s.cpBase)
-		out.Mail = s.raft.Mail(out.Mail)
+	} else {
+		s.raft.BeginStepFlush()
 	}
+	out.Mail = s.raft.Mail(out.Mail)
 }
 
 // restoreShards restores each hosted shard the loaded manifest names from the runs its tree

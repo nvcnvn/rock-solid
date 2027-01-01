@@ -62,7 +62,7 @@ func (w *walk) hooks() {
 	w.r.Mail = func(m *raftshard.Mail) {
 		i := int(m.Loop)
 		switch m.Kind {
-		case raftshard.MailFlush:
+		case raftshard.MailFlush, raftshard.MailStepFlush:
 			if w.inStep++; w.inStep == 200 {
 				l := w.r.S.Log()
 				w.t.Fatalf("a pass of the loop does not end: 200 asks for a flush in it, %d items queued, %d rounds in flight, stalled %v", l.Queued(), l.InFlight(), l.Stalled())

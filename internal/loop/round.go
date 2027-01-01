@@ -50,6 +50,9 @@ const (
 	// MailFlush begins a due checkpoint, numbered Base: the shard marks its tree with its
 	// storage's base, begins its flush and replies its first piece (ReplyPiece).
 	MailFlush
+	// MailStepFlush begins a step checkpoint, numbered Base: the shard flushes its merge steps alone,
+	// as MailFlush says, its memtable left to the next due one.
+	MailStepFlush
 	// MailPiece says the shard's last piece is durable at Ref: it replies its next.
 	MailPiece
 	// MailFlushFailed says the checkpoint failed: the shard's flush fails, and it replies the pieces
@@ -92,8 +95,10 @@ const (
 	// dead, the newest at LSN, 0 for none.
 	ReplyRemoved
 	// ReplyFull asks for a due checkpoint: the shard retains its share and applied a commit no
-	// checkpoint compacted, or its tree installed a merge step no manifest names.
+	// checkpoint compacted.
 	ReplyFull
+	// ReplyStep asks for a step checkpoint: the shard's tree installed a merge step no manifest names.
+	ReplyStep
 	// ReplyPiece is the next piece of the shard's flush for checkpoint LSN, Data, Root marking a
 	// run's last; with no Data the flush has written all it has, and with Root too it was cut, so
 	// what it wrote is no whole tree.
@@ -923,7 +928,7 @@ func (l *Loop) deliver(m *Mail) {
 	case sh.s != nil:
 		l.out = sh.s.Mail(&l.ctx, m, l.out[:0])
 		l.execute()
-	case m.Kind == MailFlush || m.Kind == MailPiece:
+	case m.Kind == MailFlush || m.Kind == MailStepFlush || m.Kind == MailPiece:
 		l.reply(sh.h, Reply{Kind: ReplyPiece, Owner: m.Owner, LSN: m.Base, Root: true})
 	}
 }

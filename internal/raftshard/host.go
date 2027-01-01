@@ -81,6 +81,8 @@ type remoteShard struct {
 	unnamed    []disklog.BlobRef
 	costs      []disklog.RunCost
 	flush      *remoteFlush
+	// step says the shard asked for a checkpoint to name a merge step since the last one begun.
+	step bool
 }
 
 type remotePiece struct {
@@ -105,6 +107,8 @@ const (
 	MailShare
 	// MailFlush begins due checkpoint Base: the shard marks its tree and replies its first piece.
 	MailFlush
+	// MailStepFlush begins step checkpoint Base: the shard flushes its merge steps alone.
+	MailStepFlush
 	// MailPiece says the shard's last piece is durable at Ref: it replies its next.
 	MailPiece
 	// MailFlushFailed says the checkpoint failed.
@@ -340,36 +344,6 @@ func (h *Host) Mail(dst []Mail) []Mail {
 	clear(h.mail)
 	h.mail = h.mail[:0]
 	return dst
-}
-
-// Checkpointed mails each shard on the round driver that flushed under the running due checkpoint
-// that its manifest is durable, naming the runs it wrote, base the base of the due manifest before
-// it: the shard compacts to what its mark recorded, and writes again what it keeps at or before
-// base, as Rewrite does for a hosted shard when the next checkpoint begins; its tree then
-// reports the pieces the manifest left out (RemoteDead). The first manifest naming a replica, or
-// one a shard asked for (RemoteName), asks the log to name it in a segment header
-// (disklog.Log.NameNewest), as only one a header names is the one a restart loads, so a round the
-// shard starts after the mail is durable only once a restart loads that manifest or a later one;
-// so does the first manifest leaving out a removed one, so a restart
-// soon restores it no more, and Retry writes a round to open that segment (name).
-func (h *Host) Checkpointed(base uint64) {
-	h.cp = 0
-	if h.leaving {
-		h.leaving, h.naming = false, true
-		h.Log.NameNewest()
-	}
-	for i := range h.remote {
-		rs := &h.remote[i]
-		if rs.flush == nil {
-			continue
-		}
-		if !rs.named && rs.rep != (disklog.Replica{}) || rs.flush.name {
-			rs.named = true
-			h.Log.NameNewest()
-		}
-		rs.keep(rs.flush)
-		h.mail = append(h.mail, Mail{Kind: MailCheckpointed, Loop: rs.loop, Shard: rs.id, Base: base})
-	}
 }
 
 // RemoteRuns takes the runs, with bounds, that owner's shard on the round driver replied its flush

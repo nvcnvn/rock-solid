@@ -14,6 +14,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/chunkstore/storetest"
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/loop"
 	"github.com/nvcnvn/rock-solid/internal/meta"
 	"github.com/nvcnvn/rock-solid/internal/raftshard"
 )
@@ -260,10 +261,15 @@ func smallSegments() chunkstore.Config {
 // failCheckpoint has a due checkpoint fail for room, step giving the replica on loop 1 entries, at
 // one that writes a memtable and a merge. It returns the next one's ask for a flush, held back as
 // all after it are, with room on the disk again: that one leaves out the merge's inputs, so a step
-// checkpoint follows it at once, naming the same runs with what the log then keeps.
+// checkpoint follows it at once, naming the same runs with what the log then keeps. The replica's own
+// asks for a step checkpoint are held back until then, as one still on its way is, so that a due one
+// finds the merge's step.
 func (sh *metaShards) failCheckpoint(step func()) *raftshard.Mail {
 	log, failed := sh.r.S.Log(), false
 	var held *raftshard.Mail
+	heard := sh.heard
+	sh.heard = func(r loop.Reply) bool { return r.Kind == loop.ReplyStep || heard != nil && heard(r) }
+	defer func() { sh.heard = heard }()
 	sh.r.Mail = func(m *raftshard.Mail) {
 		switch s := sh.reps[1].a.Shard(); {
 		case m.Kind == raftshard.MailFlush && (failed || s != nil && s.State().Tree().StepUnnamed()):

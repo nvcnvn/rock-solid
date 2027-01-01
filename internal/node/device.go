@@ -306,6 +306,8 @@ func (d *Device) OnReply(r loop.Reply) {
 		d.st.RemoteReplay(r.Owner, r.LSN)
 	case loop.ReplyFull:
 		d.st.RemoteFull()
+	case loop.ReplyStep:
+		d.st.RemoteStep(r.Owner)
 	case loop.ReplyPiece:
 		d.st.RemotePiece(r.Owner, r.LSN, r.Data, r.Root)
 	case loop.ReplyRuns:
@@ -333,6 +335,7 @@ var mailKinds = [...]loop.MailKind{
 	raftshard.MailCheckpointed: loop.MailCheckpointed,
 	raftshard.MailShare:        loop.MailShare,
 	raftshard.MailFlush:        loop.MailFlush,
+	raftshard.MailStepFlush:    loop.MailStepFlush,
 	raftshard.MailPiece:        loop.MailPiece,
 	raftshard.MailFlushFailed:  loop.MailFlushFailed,
 	raftshard.MailRun:          loop.MailRun,

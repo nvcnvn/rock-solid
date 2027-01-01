@@ -42,6 +42,8 @@ type metaShards struct {
 	lg      *loop.Log
 	r       *storetest.Rig
 	maxBlob uint64
+	// tree, when set, is the replicas' tree settings in place of the small default.
+	tree    *lsm.Config
 	on      []int
 	reps    [2]*metaRep
 	ticking bool
@@ -143,6 +145,9 @@ func (sh *metaShards) opened(st *chunkstore.Store, open bool) {
 				}
 				return out
 			},
+		}
+		if sh.tree != nil {
+			cfg.Shard.Tree = *sh.tree
 		}
 		rep.a = meta.NewRoundShard(sh.loops[i], sh.lg, cfg)
 		st.AddRemote(metaOwner(i), i, uint32(rep.a.ID()), disklog.Replica{})
@@ -371,6 +376,8 @@ func (sh *metaShards) reply(r loop.Reply) {
 		s.RemoteReplay(r.Owner, r.LSN)
 	case loop.ReplyFull:
 		s.RemoteFull()
+	case loop.ReplyStep:
+		s.RemoteStep(r.Owner)
 	case loop.ReplyPiece:
 		s.RemotePiece(r.Owner, r.LSN, r.Data, r.Root)
 	case loop.ReplyRuns:
