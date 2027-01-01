@@ -2187,6 +2187,24 @@ RecoverReplay(n, c, x, m) ==
        /\ CopyMaps(n, c, x, m)
        /\ miss' = IF persIv[d][x.p] = x.k \/ Bug("ReplayClearsLaterList") THEN [miss EXCEPT ![d][c] = NoMiss] ELSE miss
 
+\* A copy is many records in the log, and lands with the last, so the model takes
+\* it in one step: a replay that finds only some of them maps none, and the disk
+\* still holds the version it held whole. With TornCopyMapped it maps the part a
+\* crash left: disk d then holds blocks of the version it lists in place of some
+\* of its newest whole one, and neither whole (#706).
+TornCopy(d, c) ==
+    LET h == Newest(Held(d, c))
+        v == miss[d][c]
+    IN /\ Bug("TornCopyMapped")
+       /\ dnode[d] # 0
+       /\ Running(dnode[d])
+       /\ v # NoMiss
+       /\ h # 0
+       /\ v > h
+       /\ dlog' = [dlog EXCEPT ![d][c] = (@ \ {h}) \cup {v}]
+       /\ UNCHANGED <<rot, fix, ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, rcv, persIv, ids, miss, drp, rdrp, ahd,
+                      ldrp, dbt, lost, mrecv, gat, failed, wm, priVars, dataVars, leaseVars, clockVars, raftVars>>
+
 \* A primary that activated reports, on its next heartbeat, that every member
 \* of its interval but a leaving one is up and lists nothing. The model sends
 \* the report only while a member leaves or the table names a disk the PG left,
@@ -3704,6 +3722,7 @@ Protocol ==
             \/ \E m \in CopyImages(x, c) :
                  \/ RecoverOver(n, c, x, m)
                  \/ RecoverReplay(n, c, x, m)
+    \/ \E d \in Disk, c \in Chunk : TornCopy(d, c)
     \/ \E i \in 1..Len(Writes) : Send(i)
     \/ \E n \in Node : \E x \in pin[n] : Order(n, x) \/ Reanswer(n, x) \/ Stale(n, x) \/ Refuse(n, x)
     \/ \E m \in rm : Deliver(m) \/ PastRefuses(m) \/ FullRefuses(m) \/ UnheardRefuses(m)

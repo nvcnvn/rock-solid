@@ -277,8 +277,8 @@ type plants struct {
 	settleTorn, revertNonWhole bool
 	// mapOnReplay has replay map every write and punch, holding none back for a decision; replayForgetsDrops has a
 	// decision marker map the versions replay held back that its decision dropped; lostReplayClears has a decision marker
-	// replayed past a lost record end its PG's lostness (the epoch model's LostReplayClears); ignoreImageFlag has replay ignore image entries; proofIgnored has a disk past a lost record claim no chunk logged after it whole, though its versions run unbroken; markerEndsDoubt has a decision marker replayed after a lost record end the doubt of its PG's chunks, though the record may have held the list; gapsUnseen has a disk doubt only the chunks named after a lost record, though entries logged again may be lost from a chunk whose others lie before it.
-	mapOnReplay, replayForgetsDrops, lostReplayClears, ignoreImageFlag, proofIgnored, markerEndsDoubt, gapsUnseen bool
+	// replayed past a lost record end its PG's lostness (the epoch model's LostReplayClears); ignoreImageFlag has replay ignore image entries; proofIgnored has a disk past a lost record claim no chunk logged after it whole, though its versions run unbroken; markerEndsDoubt has a decision marker replayed after a lost record end the doubt of its PG's chunks, though the record may have held the list; gapsUnseen has a disk doubt only the chunks named after a lost record, though entries logged again may be lost from a chunk whose others lie before it. mapTornRefill has replay map a refill's records as it reads them, whole or not.
+	mapOnReplay, replayForgetsDrops, lostReplayClears, ignoreImageFlag, proofIgnored, markerEndsDoubt, gapsUnseen, mapTornRefill bool
 	// aheadStaysListed leaves a chunk listed for a write replay dropped.
 	aheadStaysListed bool
 	// leftDropInMemory has DropLeft drop in memory alone, as Settle does (the epoch model's LeftDropInMemory). imageOverMarker takes a copy for the image of a version below a gated one an earlier decision marker kept; leftOverMarker has DropLeft drop such a one too, and leftDropBesidePersist one whose marker is in flight.
@@ -1960,7 +1960,7 @@ func (s *Store) mapResolved(ctx *core.Context, ci int32, out *Output) {
 		if o.left > 0 || o.req.Gated && o.err == nil && !o.committed && !o.dropped {
 			break
 		}
-		mapped := o.req.Gated && (o.err != nil || o.dropped || o.mapped)
+		mapped := o.req.Recover && o.err != nil || o.req.Gated && (o.err != nil || o.dropped || o.mapped)
 		if !mapped && o.err == nil && s.rec == nil {
 			s.remember(ctx, o)
 		}
@@ -1985,7 +1985,7 @@ func (s *Store) mapResolved(ctx *core.Context, ci int32, out *Output) {
 			}
 		}
 		if o.req.Recover && o.err != nil {
-			s.ix.dropCopies(cs.pool, cs.id)
+			s.refillFailed(cs, o)
 		}
 		r := Reply{ID: o.req.ID, Version: o.version, Err: o.err}
 		if o.err != nil && !o.holdsVersion() {

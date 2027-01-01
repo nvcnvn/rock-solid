@@ -39,6 +39,7 @@ epoch	SetMinLive	-	no traced run does it
 epoch	Split	-	no traced run does it
 epoch	Stale	-	no traced run reaches it
 epoch	StepDown	-	MaxTerm is 0: a trace has no Raft leader
+epoch	TornCopy	-	only under TornCopyMapped: the code maps a refill whole or not at all
 epoch	Transfer	-	MaxTerm is 0: a trace has no Raft leader
 purge	CrashDaemon	-	a crashed mount of the runs never resumes its session; the purge run's own writes take it only for a raise with no write after it, which seeds 0 to 39 do not have
 purge	FenceIncarnation	-	as CrashDaemon, whose daemon comes back
