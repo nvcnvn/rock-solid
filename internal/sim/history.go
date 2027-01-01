@@ -30,8 +30,8 @@ type History struct {
 	decode func(a *core.Action, data []byte) (op int, out [OpWords]uint64, ok bool)
 	short  map[int]int32
 	owed   map[int]*besideRead
-	// wrote is the number of each cached write's last WRITE.
-	wrote map[int]uint64
+	// wrote is each write that leaves an old page where a READ put one (ReadBack).
+	wrote map[int]lastWrite
 }
 
 // Replies completes operations from the client replies any machine sends: decode, given a send marked Reply and the sender's bytes of its buffer, nil for none, names the operation it answers and its result, or reports false for any other, such as a one-way message between machines.
@@ -82,6 +82,20 @@ func (h *History) StoppedShort(i int) bool { return h.short[i] != 0 }
 // StoppedBy is the errno of the READ that read i stopped short at (StoppedShort), which its caller does not see; 0 for any other operation.
 func (h *History) StoppedBy(i int) int32 { return h.short[i] }
 
+// lastWrite is the number of a write's last WRITE, and from when on a READ answered can have put an old page beside it: the
+// write's start, or 0 for one that drops no page itself.
+type lastWrite struct {
+	unique uint64
+	from   core.Tick
+}
+
+func (h *History) writes(i int, w lastWrite) {
+	if h.wrote == nil {
+		h.wrote = map[int]lastWrite{}
+	}
+	h.wrote[i] = w
+}
+
 // besideRead is a read that copied pages the kernel had yet to drop, with where its least word lies.
 type besideRead struct {
 	pages   []besidePage
@@ -112,7 +126,9 @@ func (h *History) BesideDrop(i int) bool { return h.owed[i] != nil }
 // ReadBack reports whether BesideDrop's read i took its least word, and its first zero if that is before end, from
 // pages it returned beside their drop whose READ the kernel sent before write w's last WRITE and had answered since w began. Such a
 // READ brings a page the write has filled back with the bytes from before it (docs/design/fill-window.md); one sent
-// after the WRITE has to wait for it, and old bytes in its answer are the daemon's fault.
+// after the WRITE has to wait for it, and old bytes in its answer are the daemon's fault. A direct write fills no page. Where its
+// kernel drops none before it either (Kernel.directDrops), a page from any READ before it stays until the new mtime drops
+// it; where the kernel drops them after it, none does.
 func (h *History) ReadBack(i int, least bool, end uint64, w int) bool {
 	b := h.owed[i]
 	if b == nil {
@@ -120,7 +136,7 @@ func (h *History) ReadBack(i int, least bool, end uint64, w int) bool {
 	}
 	back := func(at uint64) bool {
 		return slices.ContainsFunc(b.pages, func(p besidePage) bool {
-			return p.page == int64(at/PageSize) && p.read < h.wrote[w] && p.got >= h.ops[w].Invoke
+			return p.page == int64(at/PageSize) && p.read < h.wrote[w].unique && p.got >= h.wrote[w].from
 		})
 	}
 	zero := h.ops[i].Output[3]
