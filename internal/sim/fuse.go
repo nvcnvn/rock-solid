@@ -882,10 +882,7 @@ func (p *Process) sendWrite() {
 	m, h := p.m, p.file
 	in := h.in
 	start, count := p.reqStart, p.reqCount
-	if m.hist.wrote == nil {
-		m.hist.wrote = map[int]uint64{}
-	}
-	m.hist.wrote[p.op] = m.unique + 2
+	m.hist.writes(p.op, lastWrite{m.unique + 2, m.hist.ops[p.op].Invoke})
 	m.send(&fuseproto.Request{Opcode: fuseproto.OpWrite, NodeID: in.id, PID: p.client, Fh: h.fh, Offset: uint64(start),
 		Size: uint32(count), Flags: h.flags, Data: p.wdata[start-p.wbase : start-p.wbase+count]}, func(errno int32, body []byte) error {
 		size, err := fuseproto.DecodeWrite(body)
@@ -950,6 +947,7 @@ func (p *Process) writeDirect(most int64, flags uint32) {
 		}
 		n := p.m.piece(min(left, p.m.maxWrite, p.m.maxPages*PageSize, most))
 		pos := p.wbase + p.written
+		p.sendsDirect()
 		p.m.send(&fuseproto.Request{Opcode: fuseproto.OpWrite, NodeID: in.id, PID: p.client, Fh: h.fh, Offset: uint64(pos),
 			Size: uint32(n), Flags: h.flags | flags, Data: p.wdata[p.written : p.written+n]}, func(errno int32, body []byte) error {
 			size, err := fuseproto.DecodeWrite(body)
