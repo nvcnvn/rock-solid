@@ -68,16 +68,16 @@ def count(db, n):
 
 
 def write(db, who, acked, stop):
-    log, seq = open(acked, "a", buffering=1), 0
-    c = connect(db)
+    log, seq, c = open(acked, "a", buffering=1), 0, None
     while not os.path.exists(stop):
         seq += 1
         began = int(time.time())
         try:
+            c = c or connect(db)
             tx(c, who, seq)
         except sqlite3.DatabaseError as e:
             primary = "_".join(e.sqlite_errorname.split("_")[:2])
-            if primary == "SQLITE_CORRUPT":
+            if primary == "SQLITE_CORRUPT" and c:
                 no, kept = file_errno(c), f"{acked}-{began}-db"
                 print(f"{e}: the file's last errno {no}, to be copied to {kept}", file=sys.stderr, flush=True)
                 keep(db, kept)

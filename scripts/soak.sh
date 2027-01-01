@@ -41,7 +41,7 @@ roomy() {
 }
 # prune drops the disks of all but the newest RS_SOAK_KEEP (3) kept runs; an older one keeps its
 # logs and views. --forever prunes too, as a build's own soak.sh may not.
-prune() { ls -d "$base"/kept.* 2>/dev/null | head -n -"${RS_SOAK_KEEP:-3}" | while read -r k; do rm -f "$k"/dev-* "$k/ctl-disk"; done; }
+prune() { ls -d "$base"/kept.* 2>/dev/null | head -n -"${RS_SOAK_KEEP:-3}" | while read -r k; do rm -f "$k"/dev-* "$k/ctl-disk"; done || true; }
 
 if [ "${1:-}" = --forever ]; then
 	exec 8>"$base/forever.lock"
@@ -327,7 +327,13 @@ fsstress_loop() {
 	while ! stopped; do
 		i=$((i + 1)) s=$((seed + m * 100000 + i)) t=$(date +%s) d=fsstress-$m/r$i
 		echo "== fsstress run $i on mount $m, seed $s, at $(date -u '+%F %T')" >>"$out"
-		sudo mkdir -p "$work/mnt-$m/$d"
+		if ! sudo mkdir -p "$work/mnt-$m/$d" >>"$out" 2>&1; then
+			stopped && return
+			faulted "$m" "$t" || { fail "making fsstress run $i's directory on mount $m failed: $out"; return; }
+			echo "$(date -u '+%F %T') fsstress run $i on mount $m (seed $s): its mkdir failed after a fault on its client" >>"$work/expected.log"
+			sleep 2
+			continue
+		fi
 		if ! run_wl fsstress-$m "$out" "$fsstress" -d "$work/mnt-$m/$d" -n 500 -p 4 -s "$s" -f sync=0; then
 			stopped && return
 			fail "fsstress run $i on mount $m failed: seed $s, output $out"
@@ -404,12 +410,27 @@ append_loop() {
 }
 # check_appends reads the shared file under its lock, after copying what each appender saw acknowledged.
 check_appends() {
+	report_loss "$1" shared || return
 	cp "$work/acked-10" "$work/acked-10.c" && cp "$work/acked-11" "$work/acked-11.c"
 	sudo python3 -c 'import fcntl, shutil, sys
 with open(sys.argv[1], "a") as lk:
     fcntl.flock(lk, fcntl.LOCK_EX)
     shutil.copyfile(sys.argv[2], sys.argv[3])' "$work/mnt-$1/shared.lock" "$work/mnt-$1/shared" "$work/shared.copy"
 	python3 "$work/check.py" "$work/shared.copy" "$work/acked-10.c" "$work/acked-11.c"
+}
+
+# report_loss has the writes a fault on mount $1's client lost from the files after it reported, as status tells the operator
+# to (mount_unreadable): until an fsync reports them every read of the file fails EIO, and the program that wrote it may be
+# gone. What an fsync acknowledged is never lost so, and the checks count it after this.
+report_loss() {
+	local m=$1 f
+	shift
+	for f in "$@"; do
+		f=$work/mnt-$m/$f
+		[ -e "$f" ] && ! sudo sync -d "$f" 2>>"$work/sync-$m.out" && [ -e "$f" ] || continue
+		faulted "$m" 0 || { fail "$f lost writes with no fault on mount $m's client: $(tail -1 "$work/sync-$m.out")"; return 1; }
+		echo "$(date -u '+%F %T') sync-EIO $f: lost writes reported after a fault" >>"$work/expected.log"
+	done
 }
 
 sql_loop() {
@@ -424,6 +445,7 @@ sql_loop() {
 		t=$(tail -1 "$out" | cut -d' ' -f1)
 		if { [ $rc = 3 ] && faulted "$m" "$t" && k=EIO; } || { [ $rc = 4 ] && faulted any "$t" && k=busy; }; then
 			echo "$(date -u '+%F %T') SQLite-$k writer $m.$i: $(tail -1 "$out" | cut -d' ' -f2-) after a fault" >>"$work/expected.log"
+			report_loss "$m" db db-journal || return
 			sleep 2
 			continue
 		fi
@@ -433,6 +455,7 @@ sql_loop() {
 }
 # check_sql reads the database from mount $1, after copying what each writer saw committed.
 check_sql() {
+	report_loss "$1" db db-journal || return
 	cp "$work/sqlacked-10" "$work/sqlacked-10.c$1" && cp "$work/sqlacked-11" "$work/sqlacked-11.c$1"
 	sudo python3 "$sqlpy" check "$work/mnt-$1/db" "$work/sqlacked-10.c$1" "$work/sqlacked-11.c$1"
 }
