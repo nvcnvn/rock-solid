@@ -244,9 +244,9 @@ The file's name, size and directory live elsewhere, in the **MetaStore**: a set 
 
 **Two-phase commit, transaction record, intent.** The general way to commit across shards: first write every change provisionally, then flip one switch that makes them all real. rock-solid writes provisional values called **intents**, and a single **transaction record** key whose flip to COMMITTED is the switch. A reader that meets an intent checks the record. See [Cross-shard transactions](design/metastore-keys.md#metastore-keys-and-transactions).
 
-**Hybrid logical clock (HLC).** A timestamp made of the node's physical clock reading plus a counter, raised past any timestamp the node receives in a message, so timestamps follow cause and effect across nodes without a central service handing them out. CockroachDB orders its transactions this way. rock-solid's [cross-shard transactions](design/metastore-keys.md#metastore-keys-and-transactions) take their commit timestamps from one.
+**Hybrid logical clock (HLC).** A timestamp made of the node's physical clock reading plus a counter, raised past any timestamp the node receives in a message, so timestamps follow cause and effect across nodes without a central service handing them out. CockroachDB orders its transactions this way. rock-solid uses none: its keys [carry no timestamps](design/metastore-keys.md#metastore-keys-and-transactions).
 
-**Multi-version concurrency control (MVCC).** Keeping several versions of a key, each stamped with the timestamp of the transaction that wrote it, so a reader sees the database as of one moment while writers carry on, instead of waiting for them or seeing half their changes. Databases need it for long queries; PostgreSQL, CockroachDB and TiKV all use it. rock-solid's MetaStore keeps one version per key today; phase 14 of the [roadmap](design/roadmap.md#roadmap-and-open-questions) adds versions, on the commit timestamps phase 13 gives every transaction.
+**Multi-version concurrency control (MVCC).** Keeping several versions of a key, each stamped with the timestamp of the transaction that wrote it, so a reader sees the database as of one moment while writers carry on, instead of waiting for them or seeing half their changes. Databases need it for long queries; PostgreSQL, CockroachDB and TiKV all use it. rock-solid's MetaStore keeps [one version per key](design/metastore-keys.md#metastore-keys-and-transactions).
 
 **Lease read, leader lease.** A Raft leader normally must check with a majority before answering a read, to be sure it is still the leader. Holding a lease lets it answer from memory instead, as long as the lease lasts. rock-solid's leader lease comes from **fortification**: the leader asks each follower to promise that, while its node's lease to the leader's node holds, it will not help elect anyone else in that group. With a quorum of promises the leader holds a lease without sending heartbeats, so an idle group can go quiet and still serve reads. See [Reads and leader leases](design/metastore-raft.md#metastore-storage-and-raft).
 
@@ -392,7 +392,7 @@ The file's name, size and directory live elsewhere, in the **MetaStore**: a set 
 
 **Incarnation.** One run of a daemon within its session: 1 for the first, a successor's start time for each that resumes it. Hellos, chunk writes and punches carry it. A primary that has seen a newer incarnation of a session, or holds a session table naming one, rejects the older one's writes when it orders them, so a dead daemon's late bytes cannot land after its successor's. See [Daemon restart and upgrade](design/file-frontend-ops.md#daemon-restart-and-upgrade).
 
-**S3, object, bucket.** S3 is Amazon's object-storage protocol, which many systems implement. An object is a whole blob written at once under a key; a bucket holds objects.
+**S3, object, bucket.** S3 is Amazon's object-storage protocol, which many systems implement. An object is a whole blob written at once under a key; a bucket holds objects. An ETag names the exact content of an object; a multipart upload sends it in parts which form one object at the end.
 
 ## Runtime and drivers
 

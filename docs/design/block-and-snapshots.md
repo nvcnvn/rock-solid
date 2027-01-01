@@ -125,9 +125,15 @@ stream body → fresh chunk ids → ChunkStore.write (once each; encoded on writ
 LIST → MetaStore.scan(prefix)
 ```
 
-**Promise:** the object becomes visible atomically, in that one transaction.
+**Promises**
 
-**Not through the file frontend.** S3 is HTTP, so the gateway talks to ChunkStore and MetaStore directly. Storing each object as a file would make a `PUT` a temporary file, an `fsync` and a `rename`, all metadata round trips, where here it is one transaction. A `LIST` would walk directories instead of scanning one sorted prefix, and every byte would pass through FUSE as well.
+- An object becomes visible whole, in that one transaction, or not at all.
+- Once its `PUT` is answered, a pod on any node that mounts the bucket opens it as a file and reads the same bytes, with no copy made.
+- An object never changes under a reader: a `PUT` over a key makes a new object, and a file opened before it goes on reading the old one.
+
+**An object is readable as a file, and written through S3 only.** A bucket is a volume, and its mount is read-only: the daemon answers `lookup` and `readdir` from the S3 index, taking `/` in a key as a directory, and reads the object's chunks as it reads a file's. This is what sets the frontend apart from an S3 server beside a shared filesystem, or one that runs on a mount and stores objects in a format of its own: models and datasets arrive through S3 tools, programs read them as files, and nobody keeps two copies or a job that syncs them. Writing through the mount is left out, because S3 replaces whole objects while a program changes 4 KiB inside a file: every such write would have to settle what a concurrent `GET` returns, what the ETag is and when the change becomes an object. The files of an RWX volume are not served as objects, for the same reason. A program that changes an object writes a new one.
+
+**The gateway does not go through the file frontend.** S3 is HTTP, so the gateway talks to ChunkStore and MetaStore directly. Storing each object as a file would make a `PUT` a temporary file, an `fsync` and a `rename`, all metadata round trips, where here it is one transaction. A `LIST` would walk directories instead of scanning one sorted prefix, and every byte would pass through FUSE as well. The gateway keeps no data of its own, so any node can run one and losing one loses only its open requests.
 
 **Request handling is ordinary Go**: `net/http` and `crypto/tls`, with a goroutine per connection, not the event loops' rules ([Runtime in Go](modularity.md#runtime-in-go)). Those rules are written for 4 KiB requests, where fixed per-request cost sets CPU and latency: a goroutine per connection costs 1.5 to 1.7× Rust's CPU per replicated 4K write ([tuned Go spike](spikes.md#appendix-tuned-go-spike)), against 1.07× for a tuned loop ([codegen spike](spikes.md#appendix-go-and-rust-codegen-spike)). An object request spreads that cost over a body of up to several MiB, and the S3 frontend's hot cost is throughput and listing ([Frontend comparison](#frontend-comparison)). Under the loops' rules the gateway would need its own HTTP/1.1 parser and TLS driven by hand inside a loop, giving up Go's mature HTTP and TLS stack, the main reason Go suits this frontend. A handler reads the body straight into slab buffers and passes each chunk write, and the `PUT`'s commit, to the owning loop's inbox: one inbox hop per chunk, not per 4 KiB. ChunkStore, MetaStore and the loops behind them keep the data-path rules. Small objects carry the most HTTP cost per byte, but each `PUT` also commits a MetaStore transaction, which is expected to cost more; neither cost has been measured.
 
@@ -150,6 +156,6 @@ LIST → MetaStore.scan(prefix)
 | Block frontend: ublk, attach records, held writes, NVMe-oF target | Phase 8; no package yet |
 | Freeze entries and frozen maps, which snapshots will use | `internal/chunkstore` (`index.go`), `internal/disklog` (`EntryFreeze`); [Log space and cleaning](log-cleaning.md#log-space-and-cleaning) |
 | Snapshot cut, restore, flatten, CSI snapshots | Phase 11; its TLA+ model of the cut comes before the cut's code |
-| S3 gateway | Phase 12; checked with Ceph `s3-tests` |
+| S3 gateway, and a bucket's read-only mount | Phase 12; checked with Ceph `s3-tests` |
 | Held writes and `write_limit` | [Volume size and capacity](capacity.md#volume-size-and-capacity) |
 | Decisions in brief | [Alternatives considered](alternatives.md#alternatives-considered) |

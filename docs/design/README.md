@@ -85,7 +85,7 @@ The files in reading order, each with its sections:
 - [Block frontend, snapshots and S3](block-and-snapshots.md)
   - [Block frontend](block-and-snapshots.md#block-frontend): Block 4K write · RWO · Logical block size · RWX block (Tier 0) · A full pool pauses a volume's new writes; it never fails them · A hold must not take the node with it · Remote clients · Discard is on, and restart is invisible
   - [Snapshots and clones](block-and-snapshots.md#snapshots-and-clones): CSI side · A snapshot is a crash-consistent cut · A paused node resumes only once it knows the cut's outcome · Data: copy-on-write per block · Metadata · Restore and clone · Deletion
-  - [S3 frontend (later)](block-and-snapshots.md#s3-frontend-later): Request handling is ordinary Go
+  - [S3 frontend (later)](block-and-snapshots.md#s3-frontend-later): An object is readable as a file, and written through S3 only · The gateway does not go through the file frontend · Request handling is ordinary Go
   - [Frontend comparison](block-and-snapshots.md#frontend-comparison)
 - [Operating the cluster](operating.md)
   - One word per thing

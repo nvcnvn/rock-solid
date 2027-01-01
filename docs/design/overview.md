@@ -10,10 +10,12 @@ Build a distributed storage system in Go ([Runtime in Go](modularity.md#runtime-
 
 1. **RWX filesystem** (`volumeMode: Filesystem`, `ReadWriteMany`): a Filesystem in Userspace (FUSE) client on every node, talking straight to the storage nodes, with close-to-open consistency first and automatic per-file cache coherence next. macOS and Windows clients reach the same volumes over Server Message Block (SMB), through a Samba gateway on the FUSE mount ([What is not free](file-frontend-ops.md#what-is-not-free)).
 2. **Block volumes**: ReadWriteOnce (RWO) Persistent Volume Claims (PVCs), plus RWX block for KubeVirt live migration.
-3. **S3** later, on the same core.
+3. **S3** later, on the same core, its objects readable as files from any pod without a copy ([S3 frontend](block-and-snapshots.md#s3-frontend-later)).
 4. **Easy to run:** a single binary (one daemon per node, which also serves as the FUSE client) plus a Container Storage Interface (CSI) driver. No hugepages, pinned cores or external database to get started.
 5. **Low CPU per operation**, so storage does not eat the cluster.
 6. **Permissive license** (Apache 2.0).
+
+**Not a goal: a SQL database of its own.** PostgreSQL runs on a volume. A database that replicates itself belongs on a [one-copy pool](pools.md#one-copy-pools-and-locality) or local disks, or it keeps nine copies under two failover mechanisms.
 
 **Performance targets.** Stated as round trips, because absolute numbers depend on the network and drives. Measured figures and their setup are in [FUSE single-node overhead](../benchmarks/fuse-single-node.md), and bytes on disk per stored byte in [Storage overhead](../benchmarks/storage-overhead.md); the FUSE record's write figures are today's write path, since the daemon writes through until **Write-back buffer under space grants** ([phase 6](../checklist/phase-6.md#phase-6-file-frontend)) lands.
 
