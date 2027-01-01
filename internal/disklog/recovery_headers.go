@@ -85,7 +85,7 @@ func (r *Recovery) classify(ctx *core.Context, s uint32, img []byte, out *Output
 		*info = segInfo{state: segFree}
 		r.checkFirst(ctx, s, img[core.BlockSize:], out)
 	default:
-		*info = segInfo{state: segSuspect, foreign: !r.cfg.NoSlots && !wasHeader(img, r.sb.LogID, s)}
+		*info = segInfo{state: segSuspect, damaged: r.cfg.NoSlots || wasHeader(img, r.sb.LogID, s)}
 		r.checkFirst(ctx, s, img[core.BlockSize:], out)
 	}
 }
@@ -197,7 +197,7 @@ func (r *Recovery) noteAside(d *DecodedRecord, seg, block uint32) {
 // sequence, which would wrap the next, is rot.
 func (r *Recovery) checkFirst(ctx *core.Context, s uint32, img []byte, out *Output) {
 	p, ok := r.candidate(img, 1, 0, true)
-	if info := &r.segs[s]; !ok && info.state == segSuspect && !info.foreign {
+	if info := &r.segs[s]; !ok && info.damaged {
 		r.headBlank = append(r.headBlank, s)
 	}
 	if !ok {

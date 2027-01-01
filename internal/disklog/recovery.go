@@ -66,12 +66,13 @@ const (
 )
 
 type segInfo struct {
-	state           segState
-	lane            int
-	seq             uint64
-	names           uint64 // the LSN of the manifest its header names
-	first           firstRecord
-	listed, foreign bool
+	state segState
+	lane  int
+	seq   uint64
+	names uint64 // the LSN of the manifest its header names
+	first firstRecord
+	// damaged is set where the first block failed its read or holds what is left of a segment header, which no power cut leaves.
+	listed, damaged bool
 	// aside is set for a segment that a checkpoint newer than the loaded one, by a record replayed, lists as quarantined.
 	aside bool
 	// blank is set where block 1 read as no record header.
