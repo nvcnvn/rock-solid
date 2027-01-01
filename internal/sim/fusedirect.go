@@ -92,6 +92,9 @@ func (p *Process) sendDirect(n int, flags uint32) {
 	for off := 0; off < len(data); off += n {
 		b := data[off:min(off+n, len(data))]
 		left++
+		if h.direct {
+			p.sendsDirect()
+		}
 		p.m.send(&fuseproto.Request{Opcode: fuseproto.OpWrite, NodeID: in.id, PID: p.client, Fh: h.fh, Offset: uint64(p.wbase) + uint64(off),
 			Size: uint32(len(b)), Flags: h.flags | flags, Data: b}, func(errno int32, body []byte) error {
 			size, err := fuseproto.DecodeWrite(body)
@@ -118,5 +121,20 @@ func (p *Process) sendDirect(n int, flags uint32) {
 			p.finishWrite(0)
 			return err
 		})
+	}
+}
+
+// sendsDirect notes the WRITE p is about to send through a direct handle for History.ReadBack.
+func (p *Process) sendsDirect() {
+	drops := func(after bool) bool {
+		first, last := p.m.k.directDrops(0, 1, 1, after)
+		return first <= last
+	}
+	w := lastWrite{unique: p.m.unique + 2}
+	if drops(false) {
+		w.from = p.m.hist.ops[p.op].Invoke
+	}
+	if !drops(true) {
+		p.m.hist.writes(p.op, w)
 	}
 }
