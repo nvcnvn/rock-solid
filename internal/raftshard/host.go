@@ -153,7 +153,7 @@ type unnamedOwner struct {
 // which a restart's replay skips its blobs, inflight counts its blobs not yet durable, flying
 // the entry payload bytes of its rounds written and not yet taken into its storage, landed its
 // rounds durable and not yet taken, with their payload bytes, done its newest round reported
-// durable, rw its full rewrite going out, if one is, and cut the compaction, with its
+// durable that its storage takes, rw its full rewrite, if one is going out, and cut the compaction, with its
 // configuration, waiting for that rewrite to read the entries it drops (0 for none); kickedAt is
 // the commit at which fullDue last found it full, if kicked.
 type hosted struct {

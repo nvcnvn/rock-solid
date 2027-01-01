@@ -187,7 +187,9 @@ func (r *Rounds) Durable(err error, refs []disklog.BlobRef) (uint64, error) {
 		r.hd.landed = append(r.hd.taken(), landedRound{round, r.bytes})
 	}
 	r.dead = r.hd.close(r.sum, r.dead)
-	r.hd.done = round
+	if !r.sum.boot {
+		r.hd.done = round
+	}
 	return round, nil
 }
 
