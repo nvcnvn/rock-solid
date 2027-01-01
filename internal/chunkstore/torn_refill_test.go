@@ -14,7 +14,7 @@ const refillBlocks = 48
 // a crash cut off after steps steps; done reports a refill that was answered before.
 func tornRefill(t *testing.T, kept, want uint64, steps int, plant plants) (h *harness, done bool) {
 	h = newRecoveryHarness(t)
-	h.s.plant = plant
+	h.plant, h.s.plant = plant, plant
 	for _, i := range []string{invReads, invReplay, invAcked, invVersions} {
 		h.inv.Off(i)
 	}
