@@ -398,7 +398,7 @@ func (s *Store) unindexedBy(d *disklog.Entry, its []item) []item {
 // below, so e is of its refill, whole only with the recovered entry that ends it, or of a write the decision that listed the
 // chunk dropped, whose marker replay reads again. Mapped alone, a part of either leaves the disk no version whole.
 func (s *Store) refilling(e *disklog.Entry) bool {
-	if !heldKind(e.Kind) || s.plant.mapOnReplay {
+	if !heldKind(e.Kind) || s.plant.mapOnReplay || s.plant.mapTornRefill {
 		return false
 	}
 	ch, ok := s.ix.Chunk(e.Pool, e.Chunk)

@@ -193,7 +193,8 @@ func (s *Store) Revert(ctx *core.Context, id uint64, pool core.PoolID, c core.Ch
 	var keep uint64
 	if err == nil {
 		keep = s.newestWhole(pool, c)
-		if ch, _ := s.ix.Chunk(pool, c); keep < ch.Recovered {
+		// An older build mapped the part of a refill a crash left over the whole version, and holds neither.
+		if ch, _ := s.ix.Chunk(pool, c); keep < ch.Recovered || ch.Version > ch.Whole && ch.Version != ch.Recovered {
 			keep = 0
 		}
 		if _, err = s.settle(ctx, pool, c, keep, true, out); err == nil {

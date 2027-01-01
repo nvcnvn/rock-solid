@@ -12,8 +12,9 @@ const refillBlocks = 48
 
 // tornRefill is a store that holds chunkC whole at kept and lists it for want, whose refill of want, several records long,
 // a crash cut off after steps steps; done reports a refill that was answered before.
-func tornRefill(t *testing.T, kept, want uint64, steps int) (h *harness, done bool) {
+func tornRefill(t *testing.T, kept, want uint64, steps int, plant plants) (h *harness, done bool) {
 	h = newRecoveryHarness(t)
+	h.s.plant = plant
 	for _, i := range []string{invReads, invReplay, invAcked, invVersions} {
 		h.inv.Off(i)
 	}
@@ -75,7 +76,7 @@ func TestAGiveUpPastATornRefillBringsBackTheWholeVersionBelow(t *testing.T) {
 	t.Parallel()
 	kept, want := MakeVersion(3, 1), MakeVersion(3, 2)
 	for steps := 0; ; steps++ {
-		h, done := tornRefill(t, kept, want, steps)
+		h, done := tornRefill(t, kept, want, steps, plants{})
 		if done {
 			if steps < 3 {
 				t.Fatalf("the refill took %d steps, too few to be cut off", steps)
@@ -105,7 +106,7 @@ func TestARefillSentAgainPastATornOneIsWhole(t *testing.T) {
 	t.Parallel()
 	kept, want := MakeVersion(3, 1), MakeVersion(3, 2)
 	for steps := 0; ; steps++ {
-		h, done := tornRefill(t, kept, want, steps)
+		h, done := tornRefill(t, kept, want, steps, plants{})
 		if done {
 			return
 		}
@@ -116,5 +117,37 @@ func TestARefillSentAgainPastATornOneIsWhole(t *testing.T) {
 			}
 			restartServing(h)
 		}
+	}
+}
+
+// With mapTornRefill, as a build before #706 was, a crash at some point of the refill leaves neither version whole. The
+// give-up then drops the chunk rather than keep the mix: the disk reports no version of it and reads zeros.
+func TestAPlantedTornRefillLosesTheVersionBelow(t *testing.T) {
+	t.Parallel()
+	kept, want, mixed := MakeVersion(3, 1), MakeVersion(3, 2), 0
+	for steps := 0; ; steps++ {
+		h, done := tornRefill(t, kept, want, steps, plants{mapTornRefill: true})
+		if done {
+			break
+		}
+		ch, _ := h.s.Index().Chunk(testPool, chunkC)
+		if ch.Version != want || ch.Whole != kept {
+			continue
+		}
+		mixed++
+		h.s.plant.mapTornRefill = false
+		id := h.id()
+		h.s.Revert(&h.ctx, id, testPool, chunkC, 4, &h.out)
+		h.take()
+		h.sync(id)
+		if ch, ok := h.s.Index().Chunk(testPool, chunkC); ok {
+			t.Fatalf("cut off after %d steps, the give-up keeps %+v of a mix of two versions", steps, ch)
+		}
+		if got := h.readNow(chunkC, 0, core.BlockSize); !bytes.Equal(got, fill(core.BlockSize, 0)) {
+			t.Fatalf("cut off after %d steps, the dropped chunk reads %d", steps, got[0])
+		}
+	}
+	if mixed == 0 {
+		t.Fatal("no crash point leaves a mix with the bug planted")
 	}
 }
