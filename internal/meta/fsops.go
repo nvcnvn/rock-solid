@@ -62,6 +62,8 @@ type FS struct {
 	truncAtChunk bool
 	// settlesEmpty is a bug a test plants: Settle puts an entry that names no space (neg-settle-empty).
 	settlesEmpty bool
+	// floorUnchecked is a bug a test plants: a Lock that raises no floor does not check the floor key (neg-grant-floor-unchecked).
+	floorUnchecked bool
 }
 
 // Rename is a rename's inputs, as the daemon read them.
@@ -707,8 +709,9 @@ func (f *FS) setAttr(inode uint64, old, b *Attr, pending *Purge, cut, extend boo
 // of the inode's l/ keys of mode's kind (LockFlock) found, in key order; a shared lock needs only
 // the kind's exclusive keys. The keys of dead sessions and session's own go in the same Txn, each
 // checked on the value scanned, and one a live session holds in a conflicting mode is ErrLocked.
-// Keys of the other kind are neither read nor checked. A Txn that deletes another session's key
-// raises the kind's floor key to floor, the acknowledged session-table version that showed the
+// Keys of the other kind are neither read nor checked. The kind's floor key is checked as held has
+// it, so a Txn that lands late grants no lock whose floor was raised since (checkFloor). A Txn that
+// deletes another session's key raises the kind's floor key to floor, the acknowledged session-table version that showed the
 // key free (LockFloor); one that lowers session's own exclusive key to shared raises it to own,
 // for a restarted daemon's successor the version of a session table listing its incarnation, as
 // its Unlock does, since the readers it lets in may otherwise read before its predecessor's late
@@ -748,7 +751,13 @@ func (f *FS) Lock(inode uint64, mode byte, session uint64, held []Holder, value 
 		from = f.val(start)
 	}
 	f.op(CheckEmpty(from, f.bound(inode, InodeLock, (kind|LockExclusive)+1), false))
-	f.raiseFloor(inode, kind, held, raise)
+	kept, _ := lockFloor(held, kind)
+	if raise > kept || !f.floorUnchecked {
+		f.checkFloor(inode, kind, held)
+	}
+	if raise > kept {
+		f.op(Put(f.lockKey(inode, kind|LockFloorMode, 0), f.u64(raise)))
+	}
 	start := len(f.buf)
 	f.buf = append(f.buf, value...)
 	v := f.val(start)
@@ -780,22 +789,19 @@ func lockFloor(held []Holder, kind byte) (uint64, *Holder) {
 	return 0, nil
 }
 
-// raiseFloor raises kind's floor key on inode to floor, if above the one among held, checking
-// the value scanned (or its absence), so that a racing raise fails the non-final check.
-func (f *FS) raiseFloor(inode uint64, kind byte, held []Holder, floor uint64) {
-	kept, h := lockFloor(held, kind)
-	if floor <= kept {
+// checkFloor checks, not finally, that kind's floor key on inode is as held has it, present or
+// absent: a Txn that grants a lock or raises the floor then fails if it lands after another raised
+// it, and its client scans again, once per raise (the sessions model's GrantChecksFloor).
+func (f *FS) checkFloor(inode uint64, kind byte, held []Holder) {
+	k := f.lockKey(inode, kind|LockFloorMode, 0)
+	_, h := lockFloor(held, kind)
+	if h == nil {
+		f.op(CheckAbsent(k, false))
 		return
 	}
-	k := f.lockKey(inode, kind|LockFloorMode, 0)
-	if h != nil {
-		start := len(f.buf)
-		f.buf = append(f.buf, h.Value...)
-		f.op(Check(k, f.val(start), false))
-	} else {
-		f.op(CheckAbsent(k, false))
-	}
-	f.op(Put(k, f.u64(floor)))
+	start := len(f.buf)
+	f.buf = append(f.buf, h.Value...)
+	f.op(Check(k, f.val(start), false))
 }
 
 // Unlock drops session's lock of mode on inode if its key holds value, as the writer it names
@@ -813,7 +819,11 @@ func (f *FS) Unlock(inode uint64, mode byte, session uint64, value []byte, held 
 	f.buf = append(f.buf, value...)
 	f.op(Check(k, f.val(start), false))
 	f.op(Delete(k))
-	f.raiseFloor(inode, mode&LockFlock, held, floor)
+	kind := mode & LockFlock
+	if kept, _ := lockFloor(held, kind); floor > kept {
+		f.checkFloor(inode, kind, held)
+		f.op(Put(f.lockKey(inode, kind|LockFloorMode, 0), f.u64(floor)))
+	}
 	return f.end()
 }
 

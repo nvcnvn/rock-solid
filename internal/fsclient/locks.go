@@ -17,9 +17,11 @@ const (
 	EINTR   fuseproto.Errno = 4
 	EAGAIN  fuseproto.Errno = 11
 	EDEADLK fuseproto.Errno = 35
+	ENOLCK  fuseproto.Errno = 37
 )
 
-// lockScan is the most lock keys of a file a lock request reads: one per session holding it.
+// lockScan is the most lock keys of a file a lock request reads: one per session holding it. A lock
+// of a file that has as many answers ENOLCK.
 const lockScan = 4096
 
 // LockPollMax is the longest a SETLKW held out by another session waits to read the keys again:
@@ -522,6 +524,9 @@ func (m *Machine) setlk(o *op, out *Output) {
 			m.poll(o, fl, out)
 		case err != nil:
 			m.failFor(o, causeOfMeta(err), EIO, out)
+		case o.lmode != 0 && len(o.scan) >= lockScan:
+			// The scan may have stopped before the floor key, which is last, and the Txn would fail its check each time.
+			m.fail(o, ENOLCK, out)
 		default:
 			o.step, fl.unsure = 2, true
 			if o.lmode == 0 {
