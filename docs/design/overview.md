@@ -2,9 +2,9 @@
 
 ## Goals
 
-Build a distributed storage system in Go ([Runtime in Go](modularity.md#runtime-in-go)) whose headline feature is **ReadWriteMany (RWX) shared filesystems** for a 3 to 10 node homelab Kubernetes cluster: many pods on many nodes mounting one directory, with no NFS gateway in the path, caching that stays correct when files are shared, and Longhorn-level ease of install. Block volumes come from the same core, at near-raw NVMe latency.
+Build a distributed storage system in Go ([Runtime in Go](modularity.md#runtime-in-go)) whose headline feature is **ReadWriteMany (RWX) shared filesystems** for Kubernetes clusters from three nodes up: many pods on many nodes mounting one directory, with no NFS gateway in the path, caching that stays correct when files are shared, and Longhorn-level ease of install. Block volumes come from the same core, at near-raw NVMe latency.
 
-**Target user:** homelab and small-cluster Kubernetes operators. They have several NVMe or SATA solid-state drives per node, 10 to 25 Gigabit Ethernet (GbE), and some nodes with Remote Direct Memory Access (RDMA) capable cards. For RWX today they choose between a Network File System (NFS) server (single server, fragile), Longhorn RWX (an NFS server pod in front of each volume), JuiceFS (needs an external metadata database and object store) and CephFS (heavy on RAM, CPU and operator knowledge).
+**First users:** operators of small Kubernetes clusters, at home or in a small team. The design sets no upper size, but it is tested with a handful of nodes, and one metadata group serves all volumes until [phase 13](roadmap.md#phases) splits it. These users have several NVMe or SATA solid-state drives per node, 10 to 25 Gigabit Ethernet (GbE), and some nodes with Remote Direct Memory Access (RDMA) capable cards. For RWX today they choose between a Network File System (NFS) server (single server, fragile), Longhorn RWX (an NFS server pod in front of each volume), JuiceFS (needs an external metadata database and object store) and CephFS (heavy on RAM, CPU and operator knowledge).
 
 **Product goals, in priority order**
 

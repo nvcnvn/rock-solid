@@ -1,6 +1,6 @@
 # Overview
 
-rock-solid is simple shared storage for small Kubernetes clusters, three to ten nodes, with no NFS server.
+rock-solid is simple shared storage for Kubernetes, from three machines up, with no NFS server.
 Pods on many nodes mount one volume (ReadWriteMany), and each node talks straight to the machines that hold
 the data. One program, `rock-solid`, runs every role, and a Helm chart installs it.
 

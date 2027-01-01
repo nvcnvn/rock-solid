@@ -1,6 +1,6 @@
 # rock-solid
 
-**Simple shared storage for small Kubernetes clusters. No NFS server.**
+**Simple shared storage for Kubernetes. No NFS server.**
 
 Give it a spare drive on three machines and install one Helm chart. Pods on every node can then read and write the same files, and each
 file is kept three times, so one machine can fail.
@@ -17,9 +17,10 @@ file is kept three times, so one machine can fail.
 
 | Worth a try if | Not yet if |
 | --- | --- |
-| you run 3 to 10 nodes, at home or in a small team | it would hold the only copy of something you need |
+| you have three or more machines, at home or at work | it would hold the only copy of something you need |
 | several pods need the same files: media, build caches, uploads, models | you need snapshots, block volumes or S3 |
-| your NFS server is the one machine that must not fail | people you don't trust can reach the storage network |
+| your NFS server is the one machine that must not fail | you need dozens of machines today: we test with a handful |
+| you want to start small and add machines later | people you don't trust can reach the storage network |
 | each storage machine has a spare, empty drive and Linux 6.12 | you need the speed of a local disk ([numbers](docs/operator/concepts/performance.md)) |
 
 ## What works today
