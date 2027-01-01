@@ -81,7 +81,7 @@ func othersLive(clients []*runClient, c *runClient) bool {
 func byeSessionRun(t *testing.T, seed uint64, pl sessionPlants, cp clientPlants, only string) (*byeRuns, error) {
 	calls := &sim.Calls{}
 	y := &byeRuns{rng: rand.New(rand.NewPCG(sim.Salted(seed), 14)), plant: cp, calls: calls}
-	return y, sessionRunCalls(t, seed, pl, cp, only, nil, calls, y)
+	return y, sessionRunCalls(t, seed, pl, cp, only, nil, calls, y, 0)
 }
 
 // Daemons that stop for good among the session run's faults, successors that resume some of their

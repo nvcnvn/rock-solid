@@ -206,12 +206,14 @@ func (c *Control) Serves(t lease.Time, leased bool) bool {
 }
 
 // Renew answers a session heartbeat at t into a, unless this leader does not hold its leader lease,
-// has not yet stepped under it, or has not seen the session start (its table lags), and renews a live session not being evicted, granting it space
+// has not yet stepped under it, has not seen the session start (its table lags), or has proposed a Txn
+// that fences the session and may yet commit, and renews a live session not being evicted, granting it space
 // in each pool it names. Before that step the leader knows no pool's room, and an answer granting 0
 // would replace the grant whose window the daemon's next heartbeat must count. It measures the leader's raw rate over the client's
 // from the heartbeat and the answer it names, when that is this leader's first answer to the highest
 // request of the session's newest incarnation, as each daemon numbers its own: a later answer to the
-// same request would measure the rate too low.
+// same request would measure the rate too low. A session heard while its fence is proposed is counted from
+// then, so that if the Txn does not commit its next heartbeat comes before the next fence.
 func (c *Control) Renew(t lease.Time, leased bool, b *SessionBeat, a *SessionAnswer) bool {
 	c.sessClock(t, leased)
 	if !c.plant.answerWithoutLease && (!leased || !c.grantsFrom.set) || b.Session >= c.sess.Next {
@@ -229,6 +231,12 @@ func (c *Control) Renew(t lease.Time, leased bool, b *SessionBeat, a *SessionAns
 		c.farewell(t, b, c.sess.Sessions[i].Incarnation)
 		a.Status = SessionHeld
 		return true
+	}
+	if c.fencing(b.Session) && !c.plant.pendingRenews {
+		if tm := c.timer(b.Session, t); !tm.evict && !tm.left {
+			tm.at = t
+			return false
+		}
 	}
 	if e := &c.sess.Sessions[i]; b.Incarnation > e.Incarnation {
 		c.raise(SessionEntry{ID: b.Session, Incarnation: b.Incarnation})
@@ -339,6 +347,16 @@ func (c *Control) bar(tm *sessTimer, e *SessionEntry, now core.Tick) {
 func (c *Control) live(id uint64) bool {
 	i, ok := slices.BinarySearchFunc(c.sess.Sessions, id, cmpSession)
 	return ok && c.sess.Sessions[i].Fenced == 0
+}
+
+// fencing reports whether the proposed Txn fences live session id.
+func (c *Control) fencing(id uint64) bool {
+	if c.pending == nil {
+		return false
+	}
+	n := c.pending.next.sess.Sessions
+	i, ok := slices.BinarySearchFunc(n, id, cmpSession)
+	return ok && n[i].Fenced != 0
 }
 
 func cmpSession(e SessionEntry, id uint64) int { return cmp.Compare(e.ID, id) }
@@ -455,6 +473,9 @@ type sessionPlants struct {
 	// fencedGrants and evictedGrants are the protocol fuzzer's: the leader grants space to a fenced
 	// session still in its table, or to one it is evicting.
 	fencedGrants, evictedGrants bool
+	// pendingRenews is the sessions model's neg-fence-answered: the leader renews a session whose fence
+	// it has proposed.
+	pendingRenews bool
 }
 
 // due reports whether the session's wait has passed on both of the leader's clocks at t.

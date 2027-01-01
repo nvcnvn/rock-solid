@@ -257,15 +257,16 @@ func breaksWithin(t *testing.T, n int, bug string, pl sessionPlants, cp clientPl
 }
 
 func sessionRun(t *testing.T, seed uint64, pl sessionPlants, cp clientPlants, only string, fz *sessFuzzer) error {
-	return sessionRunCalls(t, seed, pl, cp, only, fz, &sim.Calls{}, nil)
+	return sessionRunCalls(t, seed, pl, cp, only, fz, &sim.Calls{}, nil, 0)
 }
 
 // sessionRunCalls is sessionRun with calls as its registry of each client's start, at twice the
 // client's number, and heartbeat, one above: a client sends each again until it is answered, so one
 // open for the run's last sessQuiet, with no fault in its last 50 s, has hung. Its leaders take
 // every ask to evict, as the sessions model does: a fence must be safe whenever its eviction comes.
-// With by, some daemons stop for good.
-func sessionRunCalls(t *testing.T, seed uint64, pl sessionPlants, cp clientPlants, only string, fz *sessFuzzer, calls *sim.Calls, by *byeRuns) error {
+// With by, some daemons stop for good. With slow, each commit takes up to that long while there are faults,
+// and failovers and asks to evict are rarer, so that sessions live until their leases run out on a leader.
+func sessionRunCalls(t *testing.T, seed uint64, pl sessionPlants, cp clientPlants, only string, fz *sessFuzzer, calls *sim.Calls, by *byeRuns, slow core.Tick) error {
 	const step, faultsEnd, end, sessQuiet = core.Tick(10_000), 90 * sec, 140 * sec, 10 * sec
 	pl.evictBarred = true
 	rng := rand.New(rand.NewPCG(sim.Salted(seed), 7))
@@ -275,6 +276,7 @@ func sessionRunCalls(t *testing.T, seed uint64, pl sessionPlants, cp clientPlant
 	fly := rand.New(rand.NewPCG(sim.Salted(seed), 11))
 	cf := rand.New(rand.NewPCG(sim.Salted(seed), 12))
 	sw := rand.New(rand.NewPCG(sim.Salted(seed), 13))
+	sl := rand.New(rand.NewPCG(sim.Salted(seed), 14))
 	ticks := func(n int) core.Tick { return core.Tick(rng.IntN(n+1)) * step }
 	rates := func(rng *rand.Rand) (uint64, uint64) {
 		raw := 900_000 + rng.Uint64N(200_001)
@@ -360,13 +362,15 @@ func sessionRunCalls(t *testing.T, seed uint64, pl sessionPlants, cp clientPlant
 	var held [5]chunkstore.SessionTable
 	var ackedSeen uint64
 	var early error
-	commit := func(in *ControlInputs) {
+	propose := func(in *ControlInputs) bool {
 		in.Now, firstStep = r.now, min(firstStep, now)
 		proposed := r.propose(fz.pool(r, in))
 		take(r.started)
-		if !proposed {
-			return
-		}
+		return proposed
+	}
+	var landsAt core.Tick
+	land := func() {
+		landsAt = 0
 		a := r.answer()
 		if a.Err != nil {
 			t.Fatalf("the commit answered %+v", a)
@@ -386,6 +390,14 @@ func sessionRunCalls(t *testing.T, seed uint64, pl sessionPlants, cp clientPlant
 					early = fmt.Errorf("version %d acknowledged while node %d holds %d", acked, d.Node, held[d.Node].Version)
 				}
 			}
+		}
+	}
+	commit := func(in *ControlInputs) {
+		if landsAt != 0 {
+			land()
+		}
+		if propose(in) {
+			land()
 		}
 	}
 	setNow()
@@ -510,6 +522,12 @@ func sessionRunCalls(t *testing.T, seed uint64, pl sessionPlants, cp clientPlant
 		}
 		if faults && now >= nextFail && old == nil && now >= leaseFrom && now >= stallTo {
 			nextFail = now + 3*sec + ticks(1200)
+			if slow != 0 {
+				nextFail += 30 * sec
+			}
+			if landsAt != 0 {
+				land()
+			}
 			oldTo = now
 			if rng.IntN(2) == 0 {
 				runs[r.l]++
@@ -565,7 +583,7 @@ func sessionRunCalls(t *testing.T, seed uint64, pl sessionPlants, cp clientPlant
 		if faults && cut < 0 && part.IntN(2000) == 0 {
 			cut, cutAt, cutTo = part.IntN(5), now, now+2*sec+core.Tick(part.IntN(26))*sec
 		}
-		if faults && rng.IntN(300) == 0 {
+		if faults && rng.IntN(300) == 0 && (slow == 0 || sl.IntN(20) == 0) {
 			_ = r.ctl.Evict(clients[rng.IntN(len(clients))].sc.Session(), 0, r.now)
 		}
 		// A client's VM stands still with every clock frozen, and resumes; a control-plane node's
@@ -703,7 +721,15 @@ func sessionRunCalls(t *testing.T, seed uint64, pl sessionPlants, cp clientPlant
 				}
 				r.event(0, nil)
 			}
-			commit(&ControlInputs{Raw: r.raw, Leased: now >= leaseFrom})
+			in := &ControlInputs{Raw: r.raw, Leased: now >= leaseFrom}
+			switch {
+			case slow == 0 || !faults:
+				commit(in)
+			case landsAt == 0 && propose(in):
+				landsAt = now + core.Tick(sl.Int64N(int64(slow)))
+			case landsAt != 0 && now >= landsAt:
+				land()
+			}
 		}
 
 		// A fenced session leaves the table within a heartbeat interval of the moment every node with a
@@ -767,6 +793,6 @@ func sessionRunCalls(t *testing.T, seed uint64, pl sessionPlants, cp clientPlant
 
 func TestADroppedAnswerFailsTheSessionRun(t *testing.T) {
 	scan(t, 0, seeds.For(196, 300), "an answer dropped", "unanswered", func(seed uint64) error {
-		return sessionRunCalls(t, seed, sessionPlants{}, clientPlants{}, "", nil, &sim.Calls{Drop: 1}, nil)
+		return sessionRunCalls(t, seed, sessionPlants{}, clientPlants{}, "", nil, &sim.Calls{Drop: 1}, nil, 0)
 	})
 }
