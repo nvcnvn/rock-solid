@@ -39,4 +39,6 @@ const (
 	opReserveSlots
 	opStill
 	opDrain
+
+	opBehind fuseproto.Opcode = 1<<32 - 100
 )

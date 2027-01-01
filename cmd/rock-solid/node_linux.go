@@ -7,13 +7,16 @@ import (
 	"log"
 	"math/rand/v2"
 	"net/netip"
+	"os"
 	"slices"
 	"sync"
 	"sync/atomic"
+	"time"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/disklog"
+	"github.com/nvcnvn/rock-solid/internal/fsclient"
 	"github.com/nvcnvn/rock-solid/internal/driver/tcp"
 	"github.com/nvcnvn/rock-solid/internal/driver/uring"
 	"github.com/nvcnvn/rock-solid/internal/frontend/fuse"
@@ -62,6 +65,13 @@ func newNode(cfg nodeConfig) (_ *storageNode, err error) {
 	for _, v := range append(cfg.Ctls, cfg.Peers...) {
 		p.addrs[v.Node] = v.Addr
 	}
+	go func() {
+		for ; ; time.Sleep(50 * time.Millisecond) {
+			if b, err := os.ReadFile("/tmp/rs-behind"); err == nil && len(b) > 0 {
+				fsclient.Behind = int(b[0] - '0')
+			}
+		}
+	}()
 	p.nm = &nodeMachine{p: p, nl: node.Process{NodeLoop: node.NodeLoop{Cfg: cfg.machine()}, Holder: cfg.Holder != "", WriteBack: mountWriteBack}}
 	if err := p.add(nil, ""); err != nil {
 		return nil, err

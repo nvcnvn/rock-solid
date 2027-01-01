@@ -634,6 +634,29 @@ func (m *Machine) ChunkDone(ctx *core.Context, c *chunkstore.Completion, out *Ou
 		return
 	}
 	o := w.o
+	if o.req.Opcode == opBehind {
+		delete(m.waits, c.Token)
+		o.pending--
+		n := m.node(o.req.NodeID)
+		for i, w := range o.bufs {
+			if w.at/core.ChunkSize == c.Off/core.ChunkSize {
+				m.cfg.Grants.Flushed(m.cfg.Pool, w.charged)
+				m.freeBuffer(w.buf)
+				m.wbBytes -= w.size
+				o.bufs = slices.Delete(o.bufs, i, i+1)
+				break
+			}
+		}
+		if len(n.full) > 0 {
+			p := n.full[0]
+			n.full = slices.Delete(n.full, 0, 1)
+			m.buffered(p, n, out)
+		}
+		if len(o.bufs) == 0 {
+			m.end(o, out)
+		}
+		return
+	}
 	if o.look.busy || o.clear.busy {
 		delete(m.waits, c.Token)
 		o.pending--

@@ -487,6 +487,7 @@ type op struct {
 	flush, granting, sized bool
 	flushed                uint64
 	flushErr               fuseproto.Errno
+	bufs []wbuf
 	cause                  cause
 	look                   look
 	clear                  clearing
@@ -511,6 +512,9 @@ type op struct {
 	lpoll    core.Tick
 	ppoll    core.Tick
 }
+
+// Behind is the throwaway's chunks in flight.
+var Behind = 0
 
 // New is a mount's machine.
 func New(cfg Config) *Machine {

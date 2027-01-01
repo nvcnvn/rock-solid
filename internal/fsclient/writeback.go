@@ -36,9 +36,10 @@ func blocks(a, b uint64) uint64 {
 // purge it waits for and any gap it looks at behind it, within one chunk and joining the bytes buffered there, within the
 // mount's share of the loop's pool and under the node's space grant.
 func (m *Machine) buffer(o *op, n *node, data []byte) bool {
+	behind := n.busy != nil && n.busy.req.Opcode == opBehind && len(n.queue) == 0 && len(n.full) == 0
 	off, end := o.req.Offset, o.req.Offset+uint64(len(data))
 	w := &n.wb
-	if m.cfg.Grants == nil || n.busy != nil && n.busy != o || n.draining || m.fenced(&o.req) || past(o, n) || extends(o, n) && (m.unpurged(n) || m.gap(o, n, o.req.NodeID, off)) ||
+	if m.cfg.Grants == nil || n.busy != nil && n.busy != o && !behind || n.draining || m.fenced(&o.req) || past(o, n) || extends(o, n) && (m.unpurged(n) || m.gap(o, n, o.req.NodeID, off)) ||
 		off/core.ChunkSize != (end-1)/core.ChunkSize {
 		return false
 	}
@@ -133,6 +134,28 @@ func (m *Machine) count(o *op, n *node) {
 
 // buffered answers a buffered WRITE, once a write that fills its chunk flushed it.
 func (m *Machine) buffered(o *op, n *node, out *Output) {
+	if Behind > 0 && n.wb.hi%core.ChunkSize == 0 && n.wb.base < n.wb.hi {
+		b := n.busy
+		if b == nil || b == o {
+			if b == o {
+				n.busy = nil
+			}
+			b = m.newOp()
+			b.req.Opcode, b.req.NodeID = opBehind, o.req.NodeID
+			n.busy = b
+		}
+		if len(b.bufs) >= Behind {
+			n.full = append(n.full, o)
+			return
+		}
+		w := n.wb
+		n.wb = wbuf{}
+		m.chunks(b, ChunkCall{Off: w.base, Data: m.buffers().Bytes(w.buf)[w.base-w.at : w.hi-w.at], Granted: true}, out)
+		b.bufs = append(b.bufs, w)
+		o.step = writeLanded
+		m.landed(o, n, out)
+		return
+	}
 	if n.wb.hi%core.ChunkSize == 0 && m.lock(o, n) && !m.flush(o, n, out) {
 		o.step = writeFlush
 		return
