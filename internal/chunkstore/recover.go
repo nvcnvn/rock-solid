@@ -520,14 +520,28 @@ func recoveryAt(buf []byte, b uint16) int {
 }
 
 // recoveredHeld marks the last held entry of recovery e's write as its version's last: a recovery
-// write's entries carry no such mark, its recovered entry, logged after them, saying it is whole.
+// write's entries carry no such mark, its recovered entry, logged after them, saying it is whole. Those of a marked version
+// wait for no decision and are mapped.
 func (s *Store) recoveredHeld(e *disklog.Entry) {
+	s.mapRefill(e)
 	at := s.heldOf(PoolChunk{e.Pool, e.Chunk})
 	for j := len(at) - 1; j >= 0; j-- {
 		s.heldSteps++
 		if h := &s.held[at[j]].entry; h.Version == e.Version {
 			h.Last = true
 			return
+		}
+	}
+}
+
+// refillFailed drops what failed recovery write o of cs's chunk logged: it maps none of it, as replay maps none without the
+// recovered entry, so the disk still holds the version it had.
+func (s *Store) refillFailed(cs *chunkState, o *op) {
+	s.ix.dropCopies(cs.pool, cs.id)
+	for j := range o.items {
+		if it := &o.items[j]; it.state == itemDurable && !o.req.Gated {
+			s.unmappedLive(it, -1)
+			s.dropSlot(it)
 		}
 	}
 }

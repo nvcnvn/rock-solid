@@ -1960,7 +1960,7 @@ func (s *Store) mapResolved(ctx *core.Context, ci int32, out *Output) {
 		if o.left > 0 || o.req.Gated && o.err == nil && !o.committed && !o.dropped {
 			break
 		}
-		mapped := o.req.Gated && (o.err != nil || o.dropped || o.mapped)
+		mapped := o.req.Recover && o.err != nil || o.req.Gated && (o.err != nil || o.dropped || o.mapped)
 		if !mapped && o.err == nil && s.rec == nil {
 			s.remember(ctx, o)
 		}
@@ -1985,7 +1985,7 @@ func (s *Store) mapResolved(ctx *core.Context, ci int32, out *Output) {
 			}
 		}
 		if o.req.Recover && o.err != nil {
-			s.ix.dropCopies(cs.pool, cs.id)
+			s.refillFailed(cs, o)
 		}
 		r := Reply{ID: o.req.ID, Version: o.version, Err: o.err}
 		if o.err != nil && !o.holdsVersion() {

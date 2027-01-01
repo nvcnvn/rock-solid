@@ -156,8 +156,8 @@ func (s *Store) dropSlot(it *item) {
 	}
 }
 
-// mapUngated maps an item that was not gated, as mapHeld does if replay would hold it. A refill of a decided version, which replay
-// maps where it reads it, may end early for lack of room: a slot it emptied of what a held write had left waits as after a repair.
+// mapUngated maps an item that was not gated, as mapHeld does if replay would hold it. A slot any other, as a refill of a
+// decided version, emptied of what a held write had left waits as after a repair.
 func (s *Store) mapUngated(it *item) {
 	if s.gates(&it.entry) && !s.plant.memberUnnoted {
 		s.mapHeld(it)

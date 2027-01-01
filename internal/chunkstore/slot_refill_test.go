@@ -9,9 +9,9 @@ import (
 )
 
 // Chunk a holds 2.1 whole in a slot and 2.2 over its blocks from 200 on. Interval 3 drops 2.2 and lists a for 2.1. Refills of a and b arrive at once,
-// each of which would fit alone, and the disk fills up under a's: its first records, past block 200, are durable, and empty the slot. A replay maps 2.1
-// in the slot, drops 2.2 and then has those first records alone, so until the replay floor passes them no other chunk may take the slot.
-func TestASlotARefillCutShortEmptiedIsNotReused(t *testing.T) {
+// each of which would fit alone, and the disk fills up under a's: its first records, past block 200, are durable. The disk maps none of them, so the
+// slot keeps what it held of a, no other chunk takes it, and after a restart, which drops 2.2, a is 2.1 whole again.
+func TestARefillCutShortLeavesTheSlotItsChunk(t *testing.T) {
 	t.Parallel()
 	h := newHarnessOn(t, testConfig(), slotGeometry)
 	for _, i := range []string{invReads, invReplay, invAcked, invVersions, invNoSpace} {
@@ -43,8 +43,8 @@ func TestASlotARefillCutShortEmptiedIsNotReused(t *testing.T) {
 	refill(b, MakeVersion(2, 5), 0xbb)
 	id := refill(a, MakeVersion(2, 1), 0xaa)
 	h.settle()
-	if err := h.reply(id).Err; !errors.Is(err, disklog.ErrNoSpace) || h.s.Index().Live(slot) != 0 {
-		t.Fatalf("the refill of a ends with %v and leaves %d blocks in the slot, want it cut short with none left", err, h.s.Index().Live(slot))
+	if err := h.reply(id).Err; !errors.Is(err, disklog.ErrNoSpace) || h.s.Index().Live(slot) != cut {
+		t.Fatalf("the refill of a ends with %v and leaves %d blocks in the slot, want it cut short with %d left", err, h.s.Index().Live(slot), cut)
 	}
 	for v := uint32(1); v < 40; v++ {
 		id := h.memberWrite(chunk(5), 0, core.BlocksPerChunk, MakeVersion(3, v), 0xee)
@@ -58,8 +58,13 @@ func TestASlotARefillCutShortEmptiedIsNotReused(t *testing.T) {
 	if x, ok := h.s.Index().Lookup(testPool, a, last); !ok || x.Version != MakeVersion(2, 1) {
 		t.Fatalf("after the restart block %d of a is %+v, want 2.1's", last, x)
 	}
-	if got := h.block(a, last, 0)[0]; got != 0xaa {
-		t.Errorf("the disk maps 2.1 at block %d of a, which holds %x, not aa", last, got)
+	for _, b := range []uint16{0, cut, last} {
+		if got := h.block(a, b, 0)[0]; got != 0xaa {
+			t.Errorf("the disk maps 2.1 at block %d of a, which holds %x, not aa", b, got)
+		}
+	}
+	if ch, _ := h.s.Index().Chunk(testPool, a); ch.Version != MakeVersion(2, 1) || ch.Whole != ch.Version {
+		t.Errorf("after the restart the disk holds %+v of a, want 2.1 whole", ch)
 	}
 	h.checkSlots()
 }

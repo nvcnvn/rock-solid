@@ -351,7 +351,7 @@ func (s *Store) dropHeldAbove(e *disklog.Entry) {
 // entry replay applies raises it above versions still held. An entry replay applies over the index
 // takes the chunk back to that entry, so its version and those after it are to be mapped again: a recovery under the version of a write the index maps is one such.
 func (s *Store) readEntry(e *disklog.Entry) bool {
-	held := s.gates(e)
+	held := s.gates(e) || s.refilling(e)
 	if !heldKind(e.Kind) && e.Kind != disklog.EntryRecovered {
 		return false
 	}
@@ -394,14 +394,41 @@ func (s *Store) unindexedBy(d *disklog.Entry, its []item) []item {
 	return its
 }
 
+// refilling reports whether replay holds e back though its version is marked: the chunk is listed for that version or one
+// below, so e is of its refill, whole only with the recovered entry that ends it, or of a write the decision that listed the
+// chunk dropped, whose marker replay reads again. Mapped alone, a part of either leaves the disk no version whole.
+func (s *Store) refilling(e *disklog.Entry) bool {
+	if !heldKind(e.Kind) || s.plant.mapOnReplay {
+		return false
+	}
+	ch, ok := s.ix.Chunk(e.Pool, e.Chunk)
+	return ok && ch.Listed != 0 && e.Version >= ch.Listed
+}
+
+// mapRefill maps what replay holds of the refill of a marked version that recovered entry e ends.
+func (s *Store) mapRefill(e *disklog.Entry) {
+	if len(s.heldOf(PoolChunk{e.Pool, e.Chunk})) == 0 || !s.marked(e.Pool, e.Chunk, e.Version) {
+		return
+	}
+	s.releaseHeld(func(it item) bool {
+		if it.entry.Pool != e.Pool || it.entry.Chunk != e.Chunk || it.entry.Version != e.Version {
+			return false
+		}
+		s.mapItem(&it)
+		return true
+	})
+}
+
 func heldKind(k disklog.EntryKind) bool {
 	return k == disklog.EntryWrite || k == disklog.EntryPunch || k == disklog.EntrySlot || k == disklog.EntryWriter
 }
 
 // leaveUnmapped readies the index for the writes replay ends holding: a recovered entry made their chunk whole at
 // versions still among them, and a checkpoint of that before the next decision would have a later replay leave them
-// out. A chunk whole below all it holds is so in truth, by a recovery replay applied with its blocks, say.
+// out. A chunk whole below all it holds is so in truth, by a recovery replay applied with its blocks, say. What it holds of
+// a refill the log ends in goes: the next decision has the chunk refilled whole.
 func (s *Store) leaveUnmapped() {
+	s.releaseHeld(func(it item) bool { return s.refilling(&it.entry) && !s.gates(&it.entry) })
 	s.held, s.heldAt = s.unindexed(s.held), nil
 	for k := range s.held {
 		e := &s.held[k].entry
