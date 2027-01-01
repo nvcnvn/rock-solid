@@ -534,7 +534,7 @@ func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
 	var damaged, repeated uint64
 	for _, f := range r.found {
 		info := &r.segs[f.segment]
-		if info.state != segQuarantined && (info.state != segSuspect || info.foreign && !info.listed) {
+		if info.state != segQuarantined && (info.state != segSuspect || !info.damaged && !info.listed) {
 			if f.repeat && (repeated == 0 || f.lsn < repeated) {
 				repeated = f.lsn
 			}
@@ -577,6 +577,10 @@ func (r *Recovery) endReplay(ctx *core.Context, out *Output) {
 	r.durable = g - 1
 	if r.stopEarly && r.durable > 0 {
 		r.durable--
+	}
+	if lsn := r.doubtReopened(); lsn != 0 {
+		r.fail(ctx, &CorruptError{LSN: lsn}, out)
+		return
 	}
 	r.doubtLater()
 	if i := r.dropsUnread(); i >= 0 && !r.lostUnknown() {
@@ -803,8 +807,9 @@ func (r *Recovery) keptEnd(seg uint32) (next uint32, ok bool) {
 // segment header of this log. Only records of the segment's own newer than every slot write
 // make it a log segment, opened again once its slots were freed; a segment opened again whose
 // first round never became durable holds nothing, and its slots, freed, free it. A segment read
-// in full because its first block did not decode is not damaged: records found there lie in chunk
-// data, or are a round in flight that opened it again, and are erased as any past the end.
+// in full because its first block did not decode may be sound: records found there lie in chunk
+// data, or are a round in flight that opened it again, and are erased as any past the end, but for
+// those under what a damaged header left (doubtReopened).
 func (r *Recovery) markSlots() {
 	for s := range r.segs {
 		info := &r.segs[s]

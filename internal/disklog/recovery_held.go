@@ -650,7 +650,7 @@ func (r *Recovery) headerUnread(ctx *core.Context, slot int, err core.DiskError,
 			r.unreadErr = err
 		}
 	}
-	r.segs[s] = segInfo{state: segSuspect}
+	r.segs[s] = segInfo{state: segSuspect, damaged: true}
 	r.checkFirst(ctx, s, img[:core.BlockSize], out)
 	r.nextHeader(ctx, slot, out)
 }
