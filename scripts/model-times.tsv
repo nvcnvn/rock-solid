@@ -743,6 +743,8 @@ sessions/ci-unsure-restart.cfg	66
 sessions/neg-unsure-trusted.cfg	2
 sessions/neg-unsure-downgrade.cfg	3
 sessions/neg-unsure-key-left.cfg	1
+sessions/ci-late.cfg	237
+sessions/neg-grant-floor-unchecked.cfg	23
 connect/ci.cfg	2
 connect/neg-keeps-older.cfg	1
 connect/neg-no-wait.cfg	1
