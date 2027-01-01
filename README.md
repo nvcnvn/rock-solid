@@ -1,9 +1,13 @@
 # rock-solid
 
-**One folder that pods on every node can use, kept on your own drives. No NFS server to look after.**
+**Simple shared storage for small Kubernetes clusters. No NFS server.**
 
-rock-solid is shared storage for small Kubernetes clusters. Pods on different nodes mount the same volume (ReadWriteMany), and each
-file is kept on three machines. One binary, one Helm chart, Apache 2.0.
+Give it a spare drive on three machines and install one Helm chart. Pods on every node can then read and write the same files, and each
+file is kept three times, so one machine can fail.
+
+- **Nothing in the middle.** Each node talks straight to the machines that hold the data: no NFS server, no gateway.
+- **Nothing else to run.** One program does it all, with no database or object store beside it.
+- **Open source**, Apache 2.0.
 
 > **It is early. Use it on test clusters, with data you can lose.**
 
@@ -47,7 +51,7 @@ flowchart LR
     M1 & M2 --> A & B & C
 ```
 
-Each node that mounts a volume talks straight to the machines that hold the data. The [overview](docs/operator/concepts/overview.md)
+The [overview](docs/operator/concepts/overview.md)
 explains the parts, and the [design](docs/design/README.md) every decision.
 
 ## How it is tested

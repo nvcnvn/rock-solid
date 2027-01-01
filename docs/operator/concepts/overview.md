@@ -1,9 +1,8 @@
 # Overview
 
-rock-solid is distributed storage for small Kubernetes clusters, three to ten nodes. Today it gives pods
-ReadWriteMany filesystem volumes: many pods on many nodes mount one directory, each node talking straight
-to the storage nodes, with no NFS server in the path. It is one static Go binary, `rock-solid`, that runs
-every role, plus a Helm chart for the CSI driver.
+rock-solid is simple shared storage for small Kubernetes clusters, three to ten nodes, with no NFS server.
+Pods on many nodes mount one volume (ReadWriteMany), and each node talks straight to the machines that hold
+the data. One program, `rock-solid`, runs every role, and a Helm chart installs it.
 
 It is early: run it on test clusters with data you can lose. [Guarantees and limits](guarantees.md) says
 exactly what holds today.
