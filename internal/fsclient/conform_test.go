@@ -954,12 +954,32 @@ func cutSettled() *fileTrace {
 	return f
 }
 
+// reopenedUnheard is a session whose release of a file gets no answer, as the owner never hears it, and that opens the file
+// again: a drain begun before that open reaches the owner waits for both sessions.
+func reopenedUnheard() *fileTrace {
+	f, of, file := openedByTwo()
+	file(5, trace.FileSent, 100, 0)
+	file(5, trace.FileWrote, 100, 1)
+	of(0, trace.PurgeTxn, 1, 2<<32, 5)
+	of(9, trace.PurgeSize, 100, 1, 0)
+	file(5, trace.FileReleased, 0, 0)
+	file(5, trace.FileOpening, 0, 0)
+	of(0, trace.PurgeTxn, 2, 2<<32, 6)
+	of(9, trace.PurgeSize, 50, 1, 0)
+	of(9, trace.PurgeEntry, 50, 1, 0)
+	of(9, trace.PurgeDrain, 1, 2, 0)
+	of(9, trace.PurgeOpen, 5, 1, 1)
+	file(5, trace.FileOpened, 0, 0)
+	return f
+}
+
 func TestConformScriptedPurge(t *testing.T) {
 	truncScript(t, plants{}).write(t, "purge-scripted-truncates")
 	fencedCommit(false).write(t, "purge-scripted-late-commit")
 	foundUnheard(true, false).write(t, "purge-scripted-found-unheard")
 	foundUnheard(false, true).write(t, "purge-scripted-found-unheard-fenced")
 	cutSettled().write(t, "purge-scripted-cut-settled")
+	reopenedUnheard().write(t, "purge-scripted-reopened-unheard")
 	if os.Getenv("CONFORM_PLANTS") == "" {
 		return
 	}

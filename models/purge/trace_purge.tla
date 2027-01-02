@@ -91,6 +91,10 @@ Line(l) ==
     \/ /\ l.k = "opening"
        /\ IF linked[l.i] /\ Live(l.n) /\ opening[l.n][l.i] = "no" /\ ~Holds(l.n, l.i) THEN Open(l.n, l.i) /\ took' = "Open" ELSE Same /\ took' = "stutter"
        /\ UNCHANGED kept
+    \* A release may end with no answer and the file be opened again. Until that open reaches the owner, the registration
+    \* stands and a drain waits for the client: the spec's client never closed the file.
+    \/ /\ l.k = "opening" /\ <<l.n, l.i>> \in closing /\ l.n \in reg[l.i]
+       /\ Same /\ took' = "stutter" /\ closing' = closing \ {<<l.n, l.i>>} /\ UNCHANGED <<re, born, young, sent>>
     \* An open sent again, as its answer was lost, finds itself registered.
     \/ /\ l.k = "open" /\ ~grace
        /\ IF opening[l.n][l.i] = "sent" /\ l.ok = linked[l.i] THEN Register(l.n, l.i) /\ took' = "Register"
