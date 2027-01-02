@@ -47,6 +47,14 @@ func (m *Machine) look(n *node, f unsyncedFile) {
 
 // SyncDue is when SyncUnsynced is to be called next, 0 for not before the machine's next call.
 func (m *Machine) SyncDue() core.Tick {
+	due, held := m.unsyncedDue(), m.holdsEnd()
+	if due == 0 || held != 0 && held < due {
+		return held
+	}
+	return due
+}
+
+func (m *Machine) unsyncedDue() core.Tick {
 	if m.unsyncedGone == len(m.unsyncedFiles) || m.syncing >= syncsAtOnce {
 		return 0
 	}
@@ -55,10 +63,11 @@ func (m *Machine) SyncDue() core.Tick {
 
 // SyncUnsynced commits, as an fsync does but answering nobody, the files with writes uncommitted for
 // syncAfter, or syncRounds times that, so that other nodes see their size and mtime move. A file with
-// no such write is not in the list, so an idle one costs nothing.
+// no such write is not in the list, so an idle one costs nothing. And the answers a grant held for grantHold go on.
 func (m *Machine) SyncUnsynced(ctx *core.Context, out *Output) {
 	m.pool, m.tick = ctx.Pool, ctx.Now
-	for at := m.SyncDue(); at != 0 && at <= m.tick; at = m.SyncDue() {
+	m.letBehind(out)
+	for at := m.unsyncedDue(); at != 0 && at <= m.tick; at = m.unsyncedDue() {
 		f := m.unsyncedFiles[m.unsyncedGone]
 		if m.unsyncedGone++; 2*m.unsyncedGone >= len(m.unsyncedFiles) {
 			m.unsyncedFiles, m.unsyncedGone = slices.Delete(m.unsyncedFiles, 0, m.unsyncedGone), 0

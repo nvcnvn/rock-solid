@@ -149,6 +149,7 @@ func (m *Machine) dump(b []byte, name func(token uint64, k waitKind) string) []b
 	b = strconv.AppendInt(append(b, " lease-left "...), int64(m.left), 10)
 	b = strconv.AppendInt(append(b, " blocked "...), int64(len(m.blocked)), 10)
 	b = strconv.AppendInt(append(b, " parked "...), int64(len(m.parked)), 10)
+	b = strconv.AppendInt(append(b, " grant-behind "...), int64(len(m.grantBehind)), 10)
 	b = strconv.AppendInt(append(b, " behind "...), int64(len(m.behind)), 10)
 	b = append(b, '\n')
 	for _, o := range m.ops {

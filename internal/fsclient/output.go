@@ -25,13 +25,36 @@ type Read struct {
 	After core.Tick
 }
 
-// Drop asks that the kernel drop its attributes and pages of file Ino (AppendDrop), and DropDone for
-// Token once it has. The kernel waits there for each page a READ or WRITE in hand holds locked, so
-// the loop that answers those never writes it.
-type Drop struct{ Token, Ino uint64 }
+// Drop asks that the kernel drop its attributes and pages of file Ino (AppendDrop) and then ask for the attributes until it holds the
+// size answered (fuseproto.SizeTaken), and DropDone for Token after that. One with a Size asks for no attributes: the kernel drops
+// the pages, raises its size to Size by a store of the file's last byte, Last, and drops them again. The kernel waits there for each page a READ or WRITE in
+// hand holds locked, and for the answer, so the loop that gives those never does it. Gen is the generation of the inode's handle.
+type Drop struct {
+	Token, Ino uint64
+	Gen        uint32
+	Size       uint64
+	Last       byte
+}
 
-// AppendDrop appends d's notification, one FUSE frame.
+// AppendDrop appends the notification that drops the pages, one FUSE frame.
 func (d Drop) AppendDrop(dst []byte) []byte { return fuseproto.AppendInvalInode(dst, d.Ino, 0, 0) }
+
+// AppendRaise appends the notification that raises the kernel's size to d's, one FUSE frame.
+func (d Drop) AppendRaise(dst []byte) []byte {
+	return fuseproto.AppendStore(dst, d.Ino, d.Size-1, []byte{d.Last})
+}
+
+// DropEnd is how a Drop ended.
+type DropEnd byte
+
+const (
+	// DropSized is a kernel that holds the stored size.
+	DropSized DropEnd = iota
+	// DropUnsized is one that could not be asked, or took no answer: the size is to be raised by a Drop with a Size.
+	DropUnsized
+	// DropOld is one that keeps its size, as the holder is of a release that can do neither.
+	DropOld
+)
 
 // TxnSend is a Txn to send, which stays unchanged until TxnDone settles Token.
 type TxnSend struct {

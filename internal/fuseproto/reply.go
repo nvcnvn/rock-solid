@@ -63,6 +63,7 @@ const (
 const (
 	notifyInvalInode = 2
 	notifyInvalEntry = 3
+	notifyStore      = 4
 	notifyResend     = 7
 
 	attrSize     = 88
@@ -296,6 +297,16 @@ func AppendInvalInode(dst []byte, ino uint64, off, length int64) []byte {
 	dst = le.AppendUint64(dst, ino)
 	dst = le.AppendUint64(dst, uint64(off))
 	return le.AppendUint64(dst, uint64(length))
+}
+
+// AppendStore appends a notification storing data at off in the page cache of node ino, which raises the kernel's size of it to
+// the end of data. It waits for each page a request holds locked, in the writer.
+func AppendStore(dst []byte, ino, off uint64, data []byte) []byte {
+	dst = appendOutHeader(dst, 24+len(data), notifyStore, 0)
+	dst = le.AppendUint64(dst, ino)
+	dst = le.AppendUint64(dst, off)
+	dst = le.AppendUint64(dst, uint64(len(data)))
+	return append(dst, data...)
 }
 
 // AppendInvalEntry appends a notification dropping the kernel's cached entry name in directory
