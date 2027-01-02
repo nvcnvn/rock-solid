@@ -15,7 +15,7 @@ import (
 // inline when all of it fits in core.MaxInlineMsg bytes, or else the body's length inline and the
 // body in a pool buffer. A Txn's body is its entry encoding. An Answer's is its error's code, a
 // NotLeader's group, leader, node and term, FailedCheck+1 as a uvarint, Actual as a presence byte
-// (2 for none and Replayed, which carries none) and its bytes, and Updated as a count and 8 bytes each. A Read's is its start's bytes, its end as
+// (2 for none and Replayed, which carries none; 3 for none and Opened, whose bytes follow) and its bytes, and Updated as a count and 8 bytes each. A Read's is its start's bytes, its end as
 // a presence byte and its bytes, its limit as a uvarint and, for an open or release, Reg, Session
 // and Mount; a ReadAnswer's is its error's code and
 // a NotLeader's fields as an Answer's, then, with no error, More as a byte and its KVs as a count
@@ -152,8 +152,11 @@ func EncodeAnswer(pool core.BufPool, group uint64, a *Answer, msg *core.Msg) err
 	if code == codeNotLeader {
 		n += notLeaderLen
 	}
-	if r.Actual != nil {
+	switch {
+	case r.Actual != nil:
 		n += bytesLen(r.Actual)
+	case r.Opened != nil:
+		n += bytesLen(r.Opened)
 	}
 	dst, err := frameMsg(pool, group, KindAnswer, a.Token, n, msg)
 	if err != nil {
@@ -168,6 +171,8 @@ func EncodeAnswer(pool core.BufPool, group uint64, a *Answer, msg *core.Msg) err
 	switch {
 	case r.Actual != nil:
 		dst = appendBytes(append(dst, 1), r.Actual)
+	case r.Opened != nil:
+		dst = appendBytes(append(dst, 3), r.Opened)
 	case r.Replayed:
 		dst = append(dst, 2)
 	default:
@@ -207,15 +212,18 @@ func DecodeAnswer(pool core.BufPool, msg *core.Msg, a *Answer) error {
 	f := d.uvarint()
 	present := d.byte()
 	var actual []byte
-	if present == 1 {
+	if present == 1 || present == 3 {
 		actual = d.bytes()
 	}
 	count := d.uvarint()
-	if d.bad || f > MaxCtlTxnBytes || present > 2 || len(actual) > MaxValue || count*8 != uint64(len(d.b)) {
+	if d.bad || f > MaxCtlTxnBytes || present > 3 || len(actual) > MaxValue || count*8 != uint64(len(d.b)) {
 		return ErrMalformed
 	}
 	r := &a.Result
-	r.FailedCheck, r.Actual, r.Updated, r.Replayed = int(f)-1, nil, nil, present == 2
+	r.FailedCheck, r.Actual, r.Updated, r.Opened, r.Replayed = int(f)-1, nil, nil, nil, present == 2
+	if present == 3 {
+		r.Opened = append([]byte{}, actual...)
+	}
 	if present == 1 {
 		r.Actual = bytes.Clone(actual)
 		if r.Actual == nil {
@@ -765,18 +773,6 @@ type readPlants struct {
 // ServerHeld is a new Server's Held.
 const ServerHeld = 1024
 
-// wait is a Txn proposed: its group, the loop and token it came under, the inode it makes an
-// orphan, if any, and the first it puts a purge entry of, if any.
-type wait struct {
-	group    uint64
-	peer     core.NodeID
-	token    uint64
-	orphan   inodeAt
-	orphaned bool
-	purge    inodeAt
-	purges   bool
-}
-
 // NewServer makes a server.
 func NewServer() *Server {
 	return &Server{Held: ServerHeld, Lease: SessionLease, Recall: RecallTimeout, waits: map[uint64]wait{}, held: map[uint64]int{}, reg: newRegistry(),
@@ -807,7 +803,7 @@ func (sv *Server) Serve(ctx *core.Context, ev *core.Event, s *Shard, out *Output
 		sv.next++
 		local := ServerToken | sv.next
 		if err = s.submit(ctx, &sv.t, local, out); err == nil {
-			sv.waits[local] = sv.wait(group, ev.Peer, token)
+			sv.waits[local] = sv.wait(group, s, ev.Peer, token)
 		}
 	}
 	return sv.refuse(ctx, ev, group, token, ok, err, acts)
@@ -835,7 +831,7 @@ func (sv *Server) ServeRound(ctx *core.Context, ev *core.Event, a *RoundShard, a
 		}
 		sv.next++
 		local := ServerToken | sv.next
-		sv.waits[local] = sv.wait(group, ev.Peer, token)
+		sv.waits[local] = sv.wait(group, a.Shard(), ev.Peer, token)
 		sv.held[group]++
 		if a.Shard() != nil {
 			acts = sv.free(ctx, a.Shard(), acts, func(t *Txn, token uint64) error { return a.gather(ctx, t, token) })
@@ -951,17 +947,10 @@ func (sv *Server) Reply(ctx *core.Context, answers []Answer, acts []core.Action)
 			sv.hint(w.purge)
 		}
 		sv.a = answers[i]
-		sv.a.Token = w.token
+		sv.a.Token, sv.a.Result.Opened = w.token, sv.opens(ctx, &w, &answers[i])
 		acts = sv.answer(ctx, w.group, w.peer, acts)
 	}
 	return acts
-}
-
-// wait is the wait of sv.t, sent to group under token from peer.
-func (sv *Server) wait(group uint64, peer core.NodeID, token uint64) wait {
-	at, ok := puts(group, &sv.t, SlotOrphan)
-	purge, purges := puts(group, &sv.t, SlotPurge)
-	return wait{group, peer, token, at, ok, purge, purges}
 }
 
 // release forgets the Txn proposed under token, if it waits, and returns its wait.

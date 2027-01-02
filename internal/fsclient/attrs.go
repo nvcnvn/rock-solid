@@ -31,6 +31,7 @@ func (m *Machine) opening(o *op, ino uint64, out *Output) {
 	m.asks(o, ino)
 	m.fetch(o, ino, false, out)
 	m.reg(meta.RegOpen, o.session, out)
+	o.registers = ino
 }
 
 // reg makes the Read just sent an open or a release of the file by this mount under session.
@@ -581,6 +582,7 @@ func (m *Machine) handOut(o *op, n *node, ino uint64, create bool, out *Output) 
 	if n.sess != m.cfg.Session {
 		n.sess, n.opens = m.cfg.Session, 0
 	}
+	o.registers = 0
 	var flags uint32
 	same := n.opened == n.attr && n.openedAs == n.reported
 	if same && (n.emptied || m.plant.keepsAtAnswer) && !create || m.plant.keepsAlways {

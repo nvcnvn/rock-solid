@@ -194,6 +194,10 @@ type regPlants struct {
 	// anyInc takes an open, a release or a word of a mount's start that another followed for the
 	// newer one's (neg-close-late).
 	anyInc bool
+	// createUnlinked says a CREATE's open is registered though the file has no link
+	// (neg-create-open-unlinked), createReplayed registers it again for a copy that the replay record answers
+	// (neg-create-open-copy), and createUnchecked for a sender fenced since (neg-create-open-late).
+	createUnlinked, createReplayed, createUnchecked bool
 }
 
 func newRegistry() registry {
@@ -555,6 +559,36 @@ func (g *registry) register(group uint64, rd *Read, kvs []KV, o *ownership) erro
 		}
 	}
 	return nil
+}
+
+// opens registers the open that the Txn of w asks for, once a, its answer, says it made the file, by the
+// rules of an open's Read, and returns the attributes that Read would be answered with, or nil where the
+// mount must send one: this replica may not answer it now, the file was unlinked since, or given extended
+// attributes, which the Read brings too.
+func (sv *Server) opens(ctx *core.Context, w *wait, a *Answer) []byte {
+	g, o := &sv.reg, w.from.Opens
+	if w.shard == nil || a.Err != nil || a.Result.FailedCheck >= 0 || a.Result.Replayed && !g.plant.createReplayed || !sv.serves(ctx, w.shard) {
+		return nil
+	}
+	start, _ := AppendKey(nil, &Key{Space: SpaceFS, Volume: o.Volume, Inode: o.Inode, Tag: InodeAttr})
+	end, _ := AppendKey(nil, &Key{Space: SpaceFS, Volume: o.Volume, Inode: o.Inode, Tag: InodeTarget})
+	if w.shard.Scan(start, end, 2, &sv.scan) != nil || len(sv.scan.KVs) != 1 || !bytes.Equal(sv.scan.KVs[0].Key, start) {
+		return nil
+	}
+	at := inodeAt{w.group, o.Volume, o.Inode}
+	key := openKey{at, opener{w.from.Session, o.Mount}}
+	rd := Read{Start: start, Reg: RegOpen, Session: w.from.Session, Mount: o.Mount, Inc: w.from.Inc}
+	g.trace.note(o.Inode, trace.PurgeAsks, w.from.Session, uint64(o.Mount), 0)
+	err := g.register(w.group, &rd, sv.scan.KVs, g.own(w.shard))
+	_, there := g.index[key]
+	if err == ErrFenced && g.plant.createUnchecked && !there {
+		g.insert(openRow{openKey: key})
+		there = true
+	}
+	if !there && !g.plant.createUnlinked {
+		return nil
+	}
+	return sv.scan.KVs[0].Value
 }
 
 // puts returns the inode of the first slot list entry of tag that t puts, if any.

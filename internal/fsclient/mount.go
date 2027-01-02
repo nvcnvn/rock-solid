@@ -756,6 +756,9 @@ func (g *Mount) txn(ctx *core.Context, s TxnSend) {
 		return
 	}
 	s.Txn.From = meta.Sender{Mount: true, Session: g.session, Inc: g.start(g.session), Floor: g.txnFloor()}
+	if s.Opens != 0 && s.Session == g.session {
+		s.Txn.From.Opens = meta.Opens{Mount: g.cfg.Mount, Volume: g.cfg.Volume, Inode: s.Opens}
+	}
 	g.routed(ctx, func(o *meta.RouterOutput) {
 		tok, err := g.mc.Txn(ctx, s.Txn, o)
 		if err != nil {

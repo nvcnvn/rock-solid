@@ -21,7 +21,14 @@ func (m *Machine) sendTxn(o *op, out *Output) {
 			o.fs.Txn.Ops[0].Final = o.req.Flags&oExcl != 0 || o.copied
 		}
 	}
-	out.Txns = append(out.Txns, TxnSend{Token: m.token(o, 0, waitTxn), Txn: &o.fs.Txn})
+	s := TxnSend{Token: m.token(o, 0, waitTxn), Txn: &o.fs.Txn}
+	if o.req.Opcode == fuseproto.OpCreate && !o.trunc && !m.plant.noRegister {
+		// The owner registers the open with the Txn (purge_create): the CREATE holds the file from here on, so that no
+		// other open or close of it here comes between, and a re-registration finds it in flight.
+		s.Opens, s.Session = o.child, o.session
+		o.registers, o.fetch = o.child, m.seq
+	}
+	out.Txns = append(out.Txns, s)
 }
 
 // TxnDone settles TxnSend token with its Result or error.
@@ -81,6 +88,16 @@ func (m *Machine) TxnDone(ctx *core.Context, token uint64, r *meta.Result, err e
 	o.earlier = r.Replayed && o.rebuilt > 0 && !(o.stamps() && meta.Stamped(r, o.rebuilt))
 	if r.FailedCheck >= 0 {
 		m.refused(o)
+		o.registers = 0
+	}
+	if o.brought = r.Opened != nil; o.brought {
+		v := r.Opened
+		if m.plant.createOwnAttrs {
+			v = meta.AppendAttr(nil, &o.attr)
+		}
+		start := len(o.vbuf)
+		o.vbuf = append(o.vbuf, v...)
+		o.got[0], o.scan = got{o.vbuf[start:len(o.vbuf):len(o.vbuf)], true}, o.scan[:0]
 	}
 	// A resent request's replayed failure indexes the Txn of a first send that may have been
 	// another process's, which this one, rebuilt from what it read, need not match. That send
@@ -142,7 +159,11 @@ func (m *Machine) TxnDone(ctx *core.Context, token uint64, r *meta.Result, err e
 		return
 	}
 	if r.Replayed && made(o) && len(r.Updated) > 0 {
-		o.child, o.fresh = r.Updated[len(r.Updated)-1], false
+		if child := r.Updated[len(r.Updated)-1]; child != o.child {
+			m.leaveMade(o, out)
+			o.child, o.registers = child, 0
+		}
+		o.fresh = false
 		m.readLeft(o, o.child, out)
 		return
 	}

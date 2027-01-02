@@ -37,6 +37,8 @@ const (
 	PurgeGraceEnds
 	// PurgeOpen: session mount registered, an open answered, registered 0 for a file with no link.
 	PurgeOpen
+	// PurgeAsks: session mount 0, a create applied whose Txn asks for the create's open.
+	PurgeAsks
 	// PurgeReopen: session mount 0, an open registered again.
 	PurgeReopen
 	// PurgeReclaimed: session term counted, the end of a session's re-registration.

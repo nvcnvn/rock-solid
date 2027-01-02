@@ -97,6 +97,19 @@ func TestConformPurgeRegistry(t *testing.T) {
 	})
 }
 
+// The registry's run where a create's Txn registers the open of the file it makes.
+func TestConformPurgeCreates(t *testing.T) {
+	seeds.Run(t, 1, 2, func(seed uint64) {
+		r := newOpenRun(t, seed, regPlants{}, slewedClocks)
+		r.carries = true
+		r.trace()
+		if err := r.run(); err != nil {
+			t.Fatalf("seed %d: %v", seed, err)
+		}
+		r.conform.write(t, fmt.Sprintf("purge-creates-%d", seed))
+	})
+}
+
 // The purge run: writes, truncates and unlinks, a purger whose leader fails over and whose punches land
 // late, and chunk stores that restart.
 func TestConformPurgeRun(t *testing.T) {

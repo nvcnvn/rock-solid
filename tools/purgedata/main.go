@@ -819,6 +819,8 @@ func (m *module) step(n int, r *trace.Record) error {
 		m.began()
 	case trace.PurgeOpen:
 		m.line("open", "n |-> %q, i |-> %d, ok |-> %s", by, i, boolTLA(c != 0))
+	case trace.PurgeAsks:
+		m.line("opening", "n |-> %q, i |-> %d", by, i)
 	case trace.PurgeReopen:
 		m.line("reopen", "n |-> %q, i |-> %d", by, i)
 	case trace.PurgeReclaimed:

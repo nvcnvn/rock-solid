@@ -37,6 +37,8 @@ func (d Drop) AppendDrop(dst []byte) []byte { return fuseproto.AppendInvalInode(
 type TxnSend struct {
 	Token uint64
 	Txn   *meta.Txn
+	// Opens is the file a CREATE's Txn makes and opens, or 0, and Session the one it opens it under.
+	Opens, Session uint64
 }
 
 // Output is what one call into the machine emits; the driver makes its calls in order.
