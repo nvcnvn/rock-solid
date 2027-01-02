@@ -18,3 +18,4 @@ voters/pathcost-swap-crash	19	11
 purge/pathcost-append	7	2
 purge/pathcost-extend	2	1
 purge/pathcost-gap	8	2
+appendpage/pathcost-grant	8	1
