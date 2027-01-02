@@ -447,6 +447,12 @@ func (k *Kube) Hosts() []string {
 	return out
 }
 
+// AdminURL is the URL of path, which starts with a slash, at the admin address addr, host:port: an IPv6 address's interface is
+// escaped as a URL writes it.
+func AdminURL(addr, path string) string {
+	return "http://" + strings.Replace(addr, "%", "%25", 1) + path
+}
+
 // splitPort splits host:port, [v6]:port included.
 func splitPort(a string) (host, port string, ok bool) {
 	i := strings.LastIndexByte(a, ':')

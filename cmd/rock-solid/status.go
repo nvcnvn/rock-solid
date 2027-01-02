@@ -315,7 +315,7 @@ const maxAnswer = 64 << 20
 func (c *collector) read(addr, loop string) ops.Read {
 	r := ops.Read{Addr: addr}
 	cl := http.Client{Timeout: c.timeout}
-	resp, err := cl.Get("http://" + addr + "/facts")
+	resp, err := cl.Get(ops.AdminURL(addr, "/facts"))
 	if err == nil {
 		var b []byte
 		b, err = io.ReadAll(io.LimitReader(resp.Body, maxAnswer))

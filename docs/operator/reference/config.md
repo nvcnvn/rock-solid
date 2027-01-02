@@ -22,6 +22,13 @@ The ones you set:
 | `exporter.nodes` | (external) admin addresses the exporter starts reading from |
 | `tolerations` | For voters and storage nodes on tainted nodes |
 
+## Addresses
+
+Every setting that takes an address takes IPv4 (`10.0.0.1:7000`) or IPv6 in brackets (`[fd00::1]:7000`). An IPv6
+link-local address needs its network interface, as in `[fe80::1%eth0]:7000`, and works only if every node and
+Kubernetes node calls its interface on that link by the same name, since all of them read the same address. Where
+the names differ, use other addresses.
+
 ## Pool settings
 
 Set with `rock-solid pool <id> -ctl $CTL [settings]`, which creates the pool or changes the settings

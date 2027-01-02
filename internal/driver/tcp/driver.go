@@ -4,8 +4,10 @@ import (
 	"cmp"
 	"errors"
 	"fmt"
+	"net"
 	"net/netip"
 	"slices"
+	"strconv"
 
 	"golang.org/x/sys/unix"
 
@@ -231,7 +233,14 @@ func addrOf(sa unix.Sockaddr) netip.Addr {
 	case *unix.SockaddrInet4:
 		return netip.AddrFrom4(a.Addr)
 	case *unix.SockaddrInet6:
-		return netip.AddrFrom16(a.Addr).Unmap()
+		from := netip.AddrFrom16(a.Addr).Unmap()
+		if a.ZoneId == 0 {
+			return from
+		}
+		if i, err := net.InterfaceByIndex(int(a.ZoneId)); err == nil {
+			return from.WithZone(i.Name)
+		}
+		return from.WithZone(strconv.FormatUint(uint64(a.ZoneId), 10))
 	}
 	return netip.Addr{}
 }

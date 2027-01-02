@@ -222,7 +222,7 @@ var errGone = errors.New("not found")
 // fetch is at most the last n bytes of addr's answer to GET path within ctx, asked for by a range
 // request, and whether they start past the answer's start; an answer past n bytes is an error.
 func fetch(ctx context.Context, addr, path string, n int64) ([]byte, bool, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+addr+path, nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, ops.AdminURL(addr, path), nil)
 	if err != nil {
 		return nil, false, err
 	}

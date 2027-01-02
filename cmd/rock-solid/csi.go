@@ -279,7 +279,7 @@ func (c *csiCluster) Available(ctx context.Context, pool core.PoolID) (uint64, e
 }
 
 func readFacts(ctx context.Context, addr string) (*ops.Facts, error) {
-	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "http://"+addr+"/facts", nil)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, ops.AdminURL(addr, "/facts"), nil)
 	if err != nil {
 		return nil, err
 	}

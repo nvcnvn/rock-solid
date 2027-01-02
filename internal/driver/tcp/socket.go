@@ -1,23 +1,54 @@
 package tcp
 
 import (
+	"fmt"
+	"net"
 	"net/netip"
+	"strconv"
 	"syscall"
 
 	"golang.org/x/sys/unix"
 )
 
-func sockaddr(ap netip.AddrPort) (int, unix.Sockaddr) {
-	if ap.Addr().Is4() {
-		return unix.AF_INET, &unix.SockaddrInet4{Port: int(ap.Port()), Addr: ap.Addr().As4()}
+func sockaddr(ap netip.AddrPort) (int, unix.Sockaddr, error) {
+	a := ap.Addr()
+	if a.Is4() {
+		return unix.AF_INET, &unix.SockaddrInet4{Port: int(ap.Port()), Addr: a.As4()}, nil
 	}
-	return unix.AF_INET6, &unix.SockaddrInet6{Port: int(ap.Port()), Addr: ap.Addr().As16()}
+	sa := &unix.SockaddrInet6{Port: int(ap.Port()), Addr: a.As16()}
+	switch zone := a.Zone(); {
+	case zone != "":
+		i, err := net.InterfaceByName(zone)
+		if err == nil {
+			sa.ZoneId = uint32(i.Index)
+			break
+		}
+		n, bad := strconv.ParseUint(zone, 10, 32)
+		if bad != nil || n == 0 {
+			return 0, nil, fmt.Errorf("interface %q: %w", zone, err)
+		}
+		sa.ZoneId = uint32(n)
+	case a.IsLinkLocalUnicast():
+		return 0, nil, fmt.Errorf("a link-local address needs its interface, as in %v%%eth0", a)
+	}
+	return unix.AF_INET6, sa, nil
 }
 
 // ListenTCP opens a non-blocking listening socket on ap, port 0 for any, whose connections have
 // keepalives and a user timeout, and returns it and its port.
 func ListenTCP(ap netip.AddrPort) (int, int, error) {
-	family, sa := sockaddr(ap)
+	fd, port, err := listenTCP(ap)
+	if err != nil {
+		return -1, 0, fmt.Errorf("listen on %v: %w", ap, err)
+	}
+	return fd, port, nil
+}
+
+func listenTCP(ap netip.AddrPort) (int, int, error) {
+	family, sa, err := sockaddr(ap)
+	if err != nil {
+		return -1, 0, err
+	}
 	fd, err := socket(family)
 	if err != nil {
 		return -1, 0, err
@@ -55,7 +86,18 @@ func ListenTCP(ap netip.AddrPort) (int, int, error) {
 // DialTCP opens a non-blocking stream to ap with TCP_NODELAY, keepalives and a user timeout, connected or connecting: a failed
 // connect shows as an error on the connection's first read or write.
 func DialTCP(ap netip.AddrPort) (int, error) {
-	family, sa := sockaddr(ap)
+	fd, err := dialTCP(ap)
+	if err != nil {
+		return -1, fmt.Errorf("dial %v: %w", ap, err)
+	}
+	return fd, nil
+}
+
+func dialTCP(ap netip.AddrPort) (int, error) {
+	family, sa, err := sockaddr(ap)
+	if err != nil {
+		return -1, err
+	}
 	fd, err := socket(family)
 	if err != nil {
 		return -1, err

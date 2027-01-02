@@ -268,7 +268,7 @@ func (c *collector) nodeFiles(addr string, n *ops.BundleNode, from time.Time) ([
 // get is the body and header of GET path from a node's admin port.
 func (c *collector) get(addr, path string) ([]byte, http.Header, error) {
 	cl := http.Client{Timeout: max(c.timeout, 30*time.Second)}
-	resp, err := cl.Get("http://" + addr + path)
+	resp, err := cl.Get(ops.AdminURL(addr, path))
 	if err != nil {
 		return nil, nil, err
 	}
