@@ -47,6 +47,96 @@ func (m *Mount) Drop(frame []byte, done func()) error {
 	return nil
 }
 
+// Size is the size the kernel holds of node ino, 0 if it holds no node.
+func (m *Mount) Size(ino uint64) uint64 {
+	if in := m.inodes[ino]; in != nil {
+		return in.size
+	}
+	return 0
+}
+
+// sizeWait is how long a grant's requests for the attributes go on (sizeWait in internal/frontend/fuse).
+const sizeWait = core.Tick(10_000_000)
+
+// Grant is a Drop after which its thread asks for the node's attributes, as a statx with AT_STATX_FORCE_SYNC does, until the
+// kernel's size is the one answered. done tells whether it came to be.
+func (m *Mount) Grant(frame []byte, done func(sized bool)) error {
+	return m.Drop(frame, func() {
+		_, body, _ := fuseproto.DecodeReply(frame)
+		ino, _, _, _ := fuseproto.DecodeInvalInode(body)
+		if in := m.inodes[ino]; in != nil {
+			m.ask(in, m.now()+sizeWait, &fuseproto.SizeTaken{}, done)
+			return
+		}
+		done(false)
+	})
+}
+
+func (m *Mount) ask(in *inode, until core.Tick, taken *fuseproto.SizeTaken, done func(sized bool)) {
+	p, before, version := &Process{m: m}, in.size, m.attrVersion
+	m.send(&fuseproto.Request{Opcode: fuseproto.OpGetattr, NodeID: in.id}, func(errno int32, body []byte) error {
+		if errno != 0 {
+			done(false)
+			return nil
+		}
+		valid, nsec, a, err := fuseproto.DecodeAttrOut(body)
+		if err != nil {
+			return err
+		}
+		then := func() {
+			switch {
+			case taken.Answered(before, a.Size, in.size) || m.AskOnce:
+				done(true)
+			case m.now() >= until:
+				done(false)
+			default:
+				m.ask(in, until, taken, done)
+			}
+		}
+		if p.storeAttributes(in, &a, m.expiry(valid, nsec), version) {
+			m.dropLate(in, then)
+			return nil
+		}
+		then()
+		return nil
+	})
+}
+
+// Raise is a store notification of one byte by a thread of its own: it raises the size to the byte's end and puts the byte in the page, if
+// the kernel holds that, once it is unlocked (fuse_notify_store, dev.c). done then runs.
+func (m *Mount) Raise(frame []byte, done func()) error {
+	_, body, err := fuseproto.DecodeReply(frame)
+	if err != nil {
+		return err
+	}
+	ino, off, data, err := fuseproto.DecodeStore(body)
+	if err != nil || len(data) != 1 {
+		return errors.Join(errUnhandled, err)
+	}
+	in := m.inodes[ino]
+	if in == nil {
+		done()
+		return nil
+	}
+	if in.size < off+1 {
+		m.attrVersion++
+		in.attrVersion, in.size = m.attrVersion, off+1
+	}
+	var put func()
+	put = func() {
+		if i := int(off / PageSize); i < len(in.pages) && in.pages[i] != nil {
+			if in.pages[i].locked {
+				m.block(put)
+				return
+			}
+			in.pages[i].data[off%PageSize] = data[0]
+		}
+		done()
+	}
+	put()
+	return nil
+}
+
 // lateDrop is a page drop a thread has yet to make, from until on, and go on.
 type lateDrop struct {
 	until core.Tick

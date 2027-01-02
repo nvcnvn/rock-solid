@@ -24,7 +24,7 @@ type simMount struct {
 	kern   *sim.Mount
 	frames [][]byte
 	// dropped are the page drops that ended, for the pass at wbDropTimer.
-	dropped []uint64
+	dropped []func(*core.Context)
 	// mounted is set once the mount is attached to its kernel.
 	mounted bool
 	wbBye
@@ -158,8 +158,8 @@ func (m *simMount) OnEvent(ctx *core.Context, ev *core.Event, acts []core.Action
 	if ev.Kind == core.EvTimer && ev.Timer == wbDropTimer {
 		ended := m.dropped
 		m.dropped = nil
-		for _, token := range ended {
-			m.g.DropDone(c, token, &m.out)
+		for _, end := range ended {
+			end(c)
 		}
 	} else {
 		m.g.OnEvent(c, ev, &m.out)
@@ -201,7 +201,10 @@ func (m *simMount) drain() {
 func (m *simMount) flush(c *core.Context, acts []core.Action) []core.Action {
 	m.g.Flush(c, &m.out, func(fsclient.Opener) *fsclient.Creds { return &fsclient.Creds{Call: fsclient.CallTruncate} }, m.write, m.reply)
 	for _, dr := range m.out.Drops {
-		if err := m.kern.Drop(dr.AppendDrop(nil), func() { m.dropped = append(m.dropped, dr.Token) }); err != nil {
+		end := func(bool) {
+			m.dropped = append(m.dropped, func(c *core.Context) { m.g.DropDone(c, dr.Token, fsclient.DropSized, &m.out) })
+		}
+		if err := m.kern.Grant(dr.AppendDrop(nil), end); err != nil {
 			m.tb.Fatal(err)
 		}
 	}

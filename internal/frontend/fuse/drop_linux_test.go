@@ -1,6 +1,7 @@
 package fuse
 
 import (
+	"bytes"
 	"encoding/binary"
 	"os"
 	"os/exec"
@@ -30,6 +31,13 @@ type oneFile struct {
 	// drops answers an OPEN without keep_cache, and seen counts the OPENs and the FLUSHes and RELEASEs of a handle.
 	drops                    atomic.Bool
 	opens, flushes, releases atomic.Uint64
+	// size is the file's, and holdAttr keeps the GETATTRs of it unanswered, on held; wrote takes each WRITE's data.
+	size     atomic.Uint64
+	holdAttr atomic.Bool
+	// discards has the kernel discard the answer to each GETATTR.
+	discards atomic.Bool
+	attrs    atomic.Uint64
+	wrote    chan []byte
 }
 
 func newOneFile(t *testing.T) *oneFile {
@@ -38,7 +46,8 @@ func newOneFile(t *testing.T) *oneFile {
 	if err != nil {
 		t.Fatal(err)
 	}
-	f := &oneFile{dir: dir, dev: dev, held: make(chan uint64, 16)}
+	f := &oneFile{dir: dir, dev: dev, held: make(chan uint64, 16), wrote: make(chan []byte, 16)}
+	f.size.Store(4096)
 	go f.serve()
 	t.Cleanup(func() {
 		if err := unix.Unmount(dir, unix.MNT_DETACH); err != nil {
@@ -67,7 +76,7 @@ func (f *oneFile) serve() {
 		}
 		var r fuseproto.Request
 		_ = fuseproto.Decode(buf[:n], &r)
-		a := fuseproto.Attr{Ino: 2, Mode: unix.S_IFREG | 0o644, Nlink: 1, Size: 4096, Mtime: f.v.Load()}
+		a := fuseproto.Attr{Ino: 2, Mode: unix.S_IFREG | 0o644, Nlink: 1, Size: f.size.Load(), Mtime: f.v.Load()}
 		reply := fuseproto.AppendError(nil, binary.LittleEndian.Uint64(buf[8:]), fuseproto.ENOSYS)
 		switch r.Opcode {
 		case fuseproto.OpInit:
@@ -81,6 +90,11 @@ func (f *oneFile) serve() {
 		case fuseproto.OpGetattr:
 			if r.NodeID == 1 {
 				a = fuseproto.Attr{Ino: 1, Mode: unix.S_IFDIR | 0o755, Nlink: 2}
+			} else if f.attrs.Add(1); f.holdAttr.Load() {
+				f.held <- r.Unique
+				continue
+			} else if f.discards.Load() {
+				_ = f.dev.Write(fuseproto.AppendInvalInode(nil, 2, -1, 0))
 			}
 			reply = fuseproto.AppendAttr(nil, r.Unique, 3600, 0, &a)
 		case fuseproto.OpOpen:
@@ -96,6 +110,13 @@ func (f *oneFile) serve() {
 		case fuseproto.OpRelease:
 			f.releases.Add(1)
 			reply = fuseproto.AppendEmpty(nil, r.Unique)
+		case fuseproto.OpOpendir:
+			reply = fuseproto.AppendOpen(nil, r.Unique, fuseproto.Open{Fh: 2})
+		case fuseproto.OpReleasedir:
+			reply = fuseproto.AppendEmpty(nil, r.Unique)
+		case fuseproto.OpWrite:
+			f.wrote <- bytes.Clone(r.Data)
+			reply = fuseproto.AppendWrite(nil, r.Unique, r.Size)
 		case fuseproto.OpRead:
 			f.reads.Add(1)
 			if f.hold.Load() {
@@ -170,8 +191,8 @@ func TestAKernelPageDropLeavesNoOldBytesToReadersAtOnce(t *testing.T) {
 	}
 }
 
-// heldAt is the socket of a new holder that holds dev under "k".
-func heldAt(t *testing.T, dev Device) string {
+// heldAt is the socket of a new holder that holds dev under key, the mount's path.
+func heldAt(t *testing.T, dev Device, key string) string {
 	sock := filepath.Join(t.TempDir(), "holder.sock")
 	l, err := Listen(sock)
 	if err != nil {
@@ -179,7 +200,7 @@ func heldAt(t *testing.T, dev Device) string {
 	}
 	t.Cleanup(func() { _ = l.Close() })
 	go func() { _ = NewHolder().Serve(l) }()
-	if err := Hold(sock, "k", []int{dev.Fd}); err != nil {
+	if err := Hold(sock, key, []int{dev.Fd}); err != nil {
 		t.Fatal(err)
 	}
 	return sock
@@ -198,12 +219,12 @@ func TestDropperProcess(t *testing.T) {
 	if os.Getenv("RS_DROPPER") == "" {
 		return
 	}
-	d := NewDropper(os.Getenv("RS_DROPPER"), "k")
+	d := NewDropper(os.Getenv("RS_DROPPER"), os.Getenv("RS_KEY"))
 	d.Held.Store(os.Getenv("RS_HELD") != "")
 	if err := d.Attach(Device{Fd: 3}); err != nil {
 		t.Fatal(err)
 	}
-	d.Drop(fsclient.Drop{Ino: 2}, func(error) {}, func() { _, _ = os.Stdout.WriteString("done") })
+	d.Drop(fsclient.Drop{Ino: 2}, func(error) {}, func(fsclient.DropEnd) { _, _ = os.Stdout.WriteString("done") })
 	if _, err := os.Stdout.WriteString("r"); err != nil {
 		t.Fatal(err)
 	}
@@ -217,14 +238,14 @@ func TestADaemonKilledDuringADropExits(t *testing.T) {
 	for _, held := range []bool{true, false} {
 		f := newOneFile(t)
 		fd := f.open(t)
-		sock := heldAt(t, f.dev)
+		sock := heldAt(t, f.dev, f.dir)
 		f.hold.Store(true)
 		read := make(chan uint64, 1)
 		go func() { read <- readV(fd) }()
 		unique := <-f.held
 
 		c := exec.Command("/proc/self/exe", "-test.run=^TestDropperProcess$")
-		c.Env = append(os.Environ(), "RS_DROPPER="+sock)
+		c.Env = append(os.Environ(), "RS_DROPPER="+sock, "RS_KEY="+f.dir)
 		if held {
 			c.Env = append(c.Env, "RS_HELD=1")
 		}
@@ -272,11 +293,11 @@ func TestADaemonKilledDuringADropExits(t *testing.T) {
 func TestADropIsMadeWithTheHolderAndWithout(t *testing.T) {
 	f := newOneFile(t)
 	fd := f.open(t)
-	sock := heldAt(t, f.dev)
+	sock := heldAt(t, f.dev, f.dir)
 	for name, c := range map[string]struct {
 		sock, key string
 		held      bool
-	}{"holder": {sock, "k", true}, "unknown key": {sock, "other", true}, "no socket": {sock + "x", "k", true}, "not held": {"", "k", false}} {
+	}{"holder": {sock, f.dir, true}, "unknown key": {sock, "other", true}, "no socket": {sock + "x", f.dir, true}, "not held": {"", f.dir, false}} {
 		d := dropperOf(t, f.dev, c.sock, c.key)
 		d.Held.Store(c.held)
 		_ = readV(fd)
@@ -285,9 +306,9 @@ func TestADropIsMadeWithTheHolderAndWithout(t *testing.T) {
 			t.Fatalf("%s: a read of a cached page asked the daemon", name)
 		}
 		done := make(chan struct{})
-		d.Drop(fsclient.Drop{Ino: 2}, func(err error) { t.Errorf("%s: %v", name, err) }, func() { close(done) })
+		d.Drop(fsclient.Drop{Ino: 2}, func(err error) { t.Errorf("%s: %v", name, err) }, func(fsclient.DropEnd) { close(done) })
 		<-done
-		if c.held && c.key == "k" && c.sock == sock && len(d.idle) != 1 {
+		if c.held && c.key == f.dir && c.sock == sock && len(d.idle) != 1 {
 			t.Errorf("%s: the holder did not make the drop", name)
 		}
 		if _ = readV(fd); f.reads.Load() == before {

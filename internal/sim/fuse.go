@@ -101,6 +101,8 @@ type Mount struct {
 	lag  *core.Rand
 	// NoGap is a kernel that lets no reader in between, for tests of what the daemon alone decides.
 	NoGap bool
+	// AskOnce has a Grant take the first answer for good, for tests of the rule that it does not.
+	AskOnce bool
 	// resends counts the daemons that adopted the mount, each of which had the kernel resend its requests.
 	resends int
 

@@ -461,6 +461,11 @@ func (m *Machine) read(o *op, out *Output) {
 			m.copied(o, out)
 			return
 		}
+		if o.raises != nil {
+			o.raises.grantLast, o.raises.grantRead = m.pool.Bytes(o.buf)[fuseproto.OutHeaderSize], true
+			m.end(o, out)
+			return
+		}
 		if m.plant.readFromBuffer {
 			m.overlay(o)
 		}

@@ -52,10 +52,16 @@ type mount struct {
 	call Call
 	// keepOpeners, or held, keeps the openers the machine asks for in openers, unanswered.
 	keepOpeners bool
-	// keepDrops keeps the drops the machine asks for in drops, not made; else each is done at once, its frame among replies.
+	// keepDrops keeps the drops the machine asks for in drops, not made. Else the kernel kern whose request is served
+	// makes each (deliver), or with none it is done at once, its frame among replies.
 	keepDrops bool
 	drops     []Drop
-	openers   []Opener
+	kern      *sim.Mount
+	// unasked is a mount whose kernel nobody can ask for the attributes (DropUnsized).
+	unasked bool
+	onRaise func(Drop)
+	ended   []dropEnd
+	openers []Opener
 	// noPID sends every request of a sim.Mount with PID 0, as the kernel does for a thread outside
 	// the mounter's PID namespace (pid_nr_ns in fuse_get_req); kreads counts the READs it sent.
 	noPID  bool
@@ -210,12 +216,12 @@ func (h *mount) serve() {
 			}
 		}
 		for _, d := range o.Drops {
-			if h.keepDrops {
+			if h.keepDrops || h.kern != nil {
 				h.drops = append(h.drops, d)
 				continue
 			}
 			h.replies = append(h.replies, d.AppendDrop(nil))
-			h.m.DropDone(&h.ctx, d.Token, &h.out)
+			h.m.DropDone(&h.ctx, d.Token, DropSized, &h.out)
 		}
 		if h.held {
 			h.reads = append(h.reads, o.Reads...)

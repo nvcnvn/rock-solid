@@ -707,11 +707,11 @@ func (g *Mount) Flush(ctx *core.Context, out *MountOutput, creds func(Opener) *C
 	g.forgetSent()
 }
 
-// DropDone takes the end of the Drop of token.
-func (g *Mount) DropDone(ctx *core.Context, token uint64, out *MountOutput) {
+// DropDone takes the end of the Drop of token (Machine.DropDone).
+func (g *Mount) DropDone(ctx *core.Context, token uint64, end DropEnd, out *MountOutput) {
 	g.out = out
 	if g.m != nil {
-		g.feed(ctx, func(o *Output) { g.m.DropDone(ctx, token, o) })
+		g.feed(ctx, func(o *Output) { g.m.DropDone(ctx, token, end, o) })
 	}
 }
 

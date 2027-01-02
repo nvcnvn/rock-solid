@@ -564,8 +564,15 @@ func (m *Machine) setlk(o *op, out *Output) {
 			m.failFor(o, causeSession, EIO, out)
 			return
 		}
+		if o.dropEnd == DropUnsized && o.grantKnown {
+			o.step = 5
+			m.fetch(o, o.req.NodeID, false, out)
+			return
+		}
 		fl.dropped = true
 		m.granted(o, fl, o.kept, out)
+	case 5, 6:
+		m.raiseSize(o, fl, out)
 	}
 }
 
@@ -708,10 +715,12 @@ func (m *Machine) granted(o *op, fl *fileLocks, kept bool, out *Output) {
 	}
 	if lockMode(o.req.Lock.Type) != 0 && fl.key != 0 && !fl.dropped && !m.plant.lockKeepsAttrs {
 		fl.busy, o.step, o.lsess, o.kept = o, 4, m.cfg.Session, kept
-		if n := m.node(o.req.NodeID); n.lookups > 0 {
+		n := m.node(o.req.NodeID)
+		if n.lookups > 0 {
 			n.dropped = true
 		}
-		out.Drops = append(out.Drops, Drop{Token: m.token(o, -1, waitDrop), Ino: o.req.NodeID})
+		o.grantSize, o.grantKnown = shown(n).Size, n.attr.Mode != 0
+		out.Drops = append(out.Drops, Drop{Token: m.token(o, -1, waitDrop), Ino: o.req.NodeID, Gen: uint32(m.generation(o.req.NodeID))})
 		return
 	}
 	if kept {
@@ -721,9 +730,8 @@ func (m *Machine) granted(o *op, fl *fileLocks, kept bool, out *Output) {
 	m.empty(o, out)
 }
 
-// DropDone takes the end of the Drop of token: the kernel holds no page of the file from before it, or
-// holds the file no more.
-func (m *Machine) DropDone(ctx *core.Context, token uint64, out *Output) {
+// DropDone takes the end of the Drop of token: the kernel holds no page of the file from before it.
+func (m *Machine) DropDone(ctx *core.Context, token uint64, end DropEnd, out *Output) {
 	m.pool, m.tick = ctx.Pool, ctx.Now
 	w, ok := m.waits[token]
 	if !ok {
@@ -731,7 +739,44 @@ func (m *Machine) DropDone(ctx *core.Context, token uint64, out *Output) {
 	}
 	delete(m.waits, token)
 	w.o.pending--
+	w.o.dropEnd = end
 	m.run(w.o, out)
+}
+
+// raiseSize has the kernel, which could not be asked for the attributes, raise its size to the stored one before o is granted, by a
+// store of the file's last byte. The byte is the one stored, read under the key, as a process without the lock can read the
+// page in between the drops, and write it back whole through a mapping. And it lies past every size the mount showed: a store within the kernel's
+// size could undo such a process's write. So a size that went down stays too large, and one the mount does not know,
+// as after its restart, stays as it is.
+func (m *Machine) raiseSize(o *op, fl *fileLocks, out *Output) {
+	ino := o.req.NodeID
+	if o.lsess != m.cfg.Session {
+		m.failFor(o, causeSession, EIO, out)
+		return
+	}
+	if o.step == 5 {
+		if m.older(o, ino) {
+			m.fetch(o, ino, false, out)
+			return
+		}
+		if n, ok := m.took(o, ino); ok && shown(n).Size > o.grantSize {
+			o.step, o.grantSize, o.pending = 6, shown(n).Size, 1
+			r := m.newOp()
+			r.req, r.now = fuseproto.Request{Opcode: fuseproto.OpRead, NodeID: ino, Fh: o.req.Fh, Offset: o.grantSize - 1, Size: 1}, o.now
+			r.fs.Volume, r.fs.Req, r.raises = m.cfg.Volume, nil, o
+			m.run(r, out)
+			return
+		}
+	} else if o.grantRead {
+		o.step, o.grantKnown = 4, false
+		if m.plant.lockZeroStored {
+			o.grantLast = 0
+		}
+		out.Drops = append(out.Drops, Drop{Token: m.token(o, -1, waitDrop), Ino: ino, Size: o.grantSize, Last: o.grantLast})
+		return
+	}
+	fl.dropped = true
+	m.granted(o, fl, o.kept, out)
 }
 
 // holds has o's owner hold in memory what o asks for.

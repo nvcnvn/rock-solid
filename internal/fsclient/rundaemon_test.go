@@ -96,7 +96,7 @@ type daemon struct {
 	stop     clock.Stop
 	stopLost bool
 	// dropped are the page drops that ended, for the pass at dropTimer.
-	dropped []uint64
+	dropped []dropEnd
 	// renewing is set from a resume until its leaseTimer, whose pass renews the lease, as a node's
 	// renewal is answered in a pass of its own, after which the mount takes the lease.
 	renewing bool

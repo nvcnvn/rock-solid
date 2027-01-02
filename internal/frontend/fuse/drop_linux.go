@@ -8,6 +8,8 @@ import (
 	"time"
 
 	"github.com/nvcnvn/rock-solid/internal/fsclient"
+	"github.com/nvcnvn/rock-solid/internal/fuseproto"
+	"github.com/nvcnvn/rock-solid/internal/lease"
 	"golang.org/x/sys/unix"
 )
 
@@ -34,6 +36,9 @@ type Dropper struct {
 	Held atomic.Bool
 	idle chan *net.UnixConn
 	sem  chan struct{}
+	// Says is told why the mount's locks lack a part of their promise (sized), once each time that changes, "" once they lack none.
+	Says func(why string)
+	why  atomic.Pointer[string]
 }
 
 // NewDropper drops through the holder at sock, "" for none, which holds the mount under key.
@@ -49,44 +54,135 @@ func (d *Dropper) Attach(dev Device) (err error) {
 
 // Drop makes drop dr and calls done once the kernel holds no page from before it, or has ended the
 // mount, with each error the kernel gives told to failed.
-func (d *Dropper) Drop(dr fsclient.Drop, failed func(error), done func()) {
+func (d *Dropper) Drop(dr fsclient.Drop, failed func(error), done func(fsclient.DropEnd)) {
 	go func() {
 		d.sem <- struct{}{}
 		defer func() { <-d.sem }()
-		for !d.Held.Load() || d.asks(dr.Ino) != nil {
-			err := Device{Fd: d.fd}.Write(dr.AppendDrop(nil))
-			if err == nil || errors.Is(err, ErrGone) {
-				break
-			}
-			failed(err)
-			time.Sleep(dropRetry)
+		if dr.Size > 0 {
+			d.makes(opRaise, dr, failed)
+			done(fsclient.DropSized)
+			return
 		}
-		done()
+		if gone := d.makes(opDrop, dr, failed); gone {
+			done(fsclient.DropUnsized)
+			return
+		}
+		done(d.sized(dr))
 	}()
 }
 
-// asks has the holder make the drop of file ino. A connection from before the holder's restart fails,
+// makes makes dr's notifications, through the holder if that can, until the kernel took them, and reports whether the mount is gone.
+func (d *Dropper) makes(op byte, dr fsclient.Drop, failed func(error)) (gone bool) {
+	for !d.Held.Load() || d.asks(op, dr) != nil {
+		err := notify(Device{Fd: d.fd}, op, dr)
+		if gone = errors.Is(err, ErrGone); gone || err == nil {
+			return gone
+		}
+		failed(err)
+		time.Sleep(dropRetry)
+	}
+	return false
+}
+
+// notify writes what op asks of the kernel for dr.
+func notify(dev Device, op byte, dr fsclient.Drop) error {
+	if op == opRaise {
+		if err := dev.Write(dr.AppendDrop(nil)); err != nil {
+			return err
+		}
+		if err := dev.Write(dr.AppendRaise(nil)); err != nil {
+			return err
+		}
+	}
+	return dev.Write(dr.AppendDrop(nil))
+}
+
+// sized has the holder ask the kernel for the attributes of dr's file until it holds the size answered. Only the holder can: a thread of
+// the daemon would wait for the daemon's answer, and hold its exit if it was killed meanwhile.
+func (d *Dropper) sized(dr fsclient.Drop) fsclient.DropEnd {
+	err := ErrHolder
+	if d.Held.Load() {
+		err = d.asks(opSize, dr)
+	}
+	switch {
+	case err == nil:
+		d.told("")
+		return fsclient.DropSized
+	case !d.Held.Load():
+		d.told("it has no descriptor holder now (-holder)")
+		return fsclient.DropUnsized
+	case errors.Is(err, errUnsized):
+		d.told("the descriptor holder could not ask the kernel for a file's size: it needs CAP_DAC_READ_SEARCH and the mount's path in its view")
+		return fsclient.DropUnsized
+	case errors.Is(err, errUntaken):
+		return fsclient.DropUnsized
+	case errors.Is(err, ErrHolder):
+		d.told("the descriptor holder is of an older release: upgrade it")
+		return fsclient.DropOld
+	}
+	return fsclient.DropUnsized
+}
+
+// told says once, each time it changes, why the mount's locks do not have the whole of their promise, "" if they do.
+func (d *Dropper) told(why string) {
+	if was := d.why.Swap(&why); d.Says != nil && (was == nil && why != "" || was != nil && *was != why) {
+		d.Says(why)
+	}
+}
+
+// asks has the holder do op for dr. A connection from before the holder's restart fails,
 // and the next is tried, last a new one.
-func (d *Dropper) asks(ino uint64) error {
+func (d *Dropper) asks(op byte, dr fsclient.Drop) error {
 	for {
 		c, pooled, err := d.conn()
 		if err != nil {
 			return err
 		}
-		_, _, err = exchange(c, opDrop, string(binary.LittleEndian.AppendUint64(nil, ino))+d.key, nil)
-		if err == nil {
+		_, _, err = exchange(c, op, string(appendDrop(nil, op, dr))+d.key, nil)
+		if err == nil || errors.Is(err, errUnsized) || errors.Is(err, errUntaken) {
 			select {
 			case d.idle <- c:
 			default:
 				c.Close()
 			}
-			return nil
+			return err
 		}
 		c.Close()
 		if !pooled || errors.Is(err, ErrHolder) {
 			return err
 		}
 	}
+}
+
+// appendDrop appends dr as op's request names it, before the key: the inode, and for opSize the generation of its handle, for opRaise the
+// size and the last byte.
+func appendDrop(b []byte, op byte, dr fsclient.Drop) []byte {
+	b = binary.LittleEndian.AppendUint64(b, dr.Ino)
+	switch op {
+	case opSize:
+		b = binary.LittleEndian.AppendUint32(b, dr.Gen)
+	case opRaise:
+		b = append(binary.LittleEndian.AppendUint64(b, dr.Size), dr.Last)
+	}
+	return b
+}
+
+func decodeDrop(op byte, s string) (dr fsclient.Drop, key string, err error) {
+	n := map[byte]int{opDrop: 8, opSize: 12, opRaise: 17}[op]
+	if len(s) < n {
+		return dr, "", ErrHolder
+	}
+	b := []byte(s[:n])
+	dr.Ino = binary.LittleEndian.Uint64(b)
+	switch op {
+	case opSize:
+		dr.Gen = binary.LittleEndian.Uint32(b[8:])
+	case opRaise:
+		if dr.Size, dr.Last = binary.LittleEndian.Uint64(b[8:]), b[16]; dr.Size == 0 {
+			return dr, "", ErrHolder
+		}
+	}
+	return dr, s[n:], nil
 }
 
 // conn is a connection to the holder with no deadline, pooled if an earlier drop used it.
@@ -106,13 +202,14 @@ func (d *Dropper) conn() (c *net.UnixConn, pooled bool, err error) {
 	return c, false, nil
 }
 
-// drop makes the drop b names, an inode and the mount's key, on a copy of the device held under it.
-func (h *Holder) drop(b string) error {
-	if len(b) < 8 {
-		return ErrHolder
+// drop does op, of the drops, for the file b names, on a copy of the device held under b's key.
+func (h *Holder) drop(op byte, b string) error {
+	dr, key, err := decodeDrop(op, b)
+	if err != nil {
+		return err
 	}
 	h.mu.Lock()
-	fds, fd, err := h.held[b[8:]], -1, ErrHolder
+	fds, fd, err := h.held[key], -1, ErrHolder
 	if len(fds) > 0 {
 		fd, err = unix.FcntlInt(uintptr(fds[0]), unix.F_DUPFD_CLOEXEC, 0)
 	}
@@ -121,5 +218,65 @@ func (h *Holder) drop(b string) error {
 		return err
 	}
 	defer unix.Close(fd)
-	return Device{Fd: fd}.Write(fsclient.Drop{Ino: binary.LittleEndian.Uint64([]byte(b[:8]))}.AppendDrop(nil))
+	if op == opSize {
+		return askSize(key, dr)
+	}
+	return notify(Device{Fd: fd}, op, dr)
+}
+
+// sizeWait is how long the kernel is asked for a file's attributes while it takes no answer: as long as the mount's session may live unheard.
+var sizeWait = time.Duration(lease.DefaultConfig.Window) * time.Microsecond
+
+// errUnsized is a kernel that could not be asked for a file's attributes, errUntaken one that took no answer for sizeWait.
+var (
+	errUnsized = errors.New("fuse: the kernel could not be asked for the file's size")
+	errUntaken = errors.New("fuse: the kernel took no size of the file")
+)
+
+// fileidInoGen is FILEID_INO64_GEN (include/linux/exportfs.h): an inode in two halves, the high one first, and its generation.
+const fileidInoGen = 0x81
+
+// askSize has the kernel of the mount at path ask the daemon for the attributes of dr's file, as often as it takes until it holds the
+// size answered (fuseproto.SizeTaken). The handle names the inode alone: the process that asks for the lock has it open, so no LOOKUP is sent.
+// The mount's root is open no longer than this, as an open one keeps the mount from being unmounted.
+func askSize(path string, dr fsclient.Drop) error {
+	dir, err := unix.Open(path, unix.O_RDONLY|unix.O_DIRECTORY|unix.O_CLOEXEC, 0)
+	if err != nil {
+		return errors.Join(errUnsized, err)
+	}
+	defer unix.Close(dir)
+	h := binary.NativeEndian.AppendUint32(nil, uint32(dr.Ino>>32))
+	h = binary.NativeEndian.AppendUint32(h, uint32(dr.Ino))
+	h = binary.NativeEndian.AppendUint32(h, dr.Gen)
+	fd, err := unix.OpenByHandleAt(dir, unix.NewFileHandle(fileidInoGen, h), unix.O_PATH|unix.O_CLOEXEC)
+	if err != nil {
+		return errors.Join(errUnsized, err)
+	}
+	defer unix.Close(fd)
+	size := func(how int) (uint64, error) {
+		var st unix.Statx_t
+		for {
+			err := unix.Statx(fd, "", unix.AT_EMPTY_PATH|how, unix.STATX_SIZE, &st)
+			if err != unix.EINTR {
+				return st.Size, err
+			}
+		}
+	}
+	var taken fuseproto.SizeTaken
+	before, err := size(unix.AT_STATX_DONT_SYNC)
+	for end := time.Now().Add(sizeWait); err == nil; {
+		var answer, after uint64
+		if answer, err = size(unix.AT_STATX_FORCE_SYNC); err == nil {
+			after, err = size(unix.AT_STATX_DONT_SYNC)
+		}
+		switch {
+		case err != nil:
+		case taken.Answered(before, answer, after):
+			return nil
+		case time.Now().After(end):
+			return errUntaken
+		}
+		before = after
+	}
+	return errors.Join(errUnsized, err)
 }

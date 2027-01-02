@@ -130,8 +130,11 @@ next `fsync` or `close` (`EIO`, or `ENOSPC` for space). Check the result of both
 
 **Appending to one file from several nodes needs the file's lock** around each append (`flock` or
 `fcntl`), as on NFS; without it two nodes' records can land over each other. Under the lock each record
-lands whole after the previous holder's, but the file offset the append leaves (`lseek(fd, 0, SEEK_CUR)`)
-can fall short of where the record went.
+lands whole after the previous holder's. That holds for a program that also writes the file through a shared
+mapping (`mmap`) under the lock, if it calls `msync` before it lets go. It needs the mount's descriptor holder, of this release and able
+to ask the kernel ([what to set up](../operator/how-to/troubleshoot.md#the-log-says-that-a-lock-can-leave-an-old-size)); without it, a record can
+be lost where a program mixes appends and mapped writes, and the file offset the append leaves (`lseek(fd, 0, SEEK_CUR)`) can fall
+short of where the record went.
 A node whose processes keep passing the lock among themselves can keep another node's waiter waiting.
 ([Locks](cache-coherence.md#locks))
 
@@ -206,11 +209,12 @@ the end of it.
 **`sendfile`, `splice` and `mmap` can give old bytes of a file another node changed,** when the
 program opened the file before that change and holds no lock of it. The Linux kernel hands them the pages the node
 has in memory, and does not check first whether the file changed, as it does before a `read`. If the file
-grew, `sendfile` also stops at its old end, under the file's lock too. It matters to programs that keep files open and send or map
+grew, `sendfile` also stops at its old end. It matters to programs that keep files open and send or map
 them, such as nginx with both `sendfile` and `open_file_cache` on; one that opens the file by path each time
-gets the current bytes. To avoid it, take the lock and then read one byte with `pread`, or ask for the
-file's size with `fstat`, as Python's `mmap` does: a `sendfile` after that, and a mapping of the file, new
-or old, show the current bytes. While a process on the node holds the file's lock, `stat` and `fstat` there can
+gets the current bytes. To avoid it, take the lock: a `sendfile` after that, and a mapping of the file, new
+or old, show the current bytes. Where the log says that [a lock can leave an old
+size](../operator/how-to/troubleshoot.md#the-log-says-that-a-lock-can-leave-an-old-size), also read one byte with `pread`, or ask for the
+file's size with `fstat`. While a process on the node holds the file's lock, `stat` and `fstat` there can
 show a modification time up to about 1 ms late. Opening the file again after taking the lock works too, for
 what is sent or mapped through the new open. But when another process on the node runs `chmod`, `chown`,
 `touch` or `truncate` on the file at the moment of that open, the new open can show the old size as well,
