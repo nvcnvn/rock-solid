@@ -422,6 +422,8 @@ peerpages/neg-two-answers.cfg	1
 peerpages/neg-two-decisions.cfg	10
 purge/ci-again.cfg	123
 purge/ci-close-late.cfg	2
+purge/ci-create-open-cut.cfg	232
+purge/ci-create-open.cfg	19
 purge/ci-create.cfg	9
 purge/ci-drain-held.cfg	150
 purge/ci-drain-owner.cfg	8
@@ -458,6 +460,13 @@ purge/ci-skip-settles.cfg	8
 purge/ci-skip.cfg	26
 purge/ci-write.cfg	87
 purge/neg-close-late.cfg	1
+purge/neg-create-open-attrs.cfg	5
+purge/neg-create-open-copy.cfg	5
+purge/neg-create-open-failed.cfg	5
+purge/neg-create-open-late.cfg	5
+purge/neg-create-open-unheld.cfg	5
+purge/neg-create-open-unlinked.cfg	5
+purge/neg-create-open-unmarked.cfg	5
 purge/neg-drain-any-answer.cfg	10
 purge/neg-drain-in-grace.cfg	6
 purge/neg-extend-over-purge.cfg	1
