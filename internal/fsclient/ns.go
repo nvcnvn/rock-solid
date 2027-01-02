@@ -355,6 +355,9 @@ func (m *Machine) unlink(o *op, out *Output) {
 		if !o.replayed && o.attr.Nlink == 1 {
 			m.nameGone(o.child)
 		}
+		if o.replayed && !rmdir {
+			m.removedBefore(out)
+		}
 		m.empty(o, out)
 	}
 }

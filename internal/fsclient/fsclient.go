@@ -376,7 +376,11 @@ type Machine struct {
 	lostFiles      uint64
 	forgotten      uint64
 	forgottenCalls uint64
-	failures       [causes]failures
+	// unnamed are the files of unreported with no name left that a handle or an open still has, and toLook
+	// the files lookFor has yet to ask for, the first in hand.
+	unnamed  []uint64
+	toLook   []uint64
+	failures [causes]failures
 	// gone is set once the kernel ended the mount's connection (Gone).
 	gone bool
 	// leftLocks are the locks owners took under a session the mount has left: the fence freed
@@ -598,8 +602,12 @@ func (m *Machine) done(o *op) {
 			m.pool.Free(b)
 		}
 	}
+	closes := o.req.Opcode == fuseproto.OpOpen || o.req.Opcode == fuseproto.OpCreate || o.req.Opcode == fuseproto.OpRelease
 	*o = op{src: core.NoBuf, scan: o.scan[:0], vbuf: o.vbuf[:0], xval: o.xval[:0], anc: o.anc[:0], names: o.names[:0], reply: o.reply[:0], fs: o.fs, buf: core.NoBuf, creds: Creds{Groups: o.creds.Groups[:0]}}
 	m.free = append(m.free, o)
+	if closes && len(m.unnamed) > 0 {
+		m.closedUnnamed()
+	}
 }
 
 func (m *Machine) fail(o *op, errno fuseproto.Errno, out *Output) {
@@ -854,43 +862,6 @@ func (m *Machine) ReadFailed(ctx *core.Context, token uint64, out *Output) {
 	}
 }
 
-// failed ends o, whose Read failed: a drain unanswered, which its owner asks again; an internal
-// read of the shard's f key as a slot reservation that got no answer; any other request with its
-// errno.
-func (m *Machine) failed(o *op, out *Output) {
-	if o.req.Opcode == opDrain {
-		m.note(o, trace.FileRefused, o.req.NodeID, uint64(trace.FileDrain))
-		n := m.node(o.req.NodeID)
-		n.draining = false
-		m.keep(n)
-		m.end(o, out)
-		return
-	}
-	if o.req.Opcode == opStill {
-		m.done(o)
-		return
-	}
-	if o.req.Opcode == opSum {
-		m.sumEnded(o, out)
-		return
-	}
-	if o.req.Opcode == opVolume {
-		m.use.recording = false
-		m.internalDone(o, out)
-		return
-	}
-	if o.req.Opcode == opSize {
-		m.sizeEnded(o, out)
-		return
-	}
-	if o.req.Opcode == opReadFree {
-		m.alloc.SlotsFailed()
-		m.internalDone(o, out)
-		return
-	}
-	m.fail(o, o.errno, out)
-}
-
 func (m *Machine) internalDone(o *op, out *Output) {
 	m.done(o)
 	b := m.blocked
@@ -933,6 +904,8 @@ func (m *Machine) run(o *op, out *Output) {
 		m.drain(o, out)
 	case opStill:
 		m.done(o)
+	case opLostName:
+		m.lookedFor(o, out)
 	case opBehind:
 		ino := o.req.NodeID
 		m.end(o, out)

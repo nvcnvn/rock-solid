@@ -38,12 +38,14 @@ func (h *mount) settleReads() {
 }
 
 // wantLost checks that the machine counted the loss of the files inos, and no other, since the last
-// call.
+// call, beside those a read failed of.
 func (h *mount) wantLost(inos ...uint64) {
 	h.t.Helper()
 	var got []uint64
 	for _, l := range h.m.losses {
-		got = append(got, l.Ino)
+		if !l.Unread {
+			got = append(got, l.Ino)
+		}
 	}
 	h.m.losses = nil
 	if !slices.Equal(got, inos) {

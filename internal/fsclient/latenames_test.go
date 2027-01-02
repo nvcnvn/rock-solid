@@ -32,7 +32,8 @@ func (h *mount) holdsLoss(ino uint64) bool { return h.m.unreported.of(ino) != ni
 
 // Another node puts a new file at the name an unlink or a rename takes away, after the call read which file the
 // name held. The call goes on with the new file. The loss of the one it removed ends, and that of the first,
-// which has another name here, stays: its next fsync reports it. An answer lost to a change of leader ends neither.
+// which has another name here, stays: its next fsync reports it. So it is when the answer is lost to a change of leader,
+// and the record that answers says not which file it was: the mount looks which has no name left.
 func TestARemovalThatWentAgainLetsGoOfTheRemovedFilesLossAlone(t *testing.T) {
 	calls := map[string]func(h *mount) uint64{
 		"unlink": func(h *mount) uint64 { return h.unlink("f") },
@@ -68,7 +69,7 @@ func TestARemovalThatWentAgainLetsGoOfTheRemovedFilesLossAlone(t *testing.T) {
 				}
 				h.serve()
 				h.ok(u)
-				if !h.holdsLoss(files["f"]) || h.holdsLoss(files["n"]) == !lost {
+				if !h.holdsLoss(files["f"]) || h.holdsLoss(files["n"]) {
 					t.Errorf("%s, looked up %v, an answer lost %v: the loss of the file the name held first is kept: %v, of the one removed: %v",
 						name, looked, lost, h.holdsLoss(files["f"]), h.holdsLoss(files["n"]))
 				}

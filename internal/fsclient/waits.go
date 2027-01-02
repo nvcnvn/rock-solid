@@ -38,6 +38,8 @@ const (
 	opReadFree
 	opReserveSlots
 	opStill
+	// opLostName looks whether files that lost writes still have a name (lookFor).
+	opLostName
 	opBehind
 	opDrain
 )

@@ -72,13 +72,13 @@ func (m *Machine) opens(n *node) int {
 // have open already.
 func (m *Machine) unregistered(n *node) bool { return n.attr.Nlink == 0 && m.opens(n) == 0 }
 
-// fenced reports a request on a handle opened under a session the mount has left, a GETATTR or
+// fenced reports a request on a handle opened under a session the mount has left, a GETATTR, STATX or
 // SETATTR of one included, which fails EIO: the owner no longer counts that open, so an orphan may
 // be freed under it.
 func (m *Machine) fenced(r *fuseproto.Request) bool {
 	fh := r.Fh
 	switch r.Opcode {
-	case fuseproto.OpGetattr:
+	case fuseproto.OpGetattr, fuseproto.OpStatx:
 		if r.OpFlags&fuseproto.GetattrFh == 0 {
 			return false
 		}

@@ -501,16 +501,17 @@ func (m *Machine) read(o *op, out *Output) {
 		m.fail(o, EIO, out)
 		return
 	}
-	if h := m.handles[o.req.Fh]; h != nil && h.lost != 0 {
-		if m.plant.lostReadShort && !o.copy {
-			m.empty(o, out)
-			return
-		}
-		m.failFor(o, causeLost, h.lost, out)
+	h := m.handles[o.req.Fh]
+	if h != nil && h.lost != 0 && m.plant.lostReadShort && !o.copy {
+		m.empty(o, out)
 		return
 	}
-	if h := m.handles[o.req.Fh]; m.unreadable(ino) || h != nil && (m.unsynced(h) || !h.direct && !o.copy && m.untoldCached(m.node(ino), ino)) {
-		m.failFor(o, causeLost, EIO, out)
+	e := m.unreadable(ino, h)
+	if e == 0 && h != nil && !h.direct && !o.copy && m.untoldCached(m.node(ino), ino) {
+		e = EIO
+	}
+	if e != 0 {
+		m.failFor(o, causeLost, e, out)
 		return
 	}
 	switch n := m.node(ino); {

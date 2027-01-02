@@ -330,6 +330,8 @@ func appendOpcode(b []byte, c fuseproto.Opcode) []byte {
 		return append(b, "reserve-slots"...)
 	case opStill:
 		return append(b, "still-draining"...)
+	case opLostName:
+		return append(b, "lost-name"...)
 	case opBehind:
 		return append(b, "write-behind"...)
 	case opDrain:

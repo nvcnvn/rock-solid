@@ -97,6 +97,7 @@ func (m *Machine) rename(o *op, out *Output) {
 		m.build(o, err, out)
 	case -1:
 		if o.replayed {
+			m.removedBefore(out)
 			m.empty(o, out)
 			return
 		}

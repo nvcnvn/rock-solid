@@ -27,7 +27,7 @@ The rules, for the node that lost the writes:
 A crash, a new session and the kernel's forgetting the inode keep a loss. The unmount ends it, as do:
 
 - **A cut of the file to 0 bytes on the node:** the lost bytes are in the file no more. One that may be the kernel's own, after a [failed direct write](failed-direct-writes.md#a-caller-that-cant-be-told), ends nothing: its caller can't be told, and its handle is `O_DIRECT`, opened for direct I/O, or from before a restart, which forgets the flag.
-- **The removal of its last name there,** once no handle is open on it and no open is under way; such a handle can still read the file. A call that found another file under the name and went again ends the loss of the file it removed, not of the first. Whether the name was the last is read from the attributes the transaction checked, as the node's own can be from before another node's link.
+- **The removal of its last name there,** once the last handle open on it is closed and no open is under way; such a handle can still read the file. A call that found another file under the name and went again ends the loss of the file it removed, not of the first. Whether the name was the last is read from the attributes the transaction checked, as the node's own can be from before another node's link. A removal answered from its replay record does not say which file it took, so the daemon then reads the attributes of each file with a loss.
 
 A write does not end it, even one over the lost range: after a crash nobody knows which range that was.
 

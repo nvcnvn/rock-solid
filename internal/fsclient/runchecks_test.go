@@ -319,7 +319,7 @@ func (r *fsRun) excused(pr *runProc, op sim.Op, errno int32) bool {
 	if (errno == int32(EIO) || errno == int32(ENOSPC)) && syncs && r.toldTwice(pr, errno) {
 		return true
 	}
-	if errno == int32(EIO) && reads && (r.lossPending(k, pr.ino, op.Invoke, op.Complete, pr.op) || r.lossPending(k, pr.ino, pr.openAt, pr.openedAt, pr.op) && !r.told(pr)) {
+	if (errno == int32(EIO) || errno == int32(ENOSPC) && within(r.refusedAt[k][pr.ino], 0, op.Complete)) && reads && (r.lossPending(k, pr.ino, op.Invoke, op.Complete, pr.op) || r.lossPending(k, pr.ino, pr.openAt, pr.openedAt, pr.op) && !r.told(pr)) {
 		return true
 	}
 	if errno == enodev && kind == sim.FileMapRead && pr.direct {

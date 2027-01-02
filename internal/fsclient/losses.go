@@ -6,6 +6,7 @@ import (
 
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
+	"github.com/nvcnvn/rock-solid/internal/meta"
 	"github.com/nvcnvn/rock-solid/internal/ops"
 	"github.com/nvcnvn/rock-solid/internal/trace"
 )
@@ -90,20 +91,27 @@ func (m *Machine) owe(h *handle, ino uint64) {
 	}
 }
 
-// unreadable reports whether a read of ino fails, through any handle: it lost writes no FSYNC reported.
+// unreadable is the errno a read of ino through h, nil for none, fails with, 0 if none: it lost writes no FSYNC reported,
+// or h is not told of a loss since reported.
 // What the chunks hold is from before them, and a program that changes such bytes and writes them back
 // makes the loss its own: PostgreSQL logs the whole old page with its change, and replaying that log
 // drops the lost change even once a checkpoint's fsync failed.
-func (m *Machine) unreadable(ino uint64) bool {
-	l := m.unreported.of(ino)
-	if l == nil || m.plant.lateReadServed {
-		return false
+func (m *Machine) unreadable(ino uint64, h *handle) fuseproto.Errno {
+	var e fuseproto.Errno
+	if l := m.unreported.of(ino); l != nil && !m.plant.lateReadServed {
+		if l.refused == 0 {
+			m.losses = append(m.losses, Loss{Ino: ino, Errno: l.errno, Unread: true})
+		}
+		l.refused, e = max(m.tick, 1), l.errno
 	}
-	if l.refused == 0 {
-		m.losses = append(m.losses, Loss{Ino: ino, Errno: l.errno, Unread: true})
+	switch {
+	case h == nil:
+	case h.lost != 0:
+		e = h.lost
+	case e == 0 && m.unsynced(h):
+		e = h.owes
 	}
-	l.refused = max(m.tick, 1)
-	return true
+	return e
 }
 
 // sizeless is the errno ino's size fails with through handle fh, or 0: writes that extended the file may
@@ -112,16 +120,7 @@ func (m *Machine) unreadable(ino uint64) bool {
 // rows. The GETATTR of an fstat or a stat names no handle, as the one of an open's permission check
 // (fuse_perm_getattr), which must work for an fsync to report the loss, so those get that size.
 // A handle not told of a loss since reported gets no size either. It counts the refusal, as unreadable.
-func (m *Machine) sizeless(ino, fh uint64) fuseproto.Errno {
-	h := m.handles[fh]
-	switch {
-	case h != nil && h.lost != 0:
-		return h.lost
-	case m.unreadable(ino) || h != nil && m.unsynced(h):
-		return EIO
-	}
-	return 0
-}
+func (m *Machine) sizeless(ino, fh uint64) fuseproto.Errno { return m.unreadable(ino, m.handles[fh]) }
 
 // unsynced reports whether h, opened before an FSYNC through another handle reported the file's loss, or
 // told by a FLUSH alone, still waits for its own to: until then its reads and its size fail. The
@@ -155,16 +154,65 @@ func (m *Machine) reported(ino uint64) {
 // other packages.
 func (g *Mount) PlantLeftForgetsLoss() { g.plant.leftForgetsLoss = true }
 
-// nameGone lets go of the loss of ino, whose last name was removed, unless a handle can read the file still,
-// or one that an open under way may yet hand out.
+// nameGone lets go of the loss of ino, whose last name was removed, once no handle can read the file still,
+// nor one that an open under way may yet hand out (closedUnnamed).
 func (m *Machine) nameGone(ino uint64) {
-	if m.unreported.of(ino) == nil || slices.ContainsFunc(m.files, func(fh uint64) bool { return m.handles[fh].ino == ino }) ||
+	if m.unreported.of(ino) != nil && (slices.ContainsFunc(m.files, func(fh uint64) bool { return m.handles[fh].ino == ino && !m.handles[fh].unheld }) ||
 		slices.ContainsFunc(m.ops, func(o *op) bool {
 			return o.req.Opcode == fuseproto.OpOpen && o.req.NodeID == ino || o.req.Opcode == fuseproto.OpCreate && o.child == ino
-		}) {
+		})) {
+		if !slices.Contains(m.unnamed, ino) {
+			m.unnamed = append(m.unnamed, ino)
+		}
 		return
 	}
 	m.reported(ino)
+	m.unnamed = slices.DeleteFunc(m.unnamed, func(i uint64) bool { return i == ino })
+}
+
+// closedUnnamed lets go of the losses of files with no name left that waited for the end of a handle or an open.
+func (m *Machine) closedUnnamed() {
+	for _, ino := range slices.Clone(m.unnamed) {
+		m.nameGone(ino)
+	}
+}
+
+// lookFor has one read after another ask whether each of inos still has a name, and lets go of the loss of one that has none.
+func (m *Machine) lookFor(inos []uint64, out *Output) {
+	if len(m.toLook) > 0 || len(inos) == 0 {
+		return
+	}
+	m.toLook = inos
+	o := m.newOp()
+	o.req.Opcode = opLostName
+	m.run(o, out)
+}
+
+// lookedFor takes the answer o has, if any, and asks for the next file.
+func (m *Machine) lookedFor(o *op, out *Output) {
+	if o.step == 1 {
+		var a meta.Attr
+		if ino := m.toLook[0]; o.errno == 0 && (!o.got[0].ok || meta.DecodeAttr(o.got[0].v, &a) == nil && a.Nlink == 0) {
+			m.nameGone(ino)
+		}
+		m.toLook = m.toLook[1:]
+	}
+	o.step, o.errno, o.vbuf = 0, 0, o.vbuf[:0]
+	if len(m.toLook) == 0 {
+		m.done(o)
+		return
+	}
+	o.step = 1
+	m.get(o, 0, m.toLook[0], meta.InodeAttr, nil, out)
+}
+
+// removedBefore looks for the file a removal took that a predecessor made and its record answered for: that does not say which.
+func (m *Machine) removedBefore(out *Output) {
+	var inos []uint64
+	for l := range m.unreported.all {
+		inos = append(inos, l.ino)
+	}
+	m.lookFor(inos, out)
 }
 
 // lossGone ends what an FSYNC of ino's handles owes and the failing of their reads, once the file was cut to

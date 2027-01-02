@@ -8,6 +8,7 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
 	"github.com/nvcnvn/rock-solid/internal/meta"
 	"github.com/nvcnvn/rock-solid/internal/ops"
+	"github.com/nvcnvn/rock-solid/internal/trace"
 )
 
 // cause is why the mount failed a request with an input/output error, or, for causeLost, with the errno of the lost writes.
@@ -140,4 +141,45 @@ func (g *Mount) News(now core.Tick, f *ops.Mount) bool {
 		f.Takeover, g.takeoverTold = &ops.MountTakeover{Host: *t.fact(now), SavedSleptUs: t.was, ReadSleptUs: t.is}, true
 	}
 	return len(f.Failed) > 0 || f.Resume != nil || f.Takeover != nil
+}
+
+// failed ends o, whose Read failed: a drain unanswered, which its owner asks again; an internal
+// read of the shard's f key as a slot reservation that got no answer; any other request with its
+// errno.
+func (m *Machine) failed(o *op, out *Output) {
+	if o.req.Opcode == opDrain {
+		m.note(o, trace.FileRefused, o.req.NodeID, uint64(trace.FileDrain))
+		n := m.node(o.req.NodeID)
+		n.draining = false
+		m.keep(n)
+		m.end(o, out)
+		return
+	}
+	if o.req.Opcode == opStill {
+		m.done(o)
+		return
+	}
+	if o.req.Opcode == opLostName {
+		m.lookedFor(o, out)
+		return
+	}
+	if o.req.Opcode == opSum {
+		m.sumEnded(o, out)
+		return
+	}
+	if o.req.Opcode == opVolume {
+		m.use.recording = false
+		m.internalDone(o, out)
+		return
+	}
+	if o.req.Opcode == opSize {
+		m.sizeEnded(o, out)
+		return
+	}
+	if o.req.Opcode == opReadFree {
+		m.alloc.SlotsFailed()
+		m.internalDone(o, out)
+		return
+	}
+	m.fail(o, o.errno, out)
 }
