@@ -41,7 +41,7 @@ names=(TestAnRmdirOfAReplacedDirectoryLeavesTheMovedOneUsable TestARenameOfARepl
 [ "$(grep -c '^--- PASS: ' "$work/fsclient.out")" = ${#names[@]} ] || { echo "fuse-review: internal/fsclient's root tests did not all run and pass" >&2; exit 1; }
 tests=$(echo TestAMountCreatesWritesReadsAndUnlinksThroughTheKernel TestAMountNobodyServesLeavesNothingMounted \
 	TestAMountOnEachOfTwoNodesKeepsCloseToOpenAcrossAPauseAndAKill TestWhatIsWrittenAfterAFilesLastFlushIsSeenOnTheOtherNodeOnceClosed \
-	TestALargeDirectAppendUnderALockLandsWhole TestAFailedDirectWriteCutsNothingOfTheOtherNodes TestAFailedDirectWriteLeavesTheOtherNodesUnsyncedPage \
+	TestALargeDirectAppendUnderALockLandsWhole TestAppendsUnderALockOfTwoNodes TestAFailedDirectWriteCutsNothingOfTheOtherNodes TestAFailedDirectWriteLeavesTheOtherNodesUnsyncedPage \
 	TestDirectGrowthCountsInTheVolumesSizeOnTheOtherNode TestWhatAPodWroteLastIsSeenAfterItsVolumeIsUnmounted TestAMountWhoseStateWriteFailsIsReleasedBeforeItsReplies \
 	TestMkdirEndsBesideAClientFromBeforeARestore TestAHolderThatExitsMailsHolderLost \
 	TestARestoredClusterServesEveryFileWrittenBeforeItsExport TestARestoreAfterMoreWritesListsTheNewerChunksNoRestoredInodeNames \

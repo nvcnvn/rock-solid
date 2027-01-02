@@ -102,6 +102,9 @@ func (m *Machine) getxattr(o *op, out *Output) {
 	ino := o.req.NodeID
 	switch o.step {
 	case 0, 3:
+		if m.grantAsks(o, out) {
+			return
+		}
 		if bytes.HasPrefix(o.req.Name, posixACL) {
 			m.fail(o, EOPNOTSUPP, out)
 			return

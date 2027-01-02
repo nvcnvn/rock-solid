@@ -31,7 +31,7 @@ func written(t *testing.T, r int) []byte {
 
 func dropNow(t *testing.T, d *Dropper) {
 	done, fails := make(chan struct{}), make(chan error, 100)
-	d.Drop(fsclient.Drop{Ino: 2}, func(err error) { fails <- err }, func() { close(done) })
+	d.Drop(fsclient.Drop{Ino: 2}, func(err error) { fails <- err }, func(fsclient.DropEnd) { close(done) })
 	select {
 	case <-done:
 	case <-time.After(5 * time.Second):
@@ -88,7 +88,7 @@ func TestADropAfterTheHoldersRestartIsMadeByTheHolder(t *testing.T) {
 	}
 	held, r := pipeDevice(t)
 	own, or := pipeDevice(t)
-	d := dropperOf(t, own, heldAt(t, held), "k")
+	d := dropperOf(t, own, heldAt(t, held, "k"), "k")
 	d.Held.Store(true)
 	dropNow(t, d)
 	for range 2 {

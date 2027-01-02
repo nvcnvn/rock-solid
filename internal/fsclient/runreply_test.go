@@ -11,13 +11,48 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/sim"
 )
 
+// dropEnd is the end of a Drop (Machine.DropDone).
+type dropEnd struct {
+	token uint64
+	end   DropEnd
+}
+
+// grant has kernel k make d, as the rule of planted p has it, or as where nobody can ask it for the attributes.
+func grant(k *sim.Mount, p *plants, unasked bool, d Drop, done func(dropEnd)) error {
+	end := func(e DropEnd) func() { return func() { done(dropEnd{d.Token, e}) } }
+	switch {
+	case p.lockKeepsKernelSize:
+		return k.Drop(d.AppendDrop(nil), end(DropSized))
+	case d.Size > 0:
+		return k.Drop(d.AppendDrop(nil), func() {
+			if err := k.Raise(d.AppendRaise(nil), func() {
+				if err := k.Drop(d.AppendDrop(nil), end(DropSized)); err != nil {
+					panic(err)
+				}
+			}); err != nil {
+				panic(err)
+			}
+		})
+	case unasked:
+		return k.Drop(d.AppendDrop(nil), end(DropUnsized))
+	}
+	k.AskOnce = p.lockAsksOnce
+	return k.Grant(d.AppendDrop(nil), d.Token, func(sized bool) {
+		if sized {
+			end(DropSized)()
+			return
+		}
+		end(DropUnsized)()
+	})
+}
+
 // drop has a thread beside the loop make each drop asked for, whose end comes to the loop with dropTimer.
 func (d *daemon) drop() {
 	if d.cutDone {
 		return
 	}
 	for _, dr := range d.out.Drops {
-		if err := d.mount.Drop(dr.AppendDrop(nil), func() { d.dropped = append(d.dropped, dr.Token) }); err != nil {
+		if err := grant(d.mount, &d.g.plant, false, dr, func(e dropEnd) { d.dropped = append(d.dropped, e) }); err != nil {
 			panic(err)
 		}
 	}
@@ -30,8 +65,8 @@ func (d *daemon) drop() {
 func (d *daemon) drops() {
 	ended := d.dropped
 	d.dropped = nil
-	for _, token := range ended {
-		d.g.DropDone(d.ctx, token, &d.out)
+	for _, e := range ended {
+		d.g.DropDone(d.ctx, e.token, e.end, &d.out)
 	}
 }
 

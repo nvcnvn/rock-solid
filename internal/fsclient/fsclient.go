@@ -237,13 +237,14 @@ type plants struct {
 	succeedsUnseen bool
 	// lockKeepsAttrs takes a lock key without dropping the kernel's attributes of the file,
 	// lockKeepsPages with the attributes dropped alone, never its pages,
-	// lockKeepsSize without dropping the daemon's own, so its READ judges by the size held before
+	// lockKeepsKernelSize with the kernel asking for no attributes after the drop, lockSizeKnown with that request answered at the size
+	// held, and lockAsksOnce with the first answer good, taken or not, lockZeroStored raises the size by a zero, lockAnswersOthers with others' attribute requests answered meanwhile, lockKeepsSize without dropping the daemon's own, so its READ judges by the size held before
 	// the grant, truncHeldSize judges a SETATTR's resize by the size held, sizeOwn commits the node's own end as the size, below
 	// another node's committed end, and appendAtKernel writes an O_APPEND WRITE at the offset the
 	// kernel sent, and keyDropsAsked drops the kernel's attributes as a settle finds a key while
 	// an attribute request of the file is in hand, and setBackUnseen takes a file whose mtime
 	// another node set back after a write for unchanged.
-	lockKeepsAttrs, lockKeepsPages, lockKeepsSize, truncHeldSize, sizeOwn, appendAtKernel, keyDropsAsked, setBackUnseen bool
+	lockKeepsAttrs, lockKeepsPages, lockKeepsSize, lockKeepsKernelSize, lockSizeKnown, lockAsksOnce, lockZeroStored, lockAnswersOthers, truncHeldSize, sizeOwn, appendAtKernel, keyDropsAsked, setBackUnseen bool
 	// ownUnchecked has a commit whose node keeps the kernel's mtime not compare the file's times, setattrKeepsSeen has a
 	// SETATTR's answer count as one that drops the pages, and owedIsSeen has a kernel owed another mtime kept at its own.
 	ownUnchecked, setattrKeepsSeen, owedIsSeen bool
@@ -339,6 +340,8 @@ type Machine struct {
 	ran    uint64
 	// behind are the READs waiting for WRITEs of their bytes sent before them.
 	behind []*op
+	// grantBehind are the requests whose answers wait for a lock to be granted (behindGrant).
+	grantBehind []*op
 	// tick is the call in hand's ctx.Now, and lat the latencies of the kernel's requests finished in
 	// the mount's open rate window.
 	tick core.Tick
@@ -504,7 +507,8 @@ type op struct {
 	// the keys again, and ppoll how long an extension has waited polling its file's pending purge entry.
 	lmode byte
 	// kept is granted's, while the grant waits for its file's drop.
-	kept     bool
+	kept bool
+	sizing
 	lsess    uint64
 	intr     bool
 	carried  uint64
@@ -704,9 +708,14 @@ func (m *Machine) empty(o *op, out *Output) {
 func (m *Machine) end(o *op, out *Output) {
 	m.unlock(o, out)
 	write, commit, kernels, ino := o.req.Opcode == fuseproto.OpWrite, ownCommit(o), o.req.Unique != 0, o.req.NodeID
+	grant := o.raises
 	m.done(o)
 	if write {
 		m.wroteFile(ino, out)
+	}
+	if grant != nil {
+		grant.pending--
+		m.run(grant, out)
 	}
 	if commit {
 		for _, fl := range slices.Clone(m.locks) {

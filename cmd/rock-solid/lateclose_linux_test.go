@@ -96,16 +96,16 @@ func mapped(path string) ([]byte, error) {
 }
 
 // twoMounts mounts volume 1 on a storage node and on a client node beside it, each a process of its
-// own, and returns the mounts. It skips without root and RS_FUSE_DIR.
-func twoMounts(t *testing.T) (mnts [2]string) {
+// own given flags too, and returns the mounts. It skips without root and RS_FUSE_DIR.
+func twoMounts(t *testing.T, flags ...string) (mnts [2]string) {
 	t.Helper()
-	mnts, _ = twoMountsBy(t, func(args string, out *output) { startNode(t, args, out) })
+	mnts, _ = twoMountsBy(t, func(args string, out *output) { startNode(t, args, out) }, flags...)
 	return mnts
 }
 
 // twoMountsBy is twoMounts whose second mount's node start runs, and a call that logs what a wait on the first mount hangs on and
 // ends its daemon.
-func twoMountsBy(t *testing.T, start func(args string, out *output)) (mnts [2]string, tell func()) {
+func twoMountsBy(t *testing.T, start func(args string, out *output), flags ...string) (mnts [2]string, tell func()) {
 	t.Helper()
 	base0 := os.Getenv("RS_FUSE_DIR")
 	switch {
@@ -127,7 +127,7 @@ func twoMountsBy(t *testing.T, start func(args string, out *output)) (mnts [2]st
 	dev := filepath.Join(dir, "two-mounts-dev")
 	device(t, dev, false)
 	var outs [2]output
-	args := fmt.Sprintf("-ctl 1=127.0.0.1:%d -group %d", base, ctlGroup)
+	args := strings.Join(append(flags, fmt.Sprintf("-ctl 1=127.0.0.1:%d -group %d", base, ctlGroup)), " ")
 	first := startNode(t, fmt.Sprintf("-node 2 %s -listen 127.0.0.1:%d -admin 127.0.0.1:%d -device %s -mount 1:%s", args, base+1, base+5, dev, mnts[0]), &outs[0])
 	start(fmt.Sprintf("-node 3 %s -listen 127.0.0.1:%d -peers 2=127.0.0.1:%d -role client -mount 1:%s", args, base+3, base+1, mnts[1]), &outs[1])
 	t.Cleanup(func() {

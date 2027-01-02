@@ -376,9 +376,9 @@ func (d *Daemon) flush(ctx *core.Context, acts []core.Action) []core.Action {
 }
 
 // DropDone takes the end of the drop of token.
-func (d *Daemon) DropDone(ctx *core.Context, token uint64, acts []core.Action) []core.Action {
+func (d *Daemon) DropDone(ctx *core.Context, token uint64, end fsclient.DropEnd, acts []core.Action) []core.Action {
 	d.out.Reset()
-	d.g.DropDone(ctx, token, &d.out)
+	d.g.DropDone(ctx, token, end, &d.out)
 	return d.flush(ctx, acts)
 }
 

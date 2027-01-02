@@ -22,11 +22,12 @@ type OutHeader struct {
 const (
 	NotifyInvalInode = notifyInvalInode
 	NotifyInvalEntry = notifyInvalEntry
+	NotifyStore      = notifyStore
 	NotifyResend     = notifyResend
 )
 
 // AppendRequest appends r as the kernel sends it, for the opcodes a simulated kernel or setup
-// sends: INIT, its length following FUSE_INIT_EXT, LOOKUP, UNLINK, LINK, SYMLINK, SETXATTR, CREATE, GETATTR,
+// sends: INIT, its length following FUSE_INIT_EXT, LOOKUP, UNLINK, LINK, SYMLINK, GETXATTR, SETXATTR, CREATE, GETATTR,
 // OPEN, READ, WRITE, FLUSH, RELEASE, FSYNC, the locks, INTERRUPT and both COPY_FILE_RANGEs.
 func AppendRequest(dst []byte, r *Request) []byte {
 	start := len(dst)
@@ -68,6 +69,9 @@ func AppendRequest(dst []byte, r *Request) []byte {
 	case OpSymlink:
 		dst = append(append(dst, r.Name...), 0)
 		dst = append(append(dst, r.NewName...), 0)
+	case OpGetxattr:
+		dst = le.AppendUint64(dst, uint64(r.Size))
+		dst = append(append(dst, r.Name...), 0)
 	case OpSetxattr:
 		dst = le.AppendUint32(dst, r.Size)
 		dst = le.AppendUint32(dst, r.OpFlags)
@@ -214,6 +218,14 @@ func DecodeInitOut(b []byte) (InitOut, error) {
 		return InitOut{}, ErrReply
 	}
 	return decodeInitOut(b), nil
+}
+
+// DecodeStore decodes the body of a store notification, its data aliasing b.
+func DecodeStore(b []byte) (ino, off uint64, data []byte, err error) {
+	if len(b) < 24 || uint64(len(b)-24) != le.Uint64(b[16:]) {
+		return 0, 0, nil, ErrReply
+	}
+	return le.Uint64(b), le.Uint64(b[8:]), b[24:], nil
 }
 
 // DecodeInvalInode decodes the body of an inval_inode notification.

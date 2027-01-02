@@ -68,7 +68,7 @@ func TestALockWaitsForTheKernelsPagesToBeDropped(t *testing.T) {
 	if got := h.read(ino, fh, 0, 8); !bytes.Equal(got, words(1, 0, 8)) {
 		t.Fatalf("a READ during the drop returned %x", got)
 	}
-	h.m.DropDone(&h.ctx, h.drops[0].Token, &h.out)
+	h.m.DropDone(&h.ctx, h.drops[0].Token, DropSized, &h.out)
 	h.serve()
 	h.ok(first)
 	h.ok(second)
@@ -86,7 +86,7 @@ func TestALockWhoseSessionEndsDuringTheDropFails(t *testing.T) {
 	u := h.send(lk(fuseproto.OpSetlkw, ino, fh, 1, 0, 0, fuseproto.LockWrite, false))
 	h.m.SetSession(9, &h.out)
 	h.serve()
-	h.m.DropDone(&h.ctx, h.drops[0].Token, &h.out)
+	h.m.DropDone(&h.ctx, h.drops[0].Token, DropSized, &h.out)
 	h.serve()
 	h.errno(u, EIO)
 }
@@ -107,7 +107,7 @@ func TestWritesAreAnsweredWhileALockWaitsForTheDrop(t *testing.T) {
 		t.Fatalf("drops %+v asked, the fcntl lock and the flock answered %v and %v", h.drops, h.replied(u), h.replied(flock))
 	}
 	for _, d := range h.drops {
-		h.m.DropDone(&h.ctx, d.Token, &h.out)
+		h.m.DropDone(&h.ctx, d.Token, DropSized, &h.out)
 		h.serve()
 	}
 	h.ok(u)
@@ -158,7 +158,7 @@ func TestALockUnderAFoundKeyWaitsForTheDrop(t *testing.T) {
 		if answered(a, u) || len(a.drops) != 1 {
 			t.Fatalf("listed owner %v: the lock answered %v with the drops %+v asked", listed, answered(a, u), a.drops)
 		}
-		a.m.DropDone(&a.ctx, a.drops[0].Token, &a.out)
+		a.m.DropDone(&a.ctx, a.drops[0].Token, DropSized, &a.out)
 		a.serve()
 		a.ok(u)
 	}
@@ -179,7 +179,7 @@ func TestALockUnderAPredecessorsKeyWaitsForTheDrop(t *testing.T) {
 	if h.replied(u) || len(h.drops) != 1 {
 		t.Fatalf("the lock answered %v with the drops %+v asked", h.replied(u), h.drops)
 	}
-	h.m.DropDone(&h.ctx, h.drops[0].Token, &h.out)
+	h.m.DropDone(&h.ctx, h.drops[0].Token, DropSized, &h.out)
 	h.serve()
 	h.ok(u)
 	if n := len(f.recs); n != 1 || trace.FileStep(f.recs[0].Fields[2]) != trace.FileLockShared {

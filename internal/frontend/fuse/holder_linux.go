@@ -19,7 +19,9 @@ import (
 // with the descriptors the key holds, none if it holds none; a release is the op and the key, whose
 // descriptors the holder closes; a list is the op alone, answered with each key held, in order,
 // each ended by a NUL; a drop is the op, an inode number and the key, answered once the kernel of the
-// mount held there dropped the file's pages (Dropper). A message the kernel cut short, of more descriptors than maxHeld
+// mount held there dropped the file's pages (Dropper); a size is the op, an inode, its generation and the key, which is the
+// mount's path, answered once that kernel holds the file's stored size (askSize); a raise is the op, an inode, a size, a byte and the key,
+// a drop that raises the kernel's size too. A message the kernel cut short, of more descriptors than maxHeld
 // or a longer key than the holder reads, is refused. The holder never parses what it holds.
 const (
 	holderVersion byte = 1
@@ -28,8 +30,12 @@ const (
 	opRelease     byte = 'R'
 	opList        byte = 'L'
 	opDrop        byte = 'D'
+	opSize        byte = 'S'
+	opRaise       byte = 'U'
 	answerOK      byte = 0
 	answerRefused byte = 1
+	answerUnsized byte = 2
+	answerUntaken byte = 3
 )
 
 // maxHeld is the most descriptors one key holds, under the kernel's SCM_MAX_FD of 253.
@@ -104,10 +110,15 @@ func (h *Holder) serve(c *net.UnixConn) {
 			delete(h.held, key)
 			h.mu.Unlock()
 			_, _ = c.Write([]byte{holderVersion, answerOK})
-		case opDrop:
+		case opDrop, opSize, opRaise:
 			closeAll(fds)
 			answer := answerOK
-			if h.drop(key) != nil {
+			switch err := h.drop(b[1], key); {
+			case errors.Is(err, errUntaken):
+				answer = answerUntaken
+			case err != nil && b[1] == opSize: // Whatever it is: a refusal says that the holder knows no such request.
+				answer = answerUnsized
+			case err != nil:
 				answer = answerRefused
 			}
 			_, _ = c.Write([]byte{holderVersion, answer})
@@ -220,6 +231,10 @@ func exchange(c *net.UnixConn, op byte, key string, fds []int) ([]int, []byte, e
 		return nil, nil, fmt.Errorf("fuse: the descriptor holder: %w", err)
 	}
 	got, err := rights(oob[:oobn])
+	if n == 2 && b[0] == holderVersion && op == opSize && (b[1] == answerUnsized || b[1] == answerUntaken) {
+		closeAll(got)
+		return nil, nil, map[byte]error{answerUnsized: errUnsized, answerUntaken: errUntaken}[b[1]]
+	}
 	if err != nil || flags&(unix.MSG_CTRUNC|unix.MSG_TRUNC) != 0 || n < 2 || b[0] != holderVersion || b[1] != answerOK || n > 2 && op != opList {
 		closeAll(got)
 		return nil, nil, ErrHolder

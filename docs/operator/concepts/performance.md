@@ -37,7 +37,7 @@ others, writes that wait for it can fill that room and hold up other writes to t
 
 ### File locks
 
-Taking a file's lock (`flock` or `fcntl`) took about 0.5 ms in a test, and it empties the node's cache of that file, so the next
+Taking a file's lock (`flock` or `fcntl`) and letting it go took about 1 ms in a test, and it empties the node's cache of that file, so the next
 reads come from the storage nodes, also when no other node wrote. A program that locks and unlocks a large file for every
 read is slow for that reason: in the same test it read 1 MiB under a new lock 190 to 280 times a second. Keep the lock over
 several reads where you can: only the first one finds the cache empty.
