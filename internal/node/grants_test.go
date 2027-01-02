@@ -81,3 +81,52 @@ func TestTheNodesHeartbeatCarriesItsMountsGrants(t *testing.T) {
 		t.Fatalf("a second early heartbeat in one window: %+v", bs)
 	}
 }
+
+// A mount that never wrote holds no grant. Its first write, which goes through, has the node ask for room at once rather than at
+// the next heartbeat, up to a second later; while the pool gives less than that asks for, the writes after it ask for nothing.
+func TestTheFirstWriteOfAMountAsksForRoomAtOnce(t *testing.T) {
+	r := &run{t: t, n: New(Config{Node: 4, Release: 1, Ctls: []core.NodeID{ctl}, Group: group, Seed: 3, Client: true, Session: true}), ctx: core.Context{Now: 1, Raw: 1, Pool: sim.NewPool(1<<20, 0)}}
+	beat := func() (b meta.SessionBeat, n int) {
+		for _, m := range r.sends(meta.KindSessionBeat) {
+			if err := meta.DecodeSessionBeat(r.ctx.Pool, &m, &b); err != nil {
+				t.Fatal(err)
+			}
+			n++
+		}
+		r.out.Reset()
+		return b, n
+	}
+	answer := func(b meta.SessionBeat, grants ...meta.PoolGrant) {
+		r.from(ctl, func(pool core.BufPool, m *core.Msg) error {
+			return meta.EncodeRenewed(pool, group, 7, &meta.SessionAnswer{Request: b.Request, Raw: r.ctx.Raw, Status: meta.SessionRenewed, Grants: grants}, m)
+		})
+		r.out.Reset()
+		r.ctx.Now, r.ctx.Raw = r.ctx.Now+meta.ClientLease.RateGap, r.ctx.Raw+meta.ClientLease.RateGap
+	}
+	write := func() {
+		if r.n.Grants().Buffer(1, 3, r.ctx.Now) {
+			t.Fatal("buffered with no grant")
+		}
+		r.n.GrantsDue(&r.ctx, &r.out)
+	}
+
+	r.n.Start(&r.ctx, &r.out)
+	ms := r.sends(meta.KindSessionStart)
+	_, _, req, _ := meta.Peek(&ms[0])
+	r.out.Reset()
+	r.from(ctl, func(pool core.BufPool, m *core.Msg) error { return meta.EncodeStarted(pool, group, req, 5, m) })
+	b, n := beat()
+	if n != 1 || len(b.Pools) != 0 {
+		t.Fatalf("%d heartbeats, the last %+v, want one that asks for nothing", n, b)
+	}
+	answer(b)
+	write()
+	if b, n = beat(); n != 1 || b.Pools[0].Ask != 3 {
+		t.Fatalf("the first write sent %d heartbeats, %+v, want one that asks for its 3 blocks", n, b)
+	}
+	answer(b, meta.PoolGrant{Pool: 1, Grant: 1})
+	write()
+	if _, n = beat(); n != 0 {
+		t.Fatalf("a write after an answer short of its ask sent %d heartbeats", n)
+	}
+}

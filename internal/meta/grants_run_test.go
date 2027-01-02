@@ -350,7 +350,8 @@ func grantsRunCalls(t *testing.T, seed uint64, tight bool, pools int, pl grantPl
 			if now >= g.learn {
 				g.to = r.l
 			}
-			early := g.gc.Due()
+			// As SessionClient.BeatEarly: none with a heartbeat unanswered, nor within rate_gap of the last answer.
+			early := g.gc.Due() && g.answered == g.req && now >= g.arrived+ClientLease.RateGap
 			if now < g.next && !early {
 				continue
 			}

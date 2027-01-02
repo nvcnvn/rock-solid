@@ -96,11 +96,14 @@ func TestADaemonBuffersOnlyUnderItsGrantAndBudget(t *testing.T) {
 		t.Fatal("buffered with no grant")
 	}
 	beatAnswer(&g, 1, Issuer{}, 10)
-	if !g.Buffer(1, 10, 1) || g.Buffer(1, 1, 2) {
-		t.Fatal("not buffered exactly to the grant")
+	if !g.Buffer(1, 10, 1) {
+		t.Fatal("not buffered to the grant")
 	}
 	if g.Flushed(1, 9); g.Due() {
 		t.Error("a heartbeat due before one grant flushed")
+	}
+	if g.Buffer(1, 10, 2) {
+		t.Fatal("buffered past the grant")
 	}
 	if g.Flushed(1, 1); !g.Due() {
 		t.Error("no early heartbeat at one grant flushed")
@@ -116,8 +119,8 @@ func TestADaemonBuffersOnlyUnderItsGrantAndBudget(t *testing.T) {
 	}
 	b := SessionBeat{Request: 2}
 	g.Beat(&b)
-	if p := b.Pools[0]; p.Flushed != 30 || p.Ask != 33 || p.Buffered != 0 {
-		t.Errorf("heartbeat %+v, want 30 flushed and an ask of 33", p)
+	if p := b.Pools[0]; p.Flushed != 30 || p.Ask != 42 || p.Buffered != 0 {
+		t.Errorf("heartbeat %+v, want 30 flushed and an ask of 42", p)
 	}
 	g.Answer(&SessionAnswer{Request: 2, Status: SessionRenewed, Grants: []PoolGrant{{Pool: 1, Grant: 10}}})
 	g.Buffer(1, 10, 5)
@@ -129,6 +132,42 @@ func TestADaemonBuffersOnlyUnderItsGrantAndBudget(t *testing.T) {
 	if !g.Buffer(1, 1, 7) {
 		t.Error("not buffered once drained below the grant")
 	}
+}
+
+// A write Buffer refuses makes a heartbeat due at once, and the next one after an answer that gave all its
+// heartbeat asked for; after one that gave less, as from a full pool, only the regular heartbeats ask, until one
+// of them is given its ask, or a new session starts.
+func TestARefusedWriteAsksForRoomAtOnceUnlessThePoolHadNone(t *testing.T) {
+	var g GrantClient
+	refuse := func(want bool, when string) {
+		t.Helper()
+		if g.Buffer(1, 50, 0) {
+			t.Fatalf("%s: a write past the grant was buffered", when)
+		}
+		if g.Due() != want {
+			t.Errorf("%s: a refused write makes a heartbeat due: %v, want %v", when, !want, want)
+		}
+	}
+	refuse(true, "before any answer")
+	b := SessionBeat{Request: 1}
+	if g.Beat(&b); g.Due() {
+		t.Error("due again once asked")
+	}
+	g.Answer(&SessionAnswer{Request: 1, Status: SessionRenewed, Grants: []PoolGrant{{Pool: 1, Grant: 49}}})
+	if g.Due() {
+		t.Error("an answer alone makes a heartbeat due")
+	}
+	refuse(false, "after an answer short of the ask")
+	beatAnswer(&g, 2, Issuer{}, 49)
+	refuse(false, "after a second short answer")
+	g.pools[0].cur = 0
+	beatAnswer(&g, 3, Issuer{}, 0)
+	refuse(true, "after an idle daemon was given the nothing it asked for")
+	beatAnswer(&g, 4, Issuer{}, 1)
+	refuse(false, "after a short answer")
+	b = SessionBeat{Session: 9, Request: 5}
+	g.Beat(&b)
+	refuse(true, "in a new session")
 }
 
 // An early heartbeat goes only with no heartbeat unanswered and rate_gap since the last answer

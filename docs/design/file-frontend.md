@@ -150,7 +150,7 @@ A buffered write is acknowledged before any disk takes it, so it must not fail l
 1. Each heartbeat asks, per pool, for min(`writeback_buffer`, what the node holds buffered + one second of its writes at its rate over the last second), and reports per pool what it holds buffered, the grant it holds and a cumulative count of blocks flushed.
 2. The leader divides the pool's room among the asks and answers each heartbeat with the node's grant.
 3. The daemon buffers within the grant and reuses it as each flush completes, for at most k = 2 grants' worth of flushes counted from the send of its last answered heartbeat; past that it writes through until the next answer.
-4. Once it has used half that budget it sends its heartbeat early, so the budget bounds unseen bytes rather than throughput.
+4. Once it has used half that budget it sends its heartbeat early, so the budget bounds unseen bytes rather than throughput. It also sends one early at the first write since the last heartbeat that the grant refuses, so a node that starts to write waits a round trip for room and not up to a second, unless the last answer gave less than it asked for: a full pool is asked only at the regular heartbeats.
 
 **Asking.** The ask counts writes, buffered or written through, not flushes: flushes are bounded by the grant, so a node held to a small grant would ask for less every heartbeat. An idle node asks for 0, so its grant comes back within a heartbeat, which is Lustre's shrink protocol for free. The flushed count is cumulative and the leader differences it, so a lost heartbeat loses no report.
 
