@@ -104,6 +104,8 @@ var noCalls = map[string]string{
 	"TestAWriteWaitsOutOneRestartWaitWhenVoterAndStoreRestartTogether": "one writer per PG, its longest wait bounded, one still waiting included, which fails the run otherwise",
 
 	"TestNoWriteFailsForSpaceWhileAPoolWithRoomCountsMountsNotHeardFrom": "one program's writes, each awaited in turn, which fails the run without an answer",
+
+	"TestARefillIsWholeOrNotThereAndNoChunkReadsAsAnother": "one store fed operations, run until none is left to finish",
 }
 
 // Every seeded run in scripts/seeds.sh checks its calls are answered after its quiet period: its

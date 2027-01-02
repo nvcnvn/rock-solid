@@ -28,7 +28,8 @@ type frozenBlocks struct {
 // interval at or past its PG's newest decision is held, durable and not visible, until the next
 // decision marker of the PG maps or drops it. A drop removes the chunk whole unless it holds or lists
 // something of a later interval. A listing that says the copy was only ahead ends at its marker if the copy is then
-// whole at exactly the version listed.
+// whole at exactly the version listed. Any other write of a PG with a decision is there once its last entry is, or a refill's
+// recovered entry.
 type storeModel struct {
 	chunks map[core.ChunkID]Chunk
 	live   map[blockKey][]byte
@@ -37,6 +38,8 @@ type storeModel struct {
 	unmarked []disklog.Entry
 	decided  map[pgKey]uint32
 	held     []heldEntry
+	// parts is the entries of versions of decided intervals whose end is not read yet.
+	parts []heldEntry
 }
 
 type pgKey struct {
@@ -60,7 +63,11 @@ func (m *storeModel) Apply(r writtenRecord) {
 			if d := m.decidedFor(e.Pool, e.Chunk); d != 0 && intervalOf(e.Version) >= d {
 				m.held = append(m.held, heldEntry{entry: e, payload: r.payloads[i]})
 				continue
+			} else if d != 0 && !e.Last {
+				m.parts = append(m.parts, heldEntry{entry: e, payload: r.payloads[i]})
+				continue
 			}
+			m.endParts(e)
 			m.mapEntry(e, r.payloads[i])
 		case disklog.EntryFreeze:
 			ch, ok := m.chunks[e.Chunk]
@@ -102,6 +109,7 @@ func (m *storeModel) Apply(r writtenRecord) {
 				}
 			}
 		case disklog.EntryRecovered:
+			m.endParts(e)
 			for j := len(m.held) - 1; j >= 0; j-- {
 				if h := &m.held[j].entry; h.Chunk == e.Chunk && h.Version == e.Version {
 					h.Last = true
@@ -122,6 +130,10 @@ func (m *storeModel) Apply(r writtenRecord) {
 		case disklog.EntryDropped:
 			m.held = slices.DeleteFunc(m.held, func(h heldEntry) bool { return h.entry.Chunk == e.Chunk && h.entry.Version > e.Version })
 			if ch, ok := m.chunks[e.Chunk]; ch.after(e.Interval) || !ok {
+				if ok && ch.ListedIn <= e.Interval && intervalOf(ch.Listed) <= e.Interval {
+					ch.Listed, ch.ListedIn, ch.Ahead = 0, 0, false
+					m.chunks[e.Chunk] = ch
+				}
 				break
 			} else if e.Version != 0 {
 				ch.Listed, ch.ListedIn, ch.Ahead = 0, 0, false
@@ -133,6 +145,19 @@ func (m *storeModel) Apply(r writtenRecord) {
 			maps.DeleteFunc(m.live, func(k blockKey, _ []byte) bool { return k.c == e.Chunk })
 		}
 	}
+}
+
+// endParts maps the entries read of the version e ends.
+func (m *storeModel) endParts(e disklog.Entry) {
+	var left []heldEntry
+	for _, h := range m.parts {
+		if h.entry.Pool == e.Pool && h.entry.Chunk == e.Chunk && h.entry.Version == e.Version {
+			m.mapEntry(h.entry, h.payload)
+		} else {
+			left = append(left, h)
+		}
+	}
+	m.parts = left
 }
 
 func (m *storeModel) mapEntry(e disklog.Entry, payload []byte) {
@@ -240,7 +265,7 @@ func (m *storeModel) isFrozen(c core.ChunkID, v uint64) bool {
 
 func (m *storeModel) Clone() *storeModel {
 	c := &storeModel{chunks: maps.Clone(m.chunks), live: maps.Clone(m.live), frozen: map[core.ChunkID][]frozenBlocks{}, unmarked: slices.Clone(m.unmarked),
-		decided: maps.Clone(m.decided), held: slices.Clone(m.held)}
+		decided: maps.Clone(m.decided), held: slices.Clone(m.held), parts: slices.Clone(m.parts)}
 	for k, fs := range m.frozen {
 		c.frozen[k] = append([]frozenBlocks(nil), fs...)
 	}

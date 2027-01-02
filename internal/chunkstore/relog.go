@@ -2,6 +2,7 @@ package chunkstore
 
 import (
 	"maps"
+	"math"
 	"slices"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -338,6 +339,85 @@ func (s *Store) dropHeldAbove(e *disklog.Entry) {
 		s.dropSlot(&it)
 		return true
 	})
+}
+
+// replay applies a replayed record's entries in order, holding back each write and punch of an interval at or past its
+// PG's newest persisted decision: that decision's peering, or a later one, may drop it, and only the next marker says
+// which. A decision marker settles the held versions of its PG, and a drop drops those of its chunk. A part of a version whose end
+// it has not read waits for it (waitsForEnd), and is never mapped if the log ends first.
+func (s *Store) replay(ev *disklog.Event) error {
+	s.noteLost(ev)
+	for i := range ev.Entries {
+		e := &ev.Entries[i]
+		if s.waitsForEnd(e) {
+			if s.parts == nil {
+				s.parts = map[PoolChunk][]item{}
+			}
+			c := PoolChunk{e.Pool, e.Chunk}
+			s.parts[c] = append(s.parts[c], item{entry: *e, state: itemDurable, lba: ev.LBA, headerBlocks: ev.HeaderBlocks, payload: ev.Payloads[i], lsn: ev.LSN})
+			continue
+		}
+		if s.readEntry(e) {
+			if e.Kind == disklog.EntryWriter {
+				s.ix.trim(e, s.ix.watermark(e.Pool, e.Chunk, uint32(e.Length), e.Session, e.Incarnation))
+			}
+			s.hold(item{entry: *e, state: itemDurable, lba: ev.LBA, headerBlocks: ev.HeaderBlocks, payload: ev.Payloads[i], lsn: ev.LSN})
+			continue
+		}
+		if e.Kind == disklog.EntryRecovered || heldKind(e.Kind) && e.Last {
+			s.endParts(e)
+		}
+		if e.Kind == disklog.EntryRecovered {
+			s.recoveredHeld(e)
+		}
+		if e.Kind == disklog.EntryDropped {
+			s.dropHeldAbove(e)
+		}
+		s.apply = disklog.Event{Kind: ev.Kind, LSN: ev.LSN, LBA: ev.LBA, HeaderBlocks: ev.HeaderBlocks, Entries: ev.Entries[i : i+1], Payloads: ev.Payloads[i : i+1]}
+		if err := s.ix.Apply(&s.apply); err != nil {
+			return err
+		}
+		if e.Kind == disklog.EntryDecision {
+			s.settleHeld(e)
+		}
+	}
+	return nil
+}
+
+// waitsForEnd reports whether replay leaves e for the end of its version: no decision is to settle it, though its PG has one, and
+// it is not the version's last entry. The record alone says so. The index may come from a checkpoint newer than the record, so
+// neither what it lists nor what it holds of the chunk says anything of it.
+func (s *Store) waitsForEnd(e *disklog.Entry) bool {
+	if !heldKind(e.Kind) || e.Last || s.plant.mapOnReplay || s.plant.mapTornRefill {
+		return false
+	}
+	if ch, _ := s.ix.Chunk(e.Pool, e.Chunk); s.plant.partByListing && (ch.Listed == 0 || e.Version < ch.Listed) {
+		return false
+	}
+	marked := s.markedBelow(e.Pool, e.Chunk)
+	return marked != math.MaxUint32 && intervalOf(e.Version) < marked
+}
+
+// endParts maps what replay read of the version that entry e ends. Parts of a refill of it cut short before are among them: they are
+// the same version's blocks, so the same bytes, and the refill that ended lies over them.
+func (s *Store) endParts(e *disklog.Entry) {
+	c := PoolChunk{e.Pool, e.Chunk}
+	if len(s.parts[c]) == 0 {
+		return
+	}
+	left := slices.DeleteFunc(s.parts[c], func(it item) bool {
+		s.heldSteps++
+		if it.entry.Version != e.Version {
+			return false
+		}
+		n := len(s.ix.freed)
+		s.mapItem(&it)
+		s.holdEmptied(n, it.lsn, true)
+		return true
+	})
+	if s.parts[c] = left; len(left) == 0 {
+		delete(s.parts, c)
+	}
 }
 
 // readEntry notes what replay is about to do with entry e and reports whether it holds e back. It

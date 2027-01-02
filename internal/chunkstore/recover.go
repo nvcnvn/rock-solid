@@ -531,3 +531,14 @@ func (s *Store) recoveredHeld(e *disklog.Entry) {
 		}
 	}
 }
+
+// refillFailed drops what failed recovery write o of cs's chunk logged: it maps none of it, as replay maps none without the
+// recovered entry, so the disk still holds the version it had.
+func (s *Store) refillFailed(cs *chunkState, o *op) {
+	s.ix.dropCopies(cs.pool, cs.id)
+	for j := range o.items {
+		if it := &o.items[j]; it.state == itemDurable && !o.req.Gated {
+			s.unmappedLive(it, -1)
+		}
+	}
+}

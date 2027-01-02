@@ -265,8 +265,8 @@ type plants struct {
 	fenceNotCarried bool
 	// clearListed has a persisted missing list clear, in the index alone, every listing of its PG
 	// from an earlier peering that it leaves out; recoveredClearsLater has a recovered entry clear a
-	// listing from a peering later than its interval (the epoch change model's ReplayClearsLaterList); revertTrustsCopy has a give-up leave unlisted a chunk with a recovery above the version it keeps.
-	clearListed, recoveredClearsLater, revertTrustsCopy bool
+	// listing from a peering later than its interval (the epoch change model's ReplayClearsLaterList); revertTrustsCopy has a give-up leave unlisted a chunk with a recovery above the version it keeps; giveUpSkipped has replay leave out a give-up of a chunk the index holds a later write of.
+	clearListed, recoveredClearsLater, revertTrustsCopy, giveUpSkipped bool
 	// settleSubset has Settle drop the first gated version below the kept one, as a peering that drops any subset of pending versions rather than a suffix would (sub-block spike M7).
 	settleSubset bool
 	// settleByNumber has Settle keep every gated version up to the kept one by number, whatever interval it was ordered in.
@@ -277,8 +277,8 @@ type plants struct {
 	settleTorn, revertNonWhole bool
 	// mapOnReplay has replay map every write and punch, holding none back for a decision; replayForgetsDrops has a
 	// decision marker map the versions replay held back that its decision dropped; lostReplayClears has a decision marker
-	// replayed past a lost record end its PG's lostness (the epoch model's LostReplayClears); ignoreImageFlag has replay ignore image entries; proofIgnored has a disk past a lost record claim no chunk logged after it whole, though its versions run unbroken; markerEndsDoubt has a decision marker replayed after a lost record end the doubt of its PG's chunks, though the record may have held the list; gapsUnseen has a disk doubt only the chunks named after a lost record, though entries logged again may be lost from a chunk whose others lie before it.
-	mapOnReplay, replayForgetsDrops, lostReplayClears, ignoreImageFlag, proofIgnored, markerEndsDoubt, gapsUnseen bool
+	// replayed past a lost record end its PG's lostness (the epoch model's LostReplayClears); ignoreImageFlag has replay ignore image entries; proofIgnored has a disk past a lost record claim no chunk logged after it whole, though its versions run unbroken; markerEndsDoubt has a decision marker replayed after a lost record end the doubt of its PG's chunks, though the record may have held the list; gapsUnseen has a disk doubt only the chunks named after a lost record, though entries logged again may be lost from a chunk whose others lie before it. mapTornRefill has replay map a refill's records as it reads them, whole or not, and partByListing do so unless the index lists the chunk for them.
+	mapOnReplay, replayForgetsDrops, lostReplayClears, ignoreImageFlag, proofIgnored, markerEndsDoubt, gapsUnseen, mapTornRefill, partByListing bool
 	// aheadStaysListed leaves a chunk listed for a write replay dropped.
 	aheadStaysListed bool
 	// leftDropInMemory has DropLeft drop in memory alone, as Settle does (the epoch model's LeftDropInMemory). imageOverMarker takes a copy for the image of a version below a gated one an earlier decision marker kept; leftOverMarker has DropLeft drop such a one too, and leftDropBesidePersist one whose marker is in flight.
@@ -373,7 +373,9 @@ type Store struct {
 	// heldAt is where held keeps each chunk's items, in version order, nil when held changed since; heldSteps counts the items replay looked at to place one.
 	heldAt    map[PoolChunk][]int32
 	heldSteps uint64
-	lost      lostRecord
+	// parts is, by chunk, what replay read of versions whose end it has not read, in log order.
+	parts map[PoolChunk][]item
+	lost  lostRecord
 	// issued is every disk read, write and flush not yet done, in the order the store issued them, with when.
 	issued    []issuedIO
 	fetches   []fetch
@@ -512,7 +514,7 @@ func (s *Store) logIO() core.IOID {
 
 func (s *Store) recover(ctx *core.Context, diskBlocks uint64, mode disklog.Mode) error {
 	s.closeIndex()
-	s.log, s.mode, s.replayLSN, s.held, s.heldAt, s.indexed, s.lost.passed = nil, mode, 0, s.held[:0], nil, nil, nil
+	s.log, s.mode, s.replayLSN, s.held, s.heldAt, s.parts, s.indexed, s.lost.passed = nil, mode, 0, s.held[:0], nil, nil, nil, nil
 	s.loading, s.pieceOf = map[disklog.BlobRef]*loadingRun{}, map[disklog.BlobRef]disklog.BlobRef{}
 	rec, err := disklog.Recover(ctx, s.cfg.Log, diskBlocks, mode, s.logIO(), &s.lout)
 	if err != nil {
@@ -1822,37 +1824,6 @@ func (s *Store) logEvent(ctx *core.Context, ev *disklog.Event, out *Output) {
 	}
 }
 
-// replay applies a replayed record's entries in order, holding back each write and punch of an interval at or past its
-// PG's newest persisted decision: that decision's peering, or a later one, may drop it, and only the next marker says
-// which. A decision marker settles the held versions of its PG, and a drop drops those of its chunk.
-func (s *Store) replay(ev *disklog.Event) error {
-	s.noteLost(ev)
-	for i := range ev.Entries {
-		e := &ev.Entries[i]
-		if s.readEntry(e) {
-			if e.Kind == disklog.EntryWriter {
-				s.ix.trim(e, s.ix.watermark(e.Pool, e.Chunk, uint32(e.Length), e.Session, e.Incarnation))
-			}
-			s.hold(item{entry: *e, state: itemDurable, lba: ev.LBA, headerBlocks: ev.HeaderBlocks, payload: ev.Payloads[i], lsn: ev.LSN})
-			continue
-		}
-		if e.Kind == disklog.EntryRecovered {
-			s.recoveredHeld(e)
-		}
-		if e.Kind == disklog.EntryDropped {
-			s.dropHeldAbove(e)
-		}
-		s.apply = disklog.Event{Kind: ev.Kind, LSN: ev.LSN, LBA: ev.LBA, HeaderBlocks: ev.HeaderBlocks, Entries: ev.Entries[i : i+1], Payloads: ev.Payloads[i : i+1]}
-		if err := s.ix.Apply(&s.apply); err != nil {
-			return err
-		}
-		if e.Kind == disklog.EntryDecision {
-			s.settleHeld(e)
-		}
-	}
-	return nil
-}
-
 // gateHeld hands the versions replay still holds to the store as gated writes and punches, durable at now and their clients gone, for the next decision to settle.
 func (s *Store) gateHeld(now core.Tick) {
 	s.leaveUnmapped()
@@ -1882,7 +1853,7 @@ func (s *Store) gateHeld(now core.Tick) {
 			o.torn = false
 		}
 	}
-	s.held, s.heldAt, s.indexed = s.held[:0], nil, nil
+	s.held, s.heldAt, s.parts, s.indexed = s.held[:0], nil, nil, nil
 }
 
 // popSent finds the store's item under ticket t; the log answers a lane's items in submit order,
@@ -1960,7 +1931,7 @@ func (s *Store) mapResolved(ctx *core.Context, ci int32, out *Output) {
 		if o.left > 0 || o.req.Gated && o.err == nil && !o.committed && !o.dropped {
 			break
 		}
-		mapped := o.req.Gated && (o.err != nil || o.dropped || o.mapped)
+		mapped := o.req.Recover && o.err != nil || o.req.Gated && (o.err != nil || o.dropped || o.mapped)
 		if !mapped && o.err == nil && s.rec == nil {
 			s.remember(ctx, o)
 		}
@@ -1985,7 +1956,7 @@ func (s *Store) mapResolved(ctx *core.Context, ci int32, out *Output) {
 			}
 		}
 		if o.req.Recover && o.err != nil {
-			s.ix.dropCopies(cs.pool, cs.id)
+			s.refillFailed(cs, o)
 		}
 		r := Reply{ID: o.req.ID, Version: o.version, Err: o.err}
 		if o.err != nil && !o.holdsVersion() {

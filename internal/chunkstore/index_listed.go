@@ -22,10 +22,15 @@ func (x *Index) recovered(e *disklog.Entry) {
 }
 
 // caughtDown ends chunk c's listing once replay settled the decision that made it, or starts past it, if the disk was listed only as its copy
-// was ahead and now holds exactly the version it is listed for: it is that version's whole copy, and serves it.
+// was ahead and now holds exactly the version it is listed for: it is that version's whole copy, and serves it. One that holds a write
+// of an interval after the decision's caught down before: a listed chunk takes none, so the index replay started from is newer than the
+// decision. A write of the decision's own interval says nothing, as it may be what the decision dropped.
 func (x *Index) caughtDown(pool core.PoolID, c core.ChunkID) {
 	ch, ok := x.Chunk(pool, c)
-	if !ok || !ch.Ahead || ch.Whole != ch.Listed || ch.Version != ch.Listed || ch.Recovered > ch.Listed || x.plant != nil && x.plant.aheadStaysListed {
+	if !ok || !ch.Ahead || ch.Whole != ch.Version || x.plant != nil && x.plant.aheadStaysListed {
+		return
+	}
+	if since := intervalOf(ch.Version) > ch.ListedIn; !since && (ch.Version != ch.Listed || ch.Recovered > ch.Listed) {
 		return
 	}
 	ch.Listed, ch.ListedIn, ch.Ahead = 0, 0, false

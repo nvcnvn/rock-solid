@@ -156,15 +156,17 @@ func (s *Store) dropSlot(it *item) {
 	}
 }
 
-// mapUngated maps an item that was not gated, as mapHeld does if replay would hold it. A refill of a decided version, which replay
-// maps where it reads it, may end early for lack of room: a slot it emptied of what a held write had left waits as after a repair.
+// mapUngated maps an item that was not gated, as mapHeld does if replay would hold it. A slot a part of a refill emptied waits for the
+// floor too: without the refill's end replay maps the version below there again, and a manifest written since may say the slot is free.
+// Blocks outside slots need no such wait, as the read refuses one another chunk has (verify). A slot any other emptied of what a held
+// write had left waits as after a repair.
 func (s *Store) mapUngated(it *item) {
 	if s.gates(&it.entry) && !s.plant.memberUnnoted {
 		s.mapHeld(it)
 	} else {
 		n := len(s.ix.freed)
 		s.mapItem(it)
-		s.holdEmptied(n, it.lsn, false)
+		s.holdEmptied(n, it.lsn, s.waitsForEnd(&it.entry) && !s.plant.memberUnnoted)
 	}
 }
 

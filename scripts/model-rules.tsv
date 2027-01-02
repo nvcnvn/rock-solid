@@ -163,6 +163,11 @@ peerpages/neg-silent-list	chunkstore.silentList,olderList	TestAnAckedWriteSurviv
 peerpages/neg-taken-back	chunkstore.listTakenBack	TestAListMadeFromAnAnswerTakenBackIsRefused
 peerpages/neg-two-answers	chunkstore.mixAnswers	TestAMembersAnswerIsWholeAndOfOneMoment
 peerpages/neg-two-decisions	chunkstore.mixLists	TestAMemberPersistsAListWholeAndOfOneDecision
+refill/neg-give-up-skipped	chunkstore.giveUpSkipped	TestPlantedReplayBugsChangeARefilledChunk
+refill/neg-name-unchecked	none	The check is the reader's match of the block's record header against the chunk and version asked for (disklog.BlocksCRCs), which every read makes and no switch leaves out; TestAReadWhoseDiskHoldsAnotherChunksBlocksGetsItsOwn fails without it
+refill/neg-no-doubt	chunkstore.lostReplayClears	TestPlantedReplayBugsChangeARefilledChunk
+refill/neg-part-at-once	chunkstore.mapTornRefill	TestPlantedReplayBugsChangeARefilledChunk
+refill/neg-part-by-listing	chunkstore.partByListing	TestPlantedReplayBugsChangeARefilledChunk
 sessions/neg-answer-without-lease	meta.answerWithoutLease	TestPlantedSessionBugsFenceEarly
 sessions/neg-no-full-lease	meta.noFullLease	TestPlantedSessionBugsFenceEarly
 sessions/neg-count-on-own-clock	meta.countOnOwnClock	TestPlantedSessionBugsFenceEarly

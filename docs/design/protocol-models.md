@@ -64,6 +64,7 @@ When each run happens in CI is under **Continuous integration** below.
 | | `ReadsOwnWrites` | `fsclient`'s `invOwnWrites` |
 | | `NeverDeletesNewer`, `TruncatedBytesZero`, `ExtensionNeverExposes` (a truncate beside a recall, a settled gap) | The purge model's rows below |
 | | `NoRegrowOverPurge` | None yet: the truncate run's zero-word check excuses zeros any cut explains, so a size grown back over them passes it; **Cache modes under the seeded run** registers it |
+| Refill and restart | `RestartChangesNothing`, `HoldsWhole`, `ReadsOwn` | None, and no trace: the protocol is one disk's log and its replay, so tests walk its states instead, `TestARestartChangesNothingOfARefilledChunk` the table of them and `TestARefillIsWholeOrNotThereAndNoChunkReadsAsAnother` random orders over two PGs |
 | Purge | `TruncatedBytesZero`, `ExtensionNeverExposes` | `fsclient`'s `invTruncCut` |
 | | `RerunSafe`, `NoChunkOfDeletedInode` | `meta`'s `invPurged`, over purgers that crash or lose their term mid-entry |
 | | `NeverDeletesNewer` | The byte-range oracle, and `invTruncCut` for a byte written under a truncate |
