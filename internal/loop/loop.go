@@ -4,6 +4,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"runtime"
 	"slices"
 	"sync/atomic"
 
@@ -675,8 +676,11 @@ func (l *Loop) turn(p, rest Pending) {
 	}
 }
 
-// Run makes passes until Stop.
+// Run makes passes until Stop, on an OS thread no other goroutine uses: the kernel completes disk I/O on the thread that submitted it,
+// and not while that thread sleeps uninterruptibly, which may be until the I/O completes.
 func (l *Loop) Run() {
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
 	for !l.stopped.CompareAndSwap(true, false) {
 		l.Pass()
 	}
