@@ -170,9 +170,10 @@ Line(l) ==
        /\ LET ks == {k \in purger.asks : k.n = l.n /\ k.i = l.i /\ k.late = ~l.now /\ (l.n \in reg[l.i] \/ l.i \in opens[l.n])}
           IN IF ks # {} THEN (\E k \in ks : DrainAnswer(k)) /\ took' = "DrainAnswer" ELSE Same /\ took' = "stutter"
        /\ UNCHANGED kept
-    \* A mark below the entry's start spares nothing.
+    \* A mark below the entry's start spares nothing, and none binds once a truncate has taken the settle's entry over: the
+    \* daemon that sent the truncate dropped the claims it cut, which the spec's node holds until it hears a later drain's reply.
     \/ /\ l.k = "counted"
-       /\ LET en == purger.drain[l.i].en
+       /\ LET en == IF entry[l.i] # None /\ ~entry[l.i][3] THEN entry[l.i] ELSE purger.drain[l.i].en
           IN IF l.n \in Awaited(l.i)
              THEN /\ \E a \in purger.answers :
                         a.n = l.n /\ a.i = l.i /\ DrainTake(a) /\ (en[3] => Max(a.mark, en[1]) = Max(l.mark, en[1]))
