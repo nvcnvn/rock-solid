@@ -26,7 +26,8 @@ and storage nodes, runs either:
 - **Linux 6.12 or later** (6.9 at the oldest), amd64 or arm64, with io_uring enabled (`sysctl
   kernel.io_uring_disabled` is 0), and `/dev/fuse` on every node that mounts volumes (`modprobe fuse`).
 - **Whole drives**, named by `/dev/disk/by-id/...` and zeroed in their first 64 MiB
-  ([which drives a node formats](disks.md#which-drives-a-node-formats)).
+  ([which drives a node formats](disks.md#which-drives-a-node-formats)). Give each at least 16 GiB, better
+  64: below 16, large files are written much more slowly, and at most 40% of the drive is usable by default.
 - **Three nodes** for failover, each running a voter and a storage node ([Sizing](../concepts/performance.md#sizing):
   one or two for a trial, and the local disk space each node needs).
 - **Ports open** between the nodes: a voter's port (7000 below) and admin port (9401), a storage node's
