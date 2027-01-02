@@ -670,6 +670,7 @@ func plainLists(seed uint64, plant clientPlants, n *plainCounts) (err error) {
 }
 
 func TestAClientsListsMatchAPlainList(t *testing.T) {
+	t.Parallel()
 	var n plainCounts
 	seeds.Run(t, 0, 2000, func(seed uint64) {
 		if err := plainLists(seed, clientPlants{}, &n); err != nil {

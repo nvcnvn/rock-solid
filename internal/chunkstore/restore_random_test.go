@@ -14,6 +14,7 @@ import (
 // crash and come back in any order, the group's primary and marks change at each step, and a client writes block 1 whenever the group serves. Once all are back
 // the group must serve, block 0 keep its bytes on every disk, and block 1 hold the last acknowledged write or one sent after it.
 func TestNoOrderOfFailuresAfterAHeardRestoreFreesTheChunk(t *testing.T) {
+	t.Parallel()
 	waits := 0
 	seeds.Run(t, 1, 40, func(seed uint64) {
 		held, err := failAfterARestore(t, seed, false)
