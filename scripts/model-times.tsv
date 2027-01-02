@@ -822,3 +822,9 @@ loss/neg-told-holds-until-idle.cfg	2
 loss/neg-untold-handle-reads.cfg	2
 loss/neg-untold-handle-size.cfg	2
 loss/neg-write-ends-loss.cfg	2
+spacegrant/ci-change.cfg	120
+spacegrant/ci-pair.cfg	25
+spacegrant/ci.cfg	31
+spacegrant/neg-any-answer.cfg	26
+spacegrant/neg-echo-by-value.cfg	4
+spacegrant/neg-late-beat.cfg	2

@@ -48,14 +48,53 @@ type PoolGrant struct {
 	Unheard    uint64
 }
 
-// grantEntry is a session's grant in a pool: its last ask and buffered blocks, the grant last
-// sent, what the leader counts it at, the flush count last heard, the grant it last said it holds, and
-// whether count is still writeback_buffer for want of an echo of a grant of this lease.
+// grantEntry is a session's grant in a pool: the ask, buffered blocks, grant held and flush count of
+// its newest heartbeat heard, the grant last sent, what the leader counts it at, the grants sent that
+// it may hold or still take, by incarnation and request, and whether count is at least
+// writeback_buffer because it may still take an answer of an earlier lease.
 type grantEntry struct {
 	session                                    uint64
 	pool                                       core.PoolID
 	ask, buffered, grant, count, flushed, held uint64
+	sent                                       []sentGrant
 	assumed                                    bool
+}
+
+// sentGrant is the grant in the answer to heartbeat req of incarnation inc.
+type sentGrant struct{ inc, req, grant uint64 }
+
+func cmpSent(a, b sentGrant) int { return cmp.Or(cmp.Compare(a.inc, b.inc), cmp.Compare(a.req, b.req)) }
+
+// took drops the grants sent before the answer to req, once incarnation inc said it took that one: a
+// daemon takes no older answer after it. An answer not in e.sent is another leader's, and says nothing
+// of which of this one's are still on their way; any plants that it does.
+func (e *grantEntry) took(inc, req uint64, any bool) {
+	if i, ok := slices.BinarySearchFunc(e.sent, sentGrant{inc: inc, req: req}, cmpSent); ok || any {
+		e.sent = slices.Delete(e.sent, 0, i)
+	}
+}
+
+// send records grant g in the answer to s's heartbeat. Past MaxUnanswered newer heartbeats a daemon
+// takes an answer for no grant, and e.held is what it took before.
+func (e *grantEntry) send(s sentGrant) {
+	i, ok := slices.BinarySearchFunc(e.sent, s, cmpSent)
+	if ok {
+		e.sent[i].grant = max(e.sent[i].grant, s.grant)
+	} else {
+		e.sent = slices.Insert(e.sent, i, s)
+	}
+	if len(e.sent) > MaxUnanswered {
+		e.sent = slices.Delete(e.sent, 0, 1)
+	}
+}
+
+// most is the most the daemon can hold by what it said and what this lease granted it.
+func (e *grantEntry) most() uint64 {
+	n := max(e.buffered, e.held)
+	for _, s := range e.sent {
+		n = max(n, s.grant)
+	}
+	return n
 }
 
 // poolGrants is a pool's room for grants as of the last Step, its flushes not yet in the fills
@@ -120,10 +159,12 @@ func (f *diskFill) own(id core.PoolID, blocks uint64) uint64 {
 // grantPlants are bugs a test plants: a new leader counting a session it has not heard from at
 // nothing and one it has at the grant it says it holds, a lapsed session's grant dropped once
 // it is fenced, grants capped by half of available only and not by the smallest gap, a shrunk
-// grant counted at its new value before a heartbeat echoes it, and grants capped and held per pool
-// only, not across the pools sharing a disk.
+// grant counted at its new value before the session took it, grants capped and held per pool
+// only, not across the pools sharing a disk, a heartbeat that holds as much as the last grant sent
+// taken for one that took it, grants forgotten before an answer another leader gave, and a late
+// heartbeat taken for what the daemon holds now.
 type grantPlants struct {
-	unheardZero, dropLapsed, noGapCap, shrinkAtOnce, perPool bool
+	unheardZero, dropLapsed, noGapCap, shrinkAtOnce, perPool, echoByValue, anyAnswer, lateBeat bool
 }
 
 // Granted is the total of grants the leader counts outstanding on pool id, which its answer to a
@@ -133,8 +174,8 @@ func (c *Control) Granted(id core.PoolID) uint64 { return c.counted(id, 0) }
 // Unheard is how many sessions the leader has not heard from about pool id, and how much of Granted
 // stands for what they may hold of an earlier leader's grants, not for anything they said they hold
 // or this leader gave. A primary has a write that only this part makes too much sent again, rather
-// than refuse it for space. A session is heard from once a heartbeat that took an answer of this
-// leader lease echoed its grant or named no such pool, and is counted no more once it leaves the table.
+// than refuse it for space. A session is heard from once its heartbeat says it took an answer of this
+// leader lease, and is counted no more once it leaves the table.
 func (c *Control) Unheard(id core.PoolID) (mounts int, blocks uint64) {
 	c.each(id, func(s *SessionEntry, e *grantEntry) {
 		if n := c.assumed(s, e); n > 0 {
@@ -327,7 +368,7 @@ func (c *Control) assumed(s *SessionEntry, e *grantEntry) uint64 {
 	case !e.assumed:
 		return 0
 	}
-	return n - min(n, max(e.grant, e.buffered, e.held))
+	return n - min(n, e.most())
 }
 
 // countPools sets each pool's total from the session table, after a change to what it counts
@@ -395,11 +436,10 @@ func (c *Control) limit(pg *poolGrants) uint64 {
 
 // grant answers b's pools into a at t: each flush reported since the last heartbeat counts in F
 // until fills cover it; a pool the session first names is counted at writeback_buffer until it
-// echoes a grant of this lease, and an echoed grant at its value or what the session holds
-// buffered if more; a new grant is divided by water-filling at the last step's level, never past
-// the room the others leave under the pool's limit, nor past its old value while the pool may
-// copy or until fills cover the end of its copying, and counted at the larger of it and the old
-// count until echoed. Only a renewed session is granted anything. latest is whether b is the last
+// took an answer of this lease, and from then on at the most it can hold (grantEntry.most); a new
+// grant is divided by water-filling at the last step's level, never past the room the others leave
+// under the pool's limit, nor past its old value while the pool may copy or until fills cover the
+// end of its copying. Only a renewed session is granted anything. latest is whether b is the last
 // heartbeat its session's newest incarnation is known to have sent.
 func (c *Control) grant(t core.Tick, b *SessionBeat, live, renewed, latest bool, a *SessionAnswer) {
 	if c.stale {
@@ -409,7 +449,7 @@ func (c *Control) grant(t core.Tick, b *SessionBeat, live, renewed, latest bool,
 		pb := &b.Pools[i]
 		g := uint64(0)
 		if pg := c.poolGrant(pb.Pool); pg != nil && live {
-			g = c.grantPool(t, b.Session, b.Issuer, pb, pg, renewed)
+			g = c.grantPool(t, b, pb, pg, renewed, latest)
 		}
 		a.Grants = append(a.Grants, PoolGrant{Pool: pb.Pool, Grant: g})
 	}
@@ -442,11 +482,11 @@ func (c *Control) dropUnnamed(t core.Tick, b *SessionBeat) {
 	}
 }
 
-func (c *Control) grantPool(t core.Tick, session uint64, issuer Issuer, pb *PoolBeat, pg *poolGrants, renewed bool) uint64 {
+func (c *Control) grantPool(t core.Tick, b *SessionBeat, pb *PoolBeat, pg *poolGrants, renewed, latest bool) uint64 {
 	k1 := uint64(1 + ReuseBudget)
-	si, _ := slices.BinarySearchFunc(c.sess.Sessions, session, cmpSession)
+	si, _ := slices.BinarySearchFunc(c.sess.Sessions, b.Session, cmpSession)
 	s := &c.sess.Sessions[si]
-	key := grantEntry{session: session, pool: pb.Pool}
+	key := grantEntry{session: b.Session, pool: pb.Pool}
 	i, ok := slices.BinarySearchFunc(c.grants, key, cmpGrant)
 	var was uint64
 	if ok {
@@ -454,45 +494,50 @@ func (c *Control) grantPool(t core.Tick, session uint64, issuer Issuer, pb *Pool
 	} else {
 		was = c.countOf(s, nil)
 		// What it may have landed in the window an earlier lease's grant opened, which no fill
-		// this lease holds includes yet; and until it echoes a grant of this lease, an earlier
+		// this lease holds includes yet; and until it took an answer of this lease, an earlier
 		// lease's late reply may still reach it.
 		pg.flush(t, k1*pb.Held)
-		key.count, key.flushed, key.assumed = WritebackBuffer, pb.Flushed, true
-		if c.gplant.unheardZero {
-			key.count = pb.Held
-		}
+		key.count, key.flushed, key.assumed = WritebackBuffer, pb.Flushed, !c.gplant.unheardZero
 		c.grants = slices.Insert(c.grants, i, key)
 	}
 	e := &c.grants[i]
-	if pb.Flushed >= e.flushed {
-		pg.flush(t, pb.Flushed-e.flushed)
-	} else {
-		// A daemon that restarted without its count: what its window allowed counts until fills cover it.
-		pg.flush(t, k1*e.count)
+	// An older heartbeat that arrives late says nothing of what the daemon holds now.
+	if latest || !ok || c.gplant.lateBeat {
+		if pb.Flushed >= e.flushed {
+			pg.flush(t, pb.Flushed-e.flushed)
+		} else {
+			// A daemon that restarted without its count: what its window allowed counts until fills cover it.
+			pg.flush(t, k1*e.count)
+		}
+		e.flushed = pb.Flushed
+		e.ask, e.buffered, e.held = min(pb.Ask, WritebackBuffer), min(pb.Buffered, WritebackBuffer), pb.Held
 	}
-	e.flushed = pb.Flushed
-	if pb.Held == e.grant && issuer == c.issuer {
-		e.count, e.assumed = e.grant, false
+	if b.Issuer == c.issuer {
+		e.assumed = false
 	}
-	e.ask, e.buffered, e.held = min(pb.Ask, WritebackBuffer), min(pb.Buffered, WritebackBuffer), pb.Held
-	// It buffered under its old grant until the reply shrinking it arrived.
-	e.count = max(e.count, e.buffered)
+	e.took(b.Incarnation, b.Answered, c.gplant.anyAnswer)
+	if c.gplant.echoByValue && pb.Held == e.grant && b.Issuer == c.issuer {
+		e.sent = e.sent[:0]
+	}
 	g := uint64(0)
 	if renewed {
 		lim := c.limit(pg)
 		others := pg.total - was
 		g = min(e.ask, max(e.buffered, pg.level), lim-min(lim, others), c.shared(pg, others))
 	}
-	prev := e.grant
 	if pg.held {
 		// A raise reaches the primaries' totals a report later and the leader's fill of a copy's
 		// target trails the copies, so while copies to a disk may run, and until a fill covers
 		// their end, no grant of a pool on it grows.
-		g = min(g, prev)
+		g = min(g, e.grant)
 	}
-	e.grant, e.count = g, max(e.count, g)
-	if c.gplant.shrinkAtOnce && g < prev {
-		e.count = max(g, e.buffered)
+	if c.gplant.shrinkAtOnce {
+		e.sent, e.held = e.sent[:0], 0
+	}
+	e.send(sentGrant{b.Incarnation, b.Request, g})
+	e.grant, e.count = g, e.most()
+	if e.assumed {
+		e.count = max(e.count, WritebackBuffer)
 	}
 	pg.total = pg.total - was + c.countOf(s, e)
 	return g

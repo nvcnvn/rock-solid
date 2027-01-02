@@ -34,9 +34,9 @@ func (m *grantMount) ask(b SessionBeat) SessionAnswer {
 }
 
 func (m *grantMount) take(a SessionAnswer) {
-	if m.gc.Answer(&a) {
-		m.answered, m.arrived = a.Request, m.r.raw
-	}
+	// As SessionClient.Answer does, also for one the grants take no more.
+	m.answered, m.arrived = a.Request, m.r.raw
+	m.gc.Answer(&a)
 }
 
 func (m *grantMount) renew() { m.r.t.Helper(); m.take(m.ask(m.beat())) }
