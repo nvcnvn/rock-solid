@@ -131,6 +131,10 @@ const namedBefore = "this cluster was restored before: if that run stopped befor
 func deletionsEnded(cfg metaConfig) (vols []string, again bool, err error) {
 	quick := cfg.adminConfig
 	quick.Timeout = min(attemptWait, cfg.Timeout)
+	var now meta.Membership
+	if _, err := sendAdmin(quick, &meta.Admin{Op: meta.AdminMembership}, &now); err == nil {
+		quick.Ctls = withVoters(quick.Ctls, now.Voters...)
+	}
 	t, err := fetchSessions(quick, time.Now().Add(quick.Timeout))
 	if err != nil {
 		return nil, false, err

@@ -159,7 +159,7 @@ A change that seeded tests can meet runs random seeds first, more of them than a
 | Create pool 1 and set it again at each upgrade | The chart's pool hook (in-cluster) | The chart's `pool` values; `rock-solid pool` by hand | The hook's Job log |
 | Export metadata daily, verified | The chart's CronJob | `metaExport.schedule` (`""` for none), `metaExport.every` | `status`: `export_failed`, `export_overdue` |
 | Restart daemons whose spec or build changed, one at a time | `rock-solid upgrade`, starting only from Healthy and taking the next node once the last is back and `status` reads Healthy | `--pause`, `--resume`, `--skip`; taking each node only once `safe-to-stop` answers yes, and `--force` for one node, audited, are not built | `status`: each pod running an older spec, each daemon's build |
-| Learn every storage node's address | The control plane's answers, from each node's own report ([where a daemon dials](metastore-sharding.md#the-storage-node-process)) | A `-peers` entry, which wins over the node's report | `explain node`: `dials`, the address of each |
+| Learn every storage node's address, and a replacement voter's | The control plane's answers, from each node's own report and the voters' record ([where a daemon dials](metastore-sharding.md#the-storage-node-process)) | A `-peers` entry, which wins over the node's report | `explain node`: `dials`, the address of each |
 
 The parts not built are a checklist item: [Rolling upgrade](../checklist/phase-6-restarts.md#phase-6-restarts-kubernetes-and-smb).
 

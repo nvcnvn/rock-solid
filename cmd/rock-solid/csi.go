@@ -219,7 +219,7 @@ func storageNodes(cfg csiConfig) []voter {
 		return vs
 	}
 	m.Addrs = slices.DeleteFunc(m.Addrs, func(a meta.NodeAddr) bool { return addrIn(cfg.Peers, a.Node).IsValid() })
-	return withVoters(vs, m.Addrs...)
+	return withVoters(withVoters(vs, m.Voters...), m.Addrs...)
 }
 
 // unreached names each of vs that takes no connection within wait, with why, "" for none.

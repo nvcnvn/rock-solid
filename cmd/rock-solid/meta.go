@@ -280,7 +280,7 @@ func exportMeta(cfg metaConfig, now time.Time, stdout io.Writer) (bool, error) {
 		var err error
 		end := time.Now().Add(cfg.Timeout)
 		if g.ID == cfg.Group {
-			n, index, err = x.group(g.ID, true, end, func(try exportTry) error { return x.ctlLeader(cfg.Ctls, try, end) })
+			n, index, err = x.group(g.ID, true, end, func(try exportTry) error { return x.ctlLeader(withVoters(cfg.Ctls, m.Voters...), try, end) })
 		} else {
 			n, index, err = x.group(g.ID, false, end, func(try exportTry) error {
 				return toLeader(cfg.Peers, &m, g, end, func(_ core.BufPool, to voter, _ core.NodeID, _ uint64, deadline time.Time) (bool, error, error) {
@@ -478,8 +478,8 @@ func (x *metaExporter) step(to voter, group uint64, r *meta.ExportRead, deadline
 func (x *metaExporter) ctlLeader(ctls []voter, try exportTry, end time.Time) error {
 	last := errors.New("no voter tried")
 	for at := 0; time.Now().Before(end); time.Sleep(200 * time.Millisecond) {
-		v := ctls[at%len(ctls)]
-		at++
+		at %= len(ctls)
+		v := ctls[at]
 		deadline := time.Now().Add(attemptWait)
 		if deadline.After(end) {
 			deadline = end
@@ -489,16 +489,19 @@ func (x *metaExporter) ctlLeader(ctls []voter, try exportTry, end time.Time) err
 		switch {
 		case err != nil:
 			last = fmt.Errorf("voter %d at %v: %w", v.Node, v.Addr, err)
+			otherFirst(ctls, at)
 		case errors.As(aErr, &nl):
 			last = aErr
 			if i := slices.IndexFunc(ctls, func(c voter) bool { return c.Node == nl.Node }); nl.Leader != 0 && i >= 0 {
 				at = i
+				continue
 			}
 		case aErr != nil:
 			last = aErr
 		default:
 			return nil
 		}
+		at++
 	}
 	return fmt.Errorf("no answer from the control-plane leader: %w", last)
 }

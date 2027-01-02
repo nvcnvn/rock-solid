@@ -10,6 +10,7 @@ import (
 	"math"
 	"math/rand/v2"
 	"net"
+	"net/netip"
 	"slices"
 	"strconv"
 	"strings"
@@ -501,32 +502,42 @@ var answered sync.Map
 
 // sendAdmin sends command a to the control-plane leader and returns its answer, or for
 // AdminMembership decodes the membership answering it into m. It tries the voters in turn from the one that answered last, going
-// to the leader a voter names, and sends the command again under the same request, which the
+// to the leader a voter names, which may be one -ctl does not, and sends the command again under the same request, which the
 // leader answers once, until cfg.Timeout runs out. A fenced voter's refusal sends it to the next.
 func sendAdmin(cfg adminConfig, a *meta.Admin, m *meta.Membership) (meta.AdminAnswer, error) {
 	pool := core.NewPool([][]byte{make([]byte, tcp.MaxData+core.BlockSize)}, 0)
 	self := core.NodeID{Node: 1<<31 | rand.Uint32()>>1}
 	request := rand.Uint64() | 1
 	end := time.Now().Add(cfg.Timeout)
-	last := errors.New("no voter tried")
-	led, _ := answered.Load(cfg.Ctls[0])
-	at := max(0, slices.IndexFunc(cfg.Ctls, func(c voter) bool { return c == led }))
+	last, at := errors.New("no voter tried"), 0
+	first := cfg.Ctls[0]
+	cfg.Ctls = slices.Clone(cfg.Ctls)
+	if led, ok := answered.Load(first); ok {
+		cfg.Ctls = withVoters(cfg.Ctls, meta.NodeAddr(led.(voter)))
+		at = slices.Index(cfg.Ctls, led.(voter))
+	}
 	for ; time.Now().Before(end); time.Sleep(200 * time.Millisecond) {
 		v, deadline := cfg.Ctls[at], time.Now().Add(attemptWait)
 		if deadline.After(end) {
 			deadline = end
 		}
-		an, leader, known, err := tryAdmin(pool, cfg, v, self, request, a, m, deadline)
+		an, leader, known, leaderAt, err := tryAdmin(pool, cfg, v, self, request, a, m, deadline)
 		switch {
 		case err != nil:
 			last = fmt.Errorf("voter %d at %v: %w", v.Node, v.Addr, err)
+			otherFirst(cfg.Ctls, at)
 		case leader == nil && strings.Contains(an.Refused, meta.ErrVoterFenced.Error()):
 			last = fmt.Errorf("voter %d: %w", v.Node, refusal(an.Refused))
 		case leader == nil:
-			answered.Store(cfg.Ctls[0], v)
+			answered.Store(first, v)
 			return an, nil
 		default:
 			last = notLeader(v.Node, *leader, known)
+			n := len(cfg.Ctls)
+			if cfg.Ctls = withVoters(cfg.Ctls, meta.NodeAddr{Node: leader.Node, Addr: leaderAt}); len(cfg.Ctls) > n {
+				at = n
+				continue
+			}
 			if i := slices.IndexFunc(cfg.Ctls, func(c voter) bool { return c.Node == leader.Node }); known && i >= 0 && i != at {
 				at = i
 				continue
@@ -534,28 +545,28 @@ func sendAdmin(cfg adminConfig, a *meta.Admin, m *meta.Membership) (meta.AdminAn
 		}
 		at = (at + 1) % len(cfg.Ctls)
 	}
-	answered.Store(cfg.Ctls[0], cfg.Ctls[at])
+	answered.Store(first, cfg.Ctls[at])
 	return meta.AdminAnswer{}, fmt.Errorf("no answer from the control-plane leader within %v: %w", cfg.Timeout.Round(100*time.Millisecond), last)
 }
 
 // tryAdmin sends command a to voter v and waits until deadline for its answer, the membership into
-// m for AdminMembership, or for the leader the voter names instead, nil when it answered.
-func tryAdmin(pool core.BufPool, cfg adminConfig, v voter, self core.NodeID, request uint64, a *meta.Admin, m *meta.Membership, deadline time.Time) (meta.AdminAnswer, *core.NodeID, bool, error) {
+// m for AdminMembership, or for the leader the voter names instead, nil when it answered, with its address if it gives one.
+func tryAdmin(pool core.BufPool, cfg adminConfig, v voter, self core.NodeID, request uint64, a *meta.Admin, m *meta.Membership, deadline time.Time) (meta.AdminAnswer, *core.NodeID, bool, netip.AddrPort, error) {
 	c, err := tcp.Dial(v.Addr, v.Node, self, pool, deadline)
 	if err != nil {
-		return meta.AdminAnswer{}, nil, false, err
+		return meta.AdminAnswer{}, nil, false, netip.AddrPort{}, err
 	}
 	defer func() { _ = c.Close() }()
 	var msg core.Msg
 	if err := meta.EncodeAdmin(pool, cfg.Group, request, a, &msg); err != nil {
-		return meta.AdminAnswer{}, nil, false, err
+		return meta.AdminAnswer{}, nil, false, netip.AddrPort{}, err
 	}
 	if err := c.Send(&msg); err != nil {
-		return meta.AdminAnswer{}, nil, false, err
+		return meta.AdminAnswer{}, nil, false, netip.AddrPort{}, err
 	}
 	for {
 		if err := c.Recv(deadline, &msg); err != nil {
-			return meta.AdminAnswer{}, nil, false, err
+			return meta.AdminAnswer{}, nil, false, netip.AddrPort{}, err
 		}
 		group, kind, token, ok := meta.Peek(&msg)
 		switch {
@@ -563,15 +574,15 @@ func tryAdmin(pool core.BufPool, cfg adminConfig, v voter, self core.NodeID, req
 		case kind == meta.KindAdminAnswer && token == request:
 			an, err := meta.DecodeAdminAnswer(pool, &msg)
 			freeMsg(pool, &msg)
-			return an, nil, false, err
+			return an, nil, false, netip.AddrPort{}, err
 		case kind == meta.KindDisks && m != nil:
 			err := meta.DecodeDisks(pool, &msg, m)
 			freeMsg(pool, &msg)
-			return meta.AdminAnswer{}, nil, false, err
+			return meta.AdminAnswer{}, nil, false, netip.AddrPort{}, err
 		case kind == meta.KindLeader:
-			at, known, _, err := meta.DecodeLeader(pool, &msg)
+			at, known, addr, err := meta.DecodeLeader(pool, &msg)
 			freeMsg(pool, &msg)
-			return meta.AdminAnswer{}, &at, known, err
+			return meta.AdminAnswer{}, &at, known, addr, err
 		}
 		freeMsg(pool, &msg)
 	}

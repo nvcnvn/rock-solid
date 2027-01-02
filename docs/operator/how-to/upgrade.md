@@ -133,7 +133,7 @@ Otherwise:
 3. If `status` names the control-plane group, first check which voter halted: `rock-solid explain group control-plane` marks it
    `halted`, and `rock-solid node safe-to-stop <id>` must answer `safe to stop` for it. If it answers no, delete nothing: it is the
    wrong voter, or another one is down and comes back first. Then replace it: [Replace a control-plane
-   voter](nodes.md#replace-a-control-plane-voter), with F the halted voter's ID. In place of its step 5's restarts by hand, put the new
+   voter](nodes.md#replace-a-control-plane-voter), with F the halted voter's ID. Then put the new
    voter in `$CTL` and run `rock-solid upgrade` as above, which restarts every daemon one at a time. If it names a
    numbered group, the control plane makes a new copy 10 minutes later on a metadata node that holds none of the group: with three, add one
    ([Add or replace a storage node](nodes.md#add-or-replace-a-storage-node)).

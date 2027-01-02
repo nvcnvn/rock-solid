@@ -39,7 +39,7 @@ What a walk of the [install guide](../operator/how-to/install.md) and the day-tw
 - [x] **Correct a control-plane voter's address** (component, `internal/meta`, `cmd/rock-solid`)
 - [x] **A silent removed voter still awaits its deletion** (component, `internal/meta`)
 - [x] **A failover forgets a silent removed voter** (component, `internal/meta`)
-- [ ] **Daemons learn the control plane's voters from it** (component, `internal/meta`, `internal/node`, `cmd/rock-solid`, the Helm chart). After `meta replace-voter`, storage nodes, the CSI controller, mounters and command lines reach the control plane only at their `-ctl`, so once the new voter leads, each one not restarted with it named finds no address for the leader its redirect names. They take the voters' addresses from the group's answers (the voters `-ctl` names and those `ctl/voters` holds), `-ctl` a seed list. Tests: a storage node started before a replacement reaches the new voter once it leads, with no restart.
+- [x] **Daemons learn the control plane's voters from it** (component, `internal/meta`, `internal/node`, `cmd/rock-solid`, the Helm chart)
 - [x] **A deleted voter that reaches no peer stops** (component, `internal/meta`)
 - [x] **A fenced or deleted voter's old log comes back** (test, `models`, then component, `internal/meta`)
 - [x] **A group's majority lost for good names a restore** (component, `internal/ops`, `internal/meta`)

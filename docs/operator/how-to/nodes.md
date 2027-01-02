@@ -163,8 +163,10 @@ setups](../concepts/guarantees.md#small-or-unusual-setups).
    "10.0.0.4:7000", join: true}`, and `helm upgrade`. Externally, stop F and start X with
    `rock-solid ctl -node X -voters <the other voters and X> -disk <file> -format -join -admin <addr>`.
    The leader adds X as a learner and, once it has caught up, swaps it in for F.
-5. Every other daemon reaches the control plane only at its `-ctl`: put X in place of F in `$CTL` and
-   `cluster.ctl`, and restart each storage node, the CSI controller and each mounter, one at a time.
+5. Put X in place of F in the `$CTL` you run commands with and in `cluster.ctl`. No daemon needs a restart: the
+   control plane tells each running one X's address, and one that starts with the old list finds X through the
+   voters that stayed. On Kubernetes `status` lists each pod as `older_spec`, for the changed list: leave them.
+   Replace the old list before the last voter it names is replaced too.
 6. **Check:** `explain group` of the control plane lists X as a voter and F gone. If it is refused or
    never finishes, see [Troubleshoot](troubleshoot.md#meta-replace-voter-keeps-refusing) and
    [A voter swap never finishes](troubleshoot.md#a-voter-swap-never-finishes).

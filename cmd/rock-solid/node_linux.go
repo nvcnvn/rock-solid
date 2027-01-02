@@ -350,7 +350,7 @@ func (m *nodeMachine) OnEvent(ctx *core.Context, ev *core.Event, acts []core.Act
 	acts = m.nl.OnEvent(ctx, e, acts)
 	if n := m.nl.N.Routes(); n != m.routes {
 		m.routes = n
-		m.p.book.learn(m.nl.N.Addrs())
+		m.p.book.learn(m.nl.N.Addrs(), m.nl.N.Voters())
 	}
 	if m.mnt != nil {
 		acts = m.mnt.drops(ctx, acts)

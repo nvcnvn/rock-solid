@@ -164,9 +164,9 @@ type Node struct {
 	delta    chunkstore.Delta
 	epoch    uint64
 	disks    meta.Membership
-	// addrs are where the newest answers say to dial the storage nodes.
-	addrs  []meta.NodeAddr
-	routes uint64
+	// addrs are where the newest answers say to dial the storage nodes, voters the control-plane voters a replacement added.
+	addrs, voters []meta.NodeAddr
+	routes        uint64
 	// format is the highest format level an answer gave, and err why the node stops: a level
 	// above its release. plant.keepRunning is the format model's neg-keep-running: the node takes
 	// the membership of a level above its release and runs on.
@@ -200,10 +200,15 @@ type Node struct {
 // Ctl is the control-plane voter the node talks to.
 func (n *Node) Ctl() core.NodeID { return n.cfg.Ctls[n.ctl] }
 
-// Addrs is where to dial the storage nodes, as their own reports to the control plane name it, by node.
-func (n *Node) Addrs() []meta.NodeAddr { return n.addrs }
+// IsCtl reports whether at is a control-plane voter the node knows.
+func (n *Node) IsCtl(at core.NodeID) bool { return slices.Contains(n.cfg.Ctls, at) }
 
-// Routes counts the answers Addrs may have changed with.
+// Addrs is where to dial the storage nodes, as their own reports to the control plane name it, and Voters the
+// control-plane voters a replacement added, each by node.
+func (n *Node) Addrs() []meta.NodeAddr  { return n.addrs }
+func (n *Node) Voters() []meta.NodeAddr { return n.voters }
+
+// Routes counts the answers Addrs and Voters may have changed with.
 func (n *Node) Routes() uint64 { return n.routes }
 
 // takeAddrs takes a membership's addresses: a node it does not list has no disk left and is forgotten, and one it lists
@@ -222,6 +227,24 @@ func (n *Node) takeAddrs(m *meta.Membership) {
 		if a.Addr.IsValid() {
 			n.addrs = append(n.addrs, a)
 		}
+	}
+	for _, v := range m.Voters {
+		n.takeVoter(v)
+	}
+}
+
+// takeVoter adds v to the voters the node reports to and follows, or corrects its address. One deleted since stays until
+// the node restarts, as one of Config.Ctls does.
+func (n *Node) takeVoter(v meta.NodeAddr) {
+	n.routes++
+	i, ok := slices.BinarySearchFunc(n.voters, v.Node, cmpAddr)
+	if ok {
+		n.voters[i] = v
+	} else {
+		n.voters = slices.Insert(n.voters, i, v)
+	}
+	if at := (core.NodeID{Node: v.Node}); !n.IsCtl(at) {
+		n.cfg.Ctls = append(n.cfg.Ctls, at)
 	}
 }
 
@@ -588,13 +611,16 @@ func (n *Node) OnEvent(ctx *core.Context, ev *core.Event, out *Output) {
 func (n *Node) recv(ctx *core.Context, ev *core.Event, out *Output) {
 	defer free(ctx, &ev.Msg)
 	group, kind, token, ok := meta.Peek(&ev.Msg)
-	if !ok || !slices.Contains(n.cfg.Ctls, ev.Peer) || group != n.cfg.Group {
+	if !ok || !n.IsCtl(ev.Peer) || group != n.cfg.Group {
 		return
 	}
 	var err error
 	switch kind {
 	case meta.KindLeader:
-		if at, known, _, err := meta.DecodeLeader(ctx.Pool, &ev.Msg); err == nil && ev.Peer == n.Ctl() {
+		if at, known, addr, err := meta.DecodeLeader(ctx.Pool, &ev.Msg); err == nil && ev.Peer == n.Ctl() {
+			if addr.IsValid() {
+				n.takeVoter(meta.NodeAddr{Node: at.Node, Addr: addr})
+			}
 			n.move(ctx, at, known, out)
 		}
 		return

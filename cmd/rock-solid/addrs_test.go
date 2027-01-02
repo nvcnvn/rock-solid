@@ -23,18 +23,18 @@ func TestAPeersEntryWinsOverTheMap(t *testing.T) {
 	if at, err := dial(core.NodeID{Node: 12}); err == nil {
 		t.Fatalf("dialed a node nothing names at %v", at)
 	}
-	b.learn([]meta.NodeAddr{{Node: 11, Addr: ap("10.0.0.11:7100")}, {Node: 12, Addr: ap("10.0.0.12:7100")}})
+	b.learn([]meta.NodeAddr{{Node: 11, Addr: ap("10.0.0.11:7100")}, {Node: 12, Addr: ap("10.0.0.12:7100")}}, []meta.NodeAddr{{Node: 4, Addr: ap("10.0.0.4:7000")}})
 	for _, c := range []struct {
 		peer core.NodeID
 		want string
-	}{{core.NodeID{Node: 11, Loop: 2}, "192.168.0.11:7102"}, {core.NodeID{Node: 12, Loop: 1}, "10.0.0.12:7101"}, {core.NodeID{Node: 1}, "10.0.0.1:7000"}} {
+	}{{core.NodeID{Node: 11, Loop: 2}, "192.168.0.11:7102"}, {core.NodeID{Node: 12, Loop: 1}, "10.0.0.12:7101"}, {core.NodeID{Node: 1}, "10.0.0.1:7000"}, {core.NodeID{Node: 4}, "10.0.0.4:7000"}} {
 		for range 2 {
 			if at, err := dial(c.peer); err != nil || at != ap(c.want) {
 				t.Errorf("dialed %v at %v, %v, want %s", c.peer, at, err, c.want)
 			}
 		}
 	}
-	if hs := b.hosts(nil); len(hs) != 1 || hs[0].Node != 12 {
+	if hs := b.hosts(nil); len(hs) != 2 || hs[0].Node != 12 || hs[1].Node != 4 || !hs[1].Ctl {
 		t.Errorf("the facts name %+v beside the flags", hs)
 	}
 }

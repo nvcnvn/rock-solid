@@ -2,7 +2,6 @@ package node
 
 import (
 	"errors"
-	"slices"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -263,7 +262,7 @@ func (p *Process) leave(ctx *core.Context, ev *core.Event, acts []core.Action) [
 func (p *Process) mounts(ev *core.Event) bool {
 	switch ev.Kind {
 	case core.EvNetRecv, core.EvPeerLost:
-		return !slices.Contains(p.Cfg.Ctls, ev.Peer)
+		return !p.N.IsCtl(ev.Peer)
 	case core.EvTimer:
 		return p.Mount.Owns(ev.Timer)
 	}
