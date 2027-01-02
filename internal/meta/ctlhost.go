@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"math"
 	"math/rand/v2"
+	"net/netip"
 	"slices"
 
 	"go.etcd.io/raft/v3/raftpb"
@@ -178,13 +179,14 @@ var errHeaderless = errors.New("meta: this voter dropped the end of its log as w
 const ctlOwner = 1
 
 // heardNode is a node heard from: the loop it reported from, when on both clocks, and the loop of each disk its
-// last report opened, how many of its drives that report had under format, and those it had yet to open.
+// last report opened, how many of its drives that report had under format, those it had yet to open, and where it listens.
 type heardNode struct {
 	at         core.NodeID
 	heard, raw core.Tick
 	loops      []diskLoop
 	formatting uint32
 	pending    []PendingDrive
+	addr       netip.AddrPort
 }
 
 type diskLoop struct {
@@ -461,7 +463,7 @@ func (h *CtlHost) redirect(ctx *core.Context, to core.NodeID, out *CtlHostOutput
 	}
 	at, known := r.Node(id)
 	a := core.Action{Kind: core.ActNetSend, Peer: to, Reply: true}
-	if EncodeLeader(ctx.Pool, h.group, at, known, &a.Msg) == nil {
+	if EncodeLeader(ctx.Pool, h.group, at, known, h.VoterAddr(at.Node), &a.Msg) == nil {
 		out.Actions = append(out.Actions, a)
 	}
 }

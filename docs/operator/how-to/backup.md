@@ -12,7 +12,7 @@ checked before it counts.
 
 ```console
 $ mkdir -p /var/backups/rock-solid
-$ rock-solid meta export -to /var/backups/rock-solid -ctl $CTL -peers $PEERS
+$ rock-solid meta export -to /var/backups/rock-solid -ctl $CTL
 ```
 
 Each export is one file named by its UTC time. The command reads it back and checks it (every directory
@@ -95,7 +95,7 @@ deleted, until the last storage node stops.
 5. On one host, with the control plane up:
 
     ```console
-    $ rock-solid meta restore -from /var/backups/rock-solid/20261205T031700Z.rsx -ctl $CTL -peers $PEERS
+    $ rock-solid meta restore -from /var/backups/rock-solid/20261205T031700Z.rsx -ctl $CTL
     ```
 
     It says what the restore loses, names each volume it brings back whose data the disks were freeing, and asks you
@@ -136,7 +136,7 @@ export brings it back.
 2. Start with a dry run. With every storage node up, run this and answer `n`, which changes nothing:
 
     ```console
-    $ rock-solid meta free-lost -lists lost-host-a.txt,lost-host-b.txt -ctl $CTL -peers $PEERS
+    $ rock-solid meta free-lost -lists lost-host-a.txt,lost-host-b.txt -ctl $CTL
     volume 5: 12 lost files to free, 1 files it has and keeps
     volume 9: lost whole, so every chunk of it is freed, listed or not
     this frees the data of 12 files and 1 volumes for good: no other export brings them back after it. To keep some, answer no and delete from every host's list the lines of the file, or for a volume lost whole all lines of the volume

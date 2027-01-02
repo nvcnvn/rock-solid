@@ -3,7 +3,9 @@
 package node
 
 import (
+	"cmp"
 	"fmt"
+	"net/netip"
 	"slices"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
@@ -42,6 +44,8 @@ type Config struct {
 	Devices  []meta.PendingDrive
 
 	Resume, Incarnation uint64
+	// Addr is where the node's first loop listens, which its reports give the others to dial; the zero value to name none.
+	Addr netip.AddrPort
 }
 
 // Hand is a session table for the replica on Device, answering its ask Answers, 0 when unasked.
@@ -160,6 +164,9 @@ type Node struct {
 	delta    chunkstore.Delta
 	epoch    uint64
 	disks    meta.Membership
+	// addrs are where the newest answers say to dial the storage nodes.
+	addrs  []meta.NodeAddr
+	routes uint64
 	// format is the highest format level an answer gave, and err why the node stops: a level
 	// above its release. plant.keepRunning is the format model's neg-keep-running: the node takes
 	// the membership of a level above its release and runs on.
@@ -192,6 +199,33 @@ type Node struct {
 
 // Ctl is the control-plane voter the node talks to.
 func (n *Node) Ctl() core.NodeID { return n.cfg.Ctls[n.ctl] }
+
+// Addrs is where to dial the storage nodes, as their own reports to the control plane name it, by node.
+func (n *Node) Addrs() []meta.NodeAddr { return n.addrs }
+
+// Routes counts the answers Addrs may have changed with.
+func (n *Node) Routes() uint64 { return n.routes }
+
+// takeAddrs takes a membership's addresses: a node it does not list has no disk left and is forgotten, and one it lists
+// with none, as a new leader has not heard it yet, keeps the last. An answer that lists no node at all, as a leader of a build before
+// the lists sends, changes none.
+func (n *Node) takeAddrs(m *meta.Membership) {
+	n.routes++
+	old := n.addrs
+	if len(m.Addrs) > 0 {
+		n.addrs = nil
+	}
+	for _, a := range m.Addrs {
+		if i, ok := slices.BinarySearchFunc(old, a.Node, cmpAddr); ok && !a.Addr.IsValid() {
+			a = old[i]
+		}
+		if a.Addr.IsValid() {
+			n.addrs = append(n.addrs, a)
+		}
+	}
+}
+
+func cmpAddr(a meta.NodeAddr, node uint32) int { return cmp.Compare(a.Node, node) }
 
 // move talks to the one at, if it is a voter, or else to the next, and sends it the fetch in
 // flight and, when at is a leader a voter named, the heartbeat: a redirect's answer arrives just
@@ -560,7 +594,7 @@ func (n *Node) recv(ctx *core.Context, ev *core.Event, out *Output) {
 	var err error
 	switch kind {
 	case meta.KindLeader:
-		if at, known, err := meta.DecodeLeader(ctx.Pool, &ev.Msg); err == nil && ev.Peer == n.Ctl() {
+		if at, known, _, err := meta.DecodeLeader(ctx.Pool, &ev.Msg); err == nil && ev.Peer == n.Ctl() {
 			n.move(ctx, at, known, out)
 		}
 		return
@@ -608,6 +642,7 @@ func (n *Node) recv(ctx *core.Context, ev *core.Event, out *Output) {
 				}
 				return
 			}
+			n.takeAddrs(&n.disks)
 			// Only a leader under its lease answers with one.
 			n.move(ctx, ev.Peer, true, out)
 			if ev.Peer == n.Ctl() {
@@ -741,7 +776,7 @@ func (n *Node) heartbeat(ctx *core.Context, out *Output) {
 		n.haltRep = append(n.haltRep, meta.HaltReport{Group: h.halt.Group, ID: h.halt.ID, Index: h.halt.Index, Cause: h.halt.Cause, Age: ctx.Now - min(h.halt.Since, ctx.Now)})
 	}
 	*nr = meta.NodeReport{Node: n.cfg.Node, Release: n.cfg.Release, Meta: !n.cfg.Client, MetaOnly: n.cfg.MetaOnly, Epoch: n.epoch, Sessions: n.table.Version, Opened: n.opened, Failed: n.failed, Formatting: uint32(len(n.formatting)), Pending: n.pending,
-		Halts: n.haltRep, Replicas: n.metaRep, Deleting: nr.Deleting[:0], Unacked: nr.Unacked[:0], Swept: nr.Swept[:0]}
+		Halts: n.haltRep, Replicas: n.metaRep, Deleting: nr.Deleting[:0], Unacked: nr.Unacked[:0], Swept: nr.Swept[:0], Addr: n.cfg.Addr}
 	for _, r := range n.reps {
 		if r.runs {
 			nr.Sessions, nr.Epoch = min(nr.Sessions, r.held), min(nr.Epoch, r.epoch)

@@ -635,7 +635,7 @@ func TestAHostWithNoLeaderFreesFramesAndRedirectsAFetch(t *testing.T) {
 	if r.h.Control() != nil || len(r.sent) != 1 || r.pool.Live() != live {
 		t.Fatalf("sent %v, %d buffers live, %d before", r.sent, r.pool.Live(), live)
 	}
-	if _, known, err := DecodeLeader(r.pool, &r.sent[0].Msg); err != nil || known {
+	if _, known, _, err := DecodeLeader(r.pool, &r.sent[0].Msg); err != nil || known {
 		t.Fatalf("answered a leader known %v: %v", known, err)
 	}
 }
@@ -983,7 +983,7 @@ func TestAFollowerRedirectsANodeToTheLeader(t *testing.T) {
 		if len(sent) != 1 {
 			t.Fatalf("message %d answered %+v", i, sent)
 		}
-		at, known, err := DecodeLeader(c.n[f].pool, &sent[0].Msg)
+		at, known, _, err := DecodeLeader(c.n[f].pool, &sent[0].Msg)
 		if err != nil || !known || at != (core.NodeID{Node: uint32(l)}) {
 			t.Fatalf("message %d answered leader %v known %v, %v; leader is %d", i, at, known, err, l)
 		}

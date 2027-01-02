@@ -705,7 +705,7 @@ func runUpgrade(args []string, stdout, stderr io.Writer) int {
 	wait := fs.Duration("wait", 30*time.Minute, "how long to wait for a node to come back and status to read Healthy, and then for its groups' replica comparison")
 	exportTo := fs.String("export-to", "", "the directory the export before the first node goes to")
 	ctls := fs.String("ctl", "", "the control-plane voters as node=host:port, for the export, the maintenance marks and --finalize")
-	peers := fs.String("peers", "", "the storage nodes as node=host:port of their first loop, for the export")
+	peers := fs.String("peers", "", "storage nodes to dial at another address than the -listen they report, as node=host:port of their first loop, comma-separated, for the export")
 	finalize := fs.Bool("finalize", false, "raise the cluster's format level to this release")
 	group := fs.Uint64("group", 1, "the control-plane group's ID, for --finalize")
 	err := fs.Parse(args)

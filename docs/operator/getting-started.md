@@ -88,7 +88,7 @@ Then a 1 GiB filesystem volume in that pool. It is volume 1, the one the node wa
 
 <!-- output: exact -->
 ```console
-$ rock-solid volume create -pool 1 -size 1073741824 -ctl 1=127.0.0.1:7000 -peers 2=127.0.0.1:7100
+$ rock-solid volume create -pool 1 -size 1073741824 -ctl 1=127.0.0.1:7000
 volume 1 created
 ```
 

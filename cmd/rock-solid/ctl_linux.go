@@ -124,14 +124,9 @@ func newCtl(cfg ctlConfig) (_ *ctl, err error) {
 	if err != nil {
 		return nil, err
 	}
-	addrs := map[uint32]netip.AddrPort{}
-	for _, v := range cfg.Voters {
-		addrs[v.Node] = v.Addr
-	}
 	dials := map[uint32]uint{}
 	td := tcp.New(tcp.Config{Self: core.NodeID{Node: cfg.Node}, Seed: rand.Uint64(), Dial: func(peer core.NodeID) (int, error) {
-		committed, _ := p.m.voterAddr(peer.Node)
-		ap := voterDial(dials[peer.Node], addrs[peer.Node], committed)
+		ap := voterDial(dials[peer.Node], addrIn(cfg.Voters, peer.Node), p.m.voterAddr(peer.Node))
 		dials[peer.Node]++
 		if !ap.IsValid() || peer.Loop != 0 {
 			return -1, fmt.Errorf("no address for %v", peer)
@@ -332,28 +327,13 @@ func (m *ctlMachine) OnEvent(ctx *core.Context, ev *core.Event, acts []core.Acti
 	return append(acts, m.out.Actions...)
 }
 
-// voterDial is the address of the n-th dial of a voter that -voters gives at static and the group's
-// state at committed, either invalid when not given: the committed one first, then each in turn, as
-// a re-dial follows a failed or lost connection, so a wrong value in either still reaches the voter.
-func voterDial(n uint, static, committed netip.AddrPort) netip.AddrPort {
-	if !committed.IsValid() || static.IsValid() && n%2 == 1 {
-		return static
-	}
-	return committed
-}
-
 // voterAddr is the address of the voter on node that the group's applied state holds, as a
 // replacement added it, for a voter -voters does not name.
-func (m *ctlMachine) voterAddr(node uint32) (netip.AddrPort, bool) {
+func (m *ctlMachine) voterAddr(node uint32) netip.AddrPort {
 	if m.h == nil {
-		return netip.AddrPort{}, false
+		return netip.AddrPort{}
 	}
-	s, ok := m.h.VoterAddr(node)
-	if !ok {
-		return netip.AddrPort{}, false
-	}
-	ap, err := netip.ParseAddrPort(s)
-	return ap, err == nil
+	return m.h.VoterAddr(node)
 }
 
 // facts copies the voter's facts into f, with the address each node that dialed it dialed from, the

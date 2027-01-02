@@ -500,7 +500,7 @@ func TestExplainNamesPeersAndRecorder(t *testing.T) {
 	m.Memberships, m.MembershipAgeUs, m.MovesInUs = 14, 2_100_000, 5_400_000
 	c.node(3).Map.MovesInUs = 7_500_000
 	st := c.status()
-	if s, err := st.Explain("pg", "1.0"); err != nil || !strings.Contains(s, "peers    node-1, which holds the primary's copy, has no address for node-2, node-3 in its -peers") {
+	if s, err := st.Explain("pg", "1.0"); err != nil || !strings.Contains(s, "peers    node-1, which holds the primary's copy, has no address for node-2, node-3, from the control plane or its -peers") {
 		t.Fatalf("%v:\n%s", err, s)
 	}
 	if d, _ := st.ExplainDoc("pg", "1.0"); !slices.Equal(d.NoAddressFor, []uint32{2, 3}) {

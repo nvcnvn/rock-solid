@@ -272,7 +272,7 @@ func TestADeposedLeaderDropsItsControl(t *testing.T) {
 	if len(r.sent) != 1 || r.sent[0].Peer != hostNode {
 		t.Fatalf("a fetch at a deposed leader answered %+v", r.sent)
 	}
-	if _, _, err := DecodeLeader(r.pool, &r.sent[0].Msg); err != nil {
+	if _, _, _, err := DecodeLeader(r.pool, &r.sent[0].Msg); err != nil {
 		t.Fatalf("a fetch at a deposed leader got no leader: %v", err)
 	}
 }

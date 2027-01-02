@@ -231,7 +231,7 @@ func (st *Status) logFull(pgs []string) string {
 }
 
 // noAddressFor is the nodes of members that node, which holds a PG's primary copy, has no address
-// for in its -peers, so it cannot reach their copies; none when it has them all or was not read.
+// for, so it cannot reach their copies; none when it has them all or was not read.
 func (st *Status) noAddressFor(node uint32, members []PGMember) []uint32 {
 	i := slices.IndexFunc(st.Nodes, func(n NodeStatus) bool { return n.Node == node })
 	if i < 0 || !st.Nodes[i].Read {
@@ -255,5 +255,5 @@ func (st *Status) peersLine(node uint32, members []PGMember) string {
 	if len(names) == 0 {
 		return ""
 	}
-	return fmt.Sprintf("peers    %s, which holds the primary's copy, has no address for %s in its -peers, so it cannot reach their copies\n", NodeName(node), strings.Join(names, ", "))
+	return fmt.Sprintf("peers    %s, which holds the primary's copy, has no address for %s, from the control plane or its -peers, so it cannot reach their copies\n", NodeName(node), strings.Join(names, ", "))
 }

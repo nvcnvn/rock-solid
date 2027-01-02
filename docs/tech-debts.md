@@ -12,8 +12,13 @@
 
 ## Version pin: the previous build of the Kubernetes upgrade test
 - **Where:** `prev` in `scripts/k8s-upgrade.sh`, a commit of `main`; `release` raised to 2 in the new build there, by an overlay
-- **Why:** there is no release to upgrade from, and both ends of today's `main` are format level 1, so the test takes a commit from before the replica comparison as the release before, and gives this checkout the level the next release would have. A change of a wire or of the disk format before v0.1.0 makes the two unable to run side by side; the pin then moves to a commit after it.
+- **Why:** there is no release to upgrade from, and both ends of today's `main` are format level 1, so the test takes an earlier commit as the release before, one whose mounter stores what programs wrote before it stops, and gives this checkout the level the next release would have. A change of a wire or of the disk format before v0.1.0 makes the two unable to run side by side; the pin then moves to a commit after it.
 - **Remove when:** v0.1.0 is tagged: `prev` is then the last release's tag, and the overlay goes once the level in `main` is above that release's.
+
+## Workaround: the chart passes every storage node's address
+- **Where:** `rock-solid.peers` in `charts/rock-solid/templates/_helpers.tpl`; `-peers` in the commands of the [upgrade guide](operator/how-to/upgrade.md), and the recipe for a moved node in [Nodes](operator/how-to/nodes.md#add-or-replace-a-storage-node)
+- **Why:** a build before storage nodes reported their own addresses reads none, and its control-plane leader, which a walk restarts last, lists none. Two storage nodes restarted by then, without `-peers`, have no address for each other, and with the third still up every PG on both stops. The cost is that the entry wins over a moved node's own report, so a move restarts the other daemons, and that a node added changes every pod's spec.
+- **Remove when:** the release after the first one whose storage nodes report addresses. `prev` in `scripts/k8s-upgrade.sh` is then that first release, and its walk must pass with the chart passing `cluster.peers` alone. The guide's `-peers` lines go with it.
 
 ## Version pin: `github.com/zeebo/xxh3` v1.1.0
 - **Where:** `go.mod`; `ChunkID.Hash` in `internal/core/ids.go`

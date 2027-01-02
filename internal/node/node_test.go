@@ -1,6 +1,7 @@
 package node
 
 import (
+	"net/netip"
 	"slices"
 	"testing"
 
@@ -341,7 +342,9 @@ func (r *run) from(peer core.NodeID, encode func(pool core.BufPool, m *core.Msg)
 }
 
 func leader(at core.NodeID, known bool) func(pool core.BufPool, m *core.Msg) error {
-	return func(pool core.BufPool, m *core.Msg) error { return meta.EncodeLeader(pool, group, at, known, m) }
+	return func(pool core.BufPool, m *core.Msg) error {
+		return meta.EncodeLeader(pool, group, at, known, netip.AddrPort{}, m)
+	}
 }
 
 func TestANodeMovesToTheLeaderItsVoterNames(t *testing.T) {

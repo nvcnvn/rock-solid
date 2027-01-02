@@ -168,8 +168,10 @@ type NodeStatus struct {
 	Formatting Formatting `json:"formatting"`
 	// CtlVoter is a control-plane voter's ask while it has no log, whether it is fenced, and why its format failed.
 	CtlVoter CtlVoter `json:"ctl_voter"`
-	// Hosts are the nodes whose addresses its -peers and -ctl give, as it reported them.
+	// Hosts are the nodes it holds an address for, from its flags or the control plane, as it reported them, and Dials
+	// where it dials each, none it knows only as a peer that dialed in.
 	Hosts    []uint32 `json:"hosts"`
+	Dials    []Host   `json:"dials"`
 	Recorder Recorder `json:"recorder"`
 	// ReportsTo is the control-plane voter's node it sends its heartbeats to, 0 for none; Map holds the memberships
 	// it got and when it moves to the next voter.
@@ -549,6 +551,9 @@ func (v *view) nodes() []NodeStatus {
 			for _, h := range f.Node.Hosts {
 				if !slices.Contains(n.Hosts, h.Node) {
 					n.Hosts = append(n.Hosts, h.Node)
+				}
+				if h.Node != f.Node.ID && loopPort(h.Addr) != "" {
+					n.Dials = append(n.Dials, h)
 				}
 			}
 		}

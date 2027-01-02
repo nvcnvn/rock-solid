@@ -582,7 +582,7 @@ func TestAVoterWhoseFormatFailsStaysUpAndSaysWhy(t *testing.T) {
 		t.Fatalf("the voter's facts never named its format's error: %s", last)
 	}
 	pool := core.NewPool([][]byte{make([]byte, tcp.MaxData+core.BlockSize)}, 0)
-	c, err := tcp.Dial(local(base), core.NodeID{Node: 2}, pool, time.Now().Add(5*time.Second))
+	c, err := tcp.Dial(local(base), 1, core.NodeID{Node: 2}, pool, time.Now().Add(5*time.Second))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -605,7 +605,7 @@ func TestAVoterWhoseFormatFailsStaysUpAndSaysWhy(t *testing.T) {
 		if group, kind, _, ok := meta.Peek(&msg); !ok || group != ctlGroup || kind != meta.KindLeader {
 			t.Fatalf("a node's report was answered with kind %d", kind)
 		}
-		if at, known, err := meta.DecodeLeader(pool, &msg); err != nil || known {
+		if at, known, _, err := meta.DecodeLeader(pool, &msg); err != nil || known {
 			t.Fatalf("a node's report was answered leader %v known %v: %v", at, known, err)
 		}
 	}

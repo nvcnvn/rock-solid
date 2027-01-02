@@ -1,12 +1,13 @@
 # Nodes
 
-Recipes for taking nodes out and putting them back. The commands below use `$CTL` and `$PEERS` as set in
+Recipes for taking nodes out and putting them back. The commands below use `$CTL` as set in
 [Install on Kubernetes](install.md#4-check-health); `-ctl $CTL` tells a command where the control-plane
 voters are. Steps marked "Externally" are for a cluster [run outside Kubernetes](external-cluster.md).
 
 The chart's DaemonSets restart a pod only when you delete it, so a `helm upgrade` changes nothing on a
-node until you delete its pod; `status` lists each pod behind its DaemonSet's spec, with the delete that
-applies it.
+node until you delete its pod; `status` lists each pod behind its DaemonSet's spec (`older_spec`), with the
+delete that applies it. Where a recipe says that nothing restarts, leave those pods: the next
+[upgrade](upgrade.md) brings them up to date.
 
 ## The rules every operation keeps
 
@@ -114,20 +115,22 @@ down mark, 1 minute for a PG that stopped taking writes. Then:
 
 1. Add its entry to `storage.nodes` with a new node ID and zeroed drives, and upgrade the release with the
    same file and chart version (`helm upgrade rs oci://ghcr.io/nvcnvn/charts/rock-solid --version
-   $(cat CHART_VERSION) -n rock-solid -f rock-solid.yaml`), and add the node to `$PEERS` and its admin
-   port to `ROCK_SOLID_NODES` where you run commands. Externally, start `rock-solid node` on the new host with every storage node in `-peers`.
-2. Restart every other storage node, so it learns the new node: delete each one's pod
-   (`kubectl -n rock-solid delete pod -l rock-solid.io/node=<id>`), one at a time, each once `status`
-   lists its node up again. Don't wait for HEALTHY in between: placement starts moving PGs onto the new
-   node at once, and a PG with a member there stops until every storage node holding its other members
-   has restarted (`status` reads UNAVAILABLE, `explain pg` says "has no address for node-<id>", and
-   writes to those PGs wait). The upgrade restarted the CSI controller already. Externally, add the node
-   to `-peers` in every command line and `cluster.peers`, and restart each daemon the same way.
-3. Once `status` reads as before, delete each mounter's pod (`rs-mounter-*`), one at a time, each once
-   `status` reads as before, the last mounter's pod is ready, and with no I/O stuck on its mounts
-   ([why](troubleshoot.md#io-hangs-on-a-mount-after-its-mounter-restarted)).
-4. **Check:** `status` reads HEALTHY, and `explain pool 1` shows data moving onto the new node's disks
-   over the next minutes.
+   $(cat CHART_VERSION) -n rock-solid -f rock-solid.yaml`). Externally, start `rock-solid node` on the new
+   host with the same `-ctl` as the others. Nothing else restarts: the node tells the control plane the
+   address it listens on, and every daemon, mount and command learns it there within seconds. `status` lists the
+   other pods as `older_spec`, since their command lines name every storage node: leave them.
+2. Add the node's admin port to `ROCK_SOLID_NODES` where you run commands.
+3. **Check:** `status` reads HEALTHY, and `explain pool 1` shows data moving onto the new node's disks
+   over the next minutes. `explain node` of any node lists where it dials each of the others (`dials`).
+
+When a node's machine gets a new address, change `listen` in its entry, `helm upgrade`, and delete its pod. Then
+delete each other storage node's pod and each `rs-mounter-*` pod, one at a time, each once `status` shows the one before
+back: in this release the chart still gives every daemon the old address. Externally, where no
+daemon names the node in `-peers`, restart that node alone with its new `-listen`.
+
+If the others must dial a node at another address than the one it listens on, name that address in `cluster.peers`
+(`-peers` on every daemon off Kubernetes). That is so behind address translation, and for a node that listens on
+`0.0.0.0` or `127.0.0.1`. The entry wins over what the node says itself. A change of it takes a restart of each daemon that has it.
 
 With fewer than three storage nodes, replace a node differently: [Small or unusual
 setups](../concepts/guarantees.md#small-or-unusual-setups).
@@ -161,8 +164,7 @@ setups](../concepts/guarantees.md#small-or-unusual-setups).
    `rock-solid ctl -node X -voters <the other voters and X> -disk <file> -format -join -admin <addr>`.
    The leader adds X as a learner and, once it has caught up, swaps it in for F.
 5. Every other daemon reaches the control plane only at its `-ctl`: put X in place of F in `$CTL` and
-   `cluster.ctl`, and restart each storage node, the CSI controller and each mounter as for a new storage
-   node.
+   `cluster.ctl`, and restart each storage node, the CSI controller and each mounter, one at a time.
 6. **Check:** `explain group` of the control plane lists X as a voter and F gone. If it is refused or
    never finishes, see [Troubleshoot](troubleshoot.md#meta-replace-voter-keeps-refusing) and
    [A voter swap never finishes](troubleshoot.md#a-voter-swap-never-finishes).

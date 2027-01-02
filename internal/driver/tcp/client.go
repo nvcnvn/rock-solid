@@ -2,6 +2,7 @@ package tcp
 
 import (
 	"cmp"
+	"fmt"
 	"math/rand/v2"
 	"net"
 	"net/netip"
@@ -26,9 +27,9 @@ type Conn struct {
 // again after 1 s when the first packet was lost: one that is off says nothing, and its caller has others to ask.
 const connectWait = 1500 * time.Millisecond
 
-// Dial connects to the loop at addr as self, its messages' buffers in pool, and waits for its hello, as a
+// Dial connects to node's loop at addr as self, its messages' buffers in pool, and waits for its hello, which must name node, as a
 // driver does before it sends, giving up at deadline, or after connectWait without a connection.
-func Dial(addr netip.AddrPort, self core.NodeID, pool core.BufPool, deadline time.Time) (*Conn, error) {
+func Dial(addr netip.AddrPort, node uint32, self core.NodeID, pool core.BufPool, deadline time.Time) (*Conn, error) {
 	d := net.Dialer{Deadline: deadline, Timeout: connectWait}
 	nc, err := d.Dial("tcp", addr.String())
 	if err != nil {
@@ -43,6 +44,10 @@ func Dial(addr netip.AddrPort, self core.NodeID, pool core.BufPool, deadline tim
 	if err := c.next(deadline); err != nil || c.f.kind != kindHello {
 		_ = nc.Close()
 		return nil, cmp.Or(err, ErrFrame)
+	}
+	if at, _ := getHello(c.f.inline); at.Node != node {
+		_ = nc.Close()
+		return nil, fmt.Errorf("node %d answers there, not node %d", at.Node, node)
 	}
 	return c, nil
 }

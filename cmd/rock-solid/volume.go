@@ -84,7 +84,7 @@ func parseVolume(args []string) (volumeConfig, error) {
 	fs := newFlagSet("rock-solid", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	ctls := fs.String("ctl", "", "the control-plane group's voters as node=host:port, comma-separated")
-	peers := fs.String("peers", "", "the storage nodes as node=host:port of their first loop, comma-separated")
+	peers := fs.String("peers", "", "storage nodes to dial at another address than the -listen they report, as node=host:port of their first loop, comma-separated")
 	fs.Uint64Var(&cfg.Group, "group", 1, "the control-plane group's ID")
 	fs.DurationVar(&cfg.Timeout, "timeout", 30*time.Second, "how long to keep trying")
 	pool := fs.Uint("pool", 0, "the pool the volume's data goes to")
@@ -109,7 +109,7 @@ func parseVolume(args []string) (volumeConfig, error) {
 		if cfg.Ctls, err = parseAddrs("-ctl", *ctls); err != nil {
 			return cfg, err
 		}
-		cfg.Peers, err = parseAddrs("-peers", *peers)
+		cfg.Peers, err = parsePeers(*peers)
 		return cfg, err
 	}
 	switch {
@@ -126,7 +126,7 @@ func parseVolume(args []string) (volumeConfig, error) {
 	if cfg.Ctls, err = parseAddrs("-ctl", *ctls); err != nil {
 		return cfg, err
 	}
-	cfg.Peers, err = parseAddrs("-peers", *peers)
+	cfg.Peers, err = parsePeers(*peers)
 	return cfg, err
 }
 
@@ -294,10 +294,10 @@ func scanVolumes(peers []voter, m *meta.Membership, prefix []byte, end time.Time
 	rd := meta.Read{Start: prefix, End: meta.PrefixEnd(prefix), Limit: meta.MaxScanBytes}
 	for {
 		var a meta.ReadAnswer
-		err := toLeader(peers, m, g, end, func(pool core.BufPool, addr netip.AddrPort, self core.NodeID, token uint64, deadline time.Time) (bool, error, error) {
+		err := toLeader(peers, m, g, end, func(pool core.BufPool, to voter, self core.NodeID, token uint64, deadline time.Time) (bool, error, error) {
 			var err error
 			var sent bool
-			a, sent, err = tryRead(pool, addr, self, g.ID, token, &rd, deadline)
+			a, sent, err = tryRead(pool, to, self, g.ID, token, &rd, deadline)
 			return sent, a.Err, err
 		})
 		if err != nil {
@@ -379,8 +379,8 @@ var errUnanswered = errors.New("sent and not answered")
 // sendTxn sends t to group g's leader and returns its result, as toLeader sends.
 func sendTxn(peers []voter, m *meta.Membership, g *meta.Group, t *meta.Txn, end time.Time) (meta.Result, error) {
 	var r meta.Result
-	err := toLeader(peers, m, g, end, func(pool core.BufPool, addr netip.AddrPort, self core.NodeID, token uint64, deadline time.Time) (bool, error, error) {
-		a, sent, err := tryTxn(pool, addr, self, g.ID, token, t, deadline)
+	err := toLeader(peers, m, g, end, func(pool core.BufPool, to voter, self core.NodeID, token uint64, deadline time.Time) (bool, error, error) {
+		a, sent, err := tryTxn(pool, to, self, g.ID, token, t, deadline)
 		r = a.Result
 		return sent, a.Err, err
 	})
@@ -392,7 +392,7 @@ func sendTxn(peers []voter, m *meta.Membership, g *meta.Group, t *meta.Txn, end 
 // leader a NotLeader names, and has try send the same request again, under the same token, after
 // a dropped answer, a lost connection or attemptWait of silence, until end; any other error the
 // answer carries is returned. try returns whether it sent, the answer's error and its own.
-func toLeader(peers []voter, m *meta.Membership, g *meta.Group, end time.Time, try func(pool core.BufPool, addr netip.AddrPort, self core.NodeID, token uint64, deadline time.Time) (bool, error, error)) error {
+func toLeader(peers []voter, m *meta.Membership, g *meta.Group, end time.Time, try func(pool core.BufPool, to voter, self core.NodeID, token uint64, deadline time.Time) (bool, error, error)) error {
 	pool := core.NewPool([][]byte{make([]byte, tcp.MaxData+core.BlockSize)}, 0)
 	self := core.NodeID{Node: 1<<31 | rand.Uint32()>>1}
 	token := rand.Uint64() >> 1
@@ -400,7 +400,7 @@ func toLeader(peers []voter, m *meta.Membership, g *meta.Group, end time.Time, t
 	for at := 0; time.Now().Before(end); time.Sleep(200 * time.Millisecond) {
 		v := g.Voters[at%len(g.Voters)]
 		at++
-		addr, err := loopAddr(peers, m, v)
+		to, err := loopAddr(peers, m, v)
 		if err != nil {
 			last = err
 			continue
@@ -409,12 +409,12 @@ func toLeader(peers []voter, m *meta.Membership, g *meta.Group, end time.Time, t
 		if deadline.After(end) {
 			deadline = end
 		}
-		out, aErr, err := try(pool, addr, self, token, deadline)
+		out, aErr, err := try(pool, to, self, token, deadline)
 		var nl meta.NotLeader
 		sent = sent || out && !errors.As(aErr, &nl)
 		switch {
 		case err != nil:
-			last = fmt.Errorf("replica %d of group %d at %v: %w", v.ID, g.ID, addr, err)
+			last = fmt.Errorf("replica %d of group %d at %v: %w", v.ID, g.ID, to.Addr, err)
 		case errors.As(aErr, &nl):
 			last = aErr
 			if i := slices.IndexFunc(g.Voters, func(r meta.Replica) bool { return r.ID == nl.Leader }); nl.Leader != 0 && i >= 0 {
@@ -437,24 +437,27 @@ func toLeader(peers []voter, m *meta.Membership, g *meta.Group, end time.Time, t
 	return fmt.Errorf("no answer from group %d's leader: %w", g.ID, last)
 }
 
-// loopAddr is the address of the loop m names for voter v's disk.
-func loopAddr(peers []voter, m *meta.Membership, v meta.Replica) (netip.AddrPort, error) {
+// loopAddr is the node and address of the loop m names for voter v's disk, on a node that -peers names or at the address it reported.
+func loopAddr(peers []voter, m *meta.Membership, v meta.Replica) (voter, error) {
 	i := slices.IndexFunc(m.Disks, func(d meta.DiskAddr) bool { return d.Disk == v.Disk })
 	if i < 0 {
-		return netip.AddrPort{}, fmt.Errorf("disk %d of replica %d has no loop in the membership", v.Disk, v.ID)
+		return voter{}, fmt.Errorf("disk %d of replica %d has no loop in the membership", v.Disk, v.ID)
 	}
 	at := m.Disks[i].At
-	j := slices.IndexFunc(peers, func(p voter) bool { return p.Node == at.Node })
-	if j < 0 {
-		return netip.AddrPort{}, fmt.Errorf("-peers names no node %d", at.Node)
+	ap := addrIn(peers, at.Node)
+	if !ap.IsValid() {
+		ap = nodeAddr(m.Addrs, at.Node)
 	}
-	return netip.AddrPortFrom(peers[j].Addr.Addr(), peers[j].Addr.Port()+uint16(at.Loop)), nil
+	if !ap.IsValid() {
+		return voter{}, fmt.Errorf("node %d gives no address of its own in its reports, and -peers does not name it", at.Node)
+	}
+	return voter{Node: at.Node, Addr: netip.AddrPortFrom(ap.Addr(), ap.Port()+uint16(at.Loop))}, nil
 }
 
-// tryTxn sends t under token to the loop at addr and waits until deadline for its answer; it
+// tryTxn sends t under token to the loop at to and waits until deadline for its answer; it
 // reports whether it sent t.
-func tryTxn(pool core.BufPool, addr netip.AddrPort, self core.NodeID, group, token uint64, t *meta.Txn, deadline time.Time) (meta.Answer, bool, error) {
-	c, err := tcp.Dial(addr, self, pool, deadline)
+func tryTxn(pool core.BufPool, to voter, self core.NodeID, group, token uint64, t *meta.Txn, deadline time.Time) (meta.Answer, bool, error) {
+	c, err := tcp.Dial(to.Addr, to.Node, self, pool, deadline)
 	if err != nil {
 		return meta.Answer{}, false, err
 	}
@@ -481,10 +484,10 @@ func tryTxn(pool core.BufPool, addr netip.AddrPort, self core.NodeID, group, tok
 	}
 }
 
-// tryRead sends r under token to the loop at addr and waits until deadline for its answer, whose
+// tryRead sends r under token to the loop at to and waits until deadline for its answer, whose
 // keys and values it copies; it reports whether it sent r.
-func tryRead(pool core.BufPool, addr netip.AddrPort, self core.NodeID, group, token uint64, r *meta.Read, deadline time.Time) (meta.ReadAnswer, bool, error) {
-	c, err := tcp.Dial(addr, self, pool, deadline)
+func tryRead(pool core.BufPool, to voter, self core.NodeID, group, token uint64, r *meta.Read, deadline time.Time) (meta.ReadAnswer, bool, error) {
+	c, err := tcp.Dial(to.Addr, to.Node, self, pool, deadline)
 	if err != nil {
 		return meta.ReadAnswer{}, false, err
 	}

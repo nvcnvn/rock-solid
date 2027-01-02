@@ -227,6 +227,7 @@ func TestADiskOfTheClusterThatItsNodeHasYetToOpenHoldsNoPoolBack(t *testing.T) {
 func TestAReportOfAnEarlierBuildSaysNoDriveHasYetToJoin(t *testing.T) {
 	pool := sim.NewPool(1<<20, 0)
 	full := appendNodeReport(nil, drives(2, 1, 4))
+	full = full[:len(full)-1] // without the address, which came after the drives yet to open
 	held := yetToOpen(2, 1, "", "/dev/b, which something else holds")
 	held.Formatting = 3
 	for _, c := range []struct {

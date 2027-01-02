@@ -249,16 +249,26 @@ func (c *Control) setVoterAddr(group uint64, node uint32, addr string) error {
 }
 
 // VoterAddr is the address of the control-plane voter on node the group's applied state holds, as
-// a replacement added it.
-func (h *CtlHost) VoterAddr(node uint32) (string, bool) {
+// a replacement added it, the zero value for none.
+func (h *CtlHost) VoterAddr(node uint32) netip.AddrPort {
 	if h.shard == nil {
-		return "", false
+		return netip.AddrPort{}
 	}
 	s, _ := h.appliedVoters()
 	if i, ok := slices.BinarySearchFunc(s.addrs, node, cmpAddr); ok {
-		return s.addrs[i].addr, true
+		ap, _ := netip.ParseAddrPort(s.addrs[i].addr)
+		return ap
 	}
-	return "", false
+	return netip.AddrPort{}
+}
+
+// VoterAddrs appends the committed addresses of the control-plane voters a replacement added, by node.
+func (c *Control) VoterAddrs(dst []NodeAddr) []NodeAddr {
+	for _, a := range c.voterSets.addrs {
+		ap, _ := netip.ParseAddrPort(a.addr)
+		dst = append(dst, NodeAddr{a.node, ap})
+	}
+	return dst
 }
 
 // appliedVoters is the voter sets of the group's applied state, none if it holds no record. One that

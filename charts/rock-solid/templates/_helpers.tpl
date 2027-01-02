@@ -64,11 +64,6 @@ resources: {{- toYaml . | nindent 2 }}
 {{- $a := list }}{{ range .Values.voters }}{{ $a = append $a (printf "%v=%s" .node .address) }}{{ end }}{{ join "," $a }}
 {{- else }}{{ required "cluster.ctl names the control-plane voters" .Values.cluster.ctl }}{{ end }}
 {{- end }}
-{{- define "rock-solid.peers" -}}
-{{- if include "rock-solid.incluster" . }}
-{{- $a := list }}{{ range .Values.storage.nodes }}{{ $a = append $a (printf "%v=%s" .node .listen) }}{{ end }}{{ join "," $a }}
-{{- else }}{{ required "cluster.peers names the storage nodes" .Values.cluster.peers }}{{ end }}
-{{- end }}
 {{- define "rock-solid.admin" -}}
 {{- if include "rock-solid.incluster" . }}
 {{- $a := list }}{{ range .Values.voters }}{{ $a = append $a (printf "%s:%v" (include "rock-solid.host" .address) $.Values.voterAdminPort) }}{{ end }}{{ join "," $a }}
@@ -79,8 +74,15 @@ resources: {{- toYaml . | nindent 2 }}
 {{- $a := list (include "rock-solid.admin" .) }}{{ range .Values.storage.nodes }}{{ $a = append $a (printf "%s:%v" (include "rock-solid.host" .listen) $.Values.exporter.adminPort) }}{{ end }}{{ join "," $a }}
 {{- else }}{{ .Values.exporter.nodes }}{{ end }}
 {{- end }}
+{{- /* peers is cluster.peers and each storage node it does not name, which a build that reports no address of its own needs (docs/tech-debts.md). */}}
+{{- define "rock-solid.peers" -}}
+{{- $own := .Values.cluster.peers }}{{ $a := compact (list $own) }}
+{{- range .Values.storage.nodes }}{{ if not (contains (printf ",%v=" .node) (printf ",%s" $own)) }}{{ $a = append $a (printf "%v=%s" .node .listen) }}{{ end }}{{ end }}{{ join "," $a }}
+{{- end }}
 {{- define "rock-solid.cluster" -}}
 - -ctl={{ include "rock-solid.ctl" . }}
-- -peers={{ include "rock-solid.peers" . }}
+{{- with include "rock-solid.peers" . }}
+- -peers={{ . }}
+{{- end }}
 - -group={{ .Values.cluster.group }}
 {{- end }}

@@ -48,11 +48,12 @@ metaExport:
 mode: external
 
 # cluster is where an external cluster is, as every rock-solid command line names it; incluster
-# fills ctl, peers and admin from voters and storage.nodes.
+# fills ctl and admin from voters.
 cluster:
   # ctl is the control-plane voters, node=host:port, comma-separated.
   ctl: ""
-  # peers is the storage nodes, node=host:port of each one's first loop, comma-separated.
+  # peers is the storage nodes to dial at another address than the one they listen on, node=host:port of each
+  # one's first loop, comma-separated. In this release the chart adds the others of storage.nodes at their listen.
   peers: ""
   # admin is the control-plane voters' admin ports, host:port, comma-separated; GetCapacity reads them.
   admin: ""

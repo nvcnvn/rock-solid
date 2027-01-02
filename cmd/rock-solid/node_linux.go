@@ -3,7 +3,6 @@ package main
 import (
 	"context"
 	"errors"
-	"fmt"
 	"log"
 	"math/rand/v2"
 	"net/netip"
@@ -30,7 +29,7 @@ import (
 type storageNode struct {
 	cfg   nodeConfig
 	limit *heapLimit
-	addrs map[uint32]netip.AddrPort
+	book  addrBook
 	loops []*nodeLoop
 	nm    *nodeMachine
 	facts facts
@@ -53,15 +52,12 @@ type nodeLoop struct {
 }
 
 func newNode(cfg nodeConfig) (_ *storageNode, err error) {
-	p := &storageNode{cfg: cfg, addrs: map[uint32]netip.AddrPort{cfg.Node: cfg.Listen}, limit: newHeapLimit(cfg.Memory)}
+	p := &storageNode{cfg: cfg, book: addrBook{ctls: cfg.Ctls, peers: append(slices.Clip(cfg.Peers), voter{Node: cfg.Node, Addr: cfg.Listen})}, limit: newHeapLimit(cfg.Memory)}
 	defer func() {
 		if err != nil {
 			p.close()
 		}
 	}()
-	for _, v := range append(cfg.Ctls, cfg.Peers...) {
-		p.addrs[v.Node] = v.Addr
-	}
 	p.nm = &nodeMachine{p: p, nl: node.Process{NodeLoop: node.NodeLoop{Cfg: cfg.machine()}, Holder: cfg.Holder != "", WriteBack: mountWriteBack}}
 	if err := p.add(nil, ""); err != nil {
 		return nil, err
@@ -125,6 +121,7 @@ func (p *storageNode) fill(i int, ctx *core.Context, f *ops.Facts) {
 	defer poolWait(p.loops[i].l, p.loops[i].td, uint32(i), ctx.Now, f)
 	if i == 0 {
 		p.nm.nl.N.Facts(ctx, f)
+		f.Node.Hosts = p.book.hosts(f.Node.Hosts)
 		if p.nm.mnt != nil {
 			f.Mounts = append(f.Mounts, p.nm.mnt.fact(ctx))
 		}
@@ -141,7 +138,14 @@ func (p *storageNode) pgFacts(i int, ctx *core.Context, pf *ops.PGFacts) bool {
 
 // network is loop id's network driver's settings. On a device's loop, the one that takes in chunk writes, those leave some of its pool free.
 func (p *storageNode) network(id uint32, pool *loop.Pool, device bool) tcp.Config {
-	c := tcp.Config{Self: core.NodeID{Node: p.cfg.Node, Loop: id}, Seed: rand.Uint64(), Dial: p.dial}
+	at := p.book.dialer()
+	c := tcp.Config{Self: core.NodeID{Node: p.cfg.Node, Loop: id}, Seed: rand.Uint64(), Dial: func(peer core.NodeID) (int, error) {
+		ap, err := at(peer)
+		if err != nil {
+			return -1, err
+		}
+		return tcp.DialTCP(ap)
+	}}
 	if device {
 		pool.KeepFree(chunkstore.PoolKeeps(pool.Size()))
 		c.Use = chunkstore.MsgUse
@@ -239,15 +243,6 @@ func (p *storageNode) add(dm *deviceMachine, path string) error {
 	return nil
 }
 
-// dial reaches loop k of a node at its first loop's port plus k.
-func (p *storageNode) dial(peer core.NodeID) (int, error) {
-	ap, ok := p.addrs[peer.Node]
-	if !ok || int(ap.Port())+int(peer.Loop) > 65535 {
-		return -1, fmt.Errorf("no address for %v", peer)
-	}
-	return tcp.DialTCP(netip.AddrPortFrom(ap.Addr(), ap.Port()+uint16(peer.Loop)))
-}
-
 // Run runs every loop until Stop, and returns why a mount that failed to start stopped them.
 func (p *storageNode) Run() error {
 	p.facts.serve()
@@ -338,6 +333,8 @@ type nodeMachine struct {
 	p   *storageNode
 	nl  node.Process
 	mnt *mount
+	// routes is the count of N's addresses last published.
+	routes uint64
 }
 
 func (m *nodeMachine) OnEvent(ctx *core.Context, ev *core.Event, acts []core.Action) []core.Action {
@@ -351,6 +348,10 @@ func (m *nodeMachine) OnEvent(ctx *core.Context, ev *core.Event, acts []core.Act
 		e = nil
 	}
 	acts = m.nl.OnEvent(ctx, e, acts)
+	if n := m.nl.N.Routes(); n != m.routes {
+		m.routes = n
+		m.p.book.learn(m.nl.N.Addrs())
+	}
 	if m.mnt != nil {
 		acts = m.mnt.drops(ctx, acts)
 		m.mnt.do(ctx, &m.nl)

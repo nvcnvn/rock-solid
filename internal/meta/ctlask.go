@@ -3,6 +3,7 @@ package meta
 import (
 	"errors"
 	"fmt"
+	"net/netip"
 	"slices"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -201,7 +202,7 @@ func nodeKind(kind byte) bool {
 // noLeader answers peer, on the connection its message came in on, that this voter knows no leader.
 func noLeader(ctx *core.Context, group uint64, peer core.NodeID, out *CtlHostOutput) {
 	act := core.Action{Kind: core.ActNetSend, Peer: peer, Reply: true}
-	if EncodeLeader(ctx.Pool, group, core.NodeID{}, false, &act.Msg) == nil {
+	if EncodeLeader(ctx.Pool, group, core.NodeID{}, false, netip.AddrPort{}, &act.Msg) == nil {
 		out.Actions = append(out.Actions, act)
 	}
 }

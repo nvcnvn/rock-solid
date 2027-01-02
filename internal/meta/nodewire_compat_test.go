@@ -3,6 +3,7 @@ package meta
 import (
 	"bytes"
 	"encoding/binary"
+	"net/netip"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
@@ -56,7 +57,7 @@ var nodeWire = map[string]nodeWireCodec{
 			Failed: []uint64{0xbeef02}, Halts: []HaltReport{{Group: 5000, ID: 6000, Index: 7000, Cause: HaltCompare, Age: 8000}},
 			Replicas: []ReplicaReport{{Group: 9000, ID: 10000, ConfIndex: 11000, Joint: true, Removed: true, Voters: []uint64{12000, 13000}}},
 			Unacked:  []chunkstore.DeletingVolume{{Pool: 140, Volume: 15000}}, Deleting: []chunkstore.DeletingVolume{{Pool: 160, Volume: 17000}, {Pool: 180, Volume: 19000}},
-			Swept: []SweptVolume{{Disk: 200, Pool: 210, Volume: 22000, Round: 23000}}, Fenced: []uint32{2400}, Deleted: []uint32{2500}, Unread: true, Formatting: 260, Pending: []PendingDrive{{Device: 0xfeed03, Held: "/dev/b, held"}, {Device: 270}}}
+			Swept: []SweptVolume{{Disk: 200, Pool: 210, Volume: 22000, Round: 23000}}, Fenced: []uint32{2400}, Deleted: []uint32{2500}, Unread: true, Formatting: 260, Pending: []PendingDrive{{Device: 0xfeed03, Held: "/dev/b, held"}, {Device: 270}}, Addr: netip.MustParseAddrPort("10.0.0.7:7100")}
 		_ = EncodeNodeReport(pool, 1, &nr, m)
 	}, func(pool core.BufPool, m *core.Msg) (core.Msg, bool) {
 		var nr NodeReport
@@ -87,13 +88,13 @@ var nodeWire = map[string]nodeWireCodec{
 	}},
 	"TableMsg": recodeCodec(seedTable(), EncodeTable, DecodeTable),
 	"DeltaMsg": recodeCodec(seedDelta(), EncodeDelta, DecodeDelta),
-	"Leader": recodeCodec(leaderMsg{core.NodeID{Node: 1<<20 + 3, Loop: 133}, true},
+	"Leader": recodeCodec(leaderMsg{core.NodeID{Node: 1<<20 + 3, Loop: 133}, true, netip.MustParseAddrPort("[fd00::3]:7000")},
 		func(pool core.BufPool, g uint64, l *leaderMsg, m *core.Msg) error {
-			return EncodeLeader(pool, g, l.at, l.known, m)
+			return EncodeLeader(pool, g, l.at, l.known, l.addr, m)
 		},
 		func(pool core.BufPool, m *core.Msg) (leaderMsg, error) {
-			at, known, err := DecodeLeader(pool, m)
-			return leaderMsg{at, known}, err
+			at, known, addr, err := DecodeLeader(pool, m)
+			return leaderMsg{at, known, addr}, err
 		}),
 	"Started": nodeWireCodec{func(pool core.BufPool, m *core.Msg) { _ = EncodeStarted(pool, 1, 1<<36+4, 1<<33+9, m) }, func(pool core.BufPool, m *core.Msg) (core.Msg, bool) {
 		var again core.Msg
@@ -110,7 +111,8 @@ var nodeWire = map[string]nodeWireCodec{
 	"Disks": recodeCodec(Membership{Disks: []DiskAddr{{Disk: 130, Log: 1<<40 + 1, At: core.NodeID{Node: 2000, Loop: 140}, Blocks: 1 << 30, Reserve: 150, Live: 160, Filled: true},
 		{Disk: 170, Log: 1 << 41, At: core.NodeID{Node: 3000, Loop: 180}, Blocks: 1 << 31, Reserve: 190}},
 		Epoch: 4000, Grants: []PoolGrant{{Pool: 210, Grant: 1 << 35, WriteLimit: 90, Available: 1 << 36, Unheard: 1 << 34}, {Pool: 220, Grant: 5000, WriteLimit: 80, Available: 6000}}, MapV: 7000,
-		Plans: []Group{{ID: 8000, Start: []byte{0x42}, LastID: 9200, Boot: 9150, Voters: []Replica{{ID: 9100, Node: 2100, Disk: 135}}}}, Acked: 9900, Format: 3},
+		Plans: []Group{{ID: 8000, Start: []byte{0x42}, LastID: 9200, Boot: 9150, Voters: []Replica{{ID: 9100, Node: 2100, Disk: 135}}}}, Acked: 9900, Format: 3,
+		Addrs: []NodeAddr{{2000, netip.MustParseAddrPort("10.0.0.7:7100")}, {3000, netip.AddrPort{}}}, Voters: []NodeAddr{{4000, netip.MustParseAddrPort("[fd00::3]:7000")}}},
 		func(pool core.BufPool, g uint64, m *Membership, msg *core.Msg) error {
 			return EncodeDisks(pool, g, m, msg)
 		},
@@ -280,7 +282,7 @@ func TestANodeReportCutBeforeItsVolumeListsIsRefused(t *testing.T) {
 		Unacked: []chunkstore.DeletingVolume{{Pool: 1, Volume: 4}}}
 	bare := full
 	bare.Unacked = nil
-	cut := appendNodeReport(nil, &full)[:len(appendNodeReport(nil, &bare))-5]
+	cut := appendNodeReport(nil, &full)[:len(appendNodeReport(nil, &bare))-6]
 	var m core.Msg
 	if err := encodeBody(pool, 1, KindNodeReport, 0, cut, &m); err != nil {
 		t.Fatal(err)
@@ -320,7 +322,7 @@ func TestAMembershipOfAReleaseBeforeTheUnheardGrantsHasNone(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	old := bytes.Clone(b[:len(b)-2])
+	old := bytes.Clone(b[:len(b)-4])
 	for _, c := range []struct {
 		name string
 		tail []byte

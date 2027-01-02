@@ -13,7 +13,8 @@ The ones you set:
 | `mode` | `incluster`: the chart runs the voters and storage nodes on Kubernetes nodes. `external`: you run them on hosts and the chart connects |
 | `voters` | (incluster) 1 or 3 voters, each `{name, node, address}`, `join: true` for one added by `meta replace-voter` |
 | `storage.nodes` | Storage nodes, each `{name, node, listen, devices, role, memory}`; `role: meta` holds metadata and no data |
-| `cluster.ctl`, `cluster.peers`, `cluster.admin` | (external) the voters, the storage nodes and the voters' admin ports, as the command lines name them |
+| `cluster.ctl`, `cluster.admin` | (external) the voters and their admin ports, as the command lines name them |
+| `cluster.peers` | storage nodes the other daemons must dial at another address than the one they listen on, as `-peers` names them; empty for none. The chart names the others of `storage.nodes` itself |
 | `pool` | (incluster) the pool the chart creates: `{id: 1, preset: rep3}` |
 | `storageClasses` | One StorageClass each; `caseIndex: true` for volumes shared over SMB |
 | `csi.mounter`, `csi.controller` | The pods' network, for [storage that only some pods reach](../how-to/external-cluster.md#storage-on-a-network-only-some-pods-have): `hostNetwork`, pod `annotations`, device `resources`; for the controller also `nodeSelector` and `tolerations` |

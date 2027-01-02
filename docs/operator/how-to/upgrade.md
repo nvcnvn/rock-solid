@@ -22,9 +22,13 @@ not of older ones.
 3. Walk the nodes:
 
     ```sh
+    PEERS=11=10.0.0.1:7100,12=10.0.0.2:7100,13=10.0.0.3:7100   # every storage node, at its listen
     mkdir -p /var/backups/rock-solid
     rock-solid upgrade --export-to /var/backups/rock-solid -ctl $CTL -peers $PEERS
     ```
+
+    The export needs `-peers` while a storage node runs a build that does not report where it listens: without it the walk
+    stops before its first restart and names a node that `gives no address of its own`. The daemons get the same list from the chart.
 
     The directory must exist. The walk takes a metadata export into it and checks it, then for each node: checks it is safe to stop, marks it in
     maintenance, waits for it to hand the metadata groups it leads to other nodes (up to 30 seconds,
@@ -53,16 +57,19 @@ not of older ones.
 ## Outside Kubernetes
 
 The same walk, with the command that restarts one node's process on the new binary. `{node}` is the
-node's name or host, `{id}` its ID:
+node's name or host, `{id}` its ID. If your daemons run with `-peers`, leave it on their command lines, naming every storage
+node, until the walk is done: without it the nodes restarted first can't reach each other, and storage stops.
 
 ```sh
+PEERS=11=10.0.0.1:7100,12=10.0.0.2:7100,13=10.0.0.3:7100   # every storage node, at its -listen
 mkdir -p /var/backups/rock-solid
 rock-solid upgrade --restart 'ssh {node} sudo systemctl restart rock-solid@{id}' \
   --export-to /var/backups/rock-solid -ctl $CTL -peers $PEERS
 ```
 
 Install the new binary on every host first. The command must restart that node alone, not every
-`rock-solid` process on the host, and return once the new one runs. Then finalize as in step 5.
+`rock-solid` process on the host, and return once the new one runs. Then finalize as in step 5. Once every node runs the
+new build, `-peers` can go from the units and from this command; each daemon drops it at its next restart.
 
 ## What to expect halfway
 
@@ -136,7 +143,8 @@ Otherwise:
 ## Going back
 
 Before `--finalize`, go back the same way: the chart's previous version (or the previous binary) and a
-new walk. The older daemons take over the mounts, except, rarely, one where:
+new walk. Off Kubernetes, if the older build's units had `-peers`, put it back first, in every unit. The older daemons
+take over the mounts, except, rarely, one where:
 
 - a process still holds a file it opened while lost writes to it were not yet reported
   ([Guarantees](../concepts/guarantees.md#what-does-not-yet));

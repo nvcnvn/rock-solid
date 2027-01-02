@@ -42,7 +42,7 @@ func swallow(t *testing.T, at netip.AddrPort) {
 	time.Sleep(100 * time.Millisecond)
 	pool := core.NewPool([][]byte{make([]byte, core.BlockSize)}, 0)
 	start := time.Now()
-	if c, err := tcp.Dial(at, core.NodeID{Node: 99}, pool, start.Add(300*time.Millisecond)); err == nil {
+	if c, err := tcp.Dial(at, 1, core.NodeID{Node: 99}, pool, start.Add(300*time.Millisecond)); err == nil {
 		_ = c.Close()
 		t.Fatalf("%v took a connection", at)
 	} else if d := time.Since(start); d < 250*time.Millisecond {

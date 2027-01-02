@@ -8,7 +8,6 @@ import (
 	"io"
 	"math/rand/v2"
 	"net/http"
-	"net/netip"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -308,8 +307,8 @@ func TestAMountOnEachOfTwoNodesKeepsCloseToOpenAcrossAPauseAndAKill(t *testing.T
 		for end := time.Now().Add(d); time.Now().Before(end); time.Sleep(100 * time.Millisecond) {
 			for _, n := range nodes {
 				token++
-				addr := netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), uint16(port(n)+1))
-				if a, _, err := tryTxn(pool, addr, core.NodeID{Node: 1<<31 | 9}, dataGroup, token, &tx, time.Now().Add(try)); err == nil && a.Err == nil {
+				to := voter{uint32(n), local(port(n) + 1)}
+				if a, _, err := tryTxn(pool, to, core.NodeID{Node: 1<<31 | 9}, dataGroup, token, &tx, time.Now().Add(try)); err == nil && a.Err == nil {
 					return n
 				}
 			}

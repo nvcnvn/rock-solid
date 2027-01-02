@@ -28,7 +28,6 @@ each used once, below 16,777,216):
 
     ```sh
     CTL=1=10.0.0.1:7000,2=10.0.0.2:7000,3=10.0.0.3:7000
-    PEERS=11=10.0.0.1:7100,12=10.0.0.2:7100,13=10.0.0.3:7100
     DEV=/dev/disk/by-id/nvme-EXAMPLE
 
     dd if=/dev/zero of=$DEV bs=1M count=64 oflag=direct
@@ -36,7 +35,7 @@ each used once, below 16,777,216):
 
     # on 10.0.0.1 (on the others, -node 2 or 3, 12 or 13, and that host's address)
     rock-solid ctl -node 1 -voters $CTL -disk /var/lib/rock-solid/ctl.disk -format -admin 10.0.0.1:9401
-    rock-solid node -node 11 -ctl $CTL -peers $PEERS -listen 10.0.0.1:7100 -device $DEV -admin 10.0.0.1:9400
+    rock-solid node -node 11 -ctl $CTL -listen 10.0.0.1:7100 -device $DEV -admin 10.0.0.1:9400
     ```
 
     The voter's first start formats its log, and a later start with `-format` opens it; `-format`
@@ -63,7 +62,6 @@ each used once, below 16,777,216):
     mode: external
     cluster:
       ctl: "1=10.0.0.1:7000,2=10.0.0.2:7000,3=10.0.0.3:7000"
-      peers: "11=10.0.0.1:7100,12=10.0.0.2:7100,13=10.0.0.3:7100"   # every storage node
       admin: "10.0.0.1:9401,10.0.0.2:9401,10.0.0.3:9401"            # the voters' admin ports
     exporter:
       nodes: "10.0.0.1:9401,10.0.0.2:9401,10.0.0.3:9401,10.0.0.1:9400,10.0.0.2:9400,10.0.0.3:9400"

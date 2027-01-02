@@ -47,7 +47,7 @@ included, exits 64 (`EX_USAGE`), a code no command gives for anything else ([Hea
 | `-memory` |  | the daemon's memory budget in MiB, which GOMEMLIMIT is held at less the slabs mapped outside the Go heap; 0 leaves GOMEMLIMIT alone |
 | `-mount` |  | a volume to mount through FUSE as volume:path, such as 1:/mnt/vol1 |
 | `-node` |  | this node's ID, above 0 and no voter's |
-| `-peers` |  | the storage nodes as node=host:port, comma-separated, each its first loop's address; this node's own entry, if named, must be its -listen |
+| `-peers` |  | storage nodes to dial at another address than the -listen they report, as node=host:port of their first loop, comma-separated; this node's own entry, if named, is for the others |
 | `-recorder` | `/var/lib/rock-solid/recorder/<node>` | the directory the flight recorder writes its files in, <node> standing for -node; empty for none, the memory rings staying on |
 | `-recorder-bytes` | `2147483648` | the most bytes the recorder's files hold; the oldest are deleted past it or -recorder-keep |
 | `-recorder-keep` | `168h0m0s` | how long the recorder keeps its files |
@@ -79,7 +79,7 @@ included, exits 64 (`EX_USAGE`), a code no command gives for anything else ([Hea
 | `-mounter` | `/var/lib/rock-solid/mounter.sock` | the mounter's socket |
 | `-node-id` |  | the Kubernetes node's name |
 | `-node-name` |  | the Kubernetes node's name |
-| `-peers` |  | the storage nodes as node=host:port of their first loop, comma-separated |
+| `-peers` |  | storage nodes to dial at another address than the -listen they report, as node=host:port of their first loop, comma-separated |
 | `-socket` | `/var/lib/rock-solid/mounter.sock` | the mounter's socket |
 | `-state` |  | the file that names the staged volumes, so a restarted mounter starts their daemons again; empty for none |
 | `-timeout` | `30s` | how long a call keeps trying |
@@ -370,7 +370,7 @@ included, exits 64 (`EX_USAGE`), a code no command gives for anything else ([Hea
 | `-case-index` |  | keep case-folded names, for volumes shared over SMB |
 | `-ctl` |  | the control-plane group's voters as node=host:port, comma-separated |
 | `-group` | `1` | the control-plane group's ID |
-| `-peers` |  | the storage nodes as node=host:port of their first loop, comma-separated |
+| `-peers` |  | storage nodes to dial at another address than the -listen they report, as node=host:port of their first loop, comma-separated |
 | `-pool` |  | the pool the volume's data goes to |
 | `-size` |  | the volume's size in bytes |
 | `-timeout` | `30s` | how long to keep trying |
@@ -393,7 +393,7 @@ included, exits 64 (`EX_USAGE`), a code no command gives for anything else ([Hea
 | `-group` | `1` | the control-plane group's ID |
 | `-lists` |  | the files free-lost reads, each the saved output of restore's -disks on one host, comma-separated |
 | `-node` |  | the fenced voter replace-voter replaces |
-| `-peers` |  | the storage nodes as node=host:port of their first loop, comma-separated |
+| `-peers` |  | storage nodes to dial at another address than the -listen they report, as node=host:port of their first loop, comma-separated |
 | `-timeout` | `30s` | how long to keep trying each group; for restore, how long to wait for the nodes, and then for the load, 10m unless given |
 | `-to` |  | the directory exports go to |
 | `-voter` |  | the voter voter-addr corrects, at its new address, as node=host:port |
@@ -418,7 +418,7 @@ included, exits 64 (`EX_USAGE`), a code no command gives for anything else ([Hea
 | `-kubectl` | `kubectl` | the kubectl to run, with the operator's own context; none for a cluster not on Kubernetes |
 | `-nodes` |  | comma-separated admin addresses to start from, in place of ROCK_SOLID_NODES, the saved list and Kubernetes |
 | `-pause` |  | stop the running walk before its next node |
-| `-peers` |  | the storage nodes as node=host:port of their first loop, for the export |
+| `-peers` |  | storage nodes to dial at another address than the -listen they report, as node=host:port of their first loop, comma-separated, for the export |
 | `-restart` |  | the command that restarts one node on its new release, {node} its name and {id} its ID; without it, on Kubernetes, the walk deletes the node's pod |
 | `-resume` |  | continue a paused or stopped walk |
 | `-skip` |  | comma-separated node IDs the walk leaves alone |

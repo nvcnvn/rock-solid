@@ -186,6 +186,9 @@ func (cfg nodeConfig) machine() node.Config {
 	for _, v := range cfg.Ctls {
 		nc.Ctls = append(nc.Ctls, core.NodeID{Node: v.Node})
 	}
+	if !cfg.Client && !cfg.Listen.Addr().IsUnspecified() {
+		nc.Addr = cfg.Listen
+	}
 	return nc
 }
 
@@ -491,6 +494,14 @@ func parseAddrs(name, s string) ([]voter, error) {
 	return vs, nil
 }
 
+// parsePeers is -peers, which may name none: the control plane names every storage node.
+func parsePeers(s string) ([]voter, error) {
+	if s == "" {
+		return nil, nil
+	}
+	return parseAddrs("-peers", s)
+}
+
 // devices is the -device flag, given once per device.
 type devices []string
 
@@ -504,7 +515,7 @@ func parseNode(args []string) (nodeConfig, error) {
 	ctls := fs.String("ctl", "", "the control-plane group's voters as node=host:port, comma-separated")
 	fs.Uint64Var(&cfg.Group, "group", 1, "the control-plane group's ID")
 	listen := fs.String("listen", "", "the address of the node's first loop; device k's loop listens on its port plus k; port 0 on role client, which nothing dials, takes any")
-	peers := fs.String("peers", "", "the storage nodes as node=host:port, comma-separated, each its first loop's address; this node's own entry, if named, must be its -listen")
+	peers := fs.String("peers", "", "storage nodes to dial at another address than the -listen they report, as node=host:port of their first loop, comma-separated; this node's own entry, if named, is for the others")
 	fs.Var((*devices)(&cfg.Devices), "device", "a device of the node, by a path that names the drive at every start, such as its /dev/disk/by-id link; given once per device")
 	fs.StringVar(&cfg.Class, "class", "ssd", "the class of the node's devices")
 	fs.Int64Var(&cfg.Memory, "memory", 0, "the daemon's memory budget in MiB, which GOMEMLIMIT is held at less the slabs mapped outside the Go heap; 0 leaves GOMEMLIMIT alone")
@@ -551,20 +562,13 @@ func parseNode(args []string) (nodeConfig, error) {
 	if cfg.Ctls, err = parseAddrs("-ctl", *ctls); err != nil {
 		return cfg, err
 	}
-	if *peers != "" {
-		if cfg.Peers, err = parseAddrs("-peers", *peers); err != nil {
-			return cfg, err
-		}
+	if cfg.Peers, err = parsePeers(*peers); err != nil {
+		return cfg, err
 	}
 	if cfg.Listen, err = netip.ParseAddrPort(*listen); err != nil {
 		return cfg, fmt.Errorf("-listen: %w", err)
 	}
-	if i := slices.IndexFunc(cfg.Peers, func(v voter) bool { return v.Node == cfg.Node }); i >= 0 {
-		if cfg.Peers[i].Addr != cfg.Listen {
-			return cfg, fmt.Errorf("-peers names node %d at %s, not its -listen %s", cfg.Node, cfg.Peers[i].Addr, cfg.Listen)
-		}
-		cfg.Peers = slices.Delete(cfg.Peers, i, i+1)
-	}
+	cfg.Peers = slices.DeleteFunc(cfg.Peers, func(v voter) bool { return v.Node == cfg.Node })
 	named := func(n uint32) bool {
 		return slices.ContainsFunc(append(slices.Clone(cfg.Ctls), cfg.Peers...), func(v voter) bool { return v.Node == n })
 	}

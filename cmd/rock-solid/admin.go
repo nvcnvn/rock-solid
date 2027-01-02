@@ -541,7 +541,7 @@ func sendAdmin(cfg adminConfig, a *meta.Admin, m *meta.Membership) (meta.AdminAn
 // tryAdmin sends command a to voter v and waits until deadline for its answer, the membership into
 // m for AdminMembership, or for the leader the voter names instead, nil when it answered.
 func tryAdmin(pool core.BufPool, cfg adminConfig, v voter, self core.NodeID, request uint64, a *meta.Admin, m *meta.Membership, deadline time.Time) (meta.AdminAnswer, *core.NodeID, bool, error) {
-	c, err := tcp.Dial(v.Addr, self, pool, deadline)
+	c, err := tcp.Dial(v.Addr, v.Node, self, pool, deadline)
 	if err != nil {
 		return meta.AdminAnswer{}, nil, false, err
 	}
@@ -569,7 +569,7 @@ func tryAdmin(pool core.BufPool, cfg adminConfig, v voter, self core.NodeID, req
 			freeMsg(pool, &msg)
 			return meta.AdminAnswer{}, nil, false, err
 		case kind == meta.KindLeader:
-			at, known, err := meta.DecodeLeader(pool, &msg)
+			at, known, _, err := meta.DecodeLeader(pool, &msg)
 			freeMsg(pool, &msg)
 			return meta.AdminAnswer{}, &at, known, err
 		}

@@ -30,7 +30,7 @@ func (h *CtlHost) report(ctx *core.Context, ev *core.Event, out *CtlHostOutput) 
 	}
 	n := &h.nodes[i]
 	back := !ok || ctx.Now-min(n.heard, ctx.Now) >= chunkstore.NodeDownAfter
-	n.at, n.heard, n.raw, n.loops, n.formatting = ev.Peer, ctx.Now, ctx.Raw, n.loops[:0], h.nr.Formatting
+	n.at, n.heard, n.raw, n.loops, n.formatting, n.addr = ev.Peer, ctx.Now, ctx.Raw, n.loops[:0], h.nr.Formatting, h.nr.Addr
 	n.pending = append(n.pending[:0], h.nr.Pending...)
 	for _, o := range h.nr.Opened {
 		n.loops = append(n.loops, diskLoop{log: o.Log, loop: o.Loop})
@@ -155,6 +155,8 @@ func (h *CtlHost) sendDisks(ctx *core.Context, to core.NodeID, out *CtlHostOutpu
 		}
 		return core.NodeID{Node: d.Node, Loop: h.nodes[i].loops[j].loop}, true
 	})
+	h.member.Addrs = h.nodeAddrs(h.member.Addrs[:0])
+	h.member.Voters = h.ctl.VoterAddrs(h.member.Voters[:0])
 	a := core.Action{Kind: core.ActNetSend, Peer: to, Reply: true}
 	err := EncodeDisks(ctx.Pool, h.group, &h.member, &a.Msg)
 	if err == nil {
@@ -163,4 +165,24 @@ func (h *CtlHost) sendDisks(ctx *core.Context, to core.NodeID, out *CtlHostOutpu
 		out.Errs = append(out.Errs, fmt.Errorf("meta: a membership answer was not sent: %w", err))
 	}
 	h.unsent = err != nil
+}
+
+// nodeAddrs appends each node with a disk not gone, in order, at the address its last report named. They are not
+// committed: every voter hears every storage node's reports, and no disk is in a membership before its node reported.
+func (h *CtlHost) nodeAddrs(dst []NodeAddr) []NodeAddr {
+	h.ctl.EachDisk(func(d DiskEntry) {
+		if d.Gone {
+			return
+		}
+		i, ok := slices.BinarySearchFunc(dst, d.Node, func(a NodeAddr, n uint32) int { return cmp.Compare(a.Node, n) })
+		if ok {
+			return
+		}
+		a := NodeAddr{Node: d.Node}
+		if j, ok := slices.BinarySearchFunc(h.nodes, d.Node, func(n heardNode, id uint32) int { return cmp.Compare(n.at.Node, id) }); ok {
+			a.Addr = h.nodes[j].addr
+		}
+		dst = slices.Insert(dst, i, a)
+	})
+	return dst
 }

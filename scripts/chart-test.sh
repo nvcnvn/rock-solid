@@ -42,6 +42,9 @@ for p in 'net: c-net' 'dnsPolicy: ClusterFirstWithHostNet$' 'example.com/nic: 3'
 	count $((4 + $([[ $p == dns* ]] && echo 1 || echo 0))) "$p" "csi.controller's settings"
 done
 
+render -f charts/testdata/incluster.values.yaml --set 'cluster.peers=11=192.168.0.11:7100' >"$out/set"
+count 5 '-peers=11=192.168.0.11:7100,12=10.0.0.2:7100$' "cluster.peers goes before a storage node's listen"
+
 render -f charts/testdata/incluster.values.yaml --set exporter.enabled=false >"$out/set"
 count 0 'rock-solid-exporter|ServiceMonitor|PrometheusRule' "the exporter left out"
 if render -f charts/testdata/external.values.yaml --set 'labels.app\.kubernetes\.io/name=x' >/dev/null 2>"$out/err"; then fail "labels took one of the chart's own"; fi

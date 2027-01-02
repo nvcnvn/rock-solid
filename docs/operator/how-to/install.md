@@ -164,9 +164,8 @@ Set every admin address in each shell you run it from:
 ```sh
 export ROCK_SOLID_NODES=10.0.0.1:9401,10.0.0.2:9401,10.0.0.3:9401,10.0.0.1:9400,10.0.0.2:9400,10.0.0.3:9400
 CTL=1=10.0.0.1:7000,2=10.0.0.2:7000,3=10.0.0.3:7000
-PEERS=11=10.0.0.1:7100,12=10.0.0.2:7100,13=10.0.0.3:7100
 rock-solid status                      # health, worst first; -o json, --watch; explain pg|node|disk|group <name>
-rock-solid volume show <PV name> -ctl $CTL -peers $PEERS   # a volume's record and the nodes mounting it
+rock-solid volume show <PV name> -ctl $CTL   # a volume's record and the nodes mounting it
 rock-solid disk failed -ctl $CTL       # drives a node would not open or format
 ```
 

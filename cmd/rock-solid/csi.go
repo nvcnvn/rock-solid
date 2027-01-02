@@ -66,7 +66,7 @@ func parseCSI(args []string) (csiConfig, error) {
 	fs.SetOutput(io.Discard)
 	fs.StringVar(&cfg.Endpoint, "endpoint", "unix:///csi/csi.sock", "the CSI socket, unix:///path")
 	ctls := fs.String("ctl", "", "the control-plane group's voters as node=host:port, comma-separated")
-	peers := fs.String("peers", "", "the storage nodes as node=host:port of their first loop, comma-separated")
+	peers := fs.String("peers", "", "storage nodes to dial at another address than the -listen they report, as node=host:port of their first loop, comma-separated")
 	admins := fs.String("admin", "", "the control-plane voters' admin ports as host:port, comma-separated")
 	fs.Uint64Var(&cfg.Group, "group", 1, "the control-plane group's ID")
 	fs.DurationVar(&cfg.Timeout, "timeout", 30*time.Second, "how long a call keeps trying")
@@ -88,7 +88,7 @@ func parseCSI(args []string) (csiConfig, error) {
 		if cfg.Ctls, err = parseAddrs("-ctl", *ctls); err != nil {
 			return cfg, err
 		}
-		if cfg.Peers, err = parseAddrs("-peers", *peers); err != nil {
+		if cfg.Peers, err = parsePeers(*peers); err != nil {
 			return cfg, err
 		}
 	}
@@ -184,7 +184,7 @@ func runMounter(cfg csiConfig) error {
 		State:    cfg.State,
 		Again:    time.Second,
 		Unreached: func() string {
-			return unreached(slices.Concat(cfg.Ctls, cfg.Peers), 2*time.Second)
+			return unreached(storageNodes(cfg), 2*time.Second)
 		},
 		Command: func(node, volume uint32, path string) *exec.Cmd {
 			cmd := exec.Command(self, mountArgs(cfg, node, volume, path)...)
@@ -207,6 +207,19 @@ func runMounter(cfg csiConfig) error {
 	}
 	log.Printf("mounter: serving %s", cfg.Socket)
 	return http.Serve(l, m)
+}
+
+// storageNodes is the voters and storage nodes a mount dials: those the command line names and, if a voter answers
+// in time, those the control plane does.
+func storageNodes(cfg csiConfig) []voter {
+	cfg.Timeout = 500 * time.Millisecond // The pod's readiness probe waits 3 s in all.
+	vs := slices.Concat(cfg.Ctls, cfg.Peers)
+	var m meta.Membership
+	if _, err := sendAdmin(cfg.adminConfig, &meta.Admin{Op: meta.AdminMembership}, &m); err != nil {
+		return vs
+	}
+	m.Addrs = slices.DeleteFunc(m.Addrs, func(a meta.NodeAddr) bool { return addrIn(cfg.Peers, a.Node).IsValid() })
+	return withVoters(vs, m.Addrs...)
 }
 
 // unreached names each of vs that takes no connection within wait, with why, "" for none.
@@ -234,8 +247,11 @@ const kubeletStageTimeout = 2 * time.Minute
 // nothing dials a client.
 func mountArgs(cfg csiConfig, node, volume uint32, path string) []string {
 	args := []string{"node", "-role", "client", "-node", strconv.FormatUint(uint64(node), 10),
-		"-ctl", joinVoters(cfg.Ctls), "-peers", joinVoters(cfg.Peers), "-group", strconv.FormatUint(cfg.Group, 10),
+		"-ctl", joinVoters(cfg.Ctls), "-group", strconv.FormatUint(cfg.Group, 10),
 		"-listen", "127.0.0.1:0", "-mount", fmt.Sprintf("%d:%s", volume, path)}
+	if len(cfg.Peers) > 0 {
+		args = append(args, "-peers", joinVoters(cfg.Peers))
+	}
 	if cfg.Holder != "" {
 		args = append(args, "-holder", cfg.Holder)
 	}

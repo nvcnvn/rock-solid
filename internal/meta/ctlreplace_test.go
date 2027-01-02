@@ -86,8 +86,8 @@ func TestCtlVoterReplaced(t *testing.T) {
 		t.Fatalf("the group never applied %v; D started %v", plan, r.hs[3] != nil)
 	}
 	for _, i := range []int{l, b, 3} {
-		if addr, ok := r.hs[i].VoterAddr(voterNode(4).Node); addr != "10.0.0.4:7000" {
-			t.Fatalf("host %d holds D's address %q, %v", i, addr, ok)
+		if addr := r.hs[i].VoterAddr(voterNode(4).Node); addr.String() != "10.0.0.4:7000" {
+			t.Fatalf("host %d holds D's address %v", i, addr)
 		}
 	}
 	if an, ok := r.replace(r.controlled(), 2, nodeC, 4); !ok || an.Refused != "" {
@@ -99,7 +99,7 @@ func TestCtlVoterReplaced(t *testing.T) {
 	for k := 0; ; k++ {
 		held := 0
 		for _, i := range []int{l, b, 3} {
-			if addr, _ := r.hs[i].VoterAddr(voterNode(4).Node); addr == "10.0.0.14:7000" {
+			if addr := r.hs[i].VoterAddr(voterNode(4).Node); addr.String() == "10.0.0.14:7000" {
 				held++
 			}
 		}

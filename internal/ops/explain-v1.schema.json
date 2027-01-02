@@ -1330,6 +1330,25 @@
           },
           "type": "array"
         },
+        "dials": {
+          "items": {
+            "properties": {
+              "addr": {
+                "type": "string",
+                "x-rock-solid-name": true
+              },
+              "ctl": {
+                "type": "boolean"
+              },
+              "node": {
+                "minimum": 0,
+                "type": "integer"
+              }
+            },
+            "type": "object"
+          },
+          "type": "array"
+        },
         "dropped_frames": {
           "items": {
             "properties": {

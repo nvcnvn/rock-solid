@@ -3,6 +3,7 @@ package meta
 import (
 	"encoding/binary"
 	"math"
+	"net/netip"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -17,19 +18,21 @@ import (
 // comparison), the volumes not yet acknowledged and those being deleted, each a count and each
 // volume's pool and ID, a count and each swept volume's disk, pool, ID and round, and the voters
 // fenced and deleted, each a count and each node, a byte, 1 from a voter that cannot read the
-// control record, and how many of the node's drives are under format. A session fetch has no body; its token is the node's. A session table's
+// control record, how many of the node's drives are under format, a count and each pending drive's device and
+// holder, and the node's address. A session fetch has no body; its token is the node's. A session table's
 // token is the fetch it answers, 0 when pushed unasked, and its body is its version, next ID, a
 // count and each live ID as its gap above the one before. A placement table's body is
 // chunkstore.AppendTable's encoding and a delta's AppendDelta's, both with token 0; a table fetch
 // has no body. A voter that does not lead answers a report, a fetch or a session start with the
-// leader it knows: a presence byte, then its node and loop. A session start's token is its
+// leader it knows: a presence byte, then its node, loop and address. A session start's token is its
 // request and it has no body; its answer, once the start commits, carries the request as its token
 // and the session's ID as its body. The disk membership, the leader's answer to a report, is a
 // count and, in rising disk ID order, each disk's ID, log, the node and loop that own it, its size
 // and log reserve, and its live blocks plus one, 0 for none, then a count and, in rising pool ID
 // order, each pool's ID and grants outstanding, then the shard map's version, a count and, in the
 // map's order, each group's ID and its entry as the control-plane group stores it, length first; at
-// its end, a count and the unheard part of the first pools' grants, up to the last pool with any.
+// its end, a count and the unheard part of the first pools' grants, up to the last pool with any, then
+// the storage nodes' and the replacement voters' addresses, each a count and each node and address.
 // A replica's asks for new intervals are a count and each ask's epoch, pool, PG index and interval,
 // with no token. The leader's answer that a node delete metadata replicas is a count and each
 // replica's group and ID, with no token. A session heartbeat's token is its request and its body
@@ -75,6 +78,16 @@ type Membership struct {
 	// Maint is the nodes in maintenance, in rising order, whose replicas hand their leaderships on;
 	// none from a leader of a release before it.
 	Maint []uint32
+	// Addrs is where to dial each node with a disk in the cluster, its zero value for one this leader has not heard an address of, and
+	// Voters the control-plane voters a replacement added, at their committed addresses; each in rising node order.
+	Addrs, Voters []NodeAddr
+}
+
+// NodeAddr is where a node's first loop is dialed. It only routes: a connection's hello names the node, so one that
+// reaches another is refused.
+type NodeAddr struct {
+	Node uint32
+	Addr netip.AddrPort
 }
 
 // DiskAddr is a disk of the committed membership record: its ID, its log, the loop that owns it,
@@ -160,7 +173,46 @@ func appendNodeReport(dst []byte, nr *NodeReport) []byte {
 	for _, p := range nr.Pending {
 		dst = appendBytes(binary.AppendUvarint(dst, p.Device), []byte(p.Held))
 	}
+	return appendAddr(dst, nr.Addr)
+}
+
+// An address is its length, 0 for none, and netip's encoding of it.
+func appendAddr(dst []byte, a netip.AddrPort) []byte {
+	b, _ := a.MarshalBinary()
+	if !a.IsValid() {
+		b = nil
+	}
+	return appendBytes(dst, b)
+}
+
+// addr reads an address, the zero value for none or from a sender whose message ends before it.
+func (d *decoder) addr() netip.AddrPort {
+	var a netip.AddrPort
+	if len(d.b) == 0 {
+		return a
+	}
+	if b := d.bytes(); len(b) > 0 && (a.UnmarshalBinary(b) != nil || !a.IsValid()) {
+		d.bad = true
+	}
+	return a
+}
+
+func appendAddrs(dst []byte, as []NodeAddr) []byte {
+	dst = binary.AppendUvarint(dst, uint64(len(as)))
+	for _, a := range as {
+		dst = appendAddr(binary.AppendUvarint(dst, uint64(a.Node)), a.Addr)
+	}
 	return dst
+}
+
+// addrs reads addresses in rising node order, none from a sender whose message ends before them.
+func (d *decoder) addrs(as []NodeAddr) []NodeAddr {
+	for n := d.optCount(); n > 0 && !d.bad; n-- {
+		node := d.uvarint()
+		d.bad = d.bad || node > math.MaxUint32 || len(as) > 0 && uint32(node) <= as[len(as)-1].Node
+		as = append(as, NodeAddr{Node: uint32(node), Addr: d.addr()})
+	}
+	return as
 }
 
 // A list of volumes is its length, then each one's pool and ID, as uvarints.
@@ -265,6 +317,7 @@ func DecodeNodeReport(pool core.BufPool, msg *core.Msg, nr *NodeReport) error {
 			nr.Pending = append(nr.Pending, PendingDrive{Device: d.uvarint(), Held: string(d.bytes())})
 		}
 	}
+	nr.Addr = d.addr()
 	if d.bad || unread > 1 || formatting > math.MaxUint32 {
 		return ErrMalformed
 	}
@@ -413,32 +466,33 @@ func EncodeTableFetch(pool core.BufPool, group uint64, msg *core.Msg) error {
 	return encodeBody(pool, group, KindTableFetch, 0, nil, msg)
 }
 
-// EncodeLeader writes the leader a voter knows, at leader if known, into msg.
-func EncodeLeader(pool core.BufPool, group uint64, leader core.NodeID, known bool, msg *core.Msg) error {
+// EncodeLeader writes the leader a voter knows, at leader if known, and its address if the group committed one, into msg.
+func EncodeLeader(pool core.BufPool, group uint64, leader core.NodeID, known bool, addr netip.AddrPort, msg *core.Msg) error {
 	body := []byte{0}
 	if known {
-		body = binary.AppendUvarint(binary.AppendUvarint([]byte{1}, uint64(leader.Node)), uint64(leader.Loop))
+		body = appendAddr(binary.AppendUvarint(binary.AppendUvarint([]byte{1}, uint64(leader.Node)), uint64(leader.Loop)), addr)
 	}
 	return encodeBody(pool, group, KindLeader, 0, body, msg)
 }
 
-// DecodeLeader decodes a leader message: the leader and whether the voter knows one; one that
-// does not decode, or has a token, is ErrMalformed.
-func DecodeLeader(pool core.BufPool, msg *core.Msg) (core.NodeID, bool, error) {
+// DecodeLeader decodes a leader message: the leader, whether the voter knows one, and its address, the zero value
+// when the group committed none; one that does not decode, or has a token, is ErrMalformed.
+func DecodeLeader(pool core.BufPool, msg *core.Msg) (core.NodeID, bool, netip.AddrPort, error) {
 	b, err := untokened(pool, KindLeader, msg)
 	if err != nil {
-		return core.NodeID{}, false, err
+		return core.NodeID{}, false, netip.AddrPort{}, err
 	}
 	d := decoder{b: b}
 	known := d.byte()
 	var n, l uint64
+	var addr netip.AddrPort
 	if known == 1 {
-		n, l = d.uvarint(), d.uvarint()
+		n, l, addr = d.uvarint(), d.uvarint(), d.addr()
 	}
 	if d.bad || known > 1 || n > 0xffffffff || l > 0xffffffff {
-		return core.NodeID{}, false, ErrMalformed
+		return core.NodeID{}, false, netip.AddrPort{}, ErrMalformed
 	}
-	return core.NodeID{Node: uint32(n), Loop: uint32(l)}, known == 1, nil
+	return core.NodeID{Node: uint32(n), Loop: uint32(l)}, known == 1, addr, nil
 }
 
 // EncodeSessionStart writes a client's ask to start a session, its request numbered request, into msg.
@@ -501,6 +555,7 @@ func EncodeDisks(pool core.BufPool, group uint64, m *Membership, msg *core.Msg) 
 	for _, g := range m.Grants[:n] {
 		body = binary.AppendUvarint(body, g.Unheard)
 	}
+	body = appendAddrs(appendAddrs(body, m.Addrs), m.Voters)
 	return encodeBody(pool, group, KindDisks, 0, body, msg)
 }
 
@@ -510,6 +565,7 @@ func EncodeDisks(pool core.BufPool, group uint64, m *Membership, msg *core.Msg) 
 // more pools than it has or none for the last they name, is ErrMalformed.
 func DecodeDisks(pool core.BufPool, msg *core.Msg, m *Membership) error {
 	m.Disks, m.Grants, m.Plans, m.Maint = m.Disks[:0], m.Grants[:0], m.Plans[:0], m.Maint[:0]
+	m.Addrs, m.Voters = m.Addrs[:0], m.Voters[:0]
 	b, err := untokened(pool, KindDisks, msg)
 	if err != nil {
 		return err
@@ -562,8 +618,11 @@ func DecodeDisks(pool core.BufPool, msg *core.Msg, m *Membership) error {
 		m.Grants[i].Unheard = d.uvarint()
 		d.bad = d.bad || i == unheard-1 && m.Grants[i].Unheard == 0
 	}
+	m.Addrs = d.addrs(m.Addrs)
+	m.Voters = d.addrs(m.Voters)
 	if d.bad || f > math.MaxUint32 {
 		m.Disks, m.Grants, m.Plans, m.Maint = m.Disks[:0], m.Grants[:0], m.Plans[:0], m.Maint[:0]
+		m.Addrs, m.Voters = m.Addrs[:0], m.Voters[:0]
 		return ErrMalformed
 	}
 	return nil

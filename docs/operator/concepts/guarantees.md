@@ -63,7 +63,6 @@ What you can rely on today, and what you can't yet. Each row links to the detail
 | Tested with a handful of machines only. Nothing fixes an upper number, but how a large cluster behaves is not known | [what is tested](https://github.com/nvcnvn/rock-solid/blob/main/docs/suites.md) |
 | More machines add room and speed for data, but not for creating, renaming and deleting files: one group of three machines keeps the metadata of all volumes | [roadmap](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/roadmap.md#phases), phase 13 |
 | With disks down, some calls can hang | [#503](https://github.com/nvcnvn/rock-solid/issues/503), [#496](https://github.com/nvcnvn/rock-solid/issues/496) |
-| Adding or replacing a storage node restarts every other daemon | [Nodes](../how-to/nodes.md#add-or-replace-a-storage-node) |
 | After you delete a node's `rs-csi-node` pod, a daemon crash there ends the node's mounts, or hangs one | [#682](https://github.com/nvcnvn/rock-solid/issues/682), [what to do](../how-to/troubleshoot.md#io-hangs-on-a-mount-after-its-mounter-restarted) |
 | Restoring metadata needs a stop and loses every change since the export; the control plane itself is not restored | [Backup](../how-to/backup.md) |
 | With one voter, losing its disk loses the cluster; with three, losing two at once does | [Replace a voter](../how-to/nodes.md#replace-a-control-plane-voter) |

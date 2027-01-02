@@ -7,7 +7,6 @@ import (
 	"fmt"
 	"io"
 	"math/rand/v2"
-	"net/netip"
 	"os"
 	"path/filepath"
 	"slices"
@@ -143,7 +142,7 @@ func parseMeta(args []string) (metaConfig, error) {
 	fs := newFlagSet("rock-solid", flag.ContinueOnError)
 	fs.SetOutput(io.Discard)
 	ctls := fs.String("ctl", "", "the control-plane group's voters as node=host:port, comma-separated")
-	peers := fs.String("peers", "", "the storage nodes as node=host:port of their first loop, comma-separated")
+	peers := fs.String("peers", "", "storage nodes to dial at another address than the -listen they report, as node=host:port of their first loop, comma-separated")
 	fs.Uint64Var(&cfg.Group, "group", 1, "the control-plane group's ID")
 	fs.DurationVar(&cfg.Timeout, "timeout", 30*time.Second, "how long to keep trying each group; for restore, how long to wait for the nodes, and then for the load, 10m unless given")
 	fs.StringVar(&cfg.To, "to", "", "the directory exports go to")
@@ -201,7 +200,7 @@ func parseMeta(args []string) (metaConfig, error) {
 	if cfg.Ctls, err = parseAddrs("-ctl", *ctls); err != nil {
 		return cfg, err
 	}
-	cfg.Peers, err = parseAddrs("-peers", *peers)
+	cfg.Peers, err = parsePeers(*peers)
 	return cfg, err
 }
 
@@ -284,8 +283,8 @@ func exportMeta(cfg metaConfig, now time.Time, stdout io.Writer) (bool, error) {
 			n, index, err = x.group(g.ID, true, end, func(try exportTry) error { return x.ctlLeader(cfg.Ctls, try, end) })
 		} else {
 			n, index, err = x.group(g.ID, false, end, func(try exportTry) error {
-				return toLeader(cfg.Peers, &m, g, end, func(_ core.BufPool, addr netip.AddrPort, _ core.NodeID, _ uint64, deadline time.Time) (bool, error, error) {
-					return try(addr, deadline)
+				return toLeader(cfg.Peers, &m, g, end, func(_ core.BufPool, to voter, _ core.NodeID, _ uint64, deadline time.Time) (bool, error, error) {
+					return try(to, deadline)
 				})
 			})
 		}
@@ -360,9 +359,9 @@ type metaExporter struct {
 	buf  []byte
 }
 
-// exportTry sends one step to the replica at addr and reports whether it sent, the answer's error
+// exportTry sends one step to the replica at to and reports whether it sent, the answer's error
 // and its own, as toLeader's try does.
-type exportTry func(addr netip.AddrPort, deadline time.Time) (bool, error, error)
+type exportTry func(to voter, deadline time.Time) (bool, error, error)
 
 func (x *metaExporter) block(b *meta.ExportBlock) error {
 	var err error
@@ -390,11 +389,11 @@ func (x *metaExporter) group(group uint64, ctl bool, end time.Time, lead func(ex
 		}
 		r := meta.ExportRead{View: rand.Uint64()}
 		var a meta.ExportAnswer
-		var held netip.AddrPort
-		step := func(addr netip.AddrPort, deadline time.Time) (bool, error, error) {
+		var held voter
+		step := func(to voter, deadline time.Time) (bool, error, error) {
 			var err error
-			a, err = x.step(addr, group, &r, deadline)
-			held = addr
+			a, err = x.step(to, group, &r, deadline)
+			held = to
 			return true, a.Err, err
 		}
 		if err := lead(step); err != nil {
@@ -441,9 +440,9 @@ func (x *metaExporter) kvs(kvs []meta.KV) error {
 	return nil
 }
 
-// step sends r to the replica at addr and returns its answer, copied out of the pool.
-func (x *metaExporter) step(addr netip.AddrPort, group uint64, r *meta.ExportRead, deadline time.Time) (meta.ExportAnswer, error) {
-	c, err := tcp.Dial(addr, x.self, x.pool, deadline)
+// step sends r to the replica at to and returns its answer, copied out of the pool.
+func (x *metaExporter) step(to voter, group uint64, r *meta.ExportRead, deadline time.Time) (meta.ExportAnswer, error) {
+	c, err := tcp.Dial(to.Addr, to.Node, x.self, x.pool, deadline)
 	if err != nil {
 		return meta.ExportAnswer{}, err
 	}
@@ -485,7 +484,7 @@ func (x *metaExporter) ctlLeader(ctls []voter, try exportTry, end time.Time) err
 		if deadline.After(end) {
 			deadline = end
 		}
-		_, aErr, err := try(v.Addr, deadline)
+		_, aErr, err := try(v, deadline)
 		var nl meta.NotLeader
 		switch {
 		case err != nil:

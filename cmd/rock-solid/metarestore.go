@@ -187,7 +187,7 @@ func fetchSessions(cfg adminConfig, end time.Time) (chunkstore.SessionTable, err
 
 func trySessions(group uint64, v voter, end time.Time) (t chunkstore.SessionTable, err error) {
 	pool := core.NewPool([][]byte{make([]byte, tcp.MaxData+core.BlockSize)}, 0)
-	c, err := tcp.Dial(v.Addr, core.NodeID{Node: 1<<31 | rand.Uint32()>>1}, pool, end)
+	c, err := tcp.Dial(v.Addr, v.Node, core.NodeID{Node: 1<<31 | rand.Uint32()>>1}, pool, end)
 	if err != nil {
 		return t, err
 	}
@@ -263,7 +263,7 @@ func closedToReads(peers []voter, m *meta.Membership, g *meta.Group, key []byte,
 	self := core.NodeID{Node: 1<<31 | rand.Uint32()>>1}
 	rd := meta.Read{Start: key, End: append(slices.Clone(key), 0), Limit: 1}
 	for _, v := range g.Voters {
-		addr, err := loopAddr(peers, m, v)
+		to, err := loopAddr(peers, m, v)
 		if err != nil {
 			continue
 		}
@@ -271,7 +271,7 @@ func closedToReads(peers []voter, m *meta.Membership, g *meta.Group, key []byte,
 		if deadline.After(end) {
 			deadline = end
 		}
-		a, _, err := tryRead(pool, addr, self, g.ID, rand.Uint64()>>1, &rd, deadline)
+		a, _, err := tryRead(pool, to, self, g.ID, rand.Uint64()>>1, &rd, deadline)
 		if err == nil && a.Err == nil {
 			return fmt.Errorf("group %d: node %d %w", g.ID, v.Node, errOpenGroup)
 		}

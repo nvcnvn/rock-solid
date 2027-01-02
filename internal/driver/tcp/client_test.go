@@ -16,13 +16,13 @@ import (
 )
 
 // dial is Dial with the loops passing meanwhile, as one of them answers its hello.
-func (r *rig) dial(at netip.AddrPort, self core.NodeID, pool core.BufPool) (*Conn, error) {
+func (r *rig) dial(at netip.AddrPort, node uint32, self core.NodeID, pool core.BufPool) (*Conn, error) {
 	var c *Conn
 	var err error
 	done := make(chan struct{})
 	go func() {
 		defer close(done)
-		c, err = Dial(at, self, pool, time.Now().Add(5*time.Second))
+		c, err = Dial(at, node, self, pool, time.Now().Add(5*time.Second))
 	}()
 	for {
 		select {
@@ -41,7 +41,7 @@ func TestAConnTradesMessagesWithALoop(t *testing.T) {
 	r := newRigOn(t, 1, 1<<20, true)
 	a := r.nodes[0]
 	x := core.NodeID{Node: 9}
-	c, err := r.dial(netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), uint16(a.port)), x, a.pool)
+	c, err := r.dial(netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), uint16(a.port)), a.id.Node, x, a.pool)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -88,6 +88,17 @@ func TestAConnTradesMessagesWithALoop(t *testing.T) {
 	a.pool.Free(m.Buf)
 }
 
+// A Conn is to the node asked for or to none, as when another has since taken the address.
+func TestAConnIsOnlyToTheNodeItAsksFor(t *testing.T) {
+	r := newRigOn(t, 1, 1<<20, true)
+	a := r.nodes[0]
+	at := netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), uint16(a.port))
+	if c, err := r.dial(at, a.id.Node+1, core.NodeID{Node: 9}, a.pool); err == nil {
+		_ = c.Close()
+		t.Fatalf("node %d answered for node %d", a.id.Node, a.id.Node+1)
+	}
+}
+
 // A loop forgets a peer that dialed in once its connection closes, if the loop never dialed it:
 // each run of the operator's command line connects under a fresh node ID. A peer the loop dialed
 // is kept, and its connection still names it after it moves into the forgotten peer's place.
@@ -95,7 +106,7 @@ func TestAPeerThatDialedInIsForgottenOnceItCloses(t *testing.T) {
 	r := newRigOn(t, 2, 1<<20, true)
 	a, b := r.nodes[0], r.nodes[1]
 	x := core.NodeID{Node: 9}
-	c, err := r.dial(netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), uint16(a.port)), x, a.pool)
+	c, err := r.dial(netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), uint16(a.port)), a.id.Node, x, a.pool)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -146,7 +157,7 @@ func TestAPeerThatDialedInIsForgottenWhenASendToItFails(t *testing.T) {
 	r := newRigOn(t, 1, 32<<20, true)
 	a := r.nodes[0]
 	x := core.NodeID{Node: 9}
-	c, err := r.dial(netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), uint16(a.port)), x, a.pool)
+	c, err := r.dial(netip.AddrPortFrom(netip.MustParseAddr("127.0.0.1"), uint16(a.port)), a.id.Node, x, a.pool)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -215,7 +226,7 @@ func TestDialRefusesAServerWhoseFirstFrameIsNoHello(t *testing.T) {
 			_ = c.Close()
 		}
 	}()
-	c, err := Dial(netip.MustParseAddrPort(l.Addr().String()), core.NodeID{Node: 9}, sim.NewPool(1<<20, 1<<12), time.Now().Add(5*time.Second))
+	c, err := Dial(netip.MustParseAddrPort(l.Addr().String()), 1, core.NodeID{Node: 9}, sim.NewPool(1<<20, 1<<12), time.Now().Add(5*time.Second))
 	if !errors.Is(err, ErrFrame) {
 		t.Fatalf("dialed %v, %v, want ErrFrame", c, err)
 	}

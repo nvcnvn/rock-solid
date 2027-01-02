@@ -30,7 +30,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 root=$PWD
 work=${RS_WORK:-$HOME/.cache/rock-solid/k8s-upgrade}
-prev=${RS_PREV:-fc1d86817cf5df3066cade20281cc656f46dce37}
+prev=${RS_PREV:-c04b1726d44651002a98f695582956e13cc5310b}
 nodes=(rs-upgrade-control-plane rs-upgrade-worker rs-upgrade-worker2)
 storage=(11 12 13)
 KIND_IMAGE=kindest/node:v1.37.0@sha256:a1ed56cfb0e7b93589bdf97c8cd566405a265939e3620fc4f5de89adff580ae5
@@ -279,22 +279,16 @@ upgraded() {
 	grep -Eq "^releases  [0-9]+ \($2\) on [^;]*$" <<<"$(rs status)" || die "status names another build than $2"
 }
 
-# compared WHICH LOG...: in the walks of the logs, one after another, each of the six nodes' replicas were compared (all), or
-# compared or named as not comparable since a build reports no hash, the last voter's and the last storage node's compared (mixed),
-# or none comparable (none).
+# compared LOG...: in the walks of the logs, one after another, each of the six nodes' replicas were compared.
 compared() {
-	local which=$1
-	shift
-	(cd "$work/log" && cat "$@") | awk -v which="$which" '
-		/^restarting node-/ { at = $2; seen[at] = ""; if (at ~ /^node-1[1-3]$/) storage = at; else voter = at }
+	(cd "$work/log" && cat "$@") | awk '
+		/^restarting node-/ { at = $2; seen[at] = "" }
 		/^restarting rock-solid/ { at = "" }
 		/^the replicas of each metadata group compared on / && at != "" { seen[at] = seen[at] "agree " }
 		/^not compared, / && at != "" { seen[at] = seen[at] "not-compared " }
 		END {
-			for (n in seen) { c++; print "replicas on " n ": " seen[n]
-				if (seen[n] == "" || which == "all" && seen[n] != "agree " || which == "none" && seen[n] ~ /agree/) bad = 1 }
-			if (c != 6 || which == "mixed" && (seen[storage] !~ /agree/ || seen[voter] !~ /agree/)) bad = 1
-			exit bad
+			for (n in seen) { c++; print "replicas on " n ": " seen[n]; if (seen[n] != "agree ") bad = 1 }
+			exit bad || c != 6
 		}' || die "the replica comparison was not done on each node"
 }
 
@@ -303,37 +297,42 @@ to() { # upgrades the chart to BUILD, as the page's step 2
 	run helm upgrade rs "$(chart "$1")" --set image.tag="$1" -n rock-solid -f "$work/rock-solid.yaml"
 }
 
-whole_walk() { # LOG BUILD COMPARED
+whole_walk() { # LOG BUILD
 	watching
 	to "$2"
 	walk "$1" nothing new
 	[ "$rc" = 0 ] || die "the walk exits $rc"
 	watched
 	upgraded "$1" "$2"
-	compared "$3" "$1"
+	compared "$1"
 	check_load
 }
 
 step_forward() {
 	say "STEP 1: the upgrade from ${prev:0:9} to this checkout, node by node, under load"
 	run rs upgrade --dry-run
-	whole_walk forward new mixed
+	whole_walk forward new
 	say "STEP 1 PASSED: every node upgraded; no pod of the load restarted, no mount lost, no I/O error, no byte wrong; each client pod went only while the node's other one was ready"
 }
 
 step_back() {
 	say "STEP 2: back to ${prev:0:9} before --finalize"
-	whole_walk back prev none
+	whole_walk back prev
 	say "STEP 2a PASSED: every node is on the previous build again, with nothing lost"
 }
 
 step_finalize() {
-	local slot name container
+	local slot name container end
 	say "STEP 2: forward again, and --finalize"
-	whole_walk again new mixed
+	whole_walk again new
 	run rs upgrade --finalize -ctl "$ctl" | tee "$work/log/finalize"
 	grep -qx "format level 2 committed" "$work/log/finalize"
-	rs status | grep "format level 2"
+	# The voters' facts follow the commit within moments.
+	end=$((SECONDS + 15))
+	until grep "format level 2" <<<"$(rs status)"; do
+		((SECONDS < end)) || die "status does not show format level 2"
+		sleep 1
+	done
 	for slot in storage-12:node voter-3:ctl; do
 		name=rs-${slot%:*} container=${slot#*:}
 		say "$name on the previous build"
@@ -382,7 +381,7 @@ step_kills() {
 	[ "$rc" = 0 ] || die "the resumed walk exits $rc"
 	watched killed
 	upgraded kills-3 same
-	compared all kills-1 kills-2
+	compared kills-1 kills-2
 	check_load
 	say "STEP 4 PASSED: the walk went on past pods deleted with no grace and, with --resume, past its own death, with nothing lost and each node's replicas compared"
 }
@@ -481,7 +480,7 @@ step_teeth() {
 	red "the same, read from the load" "saw an error|has not written|restarted or ended" "$root/scripts/k8s-upgrade.sh" check_load
 	say "TEETH PASSED: each check fails on its fault"
 }
-step_tooth_uncompared() { to same; walk t1 nothing careless; compared all t1; }
+step_tooth_uncompared() { to same; walk t1 nothing careless; compared t1; }
 step_tooth_applies() {
 	to new
 	walk bad nothing new
@@ -532,6 +531,10 @@ why() { # what a failed run leaves to read
 	[ -e "$KUBECONFIG" ] || return 0
 	say "the cluster as the failure left it"
 	rs status 2>&1 | head -60 || true
+	local pg
+	pg=$(rs status -o json 2>/dev/null | python3 -c 'import json, sys
+print(*["%d.%d" % (p["pool"], p["pg"]) for p in json.load(sys.stdin)["pgs"] if p["health"] == 3][:1])') || true
+	[ -z "$pg" ] || rs explain pg "$pg" 2>&1 || true
 	kubectl get pods -A -o wide || true
 	for p in $(k get pods -o name); do
 		echo "--- $p"

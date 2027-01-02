@@ -93,7 +93,7 @@ func TestAnAskingOrFencedVoterTellsANodeItKnowsNoLeader(t *testing.T) {
 				free(ctx, &out.Actions[0].Msg)
 				continue
 			}
-			at, known, err := DecodeLeader(ctx.Pool, &out.Actions[0].Msg)
+			at, known, _, err := DecodeLeader(ctx.Pool, &out.Actions[0].Msg)
 			if err != nil || known || at != (core.NodeID{}) {
 				t.Fatalf("%s: a node's %s answered leader %v known %v: %v", state, name, at, known, err)
 			}

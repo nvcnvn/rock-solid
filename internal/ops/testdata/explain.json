@@ -150,6 +150,9 @@
       "device   /dev/disk/by-id/nvme-1 open, disk 1",
       "session  8, incarnation 1: lease 0s left, last renewal answered 0s ago",
       "evicted  session 9 on node-1 is being evicted: the leader renews it no more and fences it at 2026-11-28 14:06:34 UTC at the earliest; node-2 asked at 2026-11-28 14:06:28 UTC",
+      "dials    node-2 at 10.0.0.2:7000",
+      "dials    node-3 at 10.0.0.3:7000",
+      "dials    node-10 at 10.0.0.10:7100",
       "recorder off",
       "disk 1    up /dev/disk/by-id/nvme-1"
     ],
@@ -195,6 +198,23 @@
         2,
         3,
         10
+      ],
+      "dials": [
+        {
+          "node": 2,
+          "addr": "10.0.0.2:7000",
+          "ctl": false
+        },
+        {
+          "node": 3,
+          "addr": "10.0.0.3:7000",
+          "ctl": false
+        },
+        {
+          "node": 10,
+          "addr": "10.0.0.10:7100",
+          "ctl": true
+        }
       ],
       "recorder": {
         "dir": "",
@@ -460,6 +480,7 @@
         "deletion_error": ""
       },
       "hosts": [],
+      "dials": [],
       "recorder": {
         "dir": "",
         "error": "",
@@ -707,6 +728,7 @@
         "deletion_error": ""
       },
       "hosts": [],
+      "dials": [],
       "recorder": {
         "dir": "",
         "error": "",

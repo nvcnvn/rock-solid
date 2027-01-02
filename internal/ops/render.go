@@ -445,6 +445,9 @@ func (st *Status) Explain(kind, name string) (string, error) {
 				b.WriteString(fmt.Sprintf("grant    pool %d: %d blocks, %d buffered, %d flushed since the heartbeat its answer named; budget %d blocks flushed and buffered\n", g.Pool, g.Grant, g.Buffered, g.Flushed, g.Budget()))
 			}
 		}
+		for _, h := range n.Dials {
+			b.WriteString(fmt.Sprintf("dials    %s at %s\n", NodeName(h.Node), h.Addr))
+		}
 		switch r := n.Recorder; {
 		case !n.Read:
 		case r.Dir == "":

@@ -25,7 +25,13 @@ func TestMounterStartsClientDaemons(t *testing.T) {
 	if !n.Client || n.Node != 1<<24+5 || n.Mount != 7 || n.MountPath != "/var/lib/kubelet/g" || n.Listen.String() != "127.0.0.1:0" || len(n.Peers) != 1 || len(n.Ctls) != 1 || n.Holder != "/run/h.sock" || !n.AdoptOlderState {
 		t.Fatalf("the mount daemon's config is %+v", n)
 	}
-	for _, bad := range []string{"", "nodes -node-id a", "node", "controller -ctl 1=10.0.0.1:7000 -peers 2=10.0.0.2:7100", "mounter -node-name a -ctl 1=10.0.0.1:7000", "mounter -node-name a -ctl 1=10.0.0.1:7000 -peers 2=10.0.0.2:7100 -timeout 2m"} {
+	if cfg, err = parseCSI(strings.Fields("mounter -node-name worker-1 -ctl 1=10.0.0.1:7000")); err != nil {
+		t.Fatal(err)
+	}
+	if n, err := parseNode(mountArgs(cfg, 5, 7, "/g")[1:]); err != nil || len(n.Peers) != 0 {
+		t.Fatalf("with no -peers the mount daemon's config is %+v, %v", n, err)
+	}
+	for _, bad := range []string{"", "nodes -node-id a", "node", "controller -ctl 1=10.0.0.1:7000 -peers 2=10.0.0.2:7100", "mounter -node-name a -peers 2=10.0.0.2:7100", "mounter -node-name a -ctl 1=10.0.0.1:7000 -peers 2=10.0.0.2:7100 -timeout 2m"} {
 		if _, err := parseCSI(strings.Fields(bad)); err == nil {
 			t.Errorf("%q parsed", bad)
 		}

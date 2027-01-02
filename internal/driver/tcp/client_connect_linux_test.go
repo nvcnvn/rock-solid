@@ -42,7 +42,7 @@ func TestDialSurvivesOneLostSYN(t *testing.T) {
 		}
 	}()
 	start := time.Now()
-	_, err = Dial(at, core.NodeID{Node: 9}, core.NewPool([][]byte{make([]byte, core.BlockSize)}, 0), start.Add(3*time.Second))
+	_, err = Dial(at, 1, core.NodeID{Node: 9}, core.NewPool([][]byte{make([]byte, core.BlockSize)}, 0), start.Add(3*time.Second))
 	// No hello comes: a connection made shows as a wait of the whole 3 s.
 	if d := time.Since(start); d < 2*time.Second {
 		t.Fatalf("gave up after %v: %v", d.Round(time.Millisecond), err)
@@ -69,7 +69,7 @@ func TestDialGivesUpOnAMachineThatIsOff(t *testing.T) {
 	}
 	time.Sleep(50 * time.Millisecond)
 	start := time.Now()
-	_, err = Dial(at, core.NodeID{Node: 9}, core.NewPool([][]byte{make([]byte, core.BlockSize)}, 0), start.Add(5*time.Second))
+	_, err = Dial(at, 1, core.NodeID{Node: 9}, core.NewPool([][]byte{make([]byte, core.BlockSize)}, 0), start.Add(5*time.Second))
 	if d := time.Since(start); err == nil || d > 3*time.Second {
 		t.Fatalf("waited %v of 5 s: %v", d.Round(time.Millisecond), err)
 	}

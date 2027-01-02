@@ -5,6 +5,7 @@ import (
 	"errors"
 	"fmt"
 	"math"
+	"net/netip"
 	"slices"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
@@ -123,6 +124,8 @@ type NodeReport struct {
 	// Pending is the node's other drives neither opened nor failed yet, new ones and disks of the cluster alike: a node cannot
 	// tell them apart until it has read them.
 	Pending []PendingDrive
+	// Addr is where the node's first loop listens, for the others to dial; the zero value when it names none, as a client's.
+	Addr netip.AddrPort
 }
 
 // PendingDrive is a drive its node has yet to open, by its stable identity; Held is the drive's path and what holds it while
