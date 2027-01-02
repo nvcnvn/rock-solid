@@ -9,6 +9,9 @@
 \* successor of a daemon that died, whose kernel gives it the call again. Copies may arrive at any time.
 \*
 \* Taken as one step, though the code takes several, and why that is safe or what checks it:
+\* - A transaction applies and is answered: in the code one step of the leader, which answers what it applied in
+\*   the log's order before it takes anything else, so a copy is never answered before the one that made the
+\*   file. The steps are apart here as another node's transaction may apply between them, in the same entry.
 \* - Hear: the node takes the file's attributes with the answer that registered it, and holds the ones of
 \*   the registration, as in purge's Register. What changed the file since is met by a drain, which waits
 \*   for every node registered as it began.
@@ -72,6 +75,7 @@ CreateAnswered(i, t) ==
         reged == yes /\ t.led /\ linked[i]
     IN
     /\ t \in make[i].run
+    /\ ~t.first /\ t.led => ~\E f \in make[i].run : f.first /\ f.led
     /\ make' = [make EXCEPT ![i].run = @ \ {t}, ![i].answers = @ \cup {[k |-> t.k, old |-> t.old, yes |-> yes]}]
     /\ reg' = IF reged THEN [reg EXCEPT ![i] = @ \cup {n}] ELSE reg
     /\ held' = IF ~HoldsAttrs \/ ~yes \/ t.old THEN held
