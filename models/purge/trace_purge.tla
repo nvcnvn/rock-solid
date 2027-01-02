@@ -292,12 +292,14 @@ NextFile ==
     /\ purger.on /\ purger.run # purger.done /\ purger.step = NPunches(Work(SetMin(purger.run \ purger.done)))
     /\ PurgeSend /\ took' = "PurgeSend"
 
-\* The writes of live clients to file i past its size whose answer has a later line: they may be on the disk before it, where the look of a
-\* client that settles the file finds them.
+\* The writes of live clients to file i past its size whose answer has a later line, or that never have one, as their session is fenced
+\* first: they may be on the disk before it, where the look of a client that settles the file finds them.
 FoundUnheard(i) ==
-    {w \in writes : /\ w.i = i /\ w.st = "land" /\ w.b >= size[i] /\ Live(w.n)
-                    /\ \E j \in line .. Len(Trace) : /\ Trace[j].k = "stored" /\ Trace[j].ok
-                                                     /\ Trace[j].n = w.n /\ Trace[j].i = i /\ Trace[j].b = w.b}
+    LET answers(w, j) == Trace[j].k = "stored" /\ Trace[j].n = w.n /\ Trace[j].i = i /\ Trace[j].b = w.b
+    IN  {w \in writes : /\ w.i = i /\ w.st = "land" /\ w.b >= size[i] /\ Live(w.n)
+                        /\ \E j \in line .. Len(Trace) :
+                              \/ answers(w, j) /\ Trace[j].ok
+                              \/ Trace[j].k = "fence" /\ Trace[j].n = w.n /\ ~\E h \in line .. j : answers(w, h)}
 
 \* Whether a later line has file i settled.
 SettledLater(i) == \E j \in line .. Len(Trace) :
