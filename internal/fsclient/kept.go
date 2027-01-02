@@ -26,20 +26,31 @@ type Kept interface {
 	NewGeneration()
 }
 
-// Entry is what a successor needs of the writes of file Ino no commit carried: the bytes [Base, Hi)
-// that no flush stored, none if they are equal, in Buf of Size bytes, which starts at file offset At; the end
+// Entry is what a successor needs of the writes of file Ino no commit carried: the bytes that no flush stored, in up to
+// KeptSpans buffers, each of a chunk of its own, those on their way first, the rest zero; the end
 // of the answered writes, End, and the ctime of the file the furthest was made under; and how far past the
 // kernel's offset the mount placed its last O_APPEND WRITE. Index is its place in the index, 0 for none.
 type Entry struct {
-	Index        uint32
-	Size         uint32
-	Ino          uint64
-	Buf          core.IOBuf
-	At, Base, Hi uint64
-	End          uint64
-	Ctime        int64
-	Shift        uint64
+	Index uint32
+	Ino   uint64
+	End   uint64
+	Ctime int64
+	Shift uint64
+	Spans [KeptSpans]Span
 }
+
+// KeptSpans is the most buffers a file's unsaved bytes lie in.
+const KeptSpans = flights + 1
+
+// Span is the bytes [Base, Hi) of a file in Buf, of Size bytes, which starts at file offset At; zero for none.
+type Span struct {
+	Buf          core.IOBuf
+	Size         uint32
+	At, Base, Hi uint64
+}
+
+// Holds reports bytes in a buffer.
+func (e *Entry) Holds() bool { return e.Spans[0].Buf != core.NoBuf }
 
 // buffers is the pool the write-back buffers come from.
 func (m *Machine) buffers() core.BufPool {
@@ -62,13 +73,21 @@ func (m *Machine) keepTo(n *node, written uint64) {
 		return
 	}
 	e := Entry{Index: n.entry.Index, Ino: n.entry.Ino}
-	if w := &n.wb; w.buf != core.NoBuf && w.kept < w.hi {
-		e.Buf, e.Size, e.At, e.Base, e.Hi = w.buf, uint32(w.size), w.at, w.kept, w.hi
+	i := 0
+	put := func(w *wbuf) {
+		if w.buf != core.NoBuf && w.base < w.hi {
+			e.Spans[i] = Span{w.buf, uint32(w.size), w.at, w.base, w.hi}
+			i++
+		}
 	}
-	if n.wrote && (e.Buf != core.NoBuf || written > n.attr.Size && !m.plant.entryNoEnd) {
+	for j := range n.sent {
+		put(&n.sent[j])
+	}
+	put(&n.wb)
+	if n.wrote && (e.Holds() || written > n.attr.Size && !m.plant.entryNoEnd) {
 		e.End = written
 	}
-	if e.Buf == core.NoBuf && e.End == 0 {
+	if !e.Holds() && e.End == 0 {
 		k.Clear(&n.entry)
 		n.entry = Entry{Ino: n.entry.Ino}
 		m.unkept(n, false)

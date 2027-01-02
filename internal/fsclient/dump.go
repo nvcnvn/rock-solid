@@ -224,7 +224,7 @@ func (m *Machine) longest() *op {
 
 // stepNames name the steps of a WRITE and of a CREATE that opens a name another node made.
 var stepNames = map[int]string{writeReread: "reread", writeRaise: "raise", writeChunk: "chunk", writeLanded: "landed",
-	writePurge: "purge", writeFlush: "flush", writeQuota: "quota", writeAppend: "append", writeClear: "clear", createOpen: "open", createFetch: "fetch",
+	writePurge: "purge", writeFlush: "flush", writeFull: "full", writeQuota: "quota", writeAppend: "append", writeClear: "clear", createOpen: "open", createFetch: "fetch",
 	createOpened: "opened", createRegistered: "registered", stepReread: "replayed", stepShown: "shown"}
 
 // stepName is o's step by name where it has one, else by number.
@@ -264,7 +264,7 @@ func (m *Machine) marks(fh uint64) string {
 		mark string
 	}{{h.adopted, "adopted"}, {fenced, "fenced"}, {!fenced && h.lost != 0, "lost"},
 		{!fenced && h.lost == 0 && h.owes != 0, "unreported"},
-		{!fenced && h.lost == 0 && n != nil && (uncommitted(n) || n.wb.buf != core.NoBuf), "unsynced"}, {h.unheld, "unheld"}} {
+		{!fenced && h.lost == 0 && n != nil && (unsaved(n)), "unsynced"}, {h.unheld, "unheld"}} {
 		if k.on {
 			marks = append(marks, k.mark)
 		}
@@ -329,6 +329,8 @@ func appendOpcode(b []byte, c fuseproto.Opcode) []byte {
 		return append(b, "reserve-slots"...)
 	case opStill:
 		return append(b, "still-draining"...)
+	case opBehind:
+		return append(b, "write-behind"...)
 	case opDrain:
 		return append(b, "drain"...)
 	}

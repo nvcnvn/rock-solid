@@ -73,7 +73,7 @@ func TestADroppedAreaGivesItsMemoryBack(t *testing.T) {
 		for i := range d.kept.Bytes(b) {
 			d.kept.Bytes(b)[i] = 1
 		}
-		e := fsclient.Entry{Ino: 2, Buf: b, Size: buffers, Hi: buffers, End: buffers}
+		e := fsclient.Entry{Ino: 2, End: buffers, Spans: [fsclient.KeptSpans]fsclient.Span{{Buf: b, Size: buffers, Hi: buffers}}}
 		if !d.kept.Set(&e) {
 			t.Fatal("the index is full")
 		}
@@ -91,7 +91,7 @@ func TestADroppedAreaGivesItsMemoryBack(t *testing.T) {
 	if err := d.kept.giveBack(); err != nil || memfdBlocks(t, d.memfd) == 0 {
 		t.Fatalf("the area went with a buffer in use: %v", err)
 	}
-	b := e.Buf
+	b := e.Spans[0].Buf
 	d.kept.Clear(&e)
 	d.kept.Free(b)
 	if err := d.kept.giveBack(); err != nil || memfdBlocks(t, d.memfd) != 0 {

@@ -110,7 +110,7 @@ func TestAKeptBufferOfAFileNobodyHasOpenIsDropped(t *testing.T) {
 	st := *a.state
 	st.handles = slices.DeleteFunc(st.handles, func(x Handle) bool { return x.Ino == inos[0] })
 	e := a.entries[h.m.nodes[inos[1]].entry.Index]
-	a.BufPool.Free(e.Buf)
+	a.BufPool.Free(e.Spans[0].Buf)
 	a.entries[e.Index] = Entry{Index: e.Index, Ino: e.Ino}
 	h.takeOver(&st, st.session)
 	if a.state.gen != st.gen {
@@ -125,7 +125,7 @@ func TestAKeptBufferOfAFileNobodyHasOpenIsDropped(t *testing.T) {
 		t.Errorf("the third file holds %q", got)
 	}
 	for _, x := range a.entries {
-		if x.Buf != core.NoBuf {
+		if x.Holds() {
 			t.Errorf("entry %+v stays", x)
 		}
 	}
@@ -148,7 +148,7 @@ func TestAMountOfAnEndedSessionTellsOfItAllInOneState(t *testing.T) {
 		t.Fatal(err)
 	}
 	g.Resume(7, 9, fuseproto.Params{}, []Handle{{Fh: 1, Ino: 5, Lost: true}}, []Lock{{Ino: 5, Owner: 1, Fh: 1, End: wholeFile, Mode: meta.LockExclusive}}, 0)
-	g.ResumeKept(1, []Entry{{Index: 1, Ino: 5, Buf: buf, Size: 4096, Hi: 100, End: 100, Ctime: 1}})
+	g.ResumeKept(1, []Entry{{Index: 1, Ino: 5, End: 100, Ctime: 1, Spans: [KeptSpans]Span{{Buf: buf, Size: 4096, Hi: 100}}}})
 	grants := &meta.GrantClient{}
 	g.SetGrants(grants, 1<<20)
 	g.SetSession(ctx, 8, meta.SessionLease, &MountOutput{})

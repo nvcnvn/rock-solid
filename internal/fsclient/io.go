@@ -43,6 +43,7 @@ const (
 	writeLanded
 	writePurge
 	writeFlush
+	writeFull
 	writeQuota
 	writeAppend
 	writeClear
@@ -199,7 +200,7 @@ func (m *Machine) write(o *op, data []byte, out *Output) {
 		m.buffered(o, n, out)
 		return
 	}
-	if n.wb.buf == core.NoBuf && !past(o, n) && !n.draining && (!extends(o, n) || !m.unpurged(n) && !m.gap(o, n, o.req.NodeID, o.req.Offset)) || m.plant.raiseAfterWrite {
+	if !n.holds() && !past(o, n) && !n.draining && (!extends(o, n) || !m.unpurged(n) && !m.gap(o, n, o.req.NodeID, o.req.Offset)) || m.plant.raiseAfterWrite {
 		o.step = writeChunk
 		m.wroteAt(o, trace.FileSent, o.req.Offset, end)
 		m.through(o)
@@ -326,6 +327,8 @@ func (m *Machine) raised(o *op, out *Output) {
 			return
 		}
 		m.raised(o, out)
+	case writeFull:
+		m.buffered(o, n, out)
 	case writeFlush:
 		m.unlock(o, out)
 		o.step = writeLanded
@@ -480,7 +483,7 @@ func (m *Machine) read(o *op, out *Output) {
 		return
 	}
 	ino := o.req.NodeID
-	if n := m.node(ino); o.step == writeFlush || o.step == 0 && n.wb.buf != core.NoBuf && !m.plant.readFromBuffer {
+	if n := m.node(ino); o.step == writeFlush || o.step == 0 && n.holds() && !m.plant.readFromBuffer {
 		o.step = writeFlush
 		if !m.lock(o, n) || !m.flush(o, n, out) {
 			return
@@ -638,6 +641,12 @@ func (m *Machine) ChunkDone(ctx *core.Context, c *chunkstore.Completion, out *Ou
 		return
 	}
 	o := w.o
+	if o.req.Opcode == opBehind {
+		delete(m.waits, c.Token)
+		o.pending--
+		m.flown(o, c, out)
+		return
+	}
 	if o.look.busy || o.clear.busy {
 		delete(m.waits, c.Token)
 		o.pending--
@@ -672,7 +681,9 @@ func (m *Machine) ChunkDone(ctx *core.Context, c *chunkstore.Completion, out *Ou
 		return
 	}
 	if o.flush {
-		m.flushDone(o, m.node(m.dataIno(o)), out)
+		e := o.flushErr
+		o.flush, o.flushErr = false, 0
+		m.flushDone(o, m.node(m.dataIno(o)), 0, e, out)
 		m.run(o, out)
 		return
 	}
@@ -715,33 +726,6 @@ func (m *Machine) Drain(ctx *core.Context, a *meta.DrainAsk, out *Output) {
 	o := m.newOp()
 	o.req.Opcode, o.req.NodeID, o.ask = opDrain, a.Inode, *a
 	m.run(o, out)
-}
-
-// unlanded is a chunk that a disk has yet to answer for something a drain of ino waits for: a
-// flush, a punch, a look at a gap or a clear of the request holding the file, or, once the drain holds it, a
-// WRITE sent before. While another request holds the file no WRITE counts: the drain waits for that
-// request, which may be lost, and WRITEs sent past it land and follow each other for ever.
-func (m *Machine) unlanded(ino uint64) (uint32, bool) {
-	n := m.nodes[ino]
-	if n == nil || n.busy == nil {
-		return 0, false
-	}
-	for _, a := range [...]*askedChunks{&n.busy.look.askedChunks, &n.busy.clear.askedChunks} {
-		if a.outs > 0 {
-			return a.out[0], true
-		}
-	}
-	if n.busy.writing {
-		return n.busy.chunk, true
-	}
-	if n.draining || m.plant.wordWedged {
-		for _, p := range m.ops {
-			if p.writing && p.req.NodeID == ino && p.req.Opcode == fuseproto.OpWrite {
-				return p.chunk, true
-			}
-		}
-	}
-	return 0, false
 }
 
 // still answers ask a with the word that its drain waits for a disk to answer for chunk, so that

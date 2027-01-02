@@ -16,7 +16,7 @@ import (
 // an index of KeptFiles entries of two copies each, and the buffers.
 const (
 	keptAt     = 2 * stateSlot
-	keptLayout = 1
+	keptLayout = 2
 	// KeptFiles is the most files whose unsaved writes a daemon's crash spares.
 	KeptFiles = 8192
 	keptCopy  = 128
@@ -29,16 +29,15 @@ const (
 	copyNumber = 0
 	copyGen    = 8
 	copyIno    = 16
-	copyAt     = 24
-	copyBase   = 32
-	copyHi     = 40
-	copyEnd    = 48
-	copyCtime  = 56
-	copyShift  = 64
-	copySlot   = 72
-	copyBlocks = 76
-	copySum    = 80
-	copyLen    = 84
+	copyEnd    = 24
+	copyCtime  = 32
+	copyShift  = 40
+	copySpans  = 48
+	// A span is five words of 32 bits: its chunk, its base and its end in that, its buffer's slot, and, 16 bits each, the blocks
+	// of the chunk before the buffer and those in it.
+	spanLen = 20
+	copySum = copySpans + fsclient.KeptSpans*spanLen
+	copyLen = copySum + 4
 )
 
 // KeptSize is the bytes of a kept area with buffers bytes for the buffers.
@@ -131,10 +130,18 @@ func (k *Kept) take() (es []fsclient.Entry, unread bool) {
 			continue
 		}
 		k.numbers[i-1], e.Index = number, i
-		if e.Size == 0 {
-			e.Buf = core.NoBuf
-		} else if e.Buf, ok = k.AllocAt(e.Buf.Slot, int(e.Size)); !ok {
-			e = fsclient.Entry{Index: i, Ino: e.Ino, Buf: core.NoBuf}
+		for j := range e.Spans {
+			if s := &e.Spans[j]; s.Size != 0 {
+				if s.Buf, ok = k.AllocAt(s.Buf.Slot, int(s.Size)); !ok {
+					for _, t := range e.Spans[:j] {
+						k.Free(t.Buf)
+					}
+					break
+				}
+			}
+		}
+		if !ok {
+			e = fsclient.Entry{Index: i, Ino: e.Ino}
 		}
 		es = append(es, e)
 	}
@@ -169,14 +176,19 @@ func encodeCopy(c *[copyLen]byte, e *fsclient.Entry, generation, number uint64) 
 	le.PutUint64(c[copyNumber:], number)
 	le.PutUint64(c[copyGen:], generation)
 	le.PutUint64(c[copyIno:], e.Ino)
-	le.PutUint64(c[copyAt:], e.At)
-	le.PutUint64(c[copyBase:], e.Base)
-	le.PutUint64(c[copyHi:], e.Hi)
 	le.PutUint64(c[copyEnd:], e.End)
 	le.PutUint64(c[copyCtime:], uint64(e.Ctime))
 	le.PutUint64(c[copyShift:], e.Shift)
-	le.PutUint32(c[copySlot:], e.Buf.Slot)
-	le.PutUint32(c[copyBlocks:], e.Size/core.BlockSize)
+	for i, s := range &e.Spans {
+		b := c[copySpans+i*spanLen:][:spanLen]
+		start := s.Base / core.ChunkSize * core.ChunkSize
+		le.PutUint32(b, uint32(s.Base/core.ChunkSize))
+		le.PutUint32(b[4:], uint32(s.Base-start))
+		le.PutUint32(b[8:], uint32(s.Hi-start))
+		le.PutUint32(b[12:], s.Buf.Slot)
+		le.PutUint16(b[16:], uint16((s.At-start)/core.BlockSize))
+		le.PutUint16(b[18:], uint16(s.Size/core.BlockSize))
+	}
 	le.PutUint32(c[copySum:], core.CRC32C(c[:copySum]))
 }
 
@@ -197,21 +209,33 @@ func decodeEntry(b []byte, blocks uint32) (e fsclient.Entry, generation, number 
 
 func decodeCopy(c []byte, blocks uint32) (e fsclient.Entry, generation uint64, ok bool) {
 	le := binary.LittleEndian
-	slot, run := le.Uint32(c[copySlot:]), le.Uint32(c[copyBlocks:])
-	e = fsclient.Entry{Ino: le.Uint64(c[copyIno:]), At: le.Uint64(c[copyAt:]), Base: le.Uint64(c[copyBase:]), Hi: le.Uint64(c[copyHi:]),
-		End: le.Uint64(c[copyEnd:]), Ctime: int64(le.Uint64(c[copyCtime:])), Shift: le.Uint64(c[copyShift:]), Buf: core.IOBuf{Slot: slot}}
-	switch {
-	case e.Ino == 0:
-		return fsclient.Entry{}, le.Uint64(c[copyGen:]), true
-	case run == 0:
-		ok = e.At == 0 && e.Base == 0 && e.Hi == 0 && slot == 0
-	default:
-		ok = run <= core.ChunkSize/core.BlockSize && uint64(slot)+uint64(run) <= uint64(blocks) &&
-			e.At%core.BlockSize == 0 && e.At <= e.Base && e.Base < e.Hi && e.Hi <= maxFile && e.Hi-e.At <= uint64(run)*core.BlockSize &&
-			e.Base/core.ChunkSize == (e.Hi-1)/core.ChunkSize
-		e.Size = run * core.BlockSize
+	generation = le.Uint64(c[copyGen:])
+	e = fsclient.Entry{Ino: le.Uint64(c[copyIno:]), End: le.Uint64(c[copyEnd:]), Ctime: int64(le.Uint64(c[copyCtime:])), Shift: le.Uint64(c[copyShift:])}
+	if e.Ino == 0 {
+		return fsclient.Entry{}, generation, true
 	}
-	return e, le.Uint64(c[copyGen:]), ok && e.End <= maxFile
+	ok = e.End <= maxFile
+	for i := range e.Spans {
+		s, held := decodeSpan(c[copySpans+i*spanLen:][:spanLen], blocks)
+		after := i == 0 || e.Spans[i-1].Size != 0
+		apart := !slices.ContainsFunc(e.Spans[:i], func(t fsclient.Span) bool { return t.Base/core.ChunkSize == s.Base/core.ChunkSize })
+		ok = ok && held && (s.Size == 0 || after && apart)
+		e.Spans[i] = s
+	}
+	return e, generation, ok
+}
+
+// decodeSpan is the span b holds, and whether its bytes fit its chunk, its buffer and the area's blocks: none, all zero, where
+// it has no block.
+func decodeSpan(b []byte, blocks uint32) (fsclient.Span, bool) {
+	le := binary.LittleEndian
+	start := uint64(le.Uint32(b)) * core.ChunkSize
+	base, hi, slot, at, run := le.Uint32(b[4:]), le.Uint32(b[8:]), le.Uint32(b[12:]), uint32(le.Uint16(b[16:]))*core.BlockSize, uint32(le.Uint16(b[18:]))
+	s := fsclient.Span{Buf: core.IOBuf{Slot: slot}, Size: run * core.BlockSize, At: start + uint64(at), Base: start + uint64(base), Hi: start + uint64(hi)}
+	if run == 0 {
+		return s, s == fsclient.Span{}
+	}
+	return s, run <= core.ChunkSize/core.BlockSize && at <= base && base < hi && hi <= core.ChunkSize && hi-at <= s.Size && uint64(slot)+uint64(run) <= uint64(blocks)
 }
 
 // maxFile is the largest file.

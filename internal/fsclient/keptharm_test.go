@@ -25,7 +25,7 @@ func TestACrashInASuccessorsFlushLosesNothing(t *testing.T) {
 			f.write(50, 200)
 			f.sync(0)
 			f.check(fmt.Sprintf("crashes %d and %d", first, second))
-			if len(f.c.took) == 2 && f.c.took[0].Buf != core.NoBuf && f.c.took[1].Buf == core.NoBuf {
+			if len(f.c.took) == 2 && f.c.took[0].Holds() && !f.c.took[1].Holds() {
 				flushed++
 			}
 			if left := len(f.c.at); left > 0 {
@@ -287,7 +287,7 @@ func keptFlushes(t *testing.T, p plants) (before, after int) {
 		t.Fatal(err)
 	}
 	copy(a.Bytes(buf), pattern(5000))
-	e := Entry{Index: 1, Ino: 5, Buf: buf, Size: 8192, Hi: 5000, End: 5000, Ctime: 1}
+	e := Entry{Index: 1, Ino: 5, End: 5000, Ctime: 1, Spans: [KeptSpans]Span{{Buf: buf, Size: 8192, Hi: 5000}}}
 	g.plant = p
 	g.Resume(7, 9, fuseproto.Params{}, []Handle{{Fh: 1, Ino: 5, Lost: true}}, nil, 0)
 	g.ResumeKept(1, []Entry{e})

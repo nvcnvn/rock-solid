@@ -123,7 +123,7 @@ func TestATruncateResentToAKeptBuffersSuccessorHolds(t *testing.T) {
 		h.ok(u)
 		n := h.m.nodes[ino]
 		// The entry as the flush before the cut left it.
-		n.wb, n.claim, n.wrote, n.lastWrite, n.writes = wbuf{landed: 8}, was.claim, true, was.lastWrite, was.writes
+		n.wb, n.claim, n.wrote, n.lastWrite, n.writes = wbuf{}, was.claim, true, was.lastWrite, was.writes
 		h.m.keep(n)
 		h.keptSuccessor(true)
 		if closeFirst {

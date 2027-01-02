@@ -365,7 +365,7 @@ func (pr *runProc) truncNext() {
 		if r.files[i].ino == 0 || slices.ContainsFunc(pr.d.procs, func(q *runProc) bool { return q.open && q.file == i }) {
 			return
 		}
-		pr.file, pr.open, pr.left, pr.id = i, true, int(rng.Range(2, 8)), 1
+		pr.file, pr.open, pr.left, pr.id, pr.edge = i, true, int(rng.Range(2, 8)), 1, 0
 		pr.name, pr.openAt, pr.linger, pr.truncCalled, pr.truncAt = r.files[i].name, r.s.Time(), 0, 0, 0
 		p.Open(pr.name, 2)
 	case pr.left == 0:
@@ -374,18 +374,31 @@ func (pr *runProc) truncNext() {
 		pr.left--
 		size := r.sizes[pr.ino]
 		switch k := rng.Below(8); {
-		case k < 3:
+		case k < 3 || pr.edge != 0:
 			off := 8 * int64(rng.Below(uint64(size+2*sim.PageSize)/8))
 			if rng.Chance(1, 16) {
 				off = int64(rng.Range(1, 3))*core.ChunkSize - 8*int64(rng.Below(sim.PageSize/8))
 			}
 			n := 8 * int64(rng.Range(1, 1024))
+			if r.edges {
+				if off = pr.edge; off == 0 {
+					pr.edge = int64(rng.Range(1, 3)) * core.ChunkSize
+					off = pr.edge - n
+				} else if rng.Chance(1, 4) {
+					off -= n
+				} else if pr.edge < 4*core.ChunkSize && rng.Chance(1, 2) {
+					pr.edge += core.ChunkSize
+					off = pr.edge - n
+				} else {
+					pr.edge = 0
+				}
+			}
 			r.ids++
 			w := &ghostWrite{op: len(r.hist.Ops()), daemon: pr.d.k, ino: pr.ino, off: uint64(off), end: uint64(off + n), called: pr.truncCalled, under: pr.truncAt, size: r.tg.size[pr.ino]}
 			r.tg.writes[r.ids] = w
 			r.tg.byIno[pr.ino] = append(r.tg.byIno[pr.ino], w)
 			r.tape.Record(pr.ino, uint64(off+n), pr.d.k, "client %d on daemon %d: write %d bytes at %d of %s (inode %#x)", pr.client, pr.d.k, n, off, pr.name, pr.ino)
-			if w.direct = r.ids%2 == 1 && !r.zeroOwed; w.direct {
+			if w.direct = r.ids%2 == 1 && !r.zeroOwed && (!r.edges || rng.Chance(1, 8)); w.direct {
 				p.WriteSynced(off, words(r.ids, off, int(n)), sim.PageSize)
 			} else {
 				p.Write(off, words(r.ids, off, int(n)))

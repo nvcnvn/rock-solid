@@ -13,12 +13,13 @@ import (
 	"github.com/nvcnvn/rock-solid/internal/meta"
 )
 
-// keptSize is the size of a traced file at the start, the end of the spec's region 0; region 1 is what follows.
+// keptSize is the size of a traced file at the start, the end of the spec's region 0; region 1 is what follows. A script that writes
+// behind (edges) has a file of two chunks, a region each, for the two to be on their way at once.
 const keptSize = 5000
 
 // keptTrace writes the runs of one script as a data module of models/keepbuf/trace_keepbuf.tla: before and after each thing the
 // daemon does to what outlives it, what the kept area, the state, the store and the kernel's caller then hold of the file. A
-// region is told by its byte next to keptSize, the stamp of the write it is of.
+// region is told by its byte next to the end of region 0, the stamp of the write it is of.
 type keptTrace struct {
 	f      *file
 	lines  []string
@@ -31,6 +32,7 @@ type keptTrace struct {
 	lost   bool
 	// unlocked is a script whose writes are under no lock.
 	unlocked bool
+	edges    bool
 	// calls is the write each WRITE in hand is, and appends those that are O_APPEND.
 	calls   map[uint64]int
 	appends []int
@@ -40,17 +42,29 @@ type keptTrace struct {
 	begun   int
 }
 
-// start starts a run of tr: a synced file of keptSize bytes, which the node locks unless unlocked, whose daemon dies at the points at.
+// bound is the end of region 0.
+func (tr *keptTrace) bound() int {
+	if tr.edges {
+		return edge
+	}
+	return keptSize
+}
+
+// start starts a run of tr: a synced file, which the node locks unless unlocked, whose daemon dies at the points at.
 func (tr *keptTrace) start(t *testing.T, p plants, ap areaPlants, at ...int) *keptTrace {
 	tr.end()
 	h, f := plantedFile(t, p, ap)
+	if tr.edges {
+		h, f = planted(keptFileIn(t, Config{Grants: granted(0, 1<<12), WriteBack: mountShare, Kept: newArea(t, 32<<20, 16)}, 2*edge), p, ap)
+		h.slowDisks = true
+	}
 	a := f.c.a
 	a.gen, a.last = 1, 1
 	if !tr.unlocked {
 		f.c.call(lk(fuseproto.OpSetlkw, f.ino, f.fhs[0], 1, 0, wholeFile, fuseproto.LockWrite, false))
 	}
 	a.state = a.stateNow()
-	*tr = keptTrace{f: f, unlocked: tr.unlocked, lines: append(tr.lines, ""), runs: tr.runs + 1, up: true, open: true, calls: map[uint64]int{}, first: a.state.session}
+	*tr = keptTrace{f: f, unlocked: tr.unlocked, edges: tr.edges, lines: append(tr.lines, ""), runs: tr.runs + 1, up: true, open: true, calls: map[uint64]int{}, first: a.state.session}
 	tr.begun = len(tr.lines) - 1
 	h.regs, h.point = nil, func() { tr.see(); f.c.point() }
 	a.point, a.noted = h.point, tr.see
@@ -77,7 +91,7 @@ func (tr *keptTrace) writes(region, n int) {
 	if f.appends {
 		tr.appends = append(tr.appends, id)
 	}
-	f.write(keptSize-n*(1-region), n)
+	f.write(tr.bound()-n*(1-region), n)
 	tr.see()
 }
 
@@ -105,17 +119,23 @@ func (tr *keptTrace) see() {
 		}
 	}
 	dat, R := [2]int{-1, -1}, []int{}
-	for r, off := range [2]uint64{keptSize - 1, keptSize} {
-		if e.Buf != core.NoBuf && e.Base <= off && off < e.Hi {
+	for r, off := range [2]uint64{uint64(tr.bound()) - 1, uint64(tr.bound())} {
+		for _, s := range e.spans() {
+			if s.Base > off || off >= s.Hi {
+				continue
+			}
 			R = append(R, r)
-			if b := a.held(e.Buf); b != nil {
-				dat[r] = tr.stamped(b[off-e.At], -1)
+			if b := a.held(s.Buf); b != nil {
+				dat[r] = tr.stamped(b[off-s.At], -1)
 			}
 		}
 	}
-	regions := func(end uint64) int { return int(min(end, 1) + min(max(end, keptSize)-keptSize, 1)) }
+	regions := func(end uint64) int {
+		k := uint64(tr.bound())
+		return int(min(end, 1) + min(max(end, k)-k, 1))
+	}
 	var store [2]int
-	for r, off := range [2]int{keptSize - 1, keptSize} {
+	for r, off := range [2]int{tr.bound() - 1, tr.bound()} {
 		if b := h.data[f.ino]; off < len(b) {
 			store[r] = tr.stamped(b[off], 0)
 		}
@@ -203,6 +223,32 @@ func (tr *keptTrace) closes() {
 	}
 }
 
+// lands has slow disks take what they were sent, the newest first.
+func (tr *keptTrace) lands() {
+	slices.Reverse(tr.f.c.h.chunks)
+	tr.f.c.land()
+	tr.see()
+}
+
+// refusesOf has the disks refuse the first n of two chunks' writes on their way, the newer one first, and each handle hear of it.
+func (tr *keptTrace) refusesOf(n int) {
+	f := tr.f
+	f.c.h.noRoom = func(c ChunkCall) bool {
+		if !c.Granted || n == 0 {
+			return false
+		}
+		n--
+		return true
+	}
+	tr.writes(0, 100)
+	tr.writes(1, edge)
+	tr.lands()
+	f.c.h.slowDisks = false
+	for _, fh := range f.fhs {
+		f.c.try(fuseproto.Request{Opcode: fuseproto.OpFsync, NodeID: f.ino, Fh: fh})
+	}
+}
+
 type keptScript struct {
 	name string
 	run  func(tr *keptTrace)
@@ -260,6 +306,17 @@ var keptScripts = []keptScript{
 		f.c.try(fuseproto.Request{Opcode: fuseproto.OpFsync, NodeID: f.ino, Fh: f.fhs[0]})
 		f.c.try(fuseproto.Request{Opcode: fuseproto.OpFsync, NodeID: f.ino, Fh: f.fhs[1]})
 	}},
+	{"behind", func(tr *keptTrace) {
+		tr.writes(0, 100)
+		tr.writes(1, edge)
+		tr.lands()
+		tr.writes(0, 100)
+		tr.writes(1, edge)
+		tr.writes(0, 50)
+		tr.f.sync(0)
+	}},
+	{"behind-refused", func(tr *keptTrace) { tr.refusesOf(2) }},
+	{"behind-half-refused", func(tr *keptTrace) { tr.refusesOf(1) }},
 	{"truncate", func(tr *keptTrace) {
 		f := tr.f
 		c, h := f.c, f.c.h
@@ -323,7 +380,7 @@ var keptScripts = []keptScript{
 // traced is script name's trace, of a run with no crash and one with a crash at each point, with p and a planted. A plant's ends
 // where the machine finds its own state broken.
 func traced(t *testing.T, name string, p plants, a areaPlants) (tr *keptTrace) {
-	tr = &keptTrace{unlocked: strings.HasSuffix(name, "-unlocked")}
+	tr = &keptTrace{unlocked: strings.HasSuffix(name, "-unlocked"), edges: strings.HasPrefix(name, "behind")}
 	defer func() {
 		if r := recover(); r != nil && p == (plants{}) && a == (areaPlants{}) {
 			panic(r)
@@ -365,6 +422,9 @@ func TestKeptPlantsKeepTraces(t *testing.T) {
 		{"entryNoCtime", "truncate", plants{entryNoCtime: true}, areaPlants{}},
 		{"clearedAtSend", "writes", plants{clearedAtSend: true}, areaPlants{}},
 		{"clearedUntold", "refused", plants{clearedUntold: true}, areaPlants{}},
+		{"behindCleared", "behind", plants{behindCleared: true}, areaPlants{}},
+		{"refusedClears", "behind", plants{refusedClears: true}, areaPlants{}},
+		{"behindJoins", "behind", plants{behindJoins: true}, areaPlants{}},
 		{"coveredKept", "lets-go", plants{coveredKept: true}, areaPlants{}},
 		{"closedUnsettled", "closes-unlocked", plants{closedUnsettled: true}, areaPlants{}},
 		{"appendForgotten", "append", plants{appendForgotten: true}, areaPlants{}},

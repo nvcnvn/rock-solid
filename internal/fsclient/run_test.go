@@ -321,7 +321,9 @@ type fsRun struct {
 	// recreates has the truncate workload truncate by a CREATE with O_TRUNC too, and unlinks no
 	// file, so a process's name stays its file's.
 	recreates bool
-	tg        truncGhost
+	// edges has it write up to and on from chunks' ends, so that files have one chunk in flight or two and the next buffered.
+	edges bool
+	tg    truncGhost
 	// mix runs the mixed clients' profiles, whose state it holds.
 	mix *mixRun
 	diskRun

@@ -6,7 +6,7 @@ It exists because telling of a loss is not enough. PostgreSQL on a mount lost co
 
 ## The rule
 
-**The buffers and an index of them lie in the mount's state memfd, which the [holder](file-frontend-ops.md#the-holder) keeps too. The successor takes each file's buffer as its predecessor had it, and goes on under the rules of a daemon that never died.**
+**The buffers and an index of them lie in the mount's state memfd, which the [holder](file-frontend-ops.md#the-holder) keeps too. The successor takes each file's buffers as its predecessor had them, and goes on under the rules of a daemon that never died.**
 
 ```mermaid
 sequenceDiagram
@@ -59,7 +59,7 @@ The state memfd is sparse, and its two state slots end at 2 GiB. Behind them lie
 | Field | Why |
 | --- | --- |
 | The generation | An entry counts only if the state names it ([below](#which-entries-count)) |
-| The inode, the buffer's place and size, the range of the file it holds | What to flush, and where the next write joins |
+| The inode, and for each of the file's buffers, up to three, its place and size and the range of the file it holds | What to flush, and where the next write joins. Two are of [chunks on their way](file-frontend.md#writes-and-the-write-back-buffer), which the successor sends again before it sends the third |
 | The end of the file's answered writes no commit carried | The size to commit, also when the bytes are flushed already or were written through. A write that syncs is answered once committed, so it is never counted here |
 | The `ctime` the furthest write was made under | A truncate's drain cuts the claims of writes from before it, and only those |
 | How far past the kernel's offset the last append under a lock was placed | The kernel undoes a [failed direct write](failed-direct-writes.md#failed-direct-writes) by a truncate to the size it holds, which knows nothing of that; without it the successor would take an answered append for the failed call's |
@@ -76,7 +76,7 @@ Each line is a step the next one relies on, with the configuration that breaks w
 
 1. **A write:** the bytes, the entry, the answer (`neg-entry-before-data`, `neg-answer-before-entry`), and before the entry, for an append the daemon placed, [the state that lists it](#an-append-sent-again) (`neg-append-again`). A write sent through past the size sets its entry's end between the chunk's answer and its own (`neg-entry-no-end`).
 2. **A buffer that grows:** the new buffer filled, the entry, the old buffer freed (`neg-reuse-first`).
-3. **A flush:** sent, answered, the entry without its bytes, the buffer freed (`neg-clear-at-send`).
+3. **A flush:** sent, answered, the entry without its bytes, the buffer freed (`neg-clear-at-send`). Two of a file may be on their way at once, answered in any order, while a third buffer fills: each answer takes its own bytes out of the entry and no others (`neg-behind-cleared`), and no write joins bytes on their way (`neg-behind-joins`), as the answer would let go of it unsent.
 4. **A commit:** answered, the entry gone. One the metadata leader refuses, as another node changed the file meanwhile, is made again from the file as it now is, and the entry stays (`neg-commit-changed-clears`). A successor may find the size committed already, by a commit whose answer its predecessor never saw; that entry goes too, once it reads the file and before it lets go of it, though nothing is left to send but a new `mtime` (`neg-covered-kept`).
 5. **Letting go:** only after that, whatever counts on the flush: the next write of those bytes sent through, a punch, a truncate of the node's own, a copy into the file, an unlock, a drain's answer, a release at the owner. A truncate's drain takes the size it cuts out of the entry before it answers, while the daemon itself drops that claim only with the reply; the purge may run between the two (`neg-clear-late-own`, `-lock`, `-cut`, `-close`, `neg-close-unsettled`). Which calls end a claim on the size is the live daemon's rule, and the entry follows it: a truncate or `fallocate` of the node's own ends it once the stored size covers the writes, or a successor would show the old size over another node's later, lower cut; another node's truncate ends it with the drain, and until then a successor's reads stop at the cut; a settle's drain ends none, and marks the end the entry holds.
 6. **A loss:** the state that tells of it, the entry gone, the buffer freed (`neg-clear-before-loss`).
@@ -120,7 +120,7 @@ The generation, the area's layout version, the volume's pool and a byte of marks
 - **From today's release:** its state names no generation, so nothing in the memfd counts. The successor goes by the handles' marks, as today, and draws a generation.
 - **Back to it:** the older release reads the slots alone. The daemon goes on marking the handles of a file with unsaved writes lost, so the older one tells of them after a crash. It writes a state that names no generation, so a newer release that comes after it takes none of the entries it left (`neg-no-generation`). A handle that state calls lost gets the mark of an old loss in the next state that names a generation.
 - **A planned stop** flushes and commits first, as today, so neither direction loses anything unless the daemon crashed.
-- **A later layout** raises the area's version. A release that does not know the version treats the area as today's treats it.
+- **Another layout** has another version in the area's header; this one's is 2. A release that finds a version it does not know treats the area as the release without one does: after a crash that is also an upgrade or a rollback between two layouts, unsynced writes are lost, and told. A planned stop leaves nothing to lose.
 
 ### What the holder must do
 
@@ -144,7 +144,7 @@ It is built together with the first holder that restarts so fast, systemd's desc
 - **No more memory on the node:** the buffers move out of the loop's pool. The index takes 2 MiB if every entry was ever used. Pages once touched stay, as the pool's do.
 - **More on the pod's bill.** The kernel charges a page of the area to the container that first touched it, and keeps charging the pod once that container has crashed and gone. The new container pays nothing for them, even as it writes them again, but the pod's limit counts them beside the new daemon's own memory. So a limit on the mounter's pod, where the chart sets none, needs 34 MiB for each busy mount on top of what its daemons use, or a restart ends in an out-of-memory kill. The charge was measured with control groups of versions 1 and 2, the kill with version 1. A successor that drops the area, for a session's end or an unknown layout, punches it (`fallocate`), which gives the memory back.
 - **The first check of the volume's size after a restart reads more:** the attributes of each file with kept writes past its committed size, once, as only what they add is growth, not the whole file.
-- **A restart does more:** up to 32 MiB to flush, each file's at its next read, sync, close or write that does not join. The successor counts those blocks as buffered from its first heartbeat, so the [space grants](file-frontend.md#space-grants) of other nodes leave room for them.
+- **A restart does more:** up to 32 MiB to flush, the chunks that were on their way as soon as it may write, and the rest of each file's at its next read, sync, close or write that does not join. The successor counts those blocks as buffered from its first heartbeat, so the [space grants](file-frontend.md#space-grants) of other nodes leave room for them.
 - **One more thing that must be right.** An entry forgotten after its flush is worse than a lost one: it writes old bytes over new ones after some later crash. The order above is therefore checked by the seeded runs, which end daemons at random points of it, and by a test for each rule that plants it out, not by review.
 
 ## Decisions
@@ -173,7 +173,7 @@ It is built together with the first holder that restarts so fast, systemd's desc
 | Another node writes, truncates or changes the mode of the file under no lock | As for a live daemon | `ci-nolock`, `ci-shared` |
 | Another node takes the lock, truncates or deletes the file | It waits for the session, as for a live daemon; the entry goes before the daemon lets go | `ci`, `ci-cut`, `ci-unlink` |
 | The session ends between the crash and the flush | The buffers are dropped and the loss told | `ci`, `neg-flush-new-session` |
-| The disks refuse the flush | The state tells of the loss before the entry goes | `ci-refused`, `neg-clear-before-loss` |
+| The disks refuse the flush, or one or both of two | The state tells of the loss before the entry goes; the other's bytes stay in it | `ci-refused`, `neg-clear-before-loss` |
 | A buffer whose flush crashes each daemon | The mounter's restarts back off past the lease | `ci-giveup` |
 | An older release has the mount in between | No generation in its state | `ci-older` |
 | A new primary | The chunk client sends again, and one incarnation's write applies once | the epoch model's resends |

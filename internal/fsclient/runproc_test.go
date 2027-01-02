@@ -23,7 +23,9 @@ type runProc struct {
 	// writing is set while its last call is a write, whose bytes that did not land go again.
 	writing bool
 	left    int
-	wake    core.Tick
+	// edge is the end of a chunk its last write reached, which its next goes on from, 0 for none.
+	edge int64
+	wake core.Tick
 	// client is its number in the history, op the index of its last call, and failed set once a
 	// call failed, after which it stops. name and ino are the name it opened and the inode of the
 	// file it holds, and openAt when it sent that open.
@@ -90,6 +92,9 @@ func (pr *runProc) Next(ctx *core.Context, acts []core.Action) []core.Action {
 		pr.wake = ctx.Now + core.Tick(pr.d.r.rng.Below(2000))
 		if pr.linger != 0 && pr.open {
 			pr.wake += core.Tick(pr.d.r.rng.Below(uint64(pr.linger)))
+		}
+		if pr.edge != 0 && len(pr.d.r.hist.Ops()) > before {
+			pr.wake = ctx.Now
 		}
 	})
 }

@@ -12,7 +12,10 @@ import (
 
 // plantedFile is a file of 5000 synced bytes with a mount that keeps its buffers, as keptFile's, and the bug c plants.
 func plantedFile(t *testing.T, p plants, a areaPlants, at ...int) (*mount, *file) {
-	f := keptFile(t, 5000, at...)
+	return planted(keptFile(t, 5000, at...), p, a)
+}
+
+func planted(f *file, p plants, a areaPlants) (*mount, *file) {
 	h := f.c.h
 	h.m.plant = p
 	f.c.a.plant, f.c.a.lax = a, p != plants{} || a != areaPlants{}

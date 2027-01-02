@@ -44,7 +44,9 @@ type mount struct {
 	txns            []meta.Txn
 	sent            []TxnSend
 	chunks          []ChunkCall
-	replies         [][]byte
+	// slowDisks keeps the chunk writes in chunks and answers all else.
+	slowDisks bool
+	replies   [][]byte
 	// creds are the credentials of each process ID beyond a request's, none when nil and no
 	// groups and no capability when missing.
 	creds map[uint32]*Creds
@@ -249,6 +251,11 @@ func (h *mount) serve() {
 		}
 		for _, c := range o.Chunks {
 			h.at()
+			if h.slowDisks && !c.Read {
+				c.Data = bytes.Clone(c.Data) // The chunk client copies what it takes.
+				h.chunks = append(h.chunks, c)
+				continue
+			}
 			h.answerChunk(c)
 		}
 	}

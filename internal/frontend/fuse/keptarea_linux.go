@@ -9,7 +9,6 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/fsclient"
 )
 
@@ -100,7 +99,7 @@ func (d *Daemon) KeepOn(st *State, fd, buffers int, generation uint64) (int, err
 	es, unread := d.kept.take()
 	files := 0
 	for _, e := range es {
-		if e.Buf != core.NoBuf || e.End != 0 {
+		if e.Holds() || e.End != 0 {
 			files++
 		}
 	}

@@ -14,14 +14,14 @@ import (
 func TestASuccessorTakesTheEntriesThatCount(t *testing.T) {
 	mem, k := testArea(16)
 	set := func(ino uint64, bytes string, end uint64) fsclient.Entry {
-		e := fsclient.Entry{Ino: ino, Buf: core.NoBuf, End: end}
+		e := fsclient.Entry{Ino: ino, End: end}
 		if bytes != "" {
 			b, err := k.Alloc(core.BlockSize)
 			if err != nil {
 				t.Fatal(err)
 			}
 			copy(k.Bytes(b), bytes)
-			e.Buf, e.Size, e.Hi = b, core.BlockSize, uint64(len(bytes))
+			e.Spans[0] = fsclient.Span{Buf: b, Size: core.BlockSize, Hi: uint64(len(bytes))}
 		}
 		if !k.Set(&e) {
 			t.Fatal("the index is full")
@@ -32,7 +32,7 @@ func TestASuccessorTakesTheEntriesThatCount(t *testing.T) {
 	k.NewGeneration()
 	set(2, "two", 3)
 	gone := set(3, "three", 5)
-	buf := gone.Buf
+	buf := gone.Spans[0].Buf
 	k.Clear(&gone)
 	k.Free(buf)
 	set(4, "", 77)
@@ -42,10 +42,10 @@ func TestASuccessorTakesTheEntriesThatCount(t *testing.T) {
 
 	next := NewKept(mem, k.Generation(), nil)
 	es, unread := next.take()
-	if unread || len(es) != 2 || es[0].Ino != 2 || es[1].Ino != 4 || es[1].End != 77 || es[1].Buf != core.NoBuf {
+	if unread || len(es) != 2 || es[0].Ino != 2 || es[1].Ino != 4 || es[1].End != 77 || es[1].Holds() {
 		t.Fatalf("took %+v, unread %v", es, unread)
 	}
-	if got := string(next.Bytes(es[0].Buf)[:es[0].Hi]); got != "two" {
+	if got := string(next.Bytes(es[0].Spans[0].Buf)[:es[0].Spans[0].Hi]); got != "two" {
 		t.Errorf("the taken buffer holds %q", got)
 	}
 	if len(next.free) != KeptFiles-2 || slices.Contains(next.free, es[0].Index) {
@@ -62,17 +62,17 @@ func TestASuccessorTakesTheEntriesThatCount(t *testing.T) {
 func TestASuccessorTellsOfTheEntriesItCantTake(t *testing.T) {
 	mem, k := testArea(16)
 	b, _ := k.Alloc(core.BlockSize)
-	first := fsclient.Entry{Ino: 2, Buf: b, Size: core.BlockSize, Hi: 5, End: 5}
+	first := fsclient.Entry{Ino: 2, End: 5, Spans: [fsclient.KeptSpans]fsclient.Span{{Buf: b, Size: core.BlockSize, Hi: 5}}}
 	second := first
 	second.Ino = 3
 	k.Set(&first)
 	k.Set(&second)
 	es, unread := NewKept(mem, k.Generation(), nil).take()
-	if unread || len(es) != 2 || (es[0].Buf == core.NoBuf) == (es[1].Buf == core.NoBuf) || min(es[0].End, es[1].End) != 0 {
+	if unread || len(es) != 2 || es[0].Holds() == es[1].Holds() || min(es[0].End, es[1].End) != 0 {
 		t.Errorf("two entries of one place read as %+v, unread %v", es, unread)
 	}
 	k.index[int(second.Index-1)*2*keptCopy+keptCopy+copyEnd]++
-	if es, unread := NewKept(mem, k.Generation(), nil).take(); !unread || len(es) != 1 || es[0].Ino != 2 || es[0].Buf == core.NoBuf {
+	if es, unread := NewKept(mem, k.Generation(), nil).take(); !unread || len(es) != 1 || es[0].Ino != 2 || !es[0].Holds() {
 		t.Errorf("beside a damaged entry the area reads as %+v, unread %v", es, unread)
 	}
 }

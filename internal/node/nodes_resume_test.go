@@ -226,7 +226,7 @@ func (w *wbRun) ungreet(c *core.Context) {
 // the run: a new owner's asks to re-register never reach the mount.
 func TestAPlantedMissingGreetingFailsTheStoppedStorageRun(t *testing.T) {
 	budget := seeds.Budget{Seeds: plantBudget}
-	if n := 60; !seeds.Catch(t, &budget, 3, n, func(seed uint64) (bool, error) {
+	if n := 60; !seeds.Catch(t, &budget, 94, n, func(seed uint64) (bool, error) {
 		w := newStoppedStoreRun(t, seed)
 		w.noGreeting = true
 		_, err := w.run()

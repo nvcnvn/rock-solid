@@ -28,15 +28,26 @@ func TestAnEntryReadsBackAsLastSet(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := fsclient.Entry{Ino: 9, Buf: b, Size: 8192, At: core.ChunkSize, Base: core.ChunkSize + 7, Hi: core.ChunkSize + 99, End: 1 << 30, Ctime: -3, Shift: 12}
+	e := fsclient.Entry{Ino: 9, End: 1 << 30, Ctime: -3, Shift: 12, Spans: [fsclient.KeptSpans]fsclient.Span{{Buf: b, Size: 8192, At: core.ChunkSize, Base: core.ChunkSize + 7, Hi: core.ChunkSize + 99}}}
 	for i := range 5 {
-		e.Hi++
+		if e.Spans[0].Hi++; i == 2 || i == 3 {
+			n, err := k.Alloc(4096)
+			if err != nil {
+				t.Fatal(err)
+			}
+			// The largest file's last chunk, up to its end, from a block inside it, is the most a span's fields hold.
+			at := uint64(maxFile - core.BlockSize*(i-1))
+			e.Spans[i-1] = fsclient.Span{Buf: n, Size: 4096, At: at - uint64(3-i)*core.ChunkSize, Base: at - uint64(3-i)*core.ChunkSize + 5, Hi: at - uint64(3-i)*core.ChunkSize + core.BlockSize}
+		}
 		if !k.Set(&e) || e.Index != 1 {
 			t.Fatalf("set %d failed, or took place %d", i, e.Index)
 		}
 		got, gen, number, ok := decodeEntry(place(mem, 1), 64)
 		want := e
-		want.Index, want.Buf.Gen = 0, 0
+		want.Index = 0
+		for j := range want.Spans {
+			want.Spans[j].Buf.Gen = 0
+		}
 		if !ok || got != want || gen != 5 || number != uint64(i+1) {
 			t.Fatalf("set %d reads back %+v of generation %d, number %d, %t", i, got, gen, number, ok)
 		}
@@ -150,9 +161,9 @@ func TestAnEntryNeverFallsBackToTheCopyBefore(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	e := fsclient.Entry{Ino: 9, Buf: b, Size: 8192, Base: 7, Hi: 99, End: 99}
+	e := fsclient.Entry{Ino: 9, End: 99, Spans: [fsclient.KeptSpans]fsclient.Span{{Buf: b, Size: 8192, Base: 7, Hi: 99}}}
 	k.Set(&e)
-	e.Hi = 3 * 8192
+	e.Spans[0].Hi = 3 * 8192
 	k.Set(&e)
 	if got, _, _, ok := decodeEntry(place(mem, 1), 64); ok {
 		t.Fatalf("an entry whose newer copy names bytes past its buffer reads %+v", got)
@@ -164,7 +175,7 @@ func TestAnEntryNeverFallsBackToTheCopyBefore(t *testing.T) {
 func FuzzKeptEntry(f *testing.F) {
 	const blocks = 64
 	mem, k := testArea(blocks)
-	e := fsclient.Entry{Ino: 9, Buf: core.IOBuf{Slot: 3}, Size: 8192, At: 4096, Base: 4100, Hi: 9000, End: 9000, Ctime: 5}
+	e := fsclient.Entry{Ino: 9, End: 9000, Ctime: 5, Spans: [fsclient.KeptSpans]fsclient.Span{{Buf: core.IOBuf{Slot: 3}, Size: 8192, At: 4096, Base: 4100, Hi: 9000}, {Buf: core.IOBuf{Slot: 9}, Size: 4096, At: core.ChunkSize, Base: core.ChunkSize, Hi: core.ChunkSize + 8}}}
 	k.Set(&e)
 	f.Add(slices.Clone(place(mem, 1)), true)
 	k.Set(&e)
@@ -182,14 +193,22 @@ func FuzzKeptEntry(f *testing.F) {
 		if !ok {
 			return
 		}
-		run := uint64(e.Size / core.BlockSize)
 		switch {
 		case number == 0:
 			t.Fatal("an entry of number 0")
-		case e.Ino == 0 && e != fsclient.Entry{}, e.End > maxFile, run == 0 && (e.Base|e.Hi|e.At) != 0:
+		case e.Ino == 0 && e != fsclient.Entry{}, e.End > maxFile:
 			t.Fatalf("%+v", e)
-		case run != 0 && (e.Base >= e.Hi || e.At > e.Base || e.Hi-e.At > uint64(e.Size) || e.Hi > maxFile || uint64(e.Buf.Slot)+run > blocks || e.Base/core.ChunkSize != (e.Hi-1)/core.ChunkSize):
-			t.Fatalf("%+v", e)
+		}
+		for i, s := range e.Spans {
+			run := uint64(s.Size / core.BlockSize)
+			if run == 0 && s != (fsclient.Span{}) || run != 0 && (s.Base >= s.Hi || s.At > s.Base || s.Hi-s.At > uint64(s.Size) || s.Hi > maxFile || uint64(s.Buf.Slot)+run > blocks || s.Base/core.ChunkSize != (s.Hi-1)/core.ChunkSize) {
+				t.Fatalf("%+v", e)
+			}
+			for _, o := range e.Spans[:i] {
+				if run != 0 && (o.Size == 0 || o.Base/core.ChunkSize == s.Base/core.ChunkSize) {
+					t.Fatalf("%+v", e)
+				}
+			}
 		}
 		var c [copyLen]byte
 		encodeCopy(&c, &e, gen, number)

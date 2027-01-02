@@ -8,7 +8,6 @@ import (
 	"slices"
 	"testing"
 
-	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
 	"github.com/nvcnvn/rock-solid/internal/meta"
 )
@@ -38,7 +37,9 @@ func (h *mount) takeOver(st *keptState, session uint64) {
 	}
 	h.m.cfg.Grants = granted(0, 64)
 	for _, e := range es {
-		h.m.cfg.Grants.Adopt(0, blocks(e.Base, e.Hi))
+		for _, s := range e.Spans {
+			h.m.cfg.Grants.Adopt(0, blocks(s.Base, s.Hi))
+		}
 	}
 	h.m.cfg.Session = session
 	p := h.m.plant
@@ -125,23 +126,43 @@ func (c *crashes) call(r fuseproto.Request) []byte {
 			r.Unique |= fuseproto.UniqueResend
 		}
 		h.now++
-		if c.lives(func() { h.m.Request(&h.ctx, h.now, &r, &h.out); h.serve() }) {
+		if !c.lives(func() { h.m.Request(&h.ctx, h.now, &r, &h.out); h.serve() }) {
+			c.next()
+		} else if h.answered(r.Unique) || c.land() {
 			break
-		}
-		for down := true; down; {
-			for _, e := range c.a.kept(c.a.state) {
-				c.took = append(c.took, e)
-				if e.Buf == core.NoBuf && e.End <= h.attr(e.Ino).Size {
-					c.covered++
-				}
-			}
-			down = !c.lives(func() { h.takeOver(c.a.state, c.a.state.session) })
 		}
 		if h.answered(r.Unique) {
 			break
 		}
 	}
 	return h.ok(r.Unique)
+}
+
+// next has a successor take over, or as many as it takes until one lives.
+func (c *crashes) next() {
+	for down := true; down; {
+		for _, e := range c.a.kept(c.a.state) {
+			c.took = append(c.took, e)
+			if !e.Holds() && e.End <= c.h.attr(e.Ino).Size {
+				c.covered++
+			}
+		}
+		down = !c.lives(func() { c.h.takeOver(c.a.state, c.a.state.session) })
+	}
+}
+
+// land has slow disks take the writes they were sent, those sent meanwhile too, and reports whether one daemon outlived it.
+func (c *crashes) land() bool {
+	h, lived := c.h, true
+	for len(h.chunks) > 0 {
+		w := h.chunks[0]
+		h.chunks = h.chunks[1:]
+		if !c.lives(func() { h.answerChunk(w); h.serve() }) {
+			lived = false
+			c.next()
+		}
+	}
+	return lived
 }
 
 // file is a file two handles are open on and what it is to hold; mtime is the stored one at the last fsync, and dirty says
@@ -218,8 +239,10 @@ func keptConfig(t testing.TB) Config {
 }
 
 // keptFile is a file of n synced bytes in a mount that keeps its buffers.
-func keptFile(t testing.TB, n int, at ...int) *file {
-	h := newMount(t, keptConfig(t))
+func keptFile(t testing.TB, n int, at ...int) *file { return keptFileIn(t, keptConfig(t), n, at...) }
+
+func keptFileIn(t testing.TB, cfg Config, n int, at ...int) *file {
+	h := newMount(t, cfg)
 	ino, fh := h.create(meta.RootInode, "f")
 	f := &file{ino: ino, fhs: [2]uint64{fh, h.openAs(ino, rdwr).Fh}, want: bytes.Repeat([]byte{'.'}, n)}
 	h.ok(h.write(ino, fh, 0, f.want))
@@ -267,7 +290,7 @@ func TestASuccessorGoesOnWithItsPredecessorsBuffer(t *testing.T) {
 				break
 			}
 			for _, e := range f.c.took {
-				if e.Buf != core.NoBuf {
+				if e.Holds() {
 					bytesKept++
 				} else {
 					sizeKept++

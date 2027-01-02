@@ -73,6 +73,10 @@ CONSTANTS
     Beside                  \* a write sent through may be in flight beside a commit (fsclient's write)
 
 CONSTANTS
+    Flights,            \* the most flushes of the file in flight at once, each of bytes of its own and answered alone, in any
+                        \* order; a write is buffered beside them
+    BehindApart,        \* and never joins the bytes one of them carries
+    FlushClearsOwn,     \* a flush's answer lets go of the bytes it carried alone
     EntryBeforeAnswer,  \* a buffered write's entry is set before the write is answered
     DataBeforeEntry,    \* and its bytes are in place before the entry names them
     EntryTwoCopies,     \* a new entry is written beside the old one, which stands until it is whole
@@ -112,8 +116,8 @@ NoThru == [s |-> "no", c |-> 0]
 NoPend == [id |-> 0, r |-> 0, a |-> FALSE]
 \* The daemon's own: the regions buffered, the end of the writes no commit carried (0 none) and the
 \* ctime they were made under, and the file's ctime and size as it last read them.
-\* last is the append in hand whose place it knows, 0 for none.
-NoV == [R |-> {}, end |-> 0, c |-> 0, last |-> 0, kc |-> 0, ks |-> 1]
+\* last is the append in hand whose place it knows, 0 for none; fl what each flush in flight carries, a set of regions.
+NoV == [R |-> {}, fl |-> {}, end |-> 0, c |-> 0, last |-> 0, kc |-> 0, ks |-> 1]
 Max(a, b) == IF a >= b THEN a ELSE b
 
 VARIABLES
@@ -124,7 +128,8 @@ VARIABLES
     lk,                 \* the file's lock: "no" or "me", the node's session
     opened, drain,      \* the owner counts an open of the node's; it waits for the node's drain
     fenced, sinc,       \* storage: the newest session fenced, the oldest incarnation it takes
-    net, ack,           \* messages in flight; the answer to the daemon's flush or commit in flight
+    net, ack,           \* messages in flight; the answer to the daemon's commit in flight
+    fack,               \* the answers to its flushes, each with the regions that one carried
     thru,               \* the write sent through: s "no", "sent", or its answer, "ok" or "refused", and c the
                         \* ctime of the file it was sent under
     dat, ent,           \* kept: the buffer's bytes, and the entry
@@ -139,13 +144,14 @@ owner == <<lk, opened, drain>>
 kept == <<dat, ent, st>>
 daemon == <<up, old, inc, settled, v, q, wait, lazy>>
 app == <<pend, begun, acked, told>>
-vars == <<file, owner, fenced, sinc, net, ack, thru, kept, daemon, app, gmax, hist, budget>>
+acks == <<ack, fack>>
+vars == <<file, owner, fenced, sinc, net, acks, thru, kept, daemon, app, gmax, hist, budget>>
 
 Init ==
     /\ store = [r \in Regions |-> [id |-> 0, c |-> 0]] /\ size \in Sizes /\ ct = 0 /\ tc = 0
     /\ cut = FALSE /\ linked = TRUE /\ freed = FALSE
     /\ lk = (IF Locked THEN "me" ELSE "no") /\ opened = TRUE /\ drain = FALSE
-    /\ fenced = 0 /\ sinc = 1 /\ net = {} /\ ack = "no" /\ thru = NoThru
+    /\ fenced = 0 /\ sinc = 1 /\ net = {} /\ ack = "no" /\ fack = {} /\ thru = NoThru
     /\ dat = [r \in Regions |-> Junk] /\ ent = NoEnt /\ st = [s |-> 1, g |-> 1, ap |-> 0]
     /\ up = TRUE /\ old = FALSE /\ inc = 1 /\ settled = TRUE
     /\ v = [NoV EXCEPT !.ks = size] /\ q = <<>> /\ wait = "no" /\ lazy = FALSE
@@ -180,7 +186,7 @@ Ent(x, g) ==
 Usable == /\ ent.on
           /\ ~GenInState \/ (st.g # 0 /\ ent.g = st.g)
           /\ NoSumOverData \/ \A r \in ent.R : ent.sum[r + 1] = dat[r]
-Loaded == IF Usable THEN [R |-> ent.R, end |-> ent.end, c |-> IF EntryHoldsCtime THEN ent.c ELSE ct,
+Loaded == IF Usable THEN [R |-> ent.R, fl |-> {}, end |-> ent.end, c |-> IF EntryHoldsCtime THEN ent.c ELSE ct,
                           last |-> st.ap, kc |-> ct, ks |-> size]
           ELSE [NoV EXCEPT !.kc = ct, !.ks = size, !.last = st.ap]
 
@@ -212,7 +218,7 @@ Step ==
        /\ lk' = IF h.o = "go" /\ h.what = "lock" THEN "no" ELSE lk
        /\ opened' = IF h.o = "go" /\ h.what = "open" THEN FALSE ELSE opened
        /\ drain' = IF h.o = "go" /\ h.what \in {"open", "drain"} THEN FALSE ELSE drain
-    /\ UNCHANGED <<file, fenced, sinc, net, ack, thru, up, old, inc, settled, v, wait, lazy, gmax, hist, budget>>
+    /\ UNCHANGED <<file, fenced, sinc, net, acks, thru, up, old, inc, settled, v, wait, lazy, gmax, hist, budget>>
 
 Live == st.s > fenced
 \* The daemon may start something: its queue ran out, nothing of its is in flight, and it holds a
@@ -230,7 +236,7 @@ AppWrite(r, a) ==
     /\ (a => (r = 1 /\ budget.a > 0 /\ v.ks = 1 /\ v.end < 2))
     /\ pend' = [id |-> budget.n + 1, r |-> r, a |-> a]
     /\ budget' = [budget EXCEPT !.w = @ - 1, !.n = @ + 1, !.a = IF a THEN @ - 1 ELSE @]
-    /\ UNCHANGED <<file, owner, fenced, sinc, net, ack, thru, kept, daemon, begun, acked, told, gmax, hist>>
+    /\ UNCHANGED <<file, owner, fenced, sinc, net, acks, thru, kept, daemon, begun, acked, told, gmax, hist>>
 \* The daemon takes it, or, resent, its successor does. One past the size waits for a purge the daemon
 \* knows of.
 Placed == ~pend.a \/ v.last = pend.id \/ Max(v.ks, v.end) = 1
@@ -247,10 +253,10 @@ AppendAgain ==
     /\ (IF 1 \in v.R THEN dat[1] ELSE store[1].id) = pend.id
     /\ hist' = [hist EXCEPT !.twice = TRUE]
     /\ pend' = NoPend
-    /\ UNCHANGED <<file, owner, fenced, sinc, net, ack, thru, kept, daemon, begun, acked, told, gmax, budget>>
+    /\ UNCHANGED <<file, owner, fenced, sinc, net, acks, thru, kept, daemon, begun, acked, told, gmax, budget>>
 Answer(c) == [o |-> "ans", w |-> [id |-> pend.id, r |-> pend.r, c |-> c]]
 TakeBuffered ==
-    /\ Writable /\ wait = "no"
+    /\ Writable /\ (wait = "no" \/ (wait = "flush" /\ (pend.r \notin UNION v.fl \/ ~BehindApart)))
     /\ LET x == [Wrote(v, v.kc) EXCEPT !.R = @ \cup {pend.r}]
            d == <<[o |-> "dat", r |-> pend.r, id |-> pend.id]>>
            e == EntOp(x)
@@ -261,7 +267,7 @@ TakeBuffered ==
           /\ q' = l \o (IF ~DataBeforeEntry THEN e \o d \o a
                         ELSE IF ~EntryBeforeAnswer THEN d \o a \o e ELSE d \o e \o a)
     /\ begun' = TRUE /\ lazy' = FALSE
-    /\ UNCHANGED <<file, owner, fenced, sinc, net, ack, thru, kept, up, old, inc, settled, wait, pend, acked,
+    /\ UNCHANGED <<file, owner, fenced, sinc, net, acks, thru, kept, up, old, inc, settled, wait, pend, acked,
                    told, gmax, hist, budget>>
 Msg(k, vals, c, to) == [k |-> k, t |-> FALSE, s |-> st.s, i |-> inc, vals |-> vals, c |-> c, kc |-> v.kc, was |-> v.ks, to |-> to]
 NoVals == [r \in Regions |-> 0]
@@ -272,22 +278,26 @@ TakeThrough ==
     /\ net' = net \cup {[Msg("data", [NoVals EXCEPT ![pend.r] = pend.id], v.kc, 0) EXCEPT !.t = TRUE]}
     /\ thru' = [s |-> "sent", c |-> v.kc] /\ begun' = TRUE
     /\ st' = IF pend.a /\ ListedFirst THEN [st EXCEPT !.ap = pend.id] ELSE st
-    /\ UNCHANGED <<file, owner, fenced, sinc, ack, dat, ent, up, old, inc, settled, v, q, wait, lazy, pend, acked,
+    /\ UNCHANGED <<file, owner, fenced, sinc, acks, dat, ent, up, old, inc, settled, v, q, wait, lazy, pend, acked,
                    told, gmax, hist, budget>>
 
+\* One of some of what is buffered and in no flight: the code sends a chunk at a time.
 Flush ==
-    /\ Free /\ v.R # {}
-    /\ net' = net \cup {Msg("data", [r \in Regions |-> IF r \in v.R THEN dat[r] ELSE 0], v.c, 0)}
+    /\ Ready /\ (Beside \/ thru = NoThru)
+    /\ wait = "no" \/ (wait = "flush" /\ Cardinality(v.fl) < Flights)
+    /\ \E F \in SUBSET (v.R \ UNION v.fl) \ {{}} :
+       /\ net' = net \cup {Msg("data", [r \in Regions |-> IF r \in F THEN dat[r] ELSE 0], v.c, 0)}
+       /\ v' = [v EXCEPT !.fl = @ \cup {F}]
+       /\ q' = IF ClearAfterLanded THEN <<>> ELSE EntOp([v EXCEPT !.R = @ \ F])
     /\ wait' = "flush"
-    /\ q' = IF ClearAfterLanded THEN <<>> ELSE EntOp([v EXCEPT !.R = {}])
-    /\ UNCHANGED <<file, owner, fenced, sinc, ack, thru, kept, up, old, inc, settled, v, lazy, app, gmax, hist, budget>>
+    /\ UNCHANGED <<file, owner, fenced, sinc, acks, thru, kept, up, old, inc, settled, lazy, app, gmax, hist, budget>>
 \* A commit that raises the size is not sent while the daemon knows of a purge pending, whose drain is to
 \* cut its claim.
 Commit ==
     /\ Free /\ v.R = {} /\ v.end > v.ks /\ ~(cut /\ v.kc >= tc)
     /\ net' = net \cup {Msg("size", NoVals, v.c, v.end)}
     /\ wait' = "commit"
-    /\ UNCHANGED <<file, owner, fenced, sinc, ack, thru, kept, up, old, inc, settled, v, q, lazy, app, gmax, hist, budget>>
+    /\ UNCHANGED <<file, owner, fenced, sinc, acks, thru, kept, up, old, inc, settled, v, q, lazy, app, gmax, hist, budget>>
 \* Writes inside the size owe their mtime alone, in a Txn that compares the size. So does a claim whose
 \* commit the predecessor had in flight and that landed: its entry is still there.
 Touch ==
@@ -296,15 +306,18 @@ Touch ==
        THEN LET x == [v EXCEPT !.end = 0] IN
             v' = x /\ q' = IF ent.on /\ CoveredClears /\ ClearFirst THEN EntOp(x) ELSE <<>>
        ELSE v' = [v EXCEPT !.kc = ct, !.ks = size] /\ q' = <<>>
-    /\ UNCHANGED <<file, owner, fenced, sinc, net, ack, thru, kept, up, old, inc, settled, wait, lazy, app, gmax, hist, budget>>
+    /\ UNCHANGED <<file, owner, fenced, sinc, net, acks, thru, kept, up, old, inc, settled, wait, lazy, app, gmax, hist, budget>>
 
-Mine(m) == up /\ m.i = inc /\ m.s = st.s /\ (IF m.t THEN thru # NoThru ELSE wait # "no")
-Answered(m, a) == /\ ack' = IF Mine(m) /\ ~m.t THEN a ELSE ack
+Carried(m) == {r \in Regions : m.vals[r] # 0}
+Mine(m) == /\ up /\ m.i = inc /\ m.s = st.s
+           /\ IF m.t THEN thru # NoThru ELSE IF m.k = "data" THEN Carried(m) \in v.fl ELSE wait = "commit"
+Answered(m, a) == /\ ack' = IF Mine(m) /\ m.k = "size" THEN a ELSE ack
+                  /\ fack' = IF Mine(m) /\ m.k = "data" /\ ~m.t THEN fack \cup {[R |-> Carried(m), a |-> a]} ELSE fack
                   /\ thru' = IF Mine(m) /\ m.t THEN [thru EXCEPT !.s = a] ELSE thru
 \* A chunk write lands, unless storage refuses its session or incarnation, in which case it never does.
 LandData(m) ==
     /\ m.k = "data" /\ m.s > fenced /\ m.i >= sinc
-    /\ LET R == {r \in Regions : m.vals[r] # 0} IN
+    /\ LET R == Carried(m) IN
        /\ store' = [r \in Regions |-> IF r \in R THEN [id |-> m.vals[r], c |-> m.c] ELSE store[r]]
        /\ hist' = [hist EXCEPT
             !.older = @ \/ \E r \in R : m.vals[r] # Junk /\ m.vals[r] < store[r].id,
@@ -325,7 +338,7 @@ LandSize(m) ==
     /\ net' = net \ {m}
     /\ UNCHANGED <<store, ct, tc, cut, linked, freed, owner, fenced, sinc, kept, daemon, app, gmax, budget>>
 \* The disks refuse it: no room, or the volume is being deleted. Or a commit ends for good, as a release's that
-\* failed or one that finds the file gone: AckRefused then ends the claim, before an unlock.
+\* failed or one that finds the file gone: CommitRefused then ends the claim, before an unlock.
 Refuse(m) ==
     /\ Mine(m) /\ budget.r > 0
     /\ budget' = [budget EXCEPT !.r = @ - 1]
@@ -335,60 +348,73 @@ Refuse(m) ==
 Gone(m) ==
     /\ m.s <= fenced \/ ((m.k = "data" \/ LeaderRefuses) /\ m.i < sinc)
     /\ net' = net \ {m}
-    /\ UNCHANGED <<file, owner, fenced, sinc, ack, thru, kept, daemon, app, gmax, hist, budget>>
+    /\ UNCHANGED <<file, owner, fenced, sinc, acks, thru, kept, daemon, app, gmax, hist, budget>>
 
+\* The regions the answer of the flush of F lets go of, and what the daemon owes then.
+Flown(F) == IF FlushClearsOwn THEN F ELSE v.R
+Landed(F) == [v EXCEPT !.R = @ \ Flown(F), !.fl = @ \ {F}]
+Waits(x) == IF x.fl = {} THEN "no" ELSE "flush"
 AckFlush ==
-    /\ up /\ q = <<>> /\ ack = "ok" /\ wait = "flush"
-    /\ LET x == [v EXCEPT !.R = {}] IN
-       /\ v' = x
-       /\ q' = IF ClearFirst THEN ClearOps(x, v.R) ELSE <<>>
-       /\ lazy' = ~ClearFirst
-    /\ wait' = "no" /\ ack' = "no"
-    /\ UNCHANGED <<file, owner, fenced, sinc, net, thru, kept, up, old, inc, settled, app, gmax, hist, budget>>
+    /\ up /\ q = <<>>
+    /\ \E f \in fack :
+       /\ f.a = "ok" /\ fack' = fack \ {f}
+       /\ LET x == Landed(f.R) IN
+          /\ v' = x /\ wait' = Waits(x)
+          /\ q' = IF ClearFirst THEN ClearOps(x, Flown(f.R)) ELSE <<>>
+          /\ lazy' = ~ClearFirst
+    /\ UNCHANGED <<file, owner, fenced, sinc, net, ack, thru, kept, up, old, inc, settled, app, gmax, hist, budget>>
 \* (not ClearFirst) the entry goes when the daemon comes round to it.
 ClearLate ==
     /\ up /\ q = <<>> /\ lazy
     /\ q' = EntOp(v) /\ lazy' = FALSE
-    /\ UNCHANGED <<file, owner, fenced, sinc, net, ack, thru, kept, up, old, inc, settled, v, wait, app, gmax, hist, budget>>
-\* A refused flush, or a commit that ended for good, loses what it carried and the claim on the size: the state says so.
-Losing == [o |-> "st", s |-> st.s, g |-> st.g, ap |-> InHand, lost |-> Lost]
-AckRefused ==
+    /\ UNCHANGED <<file, owner, fenced, sinc, net, acks, thru, kept, up, old, inc, settled, v, wait, app, gmax, hist, budget>>
+\* A refused flush, or a commit that ended for good, loses what it carried and the claim on the size but for what is still
+\* buffered, in flight or not: the state says so, of no write the daemon, left with x, still holds.
+Losing(x) == [o |-> "st", s |-> st.s, g |-> st.g, ap |-> InHand, lost |-> {i \in Lost : \E w \in acked : w.id = i /\ ~Held(w, x.R, x.end)}]
+LosingOps(x, R) == IF LossBeforeClear THEN <<Losing(x)>> \o ClearOps(x, R) ELSE ClearOps(x, R) \o <<Losing(x)>>
+FlushRefused ==
+    /\ up /\ q = <<>>
+    /\ \E f \in fack :
+       /\ f.a = "refused" /\ fack' = fack \ {f}
+       /\ LET y == Landed(f.R)
+              x == [y EXCEPT !.end = IF 1 \in y.R THEN 2 ELSE IF 0 \in y.R THEN 1 ELSE 0] IN
+          /\ v' = x /\ wait' = Waits(x) /\ q' = LosingOps(x, Flown(f.R))
+    /\ hist' = [hist EXCEPT !.why = TRUE]
+    /\ UNCHANGED <<file, owner, fenced, sinc, net, ack, thru, kept, up, old, inc, settled, lazy, app, gmax, budget>>
+CommitRefused ==
     /\ up /\ q = <<>> /\ ack = "refused"
     /\ wait' = "no" /\ ack' = "no"
-    /\ LET x == [v EXCEPT !.R = {}, !.end = 0] IN
-       /\ v' = x
-       /\ q' = IF LossBeforeClear THEN <<Losing>> \o ClearOps(x, v.R) ELSE ClearOps(x, v.R) \o <<Losing>>
-       /\ hist' = [hist EXCEPT !.why = TRUE]
-    /\ UNCHANGED <<pend, begun>>
-    /\ UNCHANGED <<file, owner, fenced, sinc, net, thru, kept, up, old, inc, settled, lazy, acked, told, gmax, budget>>
+    /\ LET x == [v EXCEPT !.end = 0] IN v' = x /\ q' = LosingOps(x, {})
+    /\ hist' = [hist EXCEPT !.why = TRUE]
+    /\ UNCHANGED <<file, owner, fenced, sinc, net, fack, thru, kept, up, old, inc, settled, lazy, app, gmax, budget>>
 ThroughRefused ==
     /\ up /\ q = <<>> /\ thru.s = "refused"
     /\ thru' = NoThru /\ pend' = NoPend /\ begun' = FALSE
-    /\ UNCHANGED <<file, owner, fenced, sinc, net, ack, kept, daemon, acked, told, gmax, hist, budget>>
+    /\ UNCHANGED <<file, owner, fenced, sinc, net, acks, kept, daemon, acked, told, gmax, hist, budget>>
 AckThrough ==
     /\ up /\ q = <<>> /\ thru.s = "ok"
     /\ LET x == Wrote(v, thru.c) IN
        /\ v' = x
        /\ q' = (IF x.end > x.ks /\ EntryHoldsEnd THEN EntOp(x) ELSE <<>>) \o <<Answer(thru.c)>>
     /\ thru' = NoThru
-    /\ UNCHANGED <<file, owner, fenced, sinc, net, ack, kept, up, old, inc, settled, wait, lazy, app, gmax, hist, budget>>
+    /\ UNCHANGED <<file, owner, fenced, sinc, net, acks, kept, up, old, inc, settled, wait, lazy, app, gmax, hist, budget>>
 AckCommit ==
     /\ up /\ q = <<>> /\ ack # "no" /\ wait = "commit"
     /\ IF ack = "ok" \/ ~CommitRefusedKept
        THEN LET x == [v EXCEPT !.ks = v.end, !.end = 0] IN v' = x /\ q' = EntOp(x)
        ELSE v' = [v EXCEPT !.kc = ct, !.ks = size] /\ q' = <<>>
     /\ wait' = "no" /\ ack' = "no"
-    /\ UNCHANGED <<file, owner, fenced, sinc, net, thru, kept, up, old, inc, settled, lazy, app, gmax, hist, budget>>
+    /\ UNCHANGED <<file, owner, fenced, sinc, net, fack, thru, kept, up, old, inc, settled, lazy, app, gmax, hist, budget>>
 
 \* What the daemon lets go of, once it owes the file nothing.
 Unlock ==
     /\ Free /\ lk = "me" /\ pend = NoPend /\ Settled
     /\ q' = Go("lock")
-    /\ UNCHANGED <<file, owner, fenced, sinc, net, ack, thru, kept, up, old, inc, settled, v, wait, lazy, app, gmax, hist, budget>>
+    /\ UNCHANGED <<file, owner, fenced, sinc, net, acks, thru, kept, up, old, inc, settled, v, wait, lazy, app, gmax, hist, budget>>
 Close ==
     /\ Free /\ opened /\ (Locked => lk = "no") /\ pend = NoPend /\ (CloseSettled => Settled)
     /\ q' = Go("open")
-    /\ UNCHANGED <<file, owner, fenced, sinc, net, ack, thru, kept, up, old, inc, settled, v, wait, lazy, app, gmax, hist, budget>>
+    /\ UNCHANGED <<file, owner, fenced, sinc, net, acks, thru, kept, up, old, inc, settled, v, wait, lazy, app, gmax, hist, budget>>
 \* A drain is answered once everything buffered landed, and ends the node's claim on a size the
 \* truncate cut: writes made under an earlier ctime.
 DrainAnswer ==
@@ -397,13 +423,13 @@ DrainAnswer ==
        /\ v' = x
        /\ q' = (IF ClearFirst THEN EntOp(x) ELSE <<>>) \o Go("drain")
        /\ lazy' = (lazy \/ ~ClearFirst)
-    /\ UNCHANGED <<file, owner, fenced, sinc, net, ack, thru, kept, up, old, inc, settled, wait, app, gmax, hist, budget>>
+    /\ UNCHANGED <<file, owner, fenced, sinc, net, acks, thru, kept, up, old, inc, settled, wait, app, gmax, hist, budget>>
 \* The node opens the file again and takes its lock.
 Reopen ==
     /\ Free /\ linked /\ (~opened \/ (Locked /\ lk = "no")) /\ budget.w > 0
     /\ opened' = TRUE /\ lk' = IF Locked THEN "me" ELSE lk
     /\ v' = [v EXCEPT !.kc = ct, !.ks = size]
-    /\ UNCHANGED <<file, drain, fenced, sinc, net, ack, thru, kept, up, old, inc, settled, q, wait, lazy, app, gmax, hist, budget>>
+    /\ UNCHANGED <<file, drain, fenced, sinc, net, acks, thru, kept, up, old, inc, settled, q, wait, lazy, app, gmax, hist, budget>>
 
 ----
 \* The other node.
@@ -412,49 +438,49 @@ OtherWrite(r) ==
     /\ store' = [store EXCEPT ![r] = [id |-> budget.n + 1, c |-> ct]]
     /\ size' = Max(size, r + 1)
     /\ budget' = [budget EXCEPT !.o = @ - 1, !.n = @ + 1]
-    /\ UNCHANGED <<ct, tc, cut, linked, freed, owner, fenced, sinc, net, ack, thru, kept, daemon, app, gmax, hist>>
+    /\ UNCHANGED <<ct, tc, cut, linked, freed, owner, fenced, sinc, net, acks, thru, kept, daemon, app, gmax, hist>>
 Truncate ==
     /\ budget.t > 0 /\ size >= 2 /\ ~cut /\ ~drain /\ linked
     /\ budget' = [budget EXCEPT !.t = @ - 1]
     /\ size' = 1 /\ ct' = ct + 1 /\ tc' = ct + 1 /\ cut' = TRUE /\ drain' = opened
-    /\ UNCHANGED <<store, linked, freed, lk, opened, fenced, sinc, net, ack, thru, kept, daemon, app, gmax, hist>>
+    /\ UNCHANGED <<store, linked, freed, lk, opened, fenced, sinc, net, acks, thru, kept, daemon, app, gmax, hist>>
 Punch ==
     /\ cut /\ ~drain
     /\ store' = [store EXCEPT ![1] = [id |-> 0, c |-> tc]] /\ cut' = FALSE
-    /\ UNCHANGED <<size, ct, tc, linked, freed, owner, fenced, sinc, net, ack, thru, kept, daemon, app, gmax, hist, budget>>
+    /\ UNCHANGED <<size, ct, tc, linked, freed, owner, fenced, sinc, net, acks, thru, kept, daemon, app, gmax, hist, budget>>
 \* The owner asks for the drain again, though the purge is done: a new leader, or an answer that was lost.
 AskAgain ==
     /\ budget.q > 0 /\ tc > 0 /\ ~cut /\ ~drain /\ opened
     /\ budget' = [budget EXCEPT !.q = @ - 1]
     /\ drain' = TRUE
-    /\ UNCHANGED <<file, lk, opened, fenced, sinc, net, ack, thru, kept, daemon, app, gmax, hist>>
+    /\ UNCHANGED <<file, lk, opened, fenced, sinc, net, acks, thru, kept, daemon, app, gmax, hist>>
 Chmod ==
     /\ budget.m > 0 /\ linked
     /\ budget' = [budget EXCEPT !.m = @ - 1]
     /\ ct' = ct + 1
-    /\ UNCHANGED <<store, size, tc, cut, linked, freed, owner, fenced, sinc, net, ack, thru, kept, daemon, app, gmax, hist>>
+    /\ UNCHANGED <<store, size, tc, cut, linked, freed, owner, fenced, sinc, net, acks, thru, kept, daemon, app, gmax, hist>>
 \* Its ctime need not move: a commit raises it to the write's time only where that is later.
 OtherExtend ==
     /\ budget.e > 0 /\ linked /\ ~cut /\ size < 3
     /\ budget' = [budget EXCEPT !.e = @ - 1]
     /\ size' = 3
-    /\ UNCHANGED <<store, ct, tc, cut, linked, freed, owner, fenced, sinc, net, ack, thru, kept, daemon, app, gmax, hist>>
+    /\ UNCHANGED <<store, ct, tc, cut, linked, freed, owner, fenced, sinc, net, acks, thru, kept, daemon, app, gmax, hist>>
 Unlink ==
     /\ budget.u > 0 /\ linked
     /\ budget' = [budget EXCEPT !.u = @ - 1]
     /\ linked' = FALSE
-    /\ UNCHANGED <<store, size, ct, tc, cut, freed, owner, fenced, sinc, net, ack, thru, kept, daemon, app, gmax, hist>>
+    /\ UNCHANGED <<store, size, ct, tc, cut, freed, owner, fenced, sinc, net, acks, thru, kept, daemon, app, gmax, hist>>
 Purge ==
     /\ ~linked /\ ~freed /\ ~opened
     /\ freed' = TRUE
-    /\ UNCHANGED <<store, size, ct, tc, cut, linked, owner, fenced, sinc, net, ack, thru, kept, daemon, app, gmax, hist, budget>>
+    /\ UNCHANGED <<store, size, ct, tc, cut, linked, owner, fenced, sinc, net, acks, thru, kept, daemon, app, gmax, hist, budget>>
 
 ----
 \* Faults.
 Crash ==
     /\ up /\ budget.k > 0
     /\ budget' = [budget EXCEPT !.k = @ - 1]
-    /\ up' = FALSE /\ v' = NoV /\ q' = <<>> /\ wait' = "no" /\ ack' = "no" /\ lazy' = FALSE /\ settled' = FALSE
+    /\ up' = FALSE /\ v' = NoV /\ q' = <<>> /\ wait' = "no" /\ ack' = "no" /\ fack' = {} /\ lazy' = FALSE /\ settled' = FALSE
     /\ thru' = NoThru /\ begun' = FALSE
     /\ UNCHANGED <<file, owner, fenced, sinc, net, kept, old, inc, pend, acked, told, gmax, hist>>
 \* A successor takes the memory. One of an older release finds its handles marked lost where the file
@@ -474,35 +500,35 @@ Adopt(o, giveUp) ==
                     ap |-> IF ListedUntilAnswered THEN st.ap ELSE 0, lost |-> IF blind THEN Lost ELSE {}]>>
        /\ gmax' = IF blind /\ ~o THEN Max(gmax, next) ELSE gmax
        /\ hist' = [hist EXCEPT !.why = @ \/ blind]
-    /\ UNCHANGED <<file, owner, fenced, sinc, net, ack, thru, kept, settled, wait, lazy, app>>
+    /\ UNCHANGED <<file, owner, fenced, sinc, net, acks, thru, kept, settled, wait, lazy, app>>
 Settle ==
     /\ up /\ ~settled /\ Live
     /\ settled' = TRUE /\ sinc' = inc
     /\ v' = IF LeaderRefuses THEN [v EXCEPT !.kc = ct, !.ks = size] ELSE v
-    /\ UNCHANGED <<file, owner, fenced, net, ack, thru, kept, up, old, inc, q, wait, lazy, app, gmax, hist, budget>>
+    /\ UNCHANGED <<file, owner, fenced, net, acks, thru, kept, up, old, inc, q, wait, lazy, app, gmax, hist, budget>>
 \* The session's lease ran out and every storage node refuses it: its lock is free, its opens closed.
 Fence ==
     /\ budget.f > 0 /\ Live
     /\ budget' = [budget EXCEPT !.f = @ - 1]
     /\ fenced' = st.s /\ lk' = "no" /\ opened' = FALSE /\ drain' = FALSE
     /\ hist' = [hist EXCEPT !.why = TRUE]
-    /\ UNCHANGED <<file, sinc, net, ack, thru, kept, daemon, app, gmax>>
+    /\ UNCHANGED <<file, sinc, net, acks, thru, kept, daemon, app, gmax>>
 \* The daemon learns of it and goes on under a new session: what it held is lost, and said so.
 Leave ==
     /\ up /\ ~Live /\ q = <<>>
     /\ LET g == IF st.g = 0 THEN 0 ELSE IF LeaveNewGen THEN gmax + 1 ELSE st.g
            s == <<[o |-> "st", s |-> st.s + 1, g |-> g, ap |-> InHand, lost |-> IF LeaveDrops THEN Lost ELSE {}]>>
-           x == [v EXCEPT !.R = {}, !.end = 0]
+           x == [v EXCEPT !.R = {}, !.fl = {}, !.end = 0]
        IN /\ gmax' = Max(gmax, g)
           /\ IF LeaveDrops THEN v' = x /\ q' = s \o ClearOps(x, v.R)
              ELSE v' = v /\ q' = s
-    /\ wait' = "no" /\ ack' = "no" /\ thru' = NoThru /\ lazy' = FALSE /\ settled' = TRUE
+    /\ wait' = "no" /\ ack' = "no" /\ fack' = {} /\ thru' = NoThru /\ lazy' = FALSE /\ settled' = TRUE
     /\ pend' = NoPend /\ begun' = FALSE
     /\ UNCHANGED <<file, owner, fenced, sinc, net, kept, up, old, inc, acked, told, hist, budget>>
 
 Next ==
     \/ Step \/ TakeBuffered \/ TakeThrough \/ Flush \/ Commit \/ Touch
-    \/ AckFlush \/ ClearLate \/ AckRefused \/ ThroughRefused \/ AckThrough \/ AppendAgain \/ AckCommit
+    \/ AckFlush \/ ClearLate \/ FlushRefused \/ CommitRefused \/ ThroughRefused \/ AckThrough \/ AppendAgain \/ AckCommit
     \/ Unlock \/ Close \/ DrainAnswer \/ Reopen
     \/ \E r \in Regions : OtherWrite(r) \/ \E a \in BOOLEAN : AppWrite(r, a)
     \/ \E m \in net : LandData(m) \/ LandSize(m) \/ Refuse(m) \/ Gone(m)
@@ -512,6 +538,7 @@ Spec == Init /\ [][Next]_vars
 
 ----
 TypeOK == /\ size \in 1 .. 3 /\ wait \in {"no", "flush", "commit"} /\ thru.s \in {"no", "sent", "ok", "refused"} /\ v.R \subseteq Regions
+          /\ (wait = "flush") = (v.fl # {}) /\ \A F, G \in v.fl : F = G \/ F \cap G = {}
           /\ ack \in {"no", "ok", "changed", "refused"} /\ told \subseteq {w.id : w \in acked}
 
 \* 1. An acknowledged write is stored, or the daemon still holds it, or its successor will find it, or

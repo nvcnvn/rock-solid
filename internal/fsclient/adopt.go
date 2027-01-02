@@ -127,7 +127,7 @@ func (g *Mount) Locks(dst []Lock) []Lock {
 func uncommitted(n *node) bool { return n.wrote && min(n.written, n.acked) > n.attr.Size }
 
 // unsaved reports writes to n a crash of the daemon loses: uncommitted ones and those its buffer holds.
-func unsaved(n *node) bool { return uncommitted(n) || n.wb.buf != core.NoBuf }
+func unsaved(n *node) bool { return uncommitted(n) || n.holds() }
 
 // adopt takes the handles a predecessor gave the kernel: each under the machine's session counts
 // as an open of its file, which a new owner's re-registration names and the last RELEASE ends, or
@@ -202,7 +202,7 @@ func (m *Machine) adoptKept(handles []Handle, es []Entry, ended bool, out *Outpu
 		open[a.Ino] = open[a.Ino] || !a.Fenced
 	}
 	for _, e := range es {
-		if none := e.Buf == core.NoBuf && e.End == 0; none || (ended || !open[e.Ino]) && !m.plant.endedKept {
+		if none := !e.Holds() && e.End == 0; none || (ended || !open[e.Ino]) && !m.plant.endedKept {
 			drop, broken[e.Ino] = append(drop, e), none
 			continue
 		}
@@ -211,9 +211,14 @@ func (m *Machine) adoptKept(handles []Handle, es []Entry, ended bool, out *Outpu
 		if m.plant.entryNoCtime {
 			n.wctime = 1<<63 - 1
 		}
-		if e.Buf != core.NoBuf {
-			n.wb = wbuf{buf: e.Buf, size: int(e.Size), at: e.At, base: e.Base, hi: e.Hi, charged: blocks(e.Base, e.Hi), kept: e.Base}
-			m.wbBytes += int(e.Size)
+		for i, s := range e.Spans {
+			if s.Buf == core.NoBuf {
+				break
+			}
+			if i > 0 {
+				m.launch(e.Ino, n, out)
+			}
+			n.wb = m.keptSpan(s)
 		}
 	}
 	handles = slices.Clone(handles)
@@ -225,6 +230,12 @@ func (m *Machine) adoptKept(handles []Handle, es []Entry, ended bool, out *Outpu
 	}
 	m.adopt(handles, out)
 	return drop
+}
+
+// keptSpan is the buffer of bytes s a predecessor left.
+func (m *Machine) keptSpan(s Span) wbuf {
+	m.wbBytes += int(s.Size)
+	return wbuf{buf: s.Buf, size: int(s.Size), at: s.At, base: s.Base, hi: s.Hi, charged: blocks(s.Base, s.Hi)}
 }
 
 // dropKept drops the entries es a successor may not flush, once it has taken the rest of the state: the losses are
@@ -249,9 +260,11 @@ func (m *Machine) dropKept(es []Entry, ended bool) {
 	for i := range es {
 		e := &es[i]
 		m.cfg.Kept.Clear(e)
-		if e.Buf != core.NoBuf {
-			m.cfg.Grants.Flushed(m.cfg.Pool, blocks(e.Base, e.Hi))
-			m.cfg.Kept.Free(e.Buf)
+		for _, s := range e.Spans {
+			if s.Buf != core.NoBuf {
+				m.cfg.Grants.Flushed(m.cfg.Pool, blocks(s.Base, s.Hi))
+				m.cfg.Kept.Free(s.Buf)
+			}
 		}
 	}
 }

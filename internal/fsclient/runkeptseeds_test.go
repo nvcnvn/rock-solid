@@ -27,10 +27,11 @@ func keeping(r *fsRun) *fsRun {
 }
 
 // keptSeen adds up what kept runs reached.
-type keptSeen struct{ bytes, sizes, unkept, olders, burnt, stores, small int }
+type keptSeen struct{ bytes, both, three, sizes, unkept, olders, burnt, stores, small int }
 
 func (k *keptSeen) add(r *fsRun) {
-	k.bytes, k.sizes, k.unkept = k.bytes+r.tookBytes, k.sizes+r.tookSizes, k.unkept+r.unkeptLost
+	k.bytes, k.both, k.sizes, k.unkept = k.bytes+r.tookBytes, k.both+r.tookBoth, k.sizes+r.tookSizes, k.unkept+r.unkeptLost
+	k.three += r.tookThree
 	k.olders, k.burnt, k.stores = k.olders+r.olders, k.burnt+r.burnt, k.stores+r.burntStores
 	if r.fillRng != nil {
 		k.small++
@@ -128,7 +129,7 @@ func TestARefusalNoDaemonLivedToTakeLosesNothing(t *testing.T) {
 		r.refusedAt[0] = map[uint64][]core.Tick{ino: {10, 30}}
 		r.refusedRange[0] = map[uint64][][2]uint64{ino: {{0, 8}, {8, 16}}}
 		r.adopt.lossAt[0] = map[uint64][]core.Tick{ino: {10, 30}}
-		es := []Entry{{Index: 1, Ino: ino, Buf: core.IOBuf{Gen: 1}, Hi: 8}}
+		es := []Entry{{Index: 1, Ino: ino, Spans: [KeptSpans]Span{{Buf: core.IOBuf{Gen: 1}, Hi: 8}}}}
 		if !c.held {
 			es = nil
 		}

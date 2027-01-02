@@ -262,6 +262,10 @@ type plants struct {
 	// state tells of its loss (neg-clear-before-loss), changedCommitClears as a commit's check fails
 	// (neg-commit-changed-clears), and coveredKept leaves one whose size the store had already (neg-covered-kept).
 	entryFirst, entryNoEnd, clearedAtSend, clearedUntold, changedCommitClears, coveredKept bool
+	// behindJoins has a write join the chunk a flush in flight carries (neg-behind-joins), and behindCleared that flush's answer
+	// let go of the chunk buffered behind it too (neg-behind-cleared).
+	// refusedClears has a write the grant does not take let go of the chunks in flight.
+	behindJoins, behindCleared, refusedClears bool
 	// closedUnsettled closes a file at its owner with what it owes still buffered (neg-close-unsettled), sizeUnchecked has a
 	// commit compare no size (neg-commit-size-unchecked).
 	closedUnsettled, sizeUnchecked bool
@@ -481,11 +485,9 @@ type op struct {
 	opening uint64
 	// rereads counts a pieced read's reads again from its head.
 	rereads int
-	// flush is set while a flush of its file's buffer that it sent is in flight, of flushed
-	// blocks, failed with flushErr; granting once its WRITE asked the grant to buffer it; sized once
+	// flush is set while a flush of its file's buffer that it sent is in flight, failed with flushErr; granting once its WRITE asked the grant to buffer it; sized once
 	// its growth of a file counted against the volume's size.
 	flush, granting, sized bool
-	flushed                uint64
 	flushErr               fuseproto.Errno
 	cause                  cause
 	look                   look
@@ -918,6 +920,12 @@ func (m *Machine) run(o *op, out *Output) {
 		m.drain(o, out)
 	case opStill:
 		m.done(o)
+	case opBehind:
+		ino := o.req.NodeID
+		m.end(o, out)
+		if n := m.nodes[ino]; n != nil {
+			m.drop(ino, n)
+		}
 	case opReadFree:
 		m.alloc.FreeRead(o.got[0].ok)
 		if m.alloc.Free() {

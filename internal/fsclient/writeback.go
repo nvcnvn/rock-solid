@@ -1,26 +1,76 @@
 package fsclient
 
 import (
+	"slices"
+
+	"github.com/nvcnvn/rock-solid/internal/chunkstore"
 	"github.com/nvcnvn/rock-solid/internal/core"
 	"github.com/nvcnvn/rock-solid/internal/fuseproto"
 	"github.com/nvcnvn/rock-solid/internal/trace"
 )
 
-// wbuf is a file's write-back buffer: the acknowledged bytes [base, hi) of one chunk no flush has
-// sent yet, held in buf from file offset at, and the blocks counted against the grant for them.
-// One a flush in flight sent stays until the flush completes, empty (base == hi): the chunk
-// client copies the bytes only when it takes the call, which it may refuse for want of pool until
-// a later tick. The flush's request holds the file until then, so no write joins the buffer or
-// grows it, and unbuffer, the one other place that frees it, leaves it to flushDone. landed is the end
-// of the file's uncommitted writes that are on the chunks, not in the buffer. kept is where the bytes start
-// that no flush's answer covers, base until one is sent, which a successor flushes.
+// flights is the most chunks of a file on their way to the disks at once with no request waiting for them.
+const flights = 2
+
+// wbuf is a write-back buffer of a file: acknowledged bytes [base, hi) of one chunk, held in buf from file offset at, and
+// the blocks counted against the grant for them. A file has up to flights+1: wb, which its next write joins, and sent, one for
+// each flush in flight of the request that holds the file, the oldest first, until flushDone: the chunk client copies the bytes
+// only when it takes the call, which it may refuse for want of pool until a later tick. Of one sent, [base, hi) is what no
+// flush's answer covers, which a successor flushes.
 type wbuf struct {
 	buf          core.IOBuf
 	size         int
 	at, base, hi uint64
 	charged      uint64
-	landed       uint64
-	kept         uint64
+	// since is when its flush was sent.
+	since core.Tick
+}
+
+// flying is the flushes of n in flight.
+func (n *node) flying() int {
+	k := 0
+	for k < flights && n.sent[k].buf != core.NoBuf {
+		k++
+	}
+	return k
+}
+
+// holds reports bytes of n in a buffer, a flush in flight or not.
+func (n *node) holds() bool { return n.wb.buf != core.NoBuf || n.flying() > 0 }
+
+// unlanded is a chunk that a disk has yet to answer for something a drain of ino waits for: a
+// flush, a punch, a look at a gap or a clear of the request holding the file, or, once the drain holds it, a
+// WRITE sent before. While another request holds the file no WRITE counts: the drain waits for that
+// request, which may be lost, and WRITEs sent past it land and follow each other for ever.
+func (m *Machine) unlanded(ino uint64) (uint32, bool) {
+	n := m.nodes[ino]
+	if n == nil || n.busy == nil {
+		return 0, false
+	}
+	for _, a := range [...]*askedChunks{&n.busy.look.askedChunks, &n.busy.clear.askedChunks} {
+		if a.outs > 0 {
+			return a.out[0], true
+		}
+	}
+	if n.flying() > 0 {
+		return uint32(n.sent[0].at / core.ChunkSize), true
+	}
+	if n.busy.writing {
+		return n.busy.chunk, true
+	}
+	if n.draining || m.plant.wordWedged {
+		for _, p := range m.ops {
+			if p.writing && p.req.NodeID == ino && p.req.Opcode == fuseproto.OpWrite {
+				return p.chunk, true
+			}
+		}
+	}
+	return 0, false
+}
+
+// beside reports that o may buffer a write though another request holds n: one that only flushes chunks before o's.
+func (m *Machine) beside(o *op, n *node) bool {
+	return n.busy.req.Opcode == opBehind && len(n.queue) == 0 && !slices.ContainsFunc(n.sent[:n.flying()], func(w wbuf) bool { return w.at/core.ChunkSize == o.req.Offset/core.ChunkSize })
 }
 
 // blocks is the physical blocks a write of [a, b) touches.
@@ -32,13 +82,19 @@ func blocks(a, b uint64) uint64 {
 }
 
 // buffer takes o's write of data into its file's buffer and reports whether it did: only with no
-// other request changing the file's attributes, no drain, its handle's session live, alloc_end, any
+// other request changing the file's attributes but one that flushes other chunks (beside), no drain, its handle's session live, alloc_end, any
 // purge it waits for and any gap it looks at behind it, within one chunk and joining the bytes buffered there, within the
 // mount's share of the loop's pool and under the node's space grant.
 func (m *Machine) buffer(o *op, n *node, data []byte) bool {
 	off, end := o.req.Offset, o.req.Offset+uint64(len(data))
 	w := &n.wb
-	if m.cfg.Grants == nil || n.busy != nil && n.busy != o || n.draining || m.fenced(&o.req) || past(o, n) || extends(o, n) && (m.unpurged(n) || m.gap(o, n, o.req.NodeID, off)) ||
+	if s := &n.sent[0]; m.plant.behindJoins && s.buf != core.NoBuf && off >= s.base && end <= s.hi {
+		copy(m.buffers().Bytes(s.buf)[off-s.at:], data)
+		o.wctime = n.attr.Ctime
+		m.count(o, n)
+		return true
+	}
+	if m.cfg.Grants == nil || n.busy != nil && n.busy != o && !m.beside(o, n) || n.draining || m.fenced(&o.req) || past(o, n) || extends(o, n) && (m.unpurged(n) || m.gap(o, n, o.req.NodeID, off)) ||
 		off/core.ChunkSize != (end-1)/core.ChunkSize {
 		return false
 	}
@@ -55,19 +111,24 @@ func (m *Machine) buffer(o *op, n *node, data []byte) bool {
 	add := blocks(base, hi) - w.charged
 	o.granting = true
 	if !m.cfg.Grants.Buffer(m.cfg.Pool, add, m.tick) {
-		if w.base == w.hi {
+		if m.plant.refusedClears {
 			m.unbuffer(n)
+		} else if w.base == w.hi {
+			m.unjoin(n)
 		}
 		return false
 	}
 	m.listFirst(o)
+	if w.charged == 0 && n.flying() == 0 {
+		n.landed = n.written
+	}
 	if !m.plant.entryFirst {
 		copy(m.buffers().Bytes(w.buf)[off-w.at:], data)
 	}
 	if w.charged == 0 {
-		w.landed, m.changed = n.written, true
+		m.changed = true
 	}
-	w.base, w.kept, w.hi, w.charged = base, base, hi, w.charged+add
+	w.base, w.hi, w.charged = base, hi, w.charged+add
 	o.wctime = n.attr.Ctime
 	m.count(o, n)
 	if m.plant.entryFirst {
@@ -113,7 +174,7 @@ func (m *Machine) count(o *op, n *node) {
 	was, owed := uncommitted(n), n.wrote && !n.heard
 	end := o.req.Offset + uint64(o.req.Size)
 	if o.step == writeChunk {
-		n.wb.landed = max(n.wb.landed, end)
+		n.landed = max(n.landed, end)
 	}
 	n.raised = min(n.raised, n.written)
 	answered := !m.mustSync(o) || m.plant.syncOwed
@@ -131,47 +192,122 @@ func (m *Machine) count(o *op, n *node) {
 	m.wroteAt(o, step, o.req.Offset, o.req.Offset+uint64(o.req.Size))
 }
 
-// buffered answers a buffered WRITE, once a write that fills its chunk flushed it.
+// buffered answers a buffered WRITE. One that fills its chunk has it flushed with no request waiting (fly), so that the next
+// chunk fills meanwhile. While that can't be, it waits at the head of the file's queue for a flush to land (flown), or for its own.
 func (m *Machine) buffered(o *op, n *node, out *Output) {
-	if n.wb.hi%core.ChunkSize == 0 && m.lock(o, n) && !m.flush(o, n, out) {
-		o.step = writeFlush
-		return
+	if n.full() {
+		o.step = writeFull
+		if free := n.busy == nil || n.busy == o; !(free || n.busy.req.Opcode == opBehind) || !m.fly(o.req.NodeID, n, out) {
+			if !m.lock(o, n) {
+				return
+			}
+			if !m.flush(o, n, out) {
+				o.step = writeFlush
+				return
+			}
+		}
 	}
 	o.step = writeLanded
 	m.landed(o, n, out)
 }
 
+// full reports that n's buffer holds its chunk's last byte.
+func (n *node) full() bool { return n.wb.base < n.wb.hi && n.wb.hi%core.ChunkSize == 0 }
+
+// fly has n's buffer flushed with no request waiting, if the flushes in flight and the mount's share leave room for it, and
+// reports whether they did.
+func (m *Machine) fly(ino uint64, n *node, out *Output) bool {
+	if n.flying() == flights || !m.spare() {
+		return false
+	}
+	m.launch(ino, n, out)
+	return true
+}
+
+// launch flushes n's buffer by a request of the mount's own that holds the file: the one that does so already, or a new one
+// that takes the lock from the request that has it.
+func (m *Machine) launch(ino uint64, n *node, out *Output) {
+	b := n.busy
+	if b == nil || b.req.Opcode != opBehind {
+		b = m.newOp()
+		b.req.Opcode, b.req.NodeID, n.busy = opBehind, ino, b
+	}
+	m.flush(b, n, out)
+	b.since = n.sent[0].since
+}
+
+// flown takes the answer of one chunk o, an opBehind, flushed. A WRITE that waited for it to have its own chunk flushed goes
+// on, before whatever waits behind it for the file, and o ends with its last flush.
+func (m *Machine) flown(o *op, c *chunkstore.Completion, out *Output) {
+	ino, e := o.req.NodeID, fuseproto.Errno(0)
+	if c.Status != chunkstore.StatusOK {
+		e = errnoOf(c.Status)
+	}
+	n := m.node(ino)
+	m.flushDone(o, n, slices.IndexFunc(n.sent[:n.flying()], func(w wbuf) bool { return w.at/core.ChunkSize == c.Off/core.ChunkSize }), e, out)
+	if len(n.queue) > 0 && n.queue[0].step == writeFull && m.fly(ino, n, out) {
+		p := n.queue[0]
+		n.queue = n.queue[:copy(n.queue, n.queue[1:])]
+		p.step = writeLanded
+		m.landed(p, n, out)
+	}
+	if o.pending == 0 {
+		m.run(o, out)
+	}
+}
+
+// spare reports whether the mount's share has room for one chunk more beside a whole one for each buffer, so that no
+// file's buffer fails to grow for a chunk another waits no longer for, and of many writers each has a chunk in flight before one has two.
+// ponytail: a file's small buffer counts as a whole chunk; count what each may still grow by if that keeps writers waiting.
+func (m *Machine) spare() bool {
+	need := core.ChunkSize
+	for _, ino := range m.held {
+		n := m.nodes[ino]
+		if need += n.flying() * core.ChunkSize; n.wb.buf != core.NoBuf {
+			need += core.ChunkSize
+		}
+	}
+	return need <= m.cfg.WriteBack
+}
+
 // flush sends n's buffered bytes as a chunk write marked granted, which o, holding n, waits for,
 // and reports whether nothing was left to send. A flush in flight is not sent again.
 func (m *Machine) flush(o *op, n *node, out *Output) bool {
-	w := &n.wb
-	if w.base == w.hi || m.plant.flushSkipped {
+	w := n.wb
+	if w.buf == core.NoBuf || m.plant.flushSkipped {
 		return true
 	}
+	s := &n.sent[n.flying()]
+	*s, n.wb, o.flush = w, wbuf{}, true
+	s.since = m.tick
 	m.chunks(o, ChunkCall{Off: w.base, Data: m.buffers().Bytes(w.buf)[w.base-w.at : w.hi-w.at], Granted: true}, out)
-	o.flush, o.flushed = true, w.charged
-	w.base, w.charged = w.hi, 0
 	if m.plant.clearedAtSend {
-		w.kept = w.hi
+		s.base = w.hi
 		m.keep(n)
 	}
 	return false
 }
 
-// flushDone takes o's flush completed: its blocks flushed, its buffer freed, and a failure told to
+// flushDone takes flush i of n, o's, completed with e: its blocks flushed, its buffer freed, and a failure told to
 // the file's handles. With none left that could write, a failure is counted instead, and the size the
-// next commit sets covers only the writes that landed. A node that owes nothing lost its writes at a
+// next commit sets covers only the writes that landed, cut once no other bytes are on their way. A node that owes nothing lost its writes at a
 // fence, which told or counted them. The entry lets go of the flushed bytes here, before o goes on to whatever
 // waited for them, and of lost ones only once the state tells of the loss.
-func (m *Machine) flushDone(o *op, n *node, out *Output) {
-	m.cfg.Grants.Flushed(m.cfg.Pool, o.flushed)
-	e, landed := o.flushErr, n.wb.landed
-	o.flush, o.flushed, o.flushErr, m.changed = false, 0, 0, true
-	if e != 0 {
+func (m *Machine) flushDone(o *op, n *node, i int, e fuseproto.Errno, out *Output) {
+	w := n.sent[i]
+	m.cfg.Grants.Flushed(m.cfg.Pool, w.charged)
+	m.changed = true
+	if e == 0 {
+		n.landed = max(n.landed, w.hi)
+	} else {
 		n.lost = true
-		if n.wrote && m.unheard(m.dataIno(o), e) {
-			lower(n, m.dataIno(o), landed, out)
-		}
+		n.short = n.wrote && m.unheard(m.dataIno(o), e)
+	}
+	if n.short && n.wb.buf == core.NoBuf && n.flying() == 1 {
+		n.short = false
+		lower(n, m.dataIno(o), n.landed, out)
+	}
+	if e != 0 {
 		m.tellLoss(o, e)
 		if !m.plant.clearedUntold {
 			m.tellNow()
@@ -180,7 +316,17 @@ func (m *Machine) flushDone(o *op, n *node, out *Output) {
 			o.errno = e
 		}
 	}
-	m.unbuffer(n)
+	copy(n.sent[i:], n.sent[i+1:])
+	n.sent[flights-1] = wbuf{}
+	if o.req.Opcode == opBehind && n.flying() > 0 {
+		o.since = n.sent[0].since
+	}
+	if m.plant.behindCleared {
+		m.unbuffer(n)
+	}
+	m.keep(n)
+	m.freeBuffer(w.buf)
+	m.wbBytes -= w.size
 	m.note(o, trace.FileFlushed, m.dataIno(o), 0)
 }
 
@@ -216,27 +362,33 @@ func (m *Machine) through(o *op) {
 	}
 }
 
-// unbuffer drops n's buffer, its bytes counted flushed, unless a flush in flight sends it: that has
-// every byte, and flushDone drops it. The entry lets go of the bytes first in both cases.
+// unbuffer drops n's buffers. Those of flushes in flight stay until flushDone; the entry lets go of all here.
 func (m *Machine) unbuffer(n *node) {
-	w := n.wb
-	if w.buf == core.NoBuf || n.busy != nil && n.busy.flush {
-		n.wb.kept = w.hi
-		m.keep(n)
-		return
+	for i := range n.sent {
+		n.sent[i].base = n.sent[i].hi
 	}
-	n.wb = wbuf{}
-	m.keep(n)
-	m.cfg.Grants.Flushed(m.cfg.Pool, w.charged)
-	m.freeBuffer(w.buf)
-	m.wbBytes -= w.size
+	m.unjoin(n)
 }
 
-// overlay is the plant readFromBuffer: it lays the bytes the file's buffer or its flush in flight holds over
+// unjoin drops the buffer n's next write would join, its bytes counted flushed.
+func (m *Machine) unjoin(n *node) {
+	w := n.wb
+	n.wb = wbuf{}
+	m.keep(n)
+	if w.buf != core.NoBuf {
+		m.cfg.Grants.Flushed(m.cfg.Pool, w.charged)
+		m.freeBuffer(w.buf)
+		m.wbBytes -= w.size
+	}
+}
+
+// overlay is the plant readFromBuffer: it lays the bytes the file's buffer or its flushes in flight hold over
 // what the chunks answered READ o.
 func (m *Machine) overlay(o *op) {
-	w, at := &m.node(o.req.NodeID).wb, o.req.Offset
-	if lo, hi := max(at, w.kept), min(at+uint64(o.req.Size), w.hi); w.buf != core.NoBuf && lo < hi {
-		copy(m.pool.Bytes(o.buf)[fuseproto.OutHeaderSize+int(lo-at):], m.buffers().Bytes(w.buf)[lo-w.at:hi-w.at])
+	n, at := m.node(o.req.NodeID), o.req.Offset
+	for _, w := range append(n.sent[:], n.wb) {
+		if lo, hi := max(at, w.base), min(at+uint64(o.req.Size), w.hi); w.buf != core.NoBuf && lo < hi {
+			copy(m.pool.Bytes(o.buf)[fuseproto.OutHeaderSize+int(lo-at):], m.buffers().Bytes(w.buf)[lo-w.at:hi-w.at])
+		}
 	}
 }

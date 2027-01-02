@@ -91,6 +91,10 @@ bytes a node still buffers are lost if it dies. Use `fsync` or `fdatasync` on ea
 **Writes that were not synced can be lost, and the next `fsync` says so.** A full pool or a node cut off from
 the cluster can lose writes a program made but had not synced. The program is told at its
 next `fsync` or `close` (`EIO`, or `ENOSPC` for space). Check the result of both, as on any filesystem.
+- **How much a node's crash takes of a file nobody synced:** of one that grows, up to the last 64 MiB, as its stored size
+    follows in steps of up to that; of one overwritten in place, up to 12 MiB, and not always the newest: it
+    may hold a later write and not an earlier one. Sync between two writes whose order matters; no setting
+    brings back the older, smaller loss.
 - **A daemon crash alone loses none:** the next daemon takes the mount over with them. They are lost if none
     does before the mount's session ends, about 10 seconds after the crash, if you went back to a
     build from before this, or for the files past 8,192 with such writes at once.

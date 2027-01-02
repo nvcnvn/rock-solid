@@ -49,7 +49,7 @@ func TestAnEntryOfBytesHoldsTheirEnd(t *testing.T) {
 	h.ok(h.write(ino, fh, 0, pattern(200)))
 	h.ok(h.sync(fuseproto.OpFsync, ino, fh))
 	h.ok(h.write(ino, fh, 0, pattern(50)))
-	if e := a.entries[h.m.nodes[ino].entry.Index]; e.Buf == core.NoBuf || e.End != 50 {
+	if e := a.entries[h.m.nodes[ino].entry.Index]; !e.Holds() || e.End != 50 {
 		t.Errorf("the entry of [0, 50) has end %d", e.End)
 	}
 }

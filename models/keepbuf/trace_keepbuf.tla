@@ -39,7 +39,7 @@ Restart ==
     /\ store' = [r \in Regions |-> [id |-> 0, c |-> 0]] /\ size' \in Sizes /\ ct' = 0 /\ tc' = 0
     /\ cut' = FALSE /\ linked' = TRUE /\ freed' = FALSE
     /\ lk' = (IF Locked THEN "me" ELSE "no") /\ opened' = TRUE /\ drain' = FALSE
-    /\ fenced' = 0 /\ sinc' = 1 /\ net' = {} /\ ack' = "no" /\ thru' = NoThru
+    /\ fenced' = 0 /\ sinc' = 1 /\ net' = {} /\ ack' = "no" /\ fack' = {} /\ thru' = NoThru
     /\ dat' = [r \in Regions |-> Junk] /\ ent' = NoEnt /\ st' = [s |-> 1, g |-> 1, ap |-> 0]
     /\ up' = TRUE /\ old' = FALSE /\ inc' = 1 /\ settled' = TRUE
     /\ v' = [NoV EXCEPT !.ks = size'] /\ q' = <<>> /\ wait' = "no" /\ lazy' = FALSE
@@ -55,13 +55,14 @@ Restart ==
 \* - A successor's, before it has read the file's size, though the store has the end already. Touch clears it. A commit that landed with
 \*   its answer lost leaves the same state (CoveredClears), which keepbuf.tla's runs cover.
 \* - A refused one. The code keeps the claim on the size, for a commit that shows zeros, as keepbuf.tla's header says; the loss is told.
-KeepsEnd == <<[o |-> "ent", e |-> [NoEnt EXCEPT !.on = TRUE, !.g = st.g, !.end = v.end, !.c = v.c]], [o |-> "reuse", R |-> v.R]>>
+KeepsEnd(F) == <<[o |-> "ent", e |-> [NoEnt EXCEPT !.on = TRUE, !.g = st.g, !.R = Landed(F).R, !.end = v.end, !.c = v.c]], [o |-> "reuse", R |-> Flown(F)]>>
 AckFlushEnd ==
-    /\ up /\ q = <<>> /\ wait = "flush"
-    /\ \/ ack = "ok" /\ inc > 1 /\ v.end <= v.ks /\ q' = KeepsEnd /\ UNCHANGED hist
-       \/ ack = "refused" /\ q' = <<Losing>> \o KeepsEnd /\ hist' = [hist EXCEPT !.why = TRUE]
-    /\ v' = [v EXCEPT !.R = {}] /\ wait' = "no" /\ ack' = "no"
-    /\ UNCHANGED <<file, owner, fenced, sinc, net, thru, kept, up, old, inc, settled, lazy, app, gmax, budget>>
+    /\ up /\ q = <<>>
+    /\ \E f \in fack :
+       /\ \/ f.a = "ok" /\ inc > 1 /\ v.end <= v.ks /\ q' = KeepsEnd(f.R) /\ UNCHANGED hist
+          \/ f.a = "refused" /\ q' = <<Losing(Landed(f.R))>> \o KeepsEnd(f.R) /\ hist' = [hist EXCEPT !.why = TRUE]
+       /\ fack' = fack \ {f} /\ v' = Landed(f.R) /\ wait' = Waits(Landed(f.R))
+    /\ UNCHANGED <<file, owner, fenced, sinc, net, ack, thru, kept, up, old, inc, settled, lazy, app, gmax, budget>>
 
 Acts ==
     \/ Step /\ took' = "Step"
@@ -73,7 +74,8 @@ Acts ==
     \/ AckFlush /\ took' = "AckFlush"
     \/ AckFlushEnd /\ took' = "AckFlushEnd"
     \/ ClearLate /\ took' = "ClearLate"
-    \/ AckRefused /\ took' = "AckRefused"
+    \/ FlushRefused /\ took' = "FlushRefused"
+    \/ CommitRefused /\ took' = "CommitRefused"
     \/ ThroughRefused /\ took' = "ThroughRefused"
     \/ AckThrough /\ took' = "AckThrough"
     \/ AppendAgain /\ took' = "AppendAgain"
@@ -113,7 +115,7 @@ TraceNext ==
 TraceSpec == TraceInit /\ [][TraceNext]_<<vars, line, gens, appends, took>>
 
 \* A state's name leaves out what allows or forbids no line.
-TraceView == <<file, owner, fenced, sinc, net, ack, thru, kept, daemon, app, gmax, hist.why, budget, gens, line>>
+TraceView == <<file, owner, fenced, sinc, net, acks, thru, kept, daemon, app, gmax, hist.why, budget, gens, line>>
 
 Progress == IF line > TLCGet(1) THEN TLCSet(1, line) /\ PrintT(<<"line", line>>) ELSE TRUE
 TraceIncomplete == line <= Len(Trace)

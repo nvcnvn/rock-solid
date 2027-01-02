@@ -77,7 +77,7 @@ func TestAMountWithNoHandleDropsWhatWasKept(t *testing.T) {
 		t.Fatal(err)
 	}
 	g.Resume(7, 9, fuseproto.Params{}, nil, nil, 0)
-	g.ResumeKept(1, []Entry{{Index: 1, Ino: 5, Buf: buf, Size: 4096, Hi: 100, End: 100, Ctime: 1}})
+	g.ResumeKept(1, []Entry{{Index: 1, Ino: 5, End: 100, Ctime: 1, Spans: [KeptSpans]Span{{Buf: buf, Size: 4096, Hi: 100}}}})
 	grants := &meta.GrantClient{}
 	g.SetGrants(grants, 1<<20)
 	g.SetSession(ctx, 7, meta.SessionLease, &MountOutput{})
@@ -104,7 +104,7 @@ func TestADroppedBufferIsLoggedOnceWhereNobodyHearsOfIt(t *testing.T) {
 				session = 9
 			} else {
 				e := a.entries[h.m.nodes[ino].entry.Index]
-				a.BufPool.Free(e.Buf)
+				a.BufPool.Free(e.Spans[0].Buf)
 				a.entries[e.Index] = Entry{Index: e.Index, Ino: ino}
 			}
 			h.takeOver(st, session)

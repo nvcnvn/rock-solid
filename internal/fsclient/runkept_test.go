@@ -24,10 +24,10 @@ type keptRun struct {
 	// keptRng draws what only a kept run does, so that every other run's schedule stays as it is.
 	keptRng *core.Rand
 	keptErr error
-	// tookBytes and tookSizes count the entries taken with bytes and with a size alone, unkeptLost the handles listed as
+	// tookBytes, tookBoth, tookThree and tookSizes count the entries taken with bytes, with those of two chunks or more, of three, and with a size alone, unkeptLost the handles listed as
 	// not kept, olders the adoptions by the release before, withdrawn the refusals no daemon lived to take, and
 	// burnt the crashes a fuse made, burntStores those at a store to the area.
-	tookBytes, tookSizes, unkeptLost, olders, withdrawn, burnt, burntStores int
+	tookBytes, tookBoth, tookThree, tookSizes, unkeptLost, olders, withdrawn, burnt, burntStores int
 }
 
 const (
@@ -105,6 +105,9 @@ func (a *area) settle() {
 // put stores e at its place.
 func (a *area) put(e *Entry) {
 	x, gen := *e, a.gen
+	if x.Spans[1].Buf != core.NoBuf {
+		a.both++
+	}
 	was := a.asked[x.Index]
 	a.asked[x.Index] = x
 	store := func() {
@@ -117,7 +120,10 @@ func (a *area) put(e *Entry) {
 		a.sum(x.Index)
 		a.made()
 	}
-	shrinks := was.Buf != core.NoBuf && (x.Buf == core.NoBuf || x.Base > was.Base || x.Hi < was.Hi) || x.End < was.End
+	shrinks := x.End < was.End
+	for _, s := range was.Spans {
+		shrinks = shrinks || s.Buf != core.NoBuf && !slices.ContainsFunc(x.spans(), func(o Span) bool { return o.Base <= s.Base && o.Hi >= s.Hi })
+	}
 	if (shrinks || a.plant.answeredFirst) && a.delay(store) {
 		return
 	}
@@ -141,9 +147,22 @@ func (a *area) end(i uint32) {
 
 // sum has the checksum of the entry at place i cover its bytes too, under a plant.
 func (a *area) sum(i uint32) {
-	if e := a.entries[i]; a.plant.sumOverData && e.Buf != core.NoBuf {
-		a.sums[i] = core.CRC32C(a.Bytes(e.Buf)[e.Base-e.At : e.Hi-e.At])
+	if e := a.entries[i]; a.plant.sumOverData && e.Holds() {
+		a.sums[i] = a.sumOf(&e)
 	}
+}
+
+func (a *area) sumOf(e *Entry) (sum uint32) {
+	for _, s := range e.spans() {
+		sum = sum*31 + core.CRC32C(a.Bytes(s.Buf)[s.Base-s.At:s.Hi-s.At])
+	}
+	return sum
+}
+
+// spans is the bytes e names, each of a buffer.
+func (e *Entry) spans() []Span {
+	s := e.Spans
+	return slices.DeleteFunc(s[:], func(s Span) bool { return s.Buf == core.NoBuf })
 }
 
 // summed has every entry's do so, before a pass's answers.
@@ -158,7 +177,7 @@ func (a *area) summed() {
 
 // whole reports whether a successor finds e's checksum right.
 func (a *area) whole(e *Entry) bool {
-	return !a.plant.sumOverData || e.Buf == core.NoBuf || a.sums[e.Index] == core.CRC32C(a.Bytes(e.Buf)[e.Base-e.At:e.Hi-e.At])
+	return !a.plant.sumOverData || !e.Holds() || a.sums[e.Index] == a.sumOf(e)
 }
 
 // succeed is the area a successor of a's daemon makes of its memory, under the generation gen the newest state names, 0 for
@@ -174,9 +193,14 @@ func (a *area) succeed(gen uint64) (*area, []Entry) {
 		if a.gens[i] != gen && !(gen == 0 && a.plant.anyGeneration) {
 			continue
 		}
-		if e.Buf != core.NoBuf {
-			buf, ok := pool.AllocAt(e.Buf.Slot, int(e.Size))
-			if e.Buf = buf; !ok {
+		if e.Holds() {
+			ok := true
+			for j := range e.Spans {
+				if s := &e.Spans[j]; ok && s.Size > 0 {
+					s.Buf, ok = pool.AllocAt(s.Buf.Slot, int(s.Size))
+				}
+			}
+			if !ok {
 				e = Entry{Index: i, Ino: e.Ino}
 			}
 		}
@@ -205,12 +229,22 @@ func (r *fsRun) keeps() {
 	}
 }
 
+// mountShare is the share of a mount as the daemon sets it.
+const mountShare = 32 << 20
+
 // giveArea gives d the grant its WRITEs are buffered under and, in a kept run, the area of its predecessor old, nil for
 // none, with the entries old's state counts.
 func (r *fsRun) giveArea(d, old *daemon) {
 	defer func() {
-		d.grants = granted(1, r.room())
-		d.g.SetGrants(d.grants, 8<<20)
+		share, room := 8<<20, r.room()
+		if r.edges {
+			share = mountShare
+			if r.keptRng.Chance(1, 3) {
+				room = min(room, uint64(r.keptRng.Range(3, 9)))
+			}
+		}
+		d.grants = granted(1, room)
+		d.g.SetGrants(d.grants, share)
 	}()
 	switch {
 	case r.kept && old != nil && old.mem != nil && r.keptRng.Chance(1, olderOdds):
@@ -226,8 +260,13 @@ func (r *fsRun) giveArea(d, old *daemon) {
 			r.withdraw(old, es)
 		}
 		for _, e := range es {
-			if e.Buf != core.NoBuf {
-				r.tookBytes++
+			if e.Holds() {
+				if r.tookBytes++; e.Spans[1].Buf != core.NoBuf {
+					r.tookBoth++
+				}
+				if e.Spans[2].Buf != core.NoBuf {
+					r.tookThree++
+				}
 			} else {
 				r.tookSizes++
 			}
@@ -472,7 +511,7 @@ func (r *fsRun) withdraw(old *daemon, es []Entry) {
 		return
 	}
 	for _, f := range old.refusals {
-		if f.told || !slices.ContainsFunc(es, func(e Entry) bool { return e.Ino == f.ino && e.Buf != core.NoBuf }) {
+		if f.told || !slices.ContainsFunc(es, func(e Entry) bool { return e.Ino == f.ino && e.Holds() }) {
 			continue
 		}
 		r.withdrawn++

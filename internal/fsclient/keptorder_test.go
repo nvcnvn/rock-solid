@@ -31,10 +31,10 @@ func TestTheOrderOfABufferedWritesStores(t *testing.T) {
 	}
 	set := 0
 	a.onSet = func(e *Entry) {
-		if e.Buf != core.NoBuf {
+		if s := e.Spans[0]; e.Holds() {
 			set++
-			if got := a.Bytes(e.Buf)[e.Base-e.At : e.Hi-e.At]; !bytes.Equal(got, want[e.Base:e.Hi]) {
-				t.Errorf("the entry of [%d, %d) is set before its bytes are in place", e.Base, e.Hi)
+			if got := a.Bytes(s.Buf)[s.Base-s.At : s.Hi-s.At]; !bytes.Equal(got, want[s.Base:s.Hi]) {
+				t.Errorf("the entry of [%d, %d) is set before its bytes are in place", s.Base, s.Hi)
 			}
 		}
 	}
@@ -214,7 +214,7 @@ func TestAFilePastTheIndexIsNotKept(t *testing.T) {
 func TestAnEntryHoldsHowFarAnAppendWasMoved(t *testing.T) {
 	a := newArea(t, 16<<20, 16)
 	h, ino, _ := sharedLog(t, Config{Grants: granted(0, 64), WriteBack: 1 << 20, Kept: a}, true)
-	if e := a.entries[h.m.nodes[ino].entry.Index]; e.Shift != pieceLen || e.Base != 2*pieceLen || e.End != 3*pieceLen {
+	if e := a.entries[h.m.nodes[ino].entry.Index]; e.Shift != pieceLen || e.Spans[0].Base != 2*pieceLen || e.End != 3*pieceLen {
 		t.Fatalf("the entry of an append moved by %d bytes to %d is %+v", pieceLen, 2*pieceLen, e)
 	}
 }

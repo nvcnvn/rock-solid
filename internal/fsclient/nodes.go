@@ -134,6 +134,11 @@ type node struct {
 	xUntil core.Tick
 	xall   bool
 	wb     wbuf
+	sent   [flights]wbuf
+	// landed is the end of the file's uncommitted writes that are on the chunks, kept while a buffer holds others, and short says that
+	// a flush failed with no handle left to hear of it, so that the size the next commit sets is cut to landed.
+	landed uint64
+	short  bool
 	// entry is the file's in the kept area, whose Ino is set by the first write counted, and unkept says that
 	// the index had no place for it.
 	entry  Entry

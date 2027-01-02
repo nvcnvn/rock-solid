@@ -226,7 +226,9 @@ func (g *Mount) Pool() core.PoolID { return cmp.Or(g.cfg.Pool, g.keptPool) }
 func (g *Mount) SetGrants(gc *meta.GrantClient, writeBack int) {
 	if g.cfg.Grants == nil {
 		for _, e := range g.kept {
-			gc.Adopt(g.keptPool, blocks(e.Base, e.Hi))
+			for _, s := range e.Spans {
+				gc.Adopt(g.keptPool, blocks(s.Base, s.Hi))
+			}
 		}
 	}
 	g.cfg.Grants, g.cfg.WriteBack = gc, writeBack

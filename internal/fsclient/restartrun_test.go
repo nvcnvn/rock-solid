@@ -460,13 +460,15 @@ func (r *restartRun) underLock() error {
 // current checks a read of the file's start: each word as the disks held it since the lock was asked for, or as
 // A's buffer will leave it.
 func (r *restartRun) current(got []byte) error {
-	buf := r.a.m.node(r.ino).wb
+	n := r.a.m.node(r.ino)
 	for _, w := range restartWords {
 		v := got[w : w+8]
 		if slices.ContainsFunc(r.held[w], func(h []byte) bool { return bytes.Equal(h, v) }) {
 			continue
 		}
-		if at := uint64(w); buf.buf != core.NoBuf && at >= buf.kept && at < buf.hi && bytes.Equal(v, r.a.m.buffers().Bytes(buf.buf)[at-buf.at:][:8]) {
+		if at := uint64(w); slices.ContainsFunc(append(n.sent[:], n.wb), func(b wbuf) bool {
+			return b.buf != core.NoBuf && at >= b.base && at < b.hi && bytes.Equal(v, r.a.m.buffers().Bytes(b.buf)[at-b.at:][:8])
+		}) {
 			continue
 		}
 		return fmt.Errorf("%s: at %d it read %x, not one of %x", invOldPage, w, v, r.held[w])

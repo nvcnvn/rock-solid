@@ -5,6 +5,7 @@ import (
 	"errors"
 	"flag"
 	"fmt"
+	"slices"
 	"strings"
 	"testing"
 
@@ -58,7 +59,9 @@ type area struct {
 	plant areaPlants
 	lax   bool
 	// late are the stores a plant has wait, and asked each entry as the machine last set it.
-	late  []func()
+	late []func()
+	// both counts the entries set of two chunks.
+	both  int
 	asked map[uint32]Entry
 	sums  map[uint32]uint32
 	// failing has the next state written in the middle of a step fail, and failed is set once it did, after which the area must
@@ -155,14 +158,24 @@ func (a *area) Set(e *Entry) bool {
 			return false
 		}
 	}
-	if e.Buf != core.NoBuf && !a.lax {
-		held := uint64(len(a.Bytes(e.Buf)))
-		if e.Ino == 0 || e.Base >= e.Hi || e.At > e.Base || e.Hi-e.At > uint64(e.Size) || uint64(e.Size) > held || e.At%core.BlockSize != 0 {
+	for _, s := range e.Spans {
+		if s.Buf == core.NoBuf || a.lax {
+			continue
+		}
+		held := uint64(len(a.Bytes(s.Buf)))
+		if e.Ino == 0 || s.Base >= s.Hi || s.At > s.Base || s.Hi-s.At > uint64(s.Size) || uint64(s.Size) > held || s.At%core.BlockSize != 0 {
 			a.t.Errorf("an entry of a buffer of %d bytes: %+v", held, *e)
 		}
 		for i, o := range a.entries {
-			if i != e.Index && o.Buf == e.Buf {
+			if i != e.Index && slices.ContainsFunc(o.Spans[:], func(x Span) bool { return x.Buf == s.Buf }) {
 				a.t.Errorf("entries of files %#x and %#x name one buffer", o.Ino, e.Ino)
+			}
+		}
+	}
+	for i, s := range e.Spans[1:] {
+		for _, o := range e.Spans[:i+1] {
+			if s != (Span{}) && (o.Buf == core.NoBuf || s.Buf == core.NoBuf || s.Buf == o.Buf || s.Base/core.ChunkSize == o.Base/core.ChunkSize && !a.lax) {
+				a.t.Errorf("an entry of several buffers: %+v", *e)
 			}
 		}
 	}
@@ -171,8 +184,10 @@ func (a *area) Set(e *Entry) bool {
 	}
 	a.put(e)
 	s := "entry"
-	if e.Buf != core.NoBuf {
-		s += fmt.Sprintf(" [%d,%d)", e.Base, e.Hi)
+	for _, b := range e.Spans {
+		if b.Buf != core.NoBuf {
+			s += fmt.Sprintf(" [%d,%d)", b.Base, b.Hi)
+		}
 	}
 	if e.End != 0 {
 		s += fmt.Sprintf(" end %d", e.End)
@@ -218,8 +233,10 @@ func (a *area) Free(b core.IOBuf) {
 	}
 	a.at()
 	for _, e := range a.entries {
-		if e.Buf == b && !a.lax {
-			a.t.Errorf("the buffer of [%d, %d) of file %#x is freed while its entry names it", e.Base, e.Hi, e.Ino)
+		for _, s := range e.Spans {
+			if s.Buf == b && !a.lax {
+				a.t.Errorf("the buffer of [%d, %d) of file %#x is freed while its entry names it", s.Base, s.Hi, e.Ino)
+			}
 		}
 	}
 	a.BufPool.Free(b)
@@ -235,7 +252,7 @@ func (a *area) check() {
 	}
 	named := 0
 	for ino, n := range a.m.nodes {
-		e, w, end := a.entries[n.entry.Index], &n.wb, min(n.written, n.acked)
+		e, end := a.entries[n.entry.Index], min(n.written, n.acked)
 		if n.entry.Index != 0 {
 			named++
 			if e != n.entry || e.Ino != ino {
@@ -246,8 +263,14 @@ func (a *area) check() {
 			continue
 		}
 		drains := n.draining && n.busy != nil && n.busy.step == drainAnswer
-		if bytes := w.buf != core.NoBuf && w.kept < w.hi; bytes != (e.Buf != core.NoBuf) || bytes && (e.Buf != w.buf || e.Base != w.kept || e.Hi != w.hi || e.At != w.at || e.End != end) {
-			a.t.Errorf("file %#x: the machine buffers [%d, %d) of writes up to %d, its entry is %+v", ino, w.kept, w.hi, end, e)
+		var holds []Span
+		for _, w := range append(n.sent[:], n.wb) {
+			if w.buf != core.NoBuf && w.base < w.hi {
+				holds = append(holds, Span{w.buf, uint32(w.size), w.at, w.base, w.hi})
+			}
+		}
+		if !slices.Equal(holds, e.spans()) || len(holds) > 0 && e.End != end {
+			a.t.Errorf("file %#x: the machine buffers %+v of writes up to %d, its entry is %+v", ino, holds, end, e)
 		}
 		// A size that covered the writes and that a truncate of another node's lowered since leaves no claim: the drain
 		// that truncate waits for cuts it, as the writes are from before its ctime.

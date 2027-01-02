@@ -470,6 +470,8 @@ replay/neg-remove-marks	open	Replay records of a departed session are removed
 keepbuf/neg-answer-before-entry	fsclient.answeredFirst	TestPlantedKeptBufferBugsFailTheAdoptionRun
 keepbuf/neg-append-again	fsclient.listedLate	TestTheStateListsAnAppendBeforeItsEntry
 keepbuf/neg-append-forgotten	fsclient.appendForgotten	TestPlantedKeptBufferBugsBreakTheirScripts
+keepbuf/neg-behind-cleared	fsclient.behindCleared	TestAPlantedWriteBehindBugFailsTheTruncateRun
+keepbuf/neg-behind-joins	fsclient.behindJoins	TestPlantedWriteBehindBugsLoseWrites
 keepbuf/neg-clear-at-send	fsclient.clearedAtSend	TestPlantedKeptBufferBugsFailTheAdoptionRun
 keepbuf/neg-clear-before-loss	fsclient.clearedUntold	TestPlantedKeptBufferBugsFailTheAdoptionRun
 keepbuf/neg-clear-late-close	fsclient.clearedLate	TestPlantedKeptBufferBugsBreakTheirScripts
