@@ -1,8 +1,14 @@
 package main
 
 import (
+	"context"
+	"net"
+	"net/netip"
 	"strings"
 	"testing"
+	"time"
+
+	"github.com/nvcnvn/rock-solid/internal/meta"
 )
 
 // The mounter's command line parses, and the daemon command line it gives each mount parses as a
@@ -34,5 +40,45 @@ func TestAMountPathIsCleanedAtTheFlag(t *testing.T) {
 		if err != nil || cfg.MountPath != "/mnt/v1" {
 			t.Errorf("%s: mount path %q, %v", path, cfg.MountPath, err)
 		}
+	}
+}
+
+// A mount that waits names the addresses that take no connection, and no other.
+func TestUnreachedNamesTheAddressesThatTakeNoConnection(t *testing.T) {
+	up, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer up.Close()
+	gone, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gone.Close()
+	at := func(l net.Listener) netip.AddrPort { return netip.MustParseAddrPort(l.Addr().String()) }
+	if got := unreached([]voter{{1, at(up)}}, time.Second); got != "" {
+		t.Errorf("unreached says %q of an address that listens", got)
+	}
+	got := unreached([]voter{{1, at(up)}, {11, at(gone)}}, time.Second)
+	if !strings.HasPrefix(got, "node 11 (") || !strings.Contains(got, gone.Addr().String()) || strings.Contains(got, up.Addr().String()) {
+		t.Errorf("unreached says %q, want node 11 at %v alone", got, gone.Addr())
+	}
+}
+
+// A controller call that reaches no voter answers with the voter's address before its caller gives up, which would show the
+// user "context deadline exceeded" alone: the provisioner allows 10 s, less than the controller's own -timeout.
+func TestAControllerCallNamesTheVoterBeforeItsCallerGivesUp(t *testing.T) {
+	gone, err := net.Listen("tcp", "127.0.0.1:0")
+	if err != nil {
+		t.Fatal(err)
+	}
+	gone.Close()
+	at := netip.MustParseAddrPort(gone.Addr().String())
+	c := &csiCluster{cfg: csiConfig{adminConfig: adminConfig{Ctls: []voter{{1, at}}, Group: 1, Timeout: 30 * time.Second}}}
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	_, err = c.Txn(ctx, 1, &meta.Txn{Ops: []meta.Op{meta.Put([]byte{meta.SpaceVolume, 1}, []byte{1})}})
+	if ctx.Err() != nil || err == nil || !strings.Contains(err.Error(), at.String()) {
+		t.Errorf("the call answers %v, its caller's context %v; want %v named before that ends", err, ctx.Err(), at)
 	}
 }

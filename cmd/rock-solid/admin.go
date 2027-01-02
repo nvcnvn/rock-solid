@@ -526,7 +526,7 @@ func sendAdmin(cfg adminConfig, a *meta.Admin, m *meta.Membership) (meta.AdminAn
 		}
 		at = (at + 1) % len(cfg.Ctls)
 	}
-	return meta.AdminAnswer{}, fmt.Errorf("no answer from the control-plane leader within %v: %w", cfg.Timeout, last)
+	return meta.AdminAnswer{}, fmt.Errorf("no answer from the control-plane leader within %v: %w", cfg.Timeout.Round(100*time.Millisecond), last)
 }
 
 // tryAdmin sends command a to voter v and waits until deadline for its answer, the membership into

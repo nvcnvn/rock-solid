@@ -53,6 +53,8 @@ type Mounter struct {
 	// Again is how long after a daemon that served exits its successor starts, doubled for each
 	// successor in a row that exits soon.
 	Again time.Duration
+	// Unreached names the cluster's addresses this pod cannot connect to now, "" for none; nil to look at none.
+	Unreached func() string
 
 	mu       sync.Mutex
 	children map[string]*child
@@ -127,7 +129,7 @@ func Unheld(state string, held []string) ([]string, error) {
 func (m *Mounter) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if r.Method == http.MethodGet && r.URL.Path == "/ready" {
 		if paths := m.notReady(); len(paths) > 0 {
-			http.Error(w, "not taken over by their daemons and the holder yet: "+strings.Join(paths, ", "), http.StatusServiceUnavailable)
+			http.Error(w, "not taken over by their daemons and the holder yet: "+strings.Join(paths, ", ")+m.unreached(), http.StatusServiceUnavailable)
 			return
 		}
 		w.WriteHeader(http.StatusNoContent)
@@ -318,7 +320,7 @@ func (m *Mounter) mount(ctx context.Context, volume uint32, path string) error {
 		case <-c.done:
 			return errors.Join(fmt.Errorf("volume %d's daemon exited before it mounted %s: %v", volume, path, c.err), m.unmount(path))
 		case <-deadline.C:
-			return errors.Join(fmt.Errorf("%w: volume %d at %s after %v", errSlow, volume, path, m.Wait), m.unmount(path))
+			return errors.Join(fmt.Errorf("%w: volume %d at %s after %v%s", errSlow, volume, path, m.Wait, m.unreached()), m.unmount(path))
 		case <-ctx.Done():
 			return ctx.Err()
 		case <-tick.C:
@@ -363,6 +365,17 @@ func (m *Mounter) clear(path string) error {
 		}
 	}
 	return fmt.Errorf("%s is still mounted after 64 unmounts", path)
+}
+
+// unreached is what Unreached names, to go behind why a mount waits.
+func (m *Mounter) unreached() string {
+	if m.Unreached == nil {
+		return ""
+	}
+	if s := m.Unreached(); s != "" {
+		return "; this node's mounter pod cannot reach " + s
+	}
+	return ""
 }
 
 func (m *Mounter) release(path string) error {

@@ -12,8 +12,10 @@ import (
 	"net/http"
 	"os"
 	"os/exec"
+	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -181,6 +183,9 @@ func runMounter(cfg csiConfig) error {
 		Unmount:  csi.Unmount,
 		State:    cfg.State,
 		Again:    time.Second,
+		Unreached: func() string {
+			return unreached(slices.Concat(cfg.Ctls, cfg.Peers), 2*time.Second)
+		},
 		Command: func(node, volume uint32, path string) *exec.Cmd {
 			cmd := exec.Command(self, mountArgs(cfg, node, volume, path)...)
 			cmd.Stdout, cmd.Stderr = os.Stderr, os.Stderr
@@ -202,6 +207,24 @@ func runMounter(cfg csiConfig) error {
 	}
 	log.Printf("mounter: serving %s", cfg.Socket)
 	return http.Serve(l, m)
+}
+
+// unreached names each of vs that takes no connection within wait, with why, "" for none.
+func unreached(vs []voter, wait time.Duration) string {
+	why := make([]string, len(vs))
+	var wg sync.WaitGroup
+	for i, v := range vs {
+		wg.Go(func() {
+			c, err := net.DialTimeout("tcp", v.Addr.String(), wait)
+			if err != nil {
+				why[i] = fmt.Sprintf("node %d (%v)", v.Node, err)
+				return
+			}
+			_ = c.Close()
+		})
+	}
+	wg.Wait()
+	return strings.Join(slices.DeleteFunc(why, func(s string) bool { return s == "" }), ", ")
 }
 
 // kubeletStageTimeout is how long kubelet waits for NodeStageVolume.
@@ -237,8 +260,11 @@ type csiCluster struct {
 
 func (c *csiCluster) Txn(ctx context.Context, pool core.PoolID, t *meta.Txn) (meta.Result, error) {
 	end := time.Now().Add(c.cfg.Timeout)
-	if d, ok := ctx.Deadline(); ok && d.Before(end) {
-		end = d
+	if d, ok := ctx.Deadline(); ok {
+		// Before the caller stops listening, by more than the last try runs over, so it gets the answer's reason.
+		if d = d.Add(-min(2*time.Second, time.Until(d)/5)); d.Before(end) {
+			end = d
+		}
 	}
 	vc := volumeConfig{adminConfig: c.cfg.adminConfig, Peers: c.cfg.Peers, Volume: meta.Volume{Pool: pool}}
 	var m meta.Membership

@@ -166,10 +166,14 @@ func TestMounterFailedStageLeavesNoDaemon(t *testing.T) {
 	m := f.mounter("sleep")
 	m.Wait = 200 * time.Millisecond
 	m.Command = func(_, _ uint32, _ string) *exec.Cmd { return exec.Command("sleep", "60") }
+	m.Unreached = func() string { return "node 1 (dial tcp 10.0.0.1:7000: i/o timeout)" }
 	n := &Node{Mounter: serve(t, m)}
 	_, err := n.NodeStageVolume(context.Background(), &csi.NodeStageVolumeRequest{VolumeId: "7", StagingTargetPath: "/stage/a", VolumeCapability: rwx[0]})
 	if status.Code(err) != codes.Unavailable {
 		t.Fatalf("a stage whose daemon never mounted answered %v, want Unavailable", err)
+	}
+	if !strings.Contains(err.Error(), "10.0.0.1:7000") {
+		t.Errorf("the failed stage says %q, and not which address of the cluster it could not reach", err)
 	}
 	m.mu.Lock()
 	c := m.children["/stage/a"]

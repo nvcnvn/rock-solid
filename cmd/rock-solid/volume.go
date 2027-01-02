@@ -317,11 +317,12 @@ var errNotYet = errors.New("not yet known")
 // placed reads the membership into m until it places t, or until end, and returns the group t routes to.
 func placed(cfg volumeConfig, m *meta.Membership, t *meta.Txn, end time.Time) (*meta.Group, error) {
 	for {
+		cfg.Timeout = time.Until(end)
 		if _, err := sendAdmin(cfg.adminConfig, &meta.Admin{Op: meta.AdminMembership}, m); err != nil {
 			return nil, err
 		}
 		g, err := target(m, cfg.Volume.Pool, t)
-		if !errors.Is(err, errNotYet) || !time.Now().Before(end) {
+		if !errors.Is(err, errNotYet) || time.Until(end) < 500*time.Millisecond {
 			return g, err
 		}
 		time.Sleep(200 * time.Millisecond)
