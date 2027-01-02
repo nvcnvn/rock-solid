@@ -62,8 +62,15 @@ func aioWrite(fd int, b []byte, off int64, rwf uint32) (int, error) {
 		return 0, e
 	}
 	ev := make([]int64, 4)
-	if _, _, e := unix.Syscall6(unix.SYS_IO_GETEVENTS, ctx, 1, 1, uintptr(unsafe.Pointer(&ev[0])), 0, 0); e != 0 {
-		return 0, e
+	for {
+		// A signal, as the Go runtime sends its own threads, ends the wait and not the write.
+		_, _, e := unix.Syscall6(unix.SYS_IO_GETEVENTS, ctx, 1, 1, uintptr(unsafe.Pointer(&ev[0])), 0, 0)
+		if e == 0 {
+			break
+		}
+		if e != unix.EINTR {
+			return 0, e
+		}
 	}
 	if ev[2] < 0 {
 		return 0, unix.Errno(-ev[2])
