@@ -193,7 +193,7 @@ func (s *Store) Revert(ctx *core.Context, id uint64, pool core.PoolID, c core.Ch
 	var keep uint64
 	if err == nil {
 		keep = s.newestWhole(pool, c)
-		if ch, _ := s.ix.Chunk(pool, c); keep < ch.Recovered {
+		if ch, _ := s.ix.Chunk(pool, c); keep < ch.Recovered || s.unrepaired(pool, c) {
 			keep = 0
 		}
 		if _, err = s.settle(ctx, pool, c, keep, true, out); err == nil {

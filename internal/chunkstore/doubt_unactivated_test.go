@@ -91,11 +91,14 @@ func TestAWriteWhoseOnlyCopyWentGoesOnceNobodyReadIt(t *testing.T) {
 				return
 			}
 			c.reads("with every disk up", StatusUnfound, 0)
-			if tc.served {
-				return // disk 1 still maps W, over its bad block
-			}
 			c.giveUp(k + 1)
 			c.untilActive()
+			if tc.served { // Disk 1 still maps W over its bad block, and learns that no other disk has the block as it is asked for W.
+				c.runFor(20 * RetryAfter)
+				c.reads("given up once", StatusUnfound, 0)
+				c.giveUp(k + 2)
+				c.untilActive()
+			}
 			c.reads("given up", StatusOK, 7)
 		})
 	}

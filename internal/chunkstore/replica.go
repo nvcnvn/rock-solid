@@ -1394,7 +1394,7 @@ func (r *Replica) finished(ctx *core.Context, rp Reply, out *ReplicaOutput) {
 		resp := Response{Kind: KindReadReply, Version: rp.Version}
 		r.urgeListed(q.pg, q.chunk, rp.Err)
 		switch {
-		case q.recover && errors.Is(rp.Err, disklog.ErrBadChecksum), q.base && (errors.Is(rp.Err, disklog.ErrBadChecksum) || errors.Is(rp.Err, core.DiskIO)) && !q.held && !r.st.unmapped(q.pg.Pool, q.chunk, q.block):
+		case q.recover && errors.Is(rp.Err, disklog.ErrBadChecksum), q.base && (errors.Is(rp.Err, disklog.ErrBadChecksum) || errors.Is(rp.Err, core.DiskIO) || errors.Is(rp.Err, ErrNoVersion)) && !q.held && !r.st.unmapped(q.pg.Pool, q.chunk, q.block):
 			resp.Status, resp.Version = StatusUnfound, 0
 		case rp.Err != nil:
 			ref := r.refusal(q.pg)

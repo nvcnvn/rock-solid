@@ -152,7 +152,7 @@ that node: declare it lost, as [above](#replace-a-dead-disk).
 `Blocked`, and every disk that could hold them is lost for good, or `explain pg` says that no disk left can say
 what the PG keeps. Rarely, a chunk stays unfound with every disk up: the only copy of a write that no application was
 told had been saved is damaged, and the PG can't tell whether one read it. Then no disk is left to wait for either.
-If the chunk is unfound again after that, see [below](#a-chunk-stays-unfound-after-each-give-up).
+If the chunk is unfound again after that, see [below](#a-chunk-is-unfound-again-after-a-give-up).
 
 A give-up can lose data: each chunk goes back to the newest version a disk left holds,
 so the writes after it are gone, and a chunk no disk holds reads as zeros. Restore the files they
@@ -202,19 +202,14 @@ to take them as they are.
 - The PG's disks may hold different copies, and only one is kept. To keep another member's, make that disk the
   primary first with [`pg edit`](../reference/cli.md#pg-give-up-pg-edit-pg-pin-pg-unpin).
 
-### A chunk stays unfound after each give-up
+### A chunk is unfound again after a give-up
 
-**When:** `explain pg` lists the same chunk as unfound again after you gave it up twice, with every other disk up or declared
-lost. The one copy left is damaged, and a give-up does not see that: it keeps the copy, and nothing can be read from it
-([known problem](https://github.com/nvcnvn/rock-solid/issues/608)). The chunk's data is gone. Its reads and writes fail; the
-other chunks are not affected, so you can also leave it.
+**When:** `explain pg` lists a chunk as unfound again after you gave it up. Nothing was lost in between: each give-up takes one step, and
+the chunk's reads fail rather than return data that may be wrong.
 
-No command drops a single copy yet. What ends it is to give up the disk that holds the copy, after everything else has left it:
+- **The copy left may miss a write.** Its disk found a record of its log lost (`disk_lost_record`). The next give-up takes the copy as it
+  is, and its reads show no error then, so check the file, or restore it.
+- **The copy left is damaged,** and no other disk has the bad blocks. The next give-up lets that copy go: the chunk goes back to an older
+  version another disk holds, or reads as zeros, and takes writes again. Restore the file it belongs to.
 
-1. [Drain the disk](#drain-and-remove-a-disk), and wait until only the PGs with such a chunk still need it. `disk lost` gives up
-   whatever is left on the disk, so don't go on while `explain pg` lists any other unfound or missing copies for those PGs.
-2. Stop the node's use of the drive, and run `rock-solid disk lost` for it, as in [Replace a dead disk](#replace-a-dead-disk).
-3. Run `pg give-up` once more. No disk holds the chunk now, so it reads as zeros and takes writes again. Restore the file it
-   belongs to.
-
-The drive, if it is sound, can join again [as a new disk](#add-a-disk).
+Run `pg give-up` again, up to three times in all where a copy is both. A chunk that is unfound after that waits for a disk that `explain pg` names.

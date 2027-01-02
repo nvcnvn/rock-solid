@@ -32,6 +32,9 @@ const MaxUnrepaired = 4096
 // errNoCopy ends a base fetch every other member was asked for and none could give.
 var errNoCopy = errors.New("chunkstore: no member holds a good copy of the block")
 
+// errOlderCopy ends one that members answered only with an older version of the block, which may be a write they did not map yet.
+var errOlderCopy = errors.New("chunkstore: the members hold an older version of the block")
+
 // BaseFetch asks the caller for block Block of a chunk at version Version from another member, for SupplyBase: the store's copy at LBA failed its checksum or its read, and request ID waits for it, 0 for none. Sum is the checksum the copy's record header gives, when Summed; Map is the frozen map's version the copy was read from, 0 for the live map.
 type BaseFetch struct {
 	ID      uint64
@@ -48,11 +51,13 @@ type BaseFetch struct {
 // repairs is read repair's state: the bad blocks of the fetch being verified, with the checksum
 // their record header gives when it is sound, the copies sent to the log, and the blocks lost here.
 type repairs struct {
-	bad   []badBlock
-	sent  []disklog.Ticket
-	lost  []UnrepairedBlock
-	done  []repaired
-	stats RepairStats
+	bad  []badBlock
+	sent []disklog.Ticket
+	lost []UnrepairedBlock
+	// behind is the blocks whose last fetch ended with errOlderCopy.
+	behind []UnrepairedBlock
+	done   []repaired
+	stats  RepairStats
 }
 
 // repaired is a repair's copy made durable, for the replica's Repaired trace record: the version of
@@ -75,6 +80,7 @@ type baseFetch struct {
 	rid      core.RequestID
 	asked    core.NodeID
 	unsure   bool
+	older    bool
 }
 
 // entry is table t's entry of f's PG. A new interval since f's last ask may order the members
@@ -93,14 +99,19 @@ func (f *baseFetch) answered(ctx *core.Context, rp *Response, buf core.IOBuf) bo
 	if rp.Status == StatusOK && f.accepts(ctx, rp.Version, buf) {
 		return true
 	}
-	f.unsure = f.unsure || rp.Status != StatusUnfound && (rp.Status != StatusOK || !f.Summed || rp.Version != f.Version)
+	older := rp.Status == StatusOK && f.Summed && rp.Version < f.Version
+	f.older = f.older || older
+	f.unsure = f.unsure || !older && rp.Status != StatusUnfound && (rp.Status != StatusOK || !f.Summed || rp.Version != f.Version)
 	return false
 }
 
 // failure is the error f ends with once no member is left to ask, gone when its PG left the table.
 func (f *baseFetch) failure(gone bool) error {
-	if f.unsure || gone {
+	switch {
+	case f.unsure || gone:
 		return disklog.ErrBadChecksum
+	case f.older:
+		return errOlderCopy
 	}
 	return errNoCopy
 }
@@ -126,22 +137,37 @@ func (s *Store) Unrepaired() []UnrepairedBlock {
 	if s.unavailable() != nil {
 		return s.rep.lost
 	}
-	s.rep.lost = slices.DeleteFunc(s.rep.lost, func(u UnrepairedBlock) bool {
-		e, _ := s.ix.lookup(u.Pool, u.Chunk, u.Map, u.Block)
-		return e.Version != u.Version || e.BlockLBA(u.Block) != u.LBA
-	})
+	s.rep.lost = s.stillMapped(s.rep.lost)
 	return s.rep.lost
 }
 
-// noteLost lists f's block as unrepaired, or no longer.
-func (r *repairs) noteLost(f BaseFetch, lost bool) {
+// stillMapped is us but for the blocks the map each was found in stores elsewhere or at another version by now.
+func (s *Store) stillMapped(us []UnrepairedBlock) []UnrepairedBlock {
+	return slices.DeleteFunc(us, func(u UnrepairedBlock) bool {
+		e, _ := s.ix.lookup(u.Pool, u.Chunk, u.Map, u.Block)
+		return e.Version != u.Version || e.BlockLBA(u.Block) != u.LBA
+	})
+}
+
+// unrepaired reports whether the live map of chunk c holds a block found bad that each other member was asked for and none could give, a
+// member that holds an older version of it too, whose write in flight, if it has one, peering counts as a copy of its own.
+func (s *Store) unrepaired(pool core.PoolID, c core.ChunkID) bool {
+	s.rep.behind = s.stillMapped(s.rep.behind)
+	return slices.ContainsFunc(slices.Concat(s.Unrepaired(), s.rep.behind), func(u UnrepairedBlock) bool {
+		return u.Pool == pool && u.Chunk == c && u.Map == 0
+	})
+}
+
+// noteLost lists f's block in us as one no fetch got a good copy of, or no longer.
+func noteLost(us []UnrepairedBlock, f BaseFetch, lost bool) []UnrepairedBlock {
 	u := UnrepairedBlock{Pool: f.Pool, Chunk: f.Chunk, Block: f.Block, Version: f.Version, Map: f.Map, LBA: f.LBA}
-	switch i := slices.Index(r.lost, u); {
-	case lost && i < 0 && len(r.lost) < MaxUnrepaired:
-		r.lost = append(r.lost, u)
+	switch i := slices.Index(us, u); {
+	case lost && i < 0 && len(us) < MaxUnrepaired:
+		return append(us, u)
 	case !lost && i >= 0:
-		r.lost = slices.Delete(r.lost, i, i+1)
+		return slices.Delete(us, i, i+1)
 	}
+	return us
 }
 
 // verify checks fetch fi's data against the checksums its record header gives, and lists in
@@ -281,8 +307,9 @@ func (s *Store) SupplyBase(ctx *core.Context, f BaseFetch, buf core.IOBuf, err e
 		break
 	}
 	if good || errors.Is(err, errNoCopy) {
-		s.rep.noteLost(f, !good)
+		s.rep.lost = noteLost(s.rep.lost, f, !good)
 	}
+	s.rep.behind = noteLost(s.rep.behind, f, errors.Is(err, errOlderCopy))
 	if good {
 		s.rewrite(ctx, f, buf)
 		return
