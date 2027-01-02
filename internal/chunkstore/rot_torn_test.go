@@ -57,7 +57,7 @@ func (rr *rotRun) tearUnsent() {
 			c.s.Node(uint32(p)).Disk(0).StickyBad(at, at, sim.DamageRead)
 			c.tape.Record(ch.Hash(), 0, p, "disk %d's record of %v at %s, which no member holds, tears at LBA %d", c.ids[p], ch, ver(w), at)
 			c.noteRot(p, ch, uint64(it.entry.First), w)
-			rr.regions = append(rr.regions, rotRegion{p, at, at, sim.DamageRead, ch, w, rr.recordOf(p, it.lba), c.ids[p]})
+			rr.noteRegion(p, at, at, sim.DamageRead, ch, Extent{Version: w, Header: it.lba})
 			rr.torn, rr.tearing, c.drop = true, false, nil
 			c.s.CrashRandom(uint32(p))
 			c.s.CrashFor(uint32(o), core.Tick(1+rr.tears.Below(5))*sim.Heartbeat)

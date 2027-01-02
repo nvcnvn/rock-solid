@@ -449,7 +449,7 @@ func (r *Recovery) blobDoubt(d *DecodedRecord, err error) []byte {
 
 func appendDoubt(dst, es []Entry) []Entry {
 	for _, e := range es {
-		if e.Kind == EntryWrite || e.Kind == EntryPunch || e.Kind == EntrySlot {
+		if e.Kind == EntryWrite || e.Kind == EntryPunch || e.Kind == EntrySlot || e.Kind == EntryWriter {
 			dst = append(dst, e)
 		}
 	}

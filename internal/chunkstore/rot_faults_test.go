@@ -93,6 +93,8 @@ type rotRegion struct {
 	with []ChunkVersion
 	// disk is the node's disk ID then, which stays the region's after the disk is formatted again.
 	disk uint32
+	// writers is the chunk versions whose writer entry the record held, where the region is its header.
+	writers []ChunkVersion
 }
 
 // scrubPeriod is the scrub_period the run's stores take: none without rot.
@@ -528,17 +530,30 @@ func (rr *rotRun) notePass(rep *Replica) {
 	rr.peers[l.interval] = v
 }
 
+// noteRegion records the region of LBAs first to last the run made bad on node n, over the record of e, an extent of ch there.
+func (rr *rotRun) noteRegion(n int, first, last core.LBA, effect sim.FaultEffect, ch core.ChunkID, e Extent) {
+	g := rotRegion{n, first, last, effect, ch, e.Version, rr.recordOf(n, e.Header), rr.r.c.ids[n], nil}
+	if h, ok := headerOn(rr.r.c.s.Node(uint32(n)).Disk(0), rr.r.c.reps[n].Store(), first); ok && first == e.Header {
+		for _, w := range h.Entries {
+			if w.Kind == disklog.EntryWriter {
+				g.writers = append(g.writers, ChunkVersion{w.Chunk, w.Version})
+			}
+		}
+	}
+	rr.regions = append(rr.regions, g)
+}
+
 // rotAt makes block b of ch on node n bad with effect, as inject does, and records the region.
 func (rr *rotRun) rotAt(n int, ch core.ChunkID, b uint16, effect sim.FaultEffect) {
 	e, _ := rr.r.c.reps[n].Store().Index().Lookup(testPool, ch, b)
 	lba := rr.r.c.rotAt(n, ch, b, effect)
-	rr.regions = append(rr.regions, rotRegion{n, lba, lba, effect, ch, e.Version, rr.recordOf(n, e.Header), rr.r.c.ids[n]})
+	rr.noteRegion(n, lba, lba, effect, ch, e)
 }
 
 // lostOnEveryCopy reports whether the peering reached every member up in version v's interval, each answering with v
 // in doubt and not whole: the one loss of an acknowledged version the design accepts (LostOnEveryCopy in
-// models/epoch, "No acknowledged write is lost" in docs/design/epochs.md).
-func (p peerView) lostOnEveryCopy(ch core.ChunkID, v uint64) bool {
+// models/epoch, "No acknowledged write is lost" in docs/design/epochs.md). A disk that could not name v (unnamed) need not hold it in doubt.
+func (p peerView) lostOnEveryCopy(ch core.ChunkID, v uint64, unnamed func(r *peerReply) bool) bool {
 	up := 0
 	for _, m := range membersIn(&p.e, intervalOf(v)) {
 		if m.Mark != MarkUp {
@@ -550,11 +565,25 @@ func (p peerView) lostOnEveryCopy(ch core.ChunkID, v uint64) bool {
 			return false
 		}
 		k := slices.IndexFunc(p.replies[j].chunks, func(c ChunkPeer) bool { return c.Chunk == ch })
-		if k < 0 || p.replies[j].chunks[k].Doubt < v || p.replies[j].chunks[k].Whole >= v {
+		if k >= 0 && p.replies[j].chunks[k].Whole >= v || (k < 0 || p.replies[j].chunks[k].Doubt < v) && !unnamed(&p.replies[j]) {
 			return false
 		}
 	}
 	return up > 0
+}
+
+// unnamed reports whether the disk that gave reply r lost the header of the record holding v's writer to the run's rot, behind a record it
+// holds in doubt for the run's rot, so that nothing on it names v ("A dropped record whose own header rotted" in docs/design/disk-recovery.md).
+func (rr *rotRun) unnamed(r *peerReply, ch core.ChunkID, v uint64) bool {
+	at := rr.ordered[ChunkVersion{ch, v}]
+	return slices.ContainsFunc(rr.regions, func(g rotRegion) bool {
+		return g.disk == r.disk && slices.Contains(g.writers, ChunkVersion{ch, v})
+	}) && slices.ContainsFunc(rr.regions, func(g rotRegion) bool {
+		u, known := rr.ordered[ChunkVersion{g.chunk, g.version}]
+		return g.disk == r.disk && g.writers == nil && known && u < at && slices.ContainsFunc(r.chunks, func(c ChunkPeer) bool {
+			return c.Chunk == g.chunk && c.Whole < g.version && g.version <= c.Doubt
+		})
+	})
 }
 
 // rotted reports whether the peering of interval k found version v of ch lost on every copy and the run made a block
@@ -568,7 +597,7 @@ func (rr *rotRun) rotted(ch core.ChunkID, v uint64, k uint32) bool {
 	}
 	p, ok := rr.peers[k]
 	at, ordered := rr.ordered[ChunkVersion{ch, v}]
-	if !ok || !ordered || !p.lostOnEveryCopy(ch, v) {
+	if !ok || !ordered || !p.lostOnEveryCopy(ch, v, func(r *peerReply) bool { return rr.unnamed(r, ch, v) }) {
 		return false
 	}
 	for _, m := range membersIn(&p.e, intervalOf(v)) {
@@ -640,7 +669,7 @@ func TestTheExcuseOfAVersionLostOnEveryCopyFollowsTheSpec(t *testing.T) {
 		{"an up member holding it whole", []peerReply{reply(1, false, below, v), reply(2, false, v, v)}, false},
 		{"an up member not naming the chunk", []peerReply{reply(1, false, below, v), {disk: 2}}, false},
 	} {
-		if got := (peerView{e: e, replies: tc.replies}).lostOnEveryCopy(ch, v); got != tc.excused {
+		if got := (peerView{e: e, replies: tc.replies}).lostOnEveryCopy(ch, v, func(*peerReply) bool { return false }); got != tc.excused {
 			t.Errorf("%s: excused %v, want %v", tc.name, got, tc.excused)
 		}
 	}
@@ -684,6 +713,44 @@ func TestTheExcuseOfAVersionLostOnEveryCopyNeedsRotOnADroppedRecord(t *testing.T
 			regions: []rotRegion{on(0, ch, v), tc.region},
 			peers:   map[uint32]peerView{3: {e: e, replies: []peerReply{reply(1, 0, 0), reply(2, tc.whole, tc.doubt)}}},
 			ordered: ordered}
+		if got := rr.rotted(ch, v, 3); got != tc.excused {
+			t.Errorf("%s: excused %v, want %v", tc.name, got, tc.excused)
+		}
+	}
+}
+
+// A disk that says nothing of v is excused only where the run rotted the header of the record that holds v's writer, and an earlier record on the
+// same disk, which it holds in doubt: a record before it that names v's writer, or a log that ends whole in front of it, tells the disk of v or
+// that it lost one.
+func TestTheExcuseOfAWriteADiskCannotNameNeedsItsWritersHeaderGone(t *testing.T) {
+	ch, other := chunkIn(pg0, 1, 0), chunkIn(pg0, 1, 1)
+	below, earlier, v := uint64(2)<<32|1, uint64(2)<<32|2, uint64(2)<<32|3
+	e := PGEntry{Interval: 3, Members: []Member{{Disk: 1}, {Disk: 2}, {Disk: 3}},
+		Past: []PastInterval{{Interval: 2, MinLive: 2, Members: []Member{{Disk: 1}, {Disk: 2}, {Disk: 3, Mark: MarkDown}}}}}
+	gone := rotRegion{node: 1, disk: 2, chunk: ch, version: v, writers: []ChunkVersion{{ch, v}}}
+	elsewhere, unnamed := gone, gone
+	elsewhere.disk, unnamed.writers = 1, []ChunkVersion{{other, v}}
+	dropped := rotRegion{node: 1, disk: 2, chunk: other, version: earlier}
+	for _, tc := range []struct {
+		name    string
+		whole   uint64 // disk 2's reply for ch
+		doubt   uint64 // and for other
+		regions []rotRegion
+		excused bool
+	}{
+		{"header gone behind a dropped record", below, earlier, []rotRegion{gone, dropped}, true},
+		{"no dropped record in front", below, earlier, []rotRegion{gone}, false},
+		{"the record in front not in doubt", below, 0, []rotRegion{gone, dropped}, false},
+		{"v's writer in another record", below, earlier, []rotRegion{unnamed, dropped}, false},
+		{"header gone on the other disk", below, earlier, []rotRegion{elsewhere, dropped}, false},
+		{"v whole on the disk", v, earlier, []rotRegion{gone, dropped}, false},
+	} {
+		rr := &rotRun{r: &primaryRun{c: &rcluster{ids: []uint32{1, 2, 3}}},
+			regions: append([]rotRegion{{disk: 1, chunk: ch, version: v}}, tc.regions...),
+			peers: map[uint32]peerView{3: {e: e, replies: []peerReply{
+				{disk: 1, chunks: []ChunkPeer{{Chunk: ch, Whole: below, Doubt: v}}},
+				{disk: 2, chunks: []ChunkPeer{{Chunk: ch, Whole: tc.whole}, {Chunk: other, Whole: below, Doubt: tc.doubt}}}}}},
+			ordered: map[ChunkVersion]core.Tick{{ch, v}: 100, {other, earlier}: 90}}
 		if got := rr.rotted(ch, v, 3); got != tc.excused {
 			t.Errorf("%s: excused %v, want %v", tc.name, got, tc.excused)
 		}

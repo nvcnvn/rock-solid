@@ -51,7 +51,7 @@ func overtakenRun(t *testing.T, recorded bool, copies int, plant replicaPlants) 
 func TestAWriteLostOnEveryCopyIsLostThoughItsPeeringIsOvertaken(t *testing.T) {
 	for _, recorded := range []bool{true, false} {
 		r, idX, idY, x, y, k := overtakenRun(t, recorded, 2, replicaPlants{})
-		if last := r.decidedIn(intervalOf(y)); r.rot.peers[last].lostOnEveryCopy(r.chunks[0], y) {
+		if last := r.decidedIn(intervalOf(y)); r.rot.peers[last].lostOnEveryCopy(r.chunks[0], y, func(*peerReply) bool { return false }) {
 			t.Fatalf("interval %d after the overtaken %d still hears Y in doubt on both", last, k)
 		}
 		if !r.ackedKept(idX, x) || r.ackedKept(idY, y) {

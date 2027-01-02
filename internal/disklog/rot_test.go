@@ -97,6 +97,43 @@ func TestReplayEndsTheLogAtABadBlockNoHeaderNamesDurable(t *testing.T) {
 	}
 }
 
+// Two rounds are in flight at once. The next to last record has a bad chunk block and names the write the last one holds, whose header rotted.
+// Recovery drops both, and the writes either may have held are in doubt at every start: the last one's through the entry that names its writer.
+func TestADroppedRecordPutsTheWriteItOnlyNamesInDoubt(t *testing.T) {
+	cfg := testConfig(0)
+	cfg.CommitDepth = 2
+	h := formatted(t, 1024*core.BlockSize, cfg)
+	next := testChunk
+	next.Index = 8
+	h.submit(disklog.Hot, h.chunkWrite(5, 0, 1, 5))
+	h.submit(disklog.Hot, h.chunkWrite(6, 0, 1, 6))
+	h.submit(disklog.Hot, h.chunkWrite(7, 0, 1, 7))
+	h.submit(disklog.Hot, disklog.Item{Entry: disklog.WriterEntry(1, next, 8, 8, 7, 3, 41, 40)})
+	h.round()
+	h.submit(disklog.Hot, h.chunkWrite(8, 0, 1, 8))
+	h.run()
+	evs := h.eventsOf(disklog.Durable)
+	names, holds := evs[len(evs)-2], evs[len(evs)-1]
+	if at := h.record(holds).Record.Durable; len(names.Entries) != 2 || at != names.LSN-1 {
+		t.Fatalf("record %d holds %+v and the next names %d durable, want the write of version 7 and the writer of version 8, both in flight together", names.LSN, names.Entries, at)
+	}
+	data := names.LBA + core.LBA(names.HeaderBlocks)
+	h.disk.StickyBad(data, data, sim.DamageRead)
+	rotHeader(h, holds.LBA)
+	h.crashLanding()
+	for start := range 2 {
+		res := h.recover(disklog.ModeOpen)
+		if res.err != nil || start == 0 && res.durable != names.LSN-1 {
+			t.Fatalf("start %d: %v, durable LSN %d, want %d", start, res.err, res.durable, names.LSN-1)
+		}
+		for v := uint64(7); v <= 8; v++ {
+			if !slices.ContainsFunc(res.doubted, func(e disklog.Entry) bool { return e.Version == v }) {
+				t.Errorf("start %d: version %d is not in doubt: %+v", start, v, res.doubted)
+			}
+		}
+	}
+}
+
 // A bad record header with durable records after it loses a record no read can find again: replay
 // passes it, every record after it replays, and the disk reports the lost record.
 func TestReplayPassesABadHeaderBeforeDurableRecords(t *testing.T) {

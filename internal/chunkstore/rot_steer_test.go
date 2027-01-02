@@ -76,7 +76,7 @@ func (rr *rotRun) inject() {
 	c.s.Node(uint32(n)).Disk(0).StickyBad(first, last, effect)
 	c.tape.Record(ch.Hash(), 0, n, "disk %d's block %d of %v at %s goes bad, LBAs %d to %d (header %v): %v", c.ids[n], b, ch, ver(e.Version), first, last, header, effect)
 	c.noteRot(n, ch, b, e.Version)
-	rr.regions = append(rr.regions, rotRegion{n, first, last, effect, ch, e.Version, rr.recordOf(n, e.Header), c.ids[n]})
+	rr.noteRegion(n, first, last, effect, ch, e)
 	rotted, serving := []int{n}, rr.serving()
 	if rr.rng.Chance(1, 8) || !rr.slots && len(serving) < len(rr.r.members()) && rr.rng.Chance(1, 2) {
 		spared := -1
@@ -89,7 +89,7 @@ func (rr *rotRun) inject() {
 				c.s.Node(uint32(o)).Disk(0).StickyBad(at, at, effect)
 				c.tape.Record(ch.Hash(), 0, o, "disk %d's block %d of %v at %s goes bad too, LBA %d: %v", c.ids[o], b, ch, ver(e.Version), at, effect)
 				c.noteRot(o, ch, b, e.Version)
-				rr.regions = append(rr.regions, rotRegion{o, at, at, effect, ch, e.Version, rr.recordOf(o, e.Header), c.ids[o]})
+				rr.noteRegion(o, at, at, effect, ch, e)
 				rotted = append(rotted, o)
 			}
 		}
@@ -163,7 +163,7 @@ func (rr *rotRun) restartAnswered() {
 		disklogtest.RotHeader(c.s.Node(uint32(n)).Disk(0), x.Header, 24, 0x10)
 		c.tape.Record(ch.Hash(), 0, n, "disk %d's header of %v at %s goes bad after it answered interval %d's peering, LBA %d", disk, ch, ver(x.Version), e.Interval, x.Header)
 		c.noteRot(n, ch, uint64(x.First), x.Version)
-		rr.regions = append(rr.regions, rotRegion{n, x.Header, x.Header, sim.DamageRead, ch, x.Version, rr.recordOf(n, x.Header), disk})
+		rr.noteRegion(n, x.Header, x.Header, sim.DamageRead, ch, x)
 		c.s.CrashRandom(uint32(n))
 		rr.deaf = now + core.Tick(rr.rng.Below(4_000_000))
 		if rr.quiet {
@@ -283,7 +283,7 @@ func (rr *rotRun) tail() {
 		c.s.Node(uint32(n)).Disk(0).StickyBad(at, at, effect)
 		c.tape.Record(ch.Hash(), 0, n, "disk %d's block %d of %v at %s goes bad after the writes, LBA %d (header %v): %v", c.ids[n], e.First, ch, ver(x.Version), at, header, effect)
 		c.noteRot(n, ch, uint64(e.First), x.Version)
-		rr.regions = append(rr.regions, rotRegion{n, at, at, effect, ch, x.Version, rr.recordOf(n, x.Header), c.ids[n]})
+		rr.noteRegion(n, at, at, effect, ch, x)
 		rotted = append(rotted, n)
 	}
 	if len(rotted) > 0 {
