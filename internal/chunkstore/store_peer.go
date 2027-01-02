@@ -475,7 +475,7 @@ func (s *Store) keepLost() {
 // chunk's versions of that interval without a gap, so those it holds are all when each has the number after the one before, starting
 // at the interval's first or after the one the index maps, and each write is there in full (unbrokenWrite). Entries of versions the
 // index replay started from maps whole count for nothing, as replay leaves them out (unindexed). The newest write of a chunk with no
-// entry after a lost record may lack its end, as the disk reports that one not whole in any case.
+// entry after a lost record may lack its end, as the disk reports that one not whole in any case, but not every block, as then it does not.
 func (s *Store) unbroken(pool core.PoolID, c core.ChunkID, at []int32, after bool) bool {
 	const finest = 1 << 31
 	pg := core.PGIndexOf(c.Hash(), finest)
@@ -499,7 +499,7 @@ func (s *Store) unbroken(pool core.PoolID, c core.ChunkID, at []int32, after boo
 			continue
 		}
 		ok, ended := s.unbrokenWrite(w, after)
-		if v != last+1 || !ok || !ended && (after || len(at) > 0) {
+		if v != last+1 || !ok || !ended && (after || len(at) > 0 || len(w) == 1) {
 			return false
 		}
 		last = v

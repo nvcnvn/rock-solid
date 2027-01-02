@@ -129,7 +129,7 @@ func (r *Replica) notePoolDrops(old *Table, p *PoolTable) {
 				}
 			}
 			for _, c := range cs {
-				if !slices.ContainsFunc(r.drops, func(d giveUpDrop) bool { return d.pg.Pool == p.ID && d.chunk == c && d.interval >= g.Interval }) {
+				if !slices.ContainsFunc(r.drops, func(d giveUpDrop) bool { return d.pg == pg && d.chunk == c && d.interval >= g.Interval }) {
 					r.drops = append(r.drops, giveUpDrop{pg: pg, chunk: c, interval: g.Interval})
 				}
 			}
