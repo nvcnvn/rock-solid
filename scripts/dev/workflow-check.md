@@ -17,7 +17,9 @@ is fine). `S` below is that folder, `scripts/dev/env.sh` prints it as `state=`. 
    `health.py`. Does each know every machine, and is what it says true now? Is a brief, a README or a memory file wrong about them?
 4. **What came again.** `waits.py` lists the watchdog's findings that came more than twice: each needs its cause fixed, or its case corrected
    when it was wrong. Look in `S/findings.tsv` for what a tool said that was not so.
-5. **What nobody uses.** A script, option, rule or case with no use since the last check (`git log`, the transcripts, `S/runs/`) is one to drop.
+5. **What the sessions do by hand, and what nobody uses.** Every two weeks run `scripts/dev/steps.py 14`, keep its output as `S/steps/MMDD.txt` and hold
+   it against the last one: a tool whose row stands under the step it should replace has to grow as that step shrinks; a step that grew is a
+   tool to write or to make known. A script, option, rule or case with no use since the last check (`git log`, the transcripts, `S/runs/`) is one to drop.
 6. **The last check.** For each finding of the last report: was it acted on, and did its number move?
 
 Write `S/workflow-check-MMDD.md`, a page at most: first the numbers with the last check's, then **at most 5 findings**, the costliest first. Each

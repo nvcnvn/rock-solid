@@ -24,6 +24,7 @@ your own worktree, whose committed HEAD they check.
 | `next.py` | what to start next: room at GitHub and until when, what is owed (reports to read, reviews, reviewed lanes in no stack, rounds, pregates, gates) with its cost, its command and why it has to wait, what was put off; the watchdog says it when runners stand idle. `next.py later WHEN TEXT` puts something off, `next.py done N` closes it |
 | `gatecause.py` | why a gate's run failed, in a line: the first job with a failed step (fail-fast makes it read `cancelled`), its FAIL line and the replay, or who cancelled the run; in the watchdog's finding and the lander's log, and by hand with a run's id |
 | `opscheck.py`, `waits.py`, `workflow-check.md` | the tools checked by themselves: cases of the watchdog; the numbers of a check; the brief of the session that makes one every 3 days |
+| `steps.py` | what the sessions spent their calls on, by kind, and the steps done by hand that one of these tools would do |
 | `machines` (`machines.py`) | the list of machines, which every tool reads |
 | `rs-ci.sh`, `rs-test.sh` (`*.yaml`) | the Mac's two Lima VMs; `../mac-runners.sh` offers the first one's GitHub runners to gates |
 | `loops.sh`, `preempt-loop.sh` (`preempt.py`, `poll.py`), `night-dispatch.sh` | the Mac's LaunchAgents: keep the long-running ones alive, ask GitHub how the runs stand for every other script (`poll.py`), cancel lesser runs while a gate waits (never a daily suite's scheduled run), run the watchdog |
