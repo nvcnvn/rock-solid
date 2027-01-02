@@ -63,7 +63,7 @@ func lastReal(from, to core.Tick, ok func(core.Tick) bool) core.Tick {
 	return from
 }
 
-// Each side counts the lease on both clocks, the holder ending it lease_drift and core.ResumeThreshold early on the faster and the grantor keeping it until the slower shows the whole lease, so a slew or a bad calibration only shortens the holder's lease or lengthens the grantor's wait.
+// Each side counts the lease on both clocks, the holder ending it lease_drift and HiddenSuspend early on the faster and the grantor keeping it until the slower shows the whole lease, so a slew or a bad calibration only shortens the holder's lease or lengthens the grantor's wait.
 func TestLeaseTime(t *testing.T) {
 	const slew, chrony, osc = 226_000_000, 83_333_333, 100_000
 	for _, tc := range []struct {
@@ -71,16 +71,16 @@ func TestLeaseTime(t *testing.T) {
 		hBoot, hRaw, gBoot, gRaw int64
 		holderEnd, grantorEnd    core.Tick
 	}{
-		{"exact", 0, 0, 0, 0, 2_960_000, 4_000_500},
-		{"holder boot fast", slew, 0, 0, 0, 2_414_000, 4_000_500},
-		{"holder boot slow", -slew, 0, 0, 0, 2_960_000, 4_000_500},
-		{"grantor boot fast", 0, 0, slew, 0, 2_960_000, 4_000_500},
-		{"grantor boot slow", 0, 0, -slew, 0, 2_960_000, 5_168_000},
-		{"opposite slews", -slew, 0, slew, 0, 2_960_000, 4_000_500},
-		{"chrony", -chrony, 0, chrony, 0, 2_960_000, 4_000_500},
-		{"raw 1% apart, margin widened to 2.52%", 0, -10_000_000, 0, 10_000_000, 2_899_000, 4_000_500},
-		{"oscillators", -osc, -osc, osc, osc, 2_960_000, 4_000_000},
-		{"no daemon, raw 1% apart, full window", -10_000_000, -10_000_000, 10_000_000, 10_000_000, 2_928_000, 3_961_000},
+		{"exact", 0, 0, 0, 0, 2_910_000, 4_000_500},
+		{"holder boot fast", slew, 0, 0, 0, 2_373_500, 4_000_500},
+		{"holder boot slow", -slew, 0, 0, 0, 2_910_000, 4_000_500},
+		{"grantor boot fast", 0, 0, slew, 0, 2_910_000, 4_000_500},
+		{"grantor boot slow", 0, 0, -slew, 0, 2_910_000, 5_168_000},
+		{"opposite slews", -slew, 0, slew, 0, 2_910_000, 4_000_500},
+		{"chrony", -chrony, 0, chrony, 0, 2_910_000, 4_000_500},
+		{"raw 1% apart, margin widened to 2.52%", 0, -10_000_000, 0, 10_000_000, 2_849_000, 4_000_500},
+		{"oscillators", -osc, -osc, osc, osc, 2_910_000, 4_000_000},
+		{"no daemon, raw 1% apart, full window", -10_000_000, -10_000_000, 10_000_000, 10_000_000, 2_877_500, 3_961_000},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			hc := clocks{boot: 5e9, raw: 7e9, bootRate: rate(tc.hBoot), rawRate: rate(tc.hRaw)}
@@ -736,11 +736,12 @@ func keptAcrossRunTrace(pl plants) error {
 	return nil
 }
 
-// hiddenSuspendTrace is a holder cut off from its grantor, whose clocks run 0.5% fast and so spend the margin's headroom, suspended 0.999 s with CLOCK_BOOTTIME gaining nothing and no Resumed, 1 s after its lease formed, the holder ending each lease resume early for such a suspend.
-func hiddenSuspendTrace(resume core.Tick) error {
+// hiddenSuspendTrace is a holder cut off from its grantor, its clocks fast ppb fast and the grantor's 0.5% faster still, which spends the margin's headroom, suspended 0.999 s with CLOCK_BOOTTIME gaining nothing and no Resumed, 1 s after its lease formed, the holder ending each lease resume early for such a suspend.
+func hiddenSuspendTrace(fast int64, resume core.Tick) error {
 	c := cfg
 	c.Resume = resume
-	hc, gc := clocks{bootRate: rate(0), rawRate: rate(0)}, clocks{boot: 10_000_000, raw: 10_000_000, bootRate: rate(5_000_000), rawRate: rate(5_000_000)}
+	gfast := rate(fast) * 1005 / 1000
+	hc, gc := clocks{bootRate: rate(fast), rawRate: rate(fast)}, clocks{boot: 10_000_000, raw: 10_000_000, bootRate: gfast, rawRate: gfast}
 	h, g := NewHolder(c), NewGrantor(c, 1, Time{})
 	round(h, g, hc, gc, 0, 10, 1)
 	round(h, g, hc, gc, c.RateGap+20, 10, 2)
@@ -755,13 +756,22 @@ func hiddenSuspendTrace(resume core.Tick) error {
 	return nil
 }
 
-// core.ResumeThreshold covers a suspend just under 1 s that delivers no Resumed, its grantor fast enough to spend the margin's headroom, and a margin 30 ms shorter does not.
+// HiddenSuspend covers a suspend just under 1 s that delivers no Resumed on every raw clock from exact to RawFastest, its grantor fast enough to spend the margin's headroom; 1 s of the holder's own clock covers it on an exact one alone, and 30 ms less on none.
 func TestTheResumeMarginCoversAHiddenSuspend(t *testing.T) {
-	if err := hiddenSuspendTrace(core.ResumeThreshold); err != nil {
-		t.Fatalf("core.ResumeThreshold: %v", err)
-	}
-	if err := hiddenSuspendTrace(core.ResumeThreshold - 30_000); err == nil || !strings.Contains(err.Error(), "no longer keeps") {
-		t.Fatalf("30 ms short: %v", err)
+	const fastest = RawFastest * 1000
+	for _, tc := range []struct {
+		fast   int64
+		resume core.Tick
+		kept   bool
+	}{
+		{0, HiddenSuspend, true}, {fastest, HiddenSuspend, true},
+		{0, core.ResumeThreshold, true}, {fastest, core.ResumeThreshold, false},
+		{0, core.ResumeThreshold - 30_000, false}, {fastest, HiddenSuspend - 30_000, false},
+	} {
+		err := hiddenSuspendTrace(tc.fast, tc.resume)
+		if tc.kept && err != nil || !tc.kept && (err == nil || !strings.Contains(err.Error(), "no longer keeps")) {
+			t.Errorf("clocks %d ppb fast, %d µs early: %v, want the lease within its grant %v", tc.fast, tc.resume, err, tc.kept)
+		}
 	}
 }
 

@@ -54,7 +54,7 @@ type timeout struct {
 // to a whole jiffy and trusts it through that jiffy, so up to two ticks past it, 20 ms at the
 // lowest HZ. The kernel counts it from when the requesting thread wakes after the reply, which
 // scheduling delay or a CFS quota can put up to 100 ms later; no constant here bounds that, the
-// 1 s core.ResumeThreshold the session's holder takes off the lease absorbs it. bootSlowest, in
+// lease.HiddenSuspend (1.05 s) the session's holder takes off the lease absorbs it. bootSlowest, in
 // thousandths, is the slowest CLOCK_BOOTTIME runs against CLOCK_MONOTONIC_RAW, which a time daemon
 // slews at most 22.6% slow: the lease's time left counts the raw clock's ticks as boot ticks when
 // that clock ends it first, and the kernel counts a timeout in jiffies, at CLOCK_BOOTTIME's slewed rate.

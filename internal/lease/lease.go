@@ -12,6 +12,12 @@ import (
 // PPM is one in parts per million, the unit of margins and rate bounds.
 const PPM = 1_000_000
 
+// RawFastest is the most a node's CLOCK_MONOTONIC_RAW may run faster than real time, in parts per million, for a lease to be safe across a suspend that delivers no Resumed: the worst calibration known, a 24 MHz crystal taken for 25 MHz, is 4.2% off.
+const RawFastest = 50_000
+
+// HiddenSuspend is the longest suspend that delivers no Resumed, core.ResumeThreshold of real time, as the fastest raw clock counts it.
+const HiddenSuspend = core.ResumeThreshold * (PPM + RawFastest) / PPM
+
 // Config is the lease settings.
 type Config struct {
 	// Lease is primary_lease, Heartbeat how often a grantor beats and a holder renews, RateGap how long after a window's first grant the holder asks again, and Window rate_window.
@@ -22,7 +28,7 @@ type Config struct {
 	// Drift is lease_drift and MaxMargin max_margin, in parts per million of the lease.
 	Drift     uint64
 	MaxMargin uint64
-	// Resume is how much sooner than its margin alone a holder ends each lease, for a suspend too short to deliver Resumed; a production holder takes core.ResumeThreshold, and only a test that draws no such suspend may leave it 0.
+	// Resume is how much sooner than its margin alone a holder ends each lease, for a suspend too short to deliver Resumed; a production holder takes HiddenSuspend, and only a test that draws no such suspend may leave it 0.
 	Resume core.Tick
 	// Plants plants bugs in a holder, which only its owners' tests ask for.
 	Plants Plants
@@ -37,8 +43,8 @@ type Plants struct {
 	CountFromReply, NoDrift, HalfStep, BootOnly bool
 }
 
-// DefaultConfig is a 4 s lease, a 1 s heartbeat, a 100 ms rate gap, a 10 s rate window, a lease_drift of 1%, a max_margin of 50% and core.ResumeThreshold for a suspend that delivers no Resumed.
-var DefaultConfig = Config{Lease: 4_000_000, Heartbeat: 1_000_000, RateGap: 100_000, Window: 10_000_000, Drift: 10_000, MaxMargin: 500_000, Resume: core.ResumeThreshold}
+// DefaultConfig is a 4 s lease, a 1 s heartbeat, a 100 ms rate gap, a 10 s rate window, a lease_drift of 1%, a max_margin of 50% and HiddenSuspend for a suspend that delivers no Resumed.
+var DefaultConfig = Config{Lease: 4_000_000, Heartbeat: 1_000_000, RateGap: 100_000, Window: 10_000_000, Drift: 10_000, MaxMargin: 500_000, Resume: HiddenSuspend}
 
 // Time is one reading of a node's two lease clocks: CLOCK_BOOTTIME and CLOCK_MONOTONIC_RAW.
 type Time struct {
@@ -211,6 +217,9 @@ func (h *Holder) OnGrant(g core.NodeID, gr Grant, t Time) (tripped bool) {
 		p.win = append(p.win[:0], p.win[drop:]...)
 		if b, ok := h.windowBound(p.win); ok {
 			p.bound = b
+			if h.cfg.Margin(b) >= h.cfg.MaxMargin {
+				h.cutWindow(p)
+			}
 		}
 	}
 	p.newestG = gr.Raw
@@ -282,6 +291,18 @@ func (h *Holder) windowBound(win []sample) (uint64, bool) {
 		return 0, false
 	}
 	return rateBound(sub(win[b].g, win[a].g), win[b].s-win[a].r), true
+}
+
+// cutWindow starts p's window at the grant that bounds the rate lowest against the newest: after the holder stood still, the first one it took since, where a pair across the stop would bound the rate too high for seconds. No grant it drops would ever bound the rate lower.
+func (h *Holder) cutWindow(p *held) {
+	last := len(p.win) - 1
+	from := 0
+	for i, x := range p.win[:last] {
+		if b := rateBound(sub(p.win[last].g, x.g), sub(p.win[last].s, x.r)); b < p.bound {
+			from, p.bound = i, b
+		}
+	}
+	p.win = append(p.win[:0], p.win[from:]...)
 }
 
 // rateBound is ⌈PPM × dg / dr⌉, at least 1, saturating far above any margin.

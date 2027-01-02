@@ -41,7 +41,7 @@ const Failover = 7500 * time.Millisecond
 
 // SlowRound is how long a control-plane voter's disk may take to make a round durable before a
 // failover past its budget names it: a takeover waits for three rounds in turn, and three of 100 ms
-// fit in the 0.4 s between Failover and the 7.9 s after which every client's writes pause.
+// fit in the 0.35 s between Failover and the 7.85 s after which every client's writes pause.
 const SlowRound = 100 * time.Millisecond
 
 // Input is what a status is computed from: the reads, the Kubernetes objects (nil while the API

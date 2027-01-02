@@ -8,9 +8,9 @@ import (
 )
 
 // ClientLease is a session's lease as its client holds it: session_lease, renewed every second,
-// rate_gap, rate_window, lease_drift, max_margin and core.ResumeThreshold.
+// rate_gap, rate_window, lease_drift, max_margin and lease.HiddenSuspend.
 var ClientLease = lease.Config{Lease: SessionLease, Heartbeat: 1_000_000, RateGap: 100_000, Window: 10_000_000,
-	Drift: lease.DefaultConfig.Drift, MaxMargin: lease.DefaultConfig.MaxMargin, Resume: core.ResumeThreshold}
+	Drift: lease.DefaultConfig.Drift, MaxMargin: lease.DefaultConfig.MaxMargin, Resume: lease.DefaultConfig.Resume}
 
 // SessionClient is a client daemon's side of its session: it starts the session, renews it with
 // the control-plane leader it is pointed at and counts the lease each leader's answers give, from

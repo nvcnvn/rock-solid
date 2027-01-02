@@ -150,6 +150,7 @@ epoch/neg-left-drop-in-memory	chunkstore.leftDropInMemory	TestALeftDropInMemoryR
 epoch/neg-left-over-marker	chunkstore.leftOverMarker	TestLeftOverMarkerRevivesTheDroppedWrite
 epoch/neg-left-drop-beside-persist	chunkstore.leftDropBesidePersist	TestLeftDropBesidePersistRevivesTheDroppedWrite
 epoch/neg-restart-same-interval	chunkstore.peerInOldInterval	TestPlantedPeeringBugsBreakTheirTraces
+epoch/neg-resume-margin-exact	lease.Resume	TestTheResumeMarginCoversAHiddenSuspend
 epoch/neg-step-half-drift	lease.halfStep	TestPlantedLeaseBugsBreakThePair
 epoch/neg-step-on-grants-only	lease.stepOnGrantsOnly	TestPlantedLeaseBugsBreakThePair
 epoch/neg-stay-keeps-interval	open	Spec conformance of the untraced protocols

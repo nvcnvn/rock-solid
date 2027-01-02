@@ -54,7 +54,7 @@ CONSTANTS
                 \* and a replay may hold a torn version in doubt (TornDoubts)
     Bugs
 
-\* Lease constants of docs/design/epochs.md "Lease time", in units of 10 ms and,
+\* Lease constants of docs/design/lease-time.md, in units of 10 ms and,
 \* as clock rates are, per mille; margins and rate bounds are in parts per
 \* million, as the code keeps them.
 Lease == 400          \* primary_lease, 4 s
@@ -65,7 +65,8 @@ RateWindow == 1000    \* rate_window, 10 s
 PPM == 1000000
 DriftPPM == Drift * 1000
 MaxMargin == 500000   \* max_margin, 50%
-ResumeMargin == HB * 1000 \* core.ResumeThreshold, 1 s, in clock readings
+RawFastest == 1050     \* the fastest raw clock a hidden suspend's margin allows for, per mille
+ResumeMargin == HB * RawFastest \* core.ResumeThreshold, 1 s, as that clock counts it, in clock readings
 L1000 == Lease * 1000 \* a lease in clock readings (rate per mille times units)
 
 Bug(b) == b \in Bugs
@@ -268,7 +269,8 @@ Until(need, rt) == IF need <= 0 THEN now ELSE IF rt = 0 THEN Infinity ELSE now +
 \* and less the longest suspend that may end with no Resumed.
 HolderEnd(h, g) ==
     LET x == hl[h][g]
-        left == (Lease * (PPM - x.am)) \div 1000 - IF Bug("NoResumeMargin") THEN 0 ELSE ResumeMargin
+        left == (Lease * (PPM - x.am)) \div 1000 - IF Bug("NoResumeMargin") THEN 0
+                                                       ELSE IF Bug("ResumeMarginExact") THEN HB * 1000 ELSE ResumeMargin
         tr == Until(left - (raw[h] - x.as), RateRaw(h))
         tb == Until(left - (boot[h] - x.asB), RateBoot(h))
     IN IF Bug("HolderSlowerClock") THEN Max({tr, tb}) ELSE Min({tr, tb})
@@ -3095,10 +3097,14 @@ Isolate(n) ==
 Taint(n) ==[h \in Node |-> [g \in Node |-> dirty[h][g] \/ h = n \/ g = n]]
 
 \* A suspend stops the raw clock while CLOCK_BOOTTIME gains the sleep.
+\* One suspend a run with "hide" and "cut": the margin covers one hidden
+\* suspend in a lease of a holder cut off from its grantor, not two
+\* (docs/design/lease-time.md).
 Suspend(n) ==
     /\ Clocks
     /\ Running(n)
     /\ Fault("susp")
+    /\ {"hide", "cut"} \subseteq plan.f => \A m \in Node : suspAt[m] = 0
     /\ frz' = [frz EXCEPT ![n] = "susp"]
     /\ suspAt' = [suspAt EXCEPT ![n] = boot[n]]
     /\ dirty' = Taint(n)
@@ -5090,6 +5096,10 @@ OwnRestartPlans == WithFlags({[Plan(<<>>, Partial2, {"ownfail", "restart"}) EXCE
 \* "fast" runs node 3 4% fast and the rest exact, one with "exact" every clock
 \* exact (PlanRates).
 LeaseRates == [n \in Nodes4 |-> IF n = 3 THEN {960, 1040} ELSE {1000}]
+\* A holder whose raw clock runs as fast as the resume margin allows, and a
+\* grantor faster still by half of lease_drift.
+FastHolderRates == [n \in Nodes4 |-> CASE n = 2 -> {RawFastest} [] n = 3 -> {RawFastest + 5} [] OTHER -> {1000}]
+NoSlews == [n \in Nodes4 |-> {0}]
 LeaseSlews == [n \in Nodes4 |-> CASE n = 2 -> {0, -226} [] n = 3 -> {0, 226} [] OTHER -> {0}]
 
 \* Leases form and hold with no change of membership.
@@ -5107,6 +5117,9 @@ HandoverSuspend == Plan(<<Mark(2, "maint")>>, OneWhole, {"stale2", "susp", "paus
 HandoverHide == Plan(<<Mark(2, "maint")>>, OneWhole, {"stale2", "susp", "hide", "exact"})
 \* that suspend, with the lease rates and slews;
 HandoverHideClocks == Plan(<<Mark(2, "maint")>>, OneWhole, {"stale2", "susp", "hide"})
+\* that suspend, the holder cut off from its grantor, as a heartbeat queued during the
+\* suspend would end the lease at the wake, until just past the end of the first lease's grant;
+HandoverHideCut == [Plan(<<Mark(2, "maint")>>, OneWhole, {"stale2", "susp", "hide", "cut"}) EXCEPT !.t = 400, !.k = 2]
 
 \* a kvm-clock guest stopped in place, with no partition (docs/design/roadmap.md, open
 \* question on kvm-clock stops);
@@ -5167,6 +5180,7 @@ PausePlans == {HandoverPause}
 StopPlans == {HandoverStopRestart}
 HidePlans == {HandoverHide}
 HideClockPlans == {HandoverHideClocks}
+HideCutPlans == {HandoverHideCut}
 AllLeasePlans == LeasePlans \cup RebootPlans \cup PausePlans \cup StopPlans \cup HidePlans
                  \cup {HandoverSuspendCut, HandoverRebootFast, HandoverStopPause}
 SlowPlans == {HandoverSlow}

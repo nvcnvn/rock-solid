@@ -40,7 +40,7 @@ A driver executes `Action`s and feeds back `Event`s. Chunk data, Raft logs and i
 | --- | --- | --- | --- |
 | Disk | `io_uring` on a file or raw device | SPDK on a dedicated NVMe drive | Simulated disk with fault model |
 | Network | Kernel TCP | RDMA (real ConnectX or Soft-RoCE); DPDK as an experiment | Simulated network |
-| Clock and timers | `CLOCK_BOOTTIME`, which counts through suspend, and `CLOCK_MONOTONIC_RAW`, which no time daemon slews, read together each pass for [lease time](epochs.md#epoch-changes-and-failure-detection), with the VMClock disruption marker where the VM has one; timers on `CLOCK_BOOTTIME` | Same | Simulated time: per-node oscillator drift, time-daemon slews, suspends and VM pauses, which the event loop's own tests take through its [kernel seam](#a-pass-and-the-kernel-seam) |
+| Clock and timers | `CLOCK_BOOTTIME`, which counts through suspend, and `CLOCK_MONOTONIC_RAW`, which no time daemon slews, read together each pass for [lease time](lease-time.md#lease-time), with the VMClock disruption marker where the VM has one; timers on `CLOCK_BOOTTIME` | Same | Simulated time: per-node oscillator drift, time-daemon slews, suspends and VM pauses, which the event loop's own tests take through its [kernel seam](#a-pass-and-the-kernel-seam) |
 | Frontend | FUSE client; ublk + CSI driver | NVMe-oF/TCP for remote block clients | Simulated clients with a model page cache that record histories |
 
 ### Driver contract

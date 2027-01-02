@@ -10,7 +10,7 @@
 - In a sans-IO package, as lint checks: no goroutine, channel, `select`, `sync`, clock, `os`, `net`, `syscall`, `unsafe` or `range` over a map. Time comes from `ctx.Now`
   (`CLOCK_BOOTTIME`) and `ctx.Raw` (`CLOCK_MONOTONIC_RAW`), randomness from a seeded `math/rand/v2` source the machine owns.
 - A time daemon can slew `ctx.Now` by up to 22.6%, so what must hold across nodes, such as a lease, is counted on both clocks: a holder stops on whichever runs
-  faster, a grantor waits for the slower ("Lease time" in `docs/design/epochs.md`).
+  faster, a grantor waits for the slower (`docs/design/lease-time.md`).
 - A corrupt message or failed disk is an event to handle; panic only on a broken invariant of the machine's own state.
 - On the data path ("Runtime in Go" in `docs/design/modularity.md`): one epoll loop per core on raw descriptors, never a goroutine per connection, `net.Conn`, channel, `select`
   or `time.Timer`; no allocation per operation; bulk data pointer-free and off the Go heap; I/O buffers as pool handles; hand-written encodings. Elsewhere, write ordinary Go.

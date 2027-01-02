@@ -95,6 +95,7 @@ epoch/ci-held-reply.cfg	27
 epoch/ci-held-rotated.cfg	52
 epoch/ci-held.cfg	199
 epoch/ci-hide-clocks.cfg	500
+epoch/ci-hide-fast.cfg	579
 epoch/ci-hide.cfg	62
 epoch/ci-image-holder.cfg	66
 epoch/ci-image-holder-in2.cfg	161
@@ -382,6 +383,7 @@ epoch/neg-resend-recovery-live-only.cfg	217
 epoch/neg-resend-recovery-whole-range.cfg	24
 epoch/neg-resend-reorders.cfg	19
 epoch/neg-resend-trim-on-answer.cfg	4
+epoch/neg-resume-margin-exact.cfg	327
 epoch/neg-trim-counts-first.cfg	7
 epoch/neg-trim-counts-half.cfg	13
 epoch/neg-restart-no-ask.cfg	9
