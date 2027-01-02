@@ -331,26 +331,33 @@ func (m *Machine) flushDone(o *op, n *node, i int, e fuseproto.Errno, out *Outpu
 }
 
 // tellLoss sets loss e on every handle of the session open on o's file, reported once to each at
-// its next FLUSH or FSYNC, those in hand first, as one that waited for the flush took its handle's
-// report before the failure. A commit of the mount's own, a release's, takes no report: it has no
+// its next FLUSH or FSYNC, and to all in hand, as one that waited for the flush took its handle's
+// report before the failure, and finds nothing left to commit. A commit of the mount's own, a release's, takes no report: it has no
 // process to hand it to.
 func (m *Machine) tellLoss(o *op, e fuseproto.Errno) {
 	m.lose(m.dataIno(o), e)
 	for _, fh := range m.files {
-		if h := m.handles[fh]; (h.ino == m.dataIno(o) || m.plant.lossToAll) && h.session == m.cfg.Session && (!m.plant.lossToOwnOnly || fh == o.req.Fh) {
-			h.lost, h.gone, m.changed = e, false, true
-			if n := m.nodes[h.ino]; n != nil {
-				n.lossy = true
-			}
+		h := m.handles[fh]
+		if h.ino != m.dataIno(o) && !m.plant.lossToAll || h.session != m.cfg.Session || m.plant.lossToOwnOnly && fh != o.req.Fh {
+			continue
 		}
-	}
-	for _, p := range m.ops {
-		if h := m.handles[p.req.Fh]; h != nil && h.lost != 0 && p.req.Unique != 0 && p.req.NodeID == m.dataIno(o) && (p.req.Opcode == fuseproto.OpFlush || p.req.Opcode == fuseproto.OpFsync) {
-			if p.write {
-				p.lost = max(p.lost, m.lostToWrite(&p.req))
-			} else {
-				p.lost = max(p.lost, m.lost(&p.req))
+		h.lost, h.gone, m.changed = e, false, true
+		if n := m.nodes[h.ino]; n != nil {
+			n.lossy = true
+		}
+		for _, p := range m.ops {
+			if p.req.Fh != fh || p.req.Unique == 0 || p.req.NodeID != m.dataIno(o) || p.req.Opcode != fuseproto.OpFlush && p.req.Opcode != fuseproto.OpFsync {
+				continue
 			}
+			switch {
+			case !p.write:
+				m.lost(&p.req)
+			case !m.syncsAlone(&p.req):
+				continue
+			case h.lost != 0 || !h.direct:
+				m.lostToWrite(&p.req)
+			}
+			p.lost = max(p.lost, e)
 		}
 	}
 }
