@@ -98,6 +98,7 @@ func (w *watched) inherit(r *RecordedDisk, now core.Tick) {
 	}
 	if w.cause.flickers() {
 		w.stallFrom, w.stalledAt, w.stalledSeen = w.since, w.since, true
+		w.ioStalled = w.cause != DownLog
 	}
 }
 

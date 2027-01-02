@@ -69,8 +69,8 @@ type watched struct {
 	stalledSeen, failedSeen, slowSeen bool
 	failedWhy                         string
 	stallFrom, stallIO                core.Tick
-	// judged is set once its last stall was weighed against its pool.
-	judged bool
+	// judged is set once its last stall was weighed against its pool, ioStalled once an I/O of it was late, as a log that failed at once shows none.
+	judged, ioStalled bool
 	// full is set while its heartbeats say its log is full.
 	full bool
 }
@@ -167,7 +167,7 @@ func (d *Detector) Doubt(b *Doubt) {
 // Doubted reports whether disk id is up only as Doubt says so.
 func (d *Detector) Doubted(id uint32, now core.Tick) bool {
 	w := d.watch(id)
-	if w == nil || w.down || !w.known && !w.quiet || now >= d.doubt.Until.end(now, d.raw) {
+	if w == nil || w.down || !w.known && !w.quiet && now < d.graceEnd(now) || now >= d.doubt.Until.end(now, d.raw) {
 		return false
 	}
 	// A stop gives a silent disk a heartbeat more (wake), which is no word from it.
@@ -417,6 +417,7 @@ func (d *Detector) report(now core.Tick, peer core.NodeID, rp *Report) {
 		if w := d.watch(l.Disk); w != nil {
 			if now-w.latAt > latencyFresh {
 				w.slow = false
+				d.slowKept = slices.DeleteFunc(d.slowKept, func(x uint32) bool { return x == l.Disk })
 			}
 			w.lat, w.latAt = l.Latency, now
 			d.judge(l.Disk, w, now)
@@ -468,10 +469,10 @@ func (d *Detector) probed(now core.Tick, pr *ProbeReply) {
 // how long its heartbeats have shown it, is only stalled until rejoin weighs it.
 func (d *Detector) stalled(id uint32, w *watched, now, age core.Tick, cause DownCause) {
 	if !(w.down && w.cause.flickers() && !w.normal) {
-		w.stallFrom, w.judged = now, false
+		w.stallFrom, w.judged, w.ioStalled = now, false, false
 	}
 	w.normal = false
-	w.stalledAt, w.stalledSeen, w.stallIO = now, true, age
+	w.stalledAt, w.stalledSeen, w.stallIO, w.ioStalled = now, true, age, w.ioStalled || age >= MemberTimeoutAfter
 	if cause == DownStalled && (age >= NodeDownAfter || now-w.stallFrom >= NodeDownAfter) {
 		cause = DownLong
 	}
@@ -489,7 +490,7 @@ func (d *Detector) weigh(id uint32, w *watched, now core.Tick) {
 	if d.shared(id, w) {
 		return
 	}
-	if n := len(w.flickers); w.cause == DownStalled && n > 0 && now-w.flickers[n-1] <= FlapWindow {
+	if n := len(w.flickers); w.cause == DownStalled && n > 0 && w.stallFrom <= w.flickers[n-1]+FlapWindow {
 		w.cause = DownAgain
 		w.failedAt, w.failedSeen, w.failedWhy = now, true, FailedAgain
 	}
@@ -510,7 +511,7 @@ func (d *Detector) shared(id uint32, w *watched) bool {
 				continue
 			}
 			n++
-			if o.stalledSeen && o.stalledAt+RetryAfter >= w.stallFrom && o.stallFrom <= w.stalledAt+RetryAfter {
+			if o.stalledSeen && o.ioStalled && o.stalledAt+RetryAfter >= w.stallFrom && o.stallFrom <= w.stalledAt+RetryAfter {
 				k++
 			}
 		}
