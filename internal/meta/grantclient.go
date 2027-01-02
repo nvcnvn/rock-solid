@@ -23,19 +23,20 @@ type GrantClient struct {
 // clientGrant is one pool's grant as the daemon holds it, in blocks: the grant, what it holds
 // buffered, its cumulative count of blocks flushed, that count at the send of the heartbeat whose
 // answer set the grant, from which the reuse budget counts, and at each heartbeat sent since; early
-// once it sent a heartbeat at half the budget, and its writes in the current second from at and in
+// once it sent a heartbeat at half the budget; refused once Buffer refused a write since the last
+// heartbeat, and short while the last answer gave less than its heartbeat asked for; and its writes in the current second from at and in
 // the one before.
 type clientGrant struct {
 	pool                     core.PoolID
 	grant, buffered, flushed uint64
 	since                    uint64
 	sent                     []sentFlushed
-	early                    bool
+	early, refused, short    bool
 	at                       core.Tick
 	cur, prev                uint64
 }
 
-type sentFlushed struct{ req, flushed uint64 }
+type sentFlushed struct{ req, flushed, ask uint64 }
 
 // grantClientPlants are the daemon-side grant bugs a test plants: a grant reused for the whole
 // session lease rather than a budget, the window counted from the answer's arrival rather than its
@@ -70,6 +71,7 @@ func (g *GrantClient) Buffer(p core.PoolID, n uint64, now core.Tick) bool {
 	c := g.of(p)
 	c.count(n, now)
 	if c.buffered+n > c.grant || !g.plant.wholeLease && c.flushed-c.since+c.buffered+n > (1+ReuseBudget)*c.grant {
+		c.refused = true
 		return false
 	}
 	c.buffered += n
@@ -105,13 +107,14 @@ func (g *GrantClient) Flushed(p core.PoolID, n uint64) {
 }
 
 // Due reports whether a heartbeat is due at once: in a pool, the flushes since the window began
-// reached half the budget, and no heartbeat went since.
+// reached half the budget, or Buffer refused a write, and no heartbeat went since. A refusal makes
+// none due while the last answer fell short of its ask: a full pool is asked only once a heartbeat.
 func (g *GrantClient) Due() bool {
 	return slices.ContainsFunc(g.pools, func(c clientGrant) bool { return g.due(&c) })
 }
 
 func (g *GrantClient) due(c *clientGrant) bool {
-	return !c.early && c.grant > 0 && c.flushed-c.since >= c.grant
+	return c.refused && !c.short || !c.early && c.grant > 0 && c.flushed-c.since >= c.grant
 }
 
 // Beat appends to b, a heartbeat SessionClient.Beat filled, each pool's ask, buffered blocks, held
@@ -121,9 +124,9 @@ func (g *GrantClient) Beat(b *SessionBeat) {
 	for i := range g.pools {
 		c := &g.pools[i]
 		if b.Session != g.session {
-			c.grant, c.since, c.sent = 0, c.flushed, c.sent[:0]
+			c.grant, c.since, c.sent, c.short = 0, c.flushed, c.sent[:0], false
 		}
-		c.early = c.early || g.due(c)
+		c.early, c.refused = c.early || g.due(c), false
 		flushed := c.flushed
 		if g.plant.sinceBeat && len(c.sent) > 0 {
 			flushed -= c.sent[len(c.sent)-1].flushed
@@ -131,8 +134,9 @@ func (g *GrantClient) Beat(b *SessionBeat) {
 		if len(c.sent) == MaxUnanswered {
 			c.sent = c.sent[:copy(c.sent, c.sent[1:])]
 		}
-		c.sent = append(c.sent, sentFlushed{b.Request, c.flushed})
-		b.Pools = append(b.Pools, PoolBeat{Pool: c.pool, Ask: min(WritebackBuffer, c.buffered+max(c.cur, c.prev)), Buffered: c.buffered, Held: c.grant, Flushed: flushed})
+		ask := min(WritebackBuffer, c.buffered+max(c.cur, c.prev))
+		c.sent = append(c.sent, sentFlushed{b.Request, c.flushed, ask})
+		b.Pools = append(b.Pools, PoolBeat{Pool: c.pool, Ask: ask, Buffered: c.buffered, Held: c.grant, Flushed: flushed})
 	}
 	g.session = b.Session
 }
@@ -155,6 +159,7 @@ func (g *GrantClient) Answer(a *SessionAnswer) bool {
 		if j < 0 {
 			continue
 		}
+		ask := c.sent[j].ask
 		c.since = c.sent[j].flushed
 		if g.plant.fromReply {
 			c.since = c.flushed
@@ -166,6 +171,7 @@ func (g *GrantClient) Answer(a *SessionAnswer) bool {
 		if k := slices.IndexFunc(a.Grants, func(pg PoolGrant) bool { return pg.Pool == c.pool }); k >= 0 {
 			c.grant = a.Grants[k].Grant
 		}
+		c.short = c.grant < ask
 		if g.plant.floorReused {
 			c.grant = max(c.grant, c.buffered)
 		}
