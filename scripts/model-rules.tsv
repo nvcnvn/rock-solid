@@ -520,3 +520,6 @@ loss/neg-told-holds-until-idle	none	It shows that a longer hold of the reads wou
 loss/neg-untold-handle-reads	fsclient.reportTellsAll	TestAReportIsItsOwnHandlesAndAnEndedSessionLoses
 loss/neg-untold-handle-size	open	The loss model's other rules have plants
 loss/neg-write-ends-loss	open	The loss model's other rules have plants
+spacegrant/neg-any-answer	meta.anyAnswer	TestAGrantOnItsWayIsCounted
+spacegrant/neg-echo-by-value	meta.echoByValue	TestAGrantOnItsWayIsCounted
+spacegrant/neg-late-beat	meta.lateBeat	TestAGrantOnItsWayIsCounted

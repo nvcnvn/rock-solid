@@ -474,12 +474,12 @@ func TestAFlushAfterAnUnansweredHeartbeatCountsInF(t *testing.T) {
 }
 
 // A leader that loses its lease and regains it starts its grants over, as a new leader does: it
-// counts every session at writeback_buffer until it echoes a grant of the regained lease, and
+// counts every session at writeback_buffer until it took an answer of the regained lease, and
 // grants nothing until fills received FillCover after the lease's first step.
 func TestARegainedLeaseStartsGrantsOver(t *testing.T) {
 	r := roomy(t, 2)
 	gs := r.rounds(2, []uint64{mib(64), mib(64)}, make([]uint64, 2))
-	before := r.from[0]
+	before, answered := r.from[0], r.sess[0].answered
 	in := r.inputs()
 	in.Leased = false
 	r.settle(in)
@@ -490,6 +490,8 @@ func TestARegainedLeaseStartsGrantsOver(t *testing.T) {
 	}
 	r.tick(FillCover)
 	r.fills()
+	// That answer is lost: the session has heard nothing of the regained lease.
+	r.from[0], r.sess[0].answered = before, answered
 	g := r.beat(0, PoolBeat{Ask: mib(64), Held: gs[0]})
 	if s := r.Granted(); g != mib(64) || s != 2*WritebackBuffer {
 		t.Fatalf("granted %v MiB, Σ %v MiB before an echo", inMiB([]uint64{g}), inMiB([]uint64{s}))
