@@ -13,6 +13,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"github.com/nvcnvn/rock-solid/internal/chunkstore"
@@ -494,8 +495,12 @@ func (p *poolSettings) spec(fs *flag.FlagSet) (chunkstore.PoolSpec, error) {
 	return s, err
 }
 
+// answered is the voter that last answered as the leader of the control plane whose first voter is the key, or the one after the last a command
+// gave up on: the next command starts there, not at one whose machine may be off or hang, which costs each command a wait.
+var answered sync.Map
+
 // sendAdmin sends command a to the control-plane leader and returns its answer, or for
-// AdminMembership decodes the membership answering it into m. It tries the voters in turn, going
+// AdminMembership decodes the membership answering it into m. It tries the voters in turn from the one that answered last, going
 // to the leader a voter names, and sends the command again under the same request, which the
 // leader answers once, until cfg.Timeout runs out. A fenced voter's refusal sends it to the next.
 func sendAdmin(cfg adminConfig, a *meta.Admin, m *meta.Membership) (meta.AdminAnswer, error) {
@@ -504,7 +509,9 @@ func sendAdmin(cfg adminConfig, a *meta.Admin, m *meta.Membership) (meta.AdminAn
 	request := rand.Uint64() | 1
 	end := time.Now().Add(cfg.Timeout)
 	last := errors.New("no voter tried")
-	for at := 0; time.Now().Before(end); time.Sleep(200 * time.Millisecond) {
+	led, _ := answered.Load(cfg.Ctls[0])
+	at := max(0, slices.IndexFunc(cfg.Ctls, func(c voter) bool { return c == led }))
+	for ; time.Now().Before(end); time.Sleep(200 * time.Millisecond) {
 		v, deadline := cfg.Ctls[at], time.Now().Add(attemptWait)
 		if deadline.After(end) {
 			deadline = end
@@ -516,6 +523,7 @@ func sendAdmin(cfg adminConfig, a *meta.Admin, m *meta.Membership) (meta.AdminAn
 		case leader == nil && strings.Contains(an.Refused, meta.ErrVoterFenced.Error()):
 			last = fmt.Errorf("voter %d: %w", v.Node, refusal(an.Refused))
 		case leader == nil:
+			answered.Store(cfg.Ctls[0], v)
 			return an, nil
 		default:
 			last = notLeader(v.Node, *leader, known)
@@ -526,6 +534,7 @@ func sendAdmin(cfg adminConfig, a *meta.Admin, m *meta.Membership) (meta.AdminAn
 		}
 		at = (at + 1) % len(cfg.Ctls)
 	}
+	answered.Store(cfg.Ctls[0], cfg.Ctls[at])
 	return meta.AdminAnswer{}, fmt.Errorf("no answer from the control-plane leader within %v: %w", cfg.Timeout.Round(100*time.Millisecond), last)
 }
 

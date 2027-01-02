@@ -22,10 +22,14 @@ type Conn struct {
 	f    frame
 }
 
+// connectWait is how long Dial waits for a connection, which the kernel of any machine that runs takes at once, or as Linux asks
+// again after 1 s when the first packet was lost: one that is off says nothing, and its caller has others to ask.
+const connectWait = 1500 * time.Millisecond
+
 // Dial connects to the loop at addr as self, its messages' buffers in pool, and waits for its hello, as a
-// driver does before it sends, giving up at deadline.
+// driver does before it sends, giving up at deadline, or after connectWait without a connection.
 func Dial(addr netip.AddrPort, self core.NodeID, pool core.BufPool, deadline time.Time) (*Conn, error) {
-	d := net.Dialer{Deadline: deadline}
+	d := net.Dialer{Deadline: deadline, Timeout: connectWait}
 	nc, err := d.Dial("tcp", addr.String())
 	if err != nil {
 		return nil, err
