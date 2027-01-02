@@ -1,0 +1,639 @@
+---
+# Source: rock-solid/templates/csi.yaml
+apiVersion: v1
+kind: ServiceAccount
+metadata:
+  name: rs-csi-controller
+---
+# Source: rock-solid/templates/csi.yaml
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: rock-solid
+provisioner: csi.rock-solid.io
+parameters:
+  pool: "1"
+  caseIndex: "false"
+reclaimPolicy: Delete
+volumeBindingMode: Immediate
+allowVolumeExpansion: true
+---
+# Source: rock-solid/templates/csi.yaml
+apiVersion: storage.k8s.io/v1
+kind: StorageClass
+metadata:
+  name: rock-solid-smb
+provisioner: csi.rock-solid.io
+parameters:
+  pool: "1"
+  caseIndex: "true"
+reclaimPolicy: Delete
+volumeBindingMode: Immediate
+allowVolumeExpansion: true
+---
+# Source: rock-solid/templates/csi.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRole
+metadata:
+  name: rs-csi-controller
+rules:
+  - {apiGroups: [""], resources: [persistentvolumes], verbs: [get, list, watch, create, delete, patch, update]}
+  - {apiGroups: [""], resources: [persistentvolumeclaims], verbs: [get, list, watch, update]}
+  - {apiGroups: [""], resources: [pods], verbs: [get, list, watch]}
+  - {apiGroups: [""], resources: [persistentvolumeclaims/status], verbs: [patch, update]}
+  - {apiGroups: [""], resources: [events], verbs: [list, watch, create, update, patch]}
+  - {apiGroups: [""], resources: [nodes], verbs: [get, list, watch]}
+  - {apiGroups: [storage.k8s.io], resources: [storageclasses, csinodes, volumeattributesclasses], verbs: [get, list, watch]}
+  - {apiGroups: [storage.k8s.io], resources: [volumeattachments], verbs: [get, list, watch, patch]}
+  - {apiGroups: [storage.k8s.io], resources: [volumeattachments/status], verbs: [patch]}
+  - {apiGroups: [coordination.k8s.io], resources: [leases], verbs: [get, watch, list, delete, update, create]}
+---
+# Source: rock-solid/templates/csi.yaml
+apiVersion: rbac.authorization.k8s.io/v1
+kind: ClusterRoleBinding
+metadata:
+  name: rs-csi-controller
+roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: rs-csi-controller}
+subjects:
+  - {kind: ServiceAccount, name: rs-csi-controller, namespace: rock-solid}
+---
+# Source: rock-solid/templates/exporter.yaml
+apiVersion: v1
+kind: Service
+metadata:
+  name: rs-exporter
+  labels: {app.kubernetes.io/name: rock-solid-exporter, app.kubernetes.io/instance: rs}
+spec:
+  selector: {app.kubernetes.io/name: rock-solid-exporter, app.kubernetes.io/instance: rs}
+  ports:
+    - {name: metrics, port: 9410, targetPort: metrics}
+---
+# Source: rock-solid/templates/csi.yaml
+# The node plugin and the mounter are two pods, so the plugin restarts without touching a mount.
+# Both roll only when deleted, one node at a time.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: rs-csi-node
+  labels: {app.kubernetes.io/name: rock-solid-csi-node, app.kubernetes.io/instance: rs}
+spec:
+  updateStrategy: {type: OnDelete}
+  selector:
+    matchLabels: {app.kubernetes.io/name: rock-solid-csi-node, app.kubernetes.io/instance: rs}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: rock-solid-csi-node, app.kubernetes.io/instance: rs}
+    spec:
+      nodeSelector:
+        disk: ssd
+      containers:
+        - name: node
+          image: "ghcr.io/nvcnvn/rock-solid:0.1.0"
+          imagePullPolicy: IfNotPresent
+          args: [csi, node, -endpoint=unix:///csi/csi.sock, "-node-id=$(NODE_NAME)", -mounter=/var/lib/rock-solid/mounter.sock]
+          env:
+            - {name: NODE_NAME, valueFrom: {fieldRef: {fieldPath: spec.nodeName}}}
+          securityContext: {privileged: true}
+          volumeMounts:
+            - {name: socket, mountPath: /csi}
+            - {name: kubelet, mountPath: /var/lib/kubelet, mountPropagation: Bidirectional}
+            - {name: host, mountPath: /var/lib/rock-solid}
+        # Keeps the /dev/fuse descriptor each of the mounter's daemons hands it, so a mount
+        # outlives its daemon and the mounter pod: their successors adopt it.
+        - name: holder
+          image: "ghcr.io/nvcnvn/rock-solid:0.1.0"
+          imagePullPolicy: IfNotPresent
+          args: [holder, -socket=/var/lib/rock-solid/holder.sock]
+          # Ready once every staged mount's daemon handed its mount to this holder: until then a restart of the mounter loses it.
+          readinessProbe:
+            exec: {command: [/rock-solid, csi, ready, -holder=/var/lib/rock-solid/holder.sock, -state=/var/lib/rock-solid/mounts.json]}
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 1
+          volumeMounts:
+            - {name: host, mountPath: /var/lib/rock-solid}
+        - name: registrar
+          image: registry.k8s.io/sig-storage/csi-node-driver-registrar:v2.13.0
+          args: [--csi-address=/csi/csi.sock, --kubelet-registration-path=/var/lib/kubelet/plugins/csi.rock-solid.io/csi.sock]
+          volumeMounts:
+            - {name: socket, mountPath: /csi}
+            - {name: registration, mountPath: /registration}
+      volumes:
+        - {name: socket, hostPath: {path: /var/lib/kubelet/plugins/csi.rock-solid.io, type: DirectoryOrCreate}}
+        - {name: kubelet, hostPath: {path: /var/lib/kubelet, type: Directory}}
+        - {name: registration, hostPath: {path: /var/lib/kubelet/plugins_registry, type: Directory}}
+        - {name: host, hostPath: {path: /var/lib/rock-solid, type: DirectoryOrCreate}}
+---
+# Source: rock-solid/templates/csi.yaml
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: rs-mounter
+  labels: {app.kubernetes.io/name: rock-solid-mounter, app.kubernetes.io/instance: rs}
+spec:
+  updateStrategy: {type: OnDelete}
+  selector:
+    matchLabels: {app.kubernetes.io/name: rock-solid-mounter, app.kubernetes.io/instance: rs}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: rock-solid-mounter, app.kubernetes.io/instance: rs}
+    spec:
+      nodeSelector:
+        disk: ssd
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      # hostPID: a mount takes its maker's PID namespace, and from one of its own every pod's request
+      # reaches the daemon as PID 0. Each daemon dies with the mounter (PR_SET_PDEATHSIG).
+      hostPID: true
+      containers:
+        - name: mounter
+          image: "ghcr.io/nvcnvn/rock-solid:0.1.0"
+          imagePullPolicy: IfNotPresent
+          args:
+            - csi
+            - mounter
+            - -socket=/var/lib/rock-solid/mounter.sock
+            - -holder=/var/lib/rock-solid/holder.sock
+            - -state=/var/lib/rock-solid/mounts.json
+            - -node-name=$(NODE_NAME)
+            - -ctl=1=10.0.0.1:7000,2=10.0.0.2:7000,4=10.0.0.4:7000
+            - -peers=11=10.0.0.1:7100,12=10.0.0.2:7100
+            - -group=1
+          # Ready once a new daemon serves every staged mount and the holder has it: until then a restart of the node plugin loses it.
+          readinessProbe:
+            exec: {command: [/rock-solid, csi, ready, -socket=/var/lib/rock-solid/mounter.sock]}
+            periodSeconds: 5
+            timeoutSeconds: 5
+            failureThreshold: 1
+          env:
+            - {name: NODE_NAME, valueFrom: {fieldRef: {fieldPath: spec.nodeName}}}
+          # Privileged for /dev/fuse and mount(2); Bidirectional so a mount under the kubelet
+          # directory reaches the host, and the pods, rather than staying in this container.
+          securityContext: {privileged: true}
+          volumeMounts:
+            - {name: kubelet, mountPath: /var/lib/kubelet, mountPropagation: Bidirectional}
+            - {name: host, mountPath: /var/lib/rock-solid}
+            - {name: fuse, mountPath: /dev/fuse}
+      volumes:
+        - {name: kubelet, hostPath: {path: /var/lib/kubelet, type: Directory}}
+        - {name: host, hostPath: {path: /var/lib/rock-solid, type: DirectoryOrCreate}}
+        - {name: fuse, hostPath: {path: /dev/fuse, type: CharDevice}}
+---
+# Source: rock-solid/templates/incluster.yaml
+# One DaemonSet per voter, pinned to its Kubernetes node like a storage node's.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: rs-voter-1
+  labels: {app.kubernetes.io/name: rock-solid-voter, app.kubernetes.io/instance: rs}
+spec:
+  updateStrategy: {type: OnDelete}
+  selector:
+    matchLabels: {app.kubernetes.io/name: rock-solid-voter, app.kubernetes.io/instance: rs, rock-solid.io/node: "1"}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: rock-solid-voter, app.kubernetes.io/instance: rs, rock-solid.io/node: "1"}
+    spec:
+      nodeSelector: {kubernetes.io/hostname: worker-1}
+      hostNetwork: true
+      tolerations:
+        - effect: NoSchedule
+          key: node-role.kubernetes.io/control-plane
+          operator: Exists
+      containers:
+        - name: ctl
+          image: "ghcr.io/nvcnvn/rock-solid:0.1.0"
+          imagePullPolicy: IfNotPresent
+          args:
+            - ctl
+            - -node=1
+            - -voters=1=10.0.0.1:7000,2=10.0.0.2:7000,4=10.0.0.4:7000
+            - -group=1
+            - -disk=/var/lib/rock-solid/ctl-1.disk
+            - -format
+            - -admin=10.0.0.1:9401
+          securityContext: {privileged: true}
+          volumeMounts:
+            - {name: host, mountPath: /var/lib/rock-solid}
+      volumes:
+        - {name: host, hostPath: {path: /var/lib/rock-solid, type: DirectoryOrCreate}}
+---
+# Source: rock-solid/templates/incluster.yaml
+# One DaemonSet per voter, pinned to its Kubernetes node like a storage node's.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: rs-voter-2
+  labels: {app.kubernetes.io/name: rock-solid-voter, app.kubernetes.io/instance: rs}
+spec:
+  updateStrategy: {type: OnDelete}
+  selector:
+    matchLabels: {app.kubernetes.io/name: rock-solid-voter, app.kubernetes.io/instance: rs, rock-solid.io/node: "2"}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: rock-solid-voter, app.kubernetes.io/instance: rs, rock-solid.io/node: "2"}
+    spec:
+      nodeSelector: {kubernetes.io/hostname: worker-2}
+      hostNetwork: true
+      tolerations:
+        - effect: NoSchedule
+          key: node-role.kubernetes.io/control-plane
+          operator: Exists
+      containers:
+        - name: ctl
+          image: "ghcr.io/nvcnvn/rock-solid:0.1.0"
+          imagePullPolicy: IfNotPresent
+          args:
+            - ctl
+            - -node=2
+            - -voters=1=10.0.0.1:7000,2=10.0.0.2:7000,4=10.0.0.4:7000
+            - -group=1
+            - -disk=/var/lib/rock-solid/ctl-2.disk
+            - -format
+            - -admin=10.0.0.2:9401
+          securityContext: {privileged: true}
+          volumeMounts:
+            - {name: host, mountPath: /var/lib/rock-solid}
+      volumes:
+        - {name: host, hostPath: {path: /var/lib/rock-solid, type: DirectoryOrCreate}}
+---
+# Source: rock-solid/templates/incluster.yaml
+# One DaemonSet per voter, pinned to its Kubernetes node like a storage node's.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: rs-voter-4
+  labels: {app.kubernetes.io/name: rock-solid-voter, app.kubernetes.io/instance: rs}
+spec:
+  updateStrategy: {type: OnDelete}
+  selector:
+    matchLabels: {app.kubernetes.io/name: rock-solid-voter, app.kubernetes.io/instance: rs, rock-solid.io/node: "4"}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: rock-solid-voter, app.kubernetes.io/instance: rs, rock-solid.io/node: "4"}
+    spec:
+      nodeSelector: {kubernetes.io/hostname: worker-4}
+      hostNetwork: true
+      tolerations:
+        - effect: NoSchedule
+          key: node-role.kubernetes.io/control-plane
+          operator: Exists
+      containers:
+        - name: ctl
+          image: "ghcr.io/nvcnvn/rock-solid:0.1.0"
+          imagePullPolicy: IfNotPresent
+          args:
+            - ctl
+            - -node=4
+            - -voters=1=10.0.0.1:7000,2=10.0.0.2:7000,4=10.0.0.4:7000
+            - -group=1
+            - -disk=/var/lib/rock-solid/ctl-4.disk
+            - -format
+            - -join
+            - -admin=10.0.0.4:9401
+          securityContext: {privileged: true}
+          volumeMounts:
+            - {name: host, mountPath: /var/lib/rock-solid}
+      volumes:
+        - {name: host, hostPath: {path: /var/lib/rock-solid, type: DirectoryOrCreate}}
+---
+# Source: rock-solid/templates/storage.yaml
+# One DaemonSet per storage node, pinned to its Kubernetes node, since each has its own node ID and
+# devices; it rolls only when deleted.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: rs-storage-11
+  labels: {app.kubernetes.io/name: rock-solid-storage, app.kubernetes.io/instance: rs}
+spec:
+  updateStrategy: {type: OnDelete}
+  selector:
+    matchLabels: {app.kubernetes.io/name: rock-solid-storage, app.kubernetes.io/instance: rs, rock-solid.io/node: "11"}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: rock-solid-storage, app.kubernetes.io/instance: rs, rock-solid.io/node: "11"}
+    spec:
+      nodeSelector: {kubernetes.io/hostname: worker-1}
+      hostNetwork: true
+      tolerations:
+        - effect: NoSchedule
+          key: node-role.kubernetes.io/control-plane
+          operator: Exists
+      containers:
+        - name: node
+          image: "ghcr.io/nvcnvn/rock-solid:0.1.0"
+          imagePullPolicy: IfNotPresent
+          args:
+            - node
+            - -node=11
+            - -role=storage
+            - -listen=10.0.0.1:7100
+            - -memory=0
+            - -admin=10.0.0.1:9400
+            - -device=/dev/disk/by-id/nvme-a
+            - -device=/dev/disk/by-id/nvme-b
+            - -ctl=1=10.0.0.1:7000,2=10.0.0.2:7000,4=10.0.0.4:7000
+            - -peers=11=10.0.0.1:7100,12=10.0.0.2:7100
+            - -group=1
+          securityContext: {privileged: true}
+          volumeMounts:
+            - {name: dev, mountPath: /dev}
+            # The flight recorder's files outlive the container.
+            - {name: host, mountPath: /var/lib/rock-solid}
+      volumes:
+        - {name: dev, hostPath: {path: /dev}}
+        - {name: host, hostPath: {path: /var/lib/rock-solid, type: DirectoryOrCreate}}
+---
+# Source: rock-solid/templates/storage.yaml
+# One DaemonSet per storage node, pinned to its Kubernetes node, since each has its own node ID and
+# devices; it rolls only when deleted.
+apiVersion: apps/v1
+kind: DaemonSet
+metadata:
+  name: rs-storage-12
+  labels: {app.kubernetes.io/name: rock-solid-storage, app.kubernetes.io/instance: rs}
+spec:
+  updateStrategy: {type: OnDelete}
+  selector:
+    matchLabels: {app.kubernetes.io/name: rock-solid-storage, app.kubernetes.io/instance: rs, rock-solid.io/node: "12"}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: rock-solid-storage, app.kubernetes.io/instance: rs, rock-solid.io/node: "12"}
+    spec:
+      nodeSelector: {kubernetes.io/hostname: worker-2}
+      hostNetwork: true
+      tolerations:
+        - effect: NoSchedule
+          key: node-role.kubernetes.io/control-plane
+          operator: Exists
+      containers:
+        - name: node
+          image: "ghcr.io/nvcnvn/rock-solid:0.1.0"
+          imagePullPolicy: IfNotPresent
+          args:
+            - node
+            - -node=12
+            - -role=meta
+            - -listen=10.0.0.2:7100
+            - -memory=4096
+            - -admin=10.0.0.2:9400
+            - -device=/dev/disk/by-id/nvme-a
+            - -ctl=1=10.0.0.1:7000,2=10.0.0.2:7000,4=10.0.0.4:7000
+            - -peers=11=10.0.0.1:7100,12=10.0.0.2:7100
+            - -group=1
+          securityContext: {privileged: true}
+          volumeMounts:
+            - {name: dev, mountPath: /dev}
+            # The flight recorder's files outlive the container.
+            - {name: host, mountPath: /var/lib/rock-solid}
+      volumes:
+        - {name: dev, hostPath: {path: /dev}}
+        - {name: host, hostPath: {path: /var/lib/rock-solid, type: DirectoryOrCreate}}
+---
+# Source: rock-solid/templates/csi.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: rs-csi-controller
+  labels: {app.kubernetes.io/name: rock-solid-csi-controller, app.kubernetes.io/instance: rs}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: rock-solid-csi-controller, app.kubernetes.io/instance: rs}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: rock-solid-csi-controller, app.kubernetes.io/instance: rs}
+    spec:
+      serviceAccountName: rs-csi-controller
+      containers:
+        - name: controller
+          image: "ghcr.io/nvcnvn/rock-solid:0.1.0"
+          imagePullPolicy: IfNotPresent
+          args:
+            - csi
+            - controller
+            - -endpoint=unix:///csi/csi.sock
+            - -ctl=1=10.0.0.1:7000,2=10.0.0.2:7000,4=10.0.0.4:7000
+            - -peers=11=10.0.0.1:7100,12=10.0.0.2:7100
+            - -group=1
+            - -admin=10.0.0.1:9401,10.0.0.2:9401,10.0.0.4:9401
+          volumeMounts:
+            - {name: socket, mountPath: /csi}
+        - name: provisioner
+          image: registry.k8s.io/sig-storage/csi-provisioner:v5.2.0
+          args: [--csi-address=/csi/csi.sock, --leader-election, --default-fstype=]
+          volumeMounts:
+            - {name: socket, mountPath: /csi}
+        - name: attacher
+          image: registry.k8s.io/sig-storage/csi-attacher:v4.8.1
+          args: [--csi-address=/csi/csi.sock, --leader-election]
+          volumeMounts:
+            - {name: socket, mountPath: /csi}
+        - name: resizer
+          image: registry.k8s.io/sig-storage/csi-resizer:v1.13.2
+          args: [--csi-address=/csi/csi.sock, --leader-election]
+          volumeMounts:
+            - {name: socket, mountPath: /csi}
+      volumes:
+        - {name: socket, emptyDir: {}}
+---
+# Source: rock-solid/templates/exporter.yaml
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: rs-exporter
+  labels: {app.kubernetes.io/name: rock-solid-exporter, app.kubernetes.io/instance: rs}
+spec:
+  replicas: 1
+  selector:
+    matchLabels: {app.kubernetes.io/name: rock-solid-exporter, app.kubernetes.io/instance: rs}
+  template:
+    metadata:
+      labels: {app.kubernetes.io/name: rock-solid-exporter, app.kubernetes.io/instance: rs}
+    spec:
+      securityContext: {runAsNonRoot: true, runAsUser: 65534}
+      containers:
+        - name: exporter
+          image: "ghcr.io/nvcnvn/rock-solid:0.1.0"
+          imagePullPolicy: IfNotPresent
+          args:
+            - exporter
+            - --nodes=10.0.0.1:9401,10.0.0.2:9401,10.0.0.4:9401,10.0.0.1:9400,10.0.0.2:9400
+            - --admin-port=9400
+            - --kubectl=none
+            - --listen=:9410
+            - --interval=15s
+          env:
+            - {name: XDG_CONFIG_HOME, value: /tmp}
+          ports:
+            - {name: metrics, containerPort: 9410}
+          resources:
+            limits:
+              memory: 128Mi
+            requests:
+              cpu: 10m
+              memory: 32Mi
+          securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true}
+          volumeMounts:
+            - {name: tmp, mountPath: /tmp}
+      volumes:
+        - {name: tmp, emptyDir: {}}
+---
+# Source: rock-solid/templates/metaexport.yaml
+apiVersion: batch/v1
+kind: CronJob
+metadata:
+  name: rs-meta-export
+  labels: {app.kubernetes.io/name: rock-solid-meta-export, app.kubernetes.io/instance: rs}
+spec:
+  schedule: "17 3 * * *"
+  concurrencyPolicy: Forbid
+  jobTemplate:
+    spec:
+      backoffLimit: 2
+      podFailurePolicy:
+        rules:
+          - action: FailJob
+            onExitCodes: {containerName: export, operator: In, values: [4]}
+      template:
+        metadata:
+          labels: {app.kubernetes.io/name: rock-solid-meta-export, app.kubernetes.io/instance: rs}
+        spec:
+          restartPolicy: Never
+          securityContext: {runAsNonRoot: true, runAsUser: 65534, fsGroup: 65534}
+          containers:
+            - name: export
+              image: "ghcr.io/nvcnvn/rock-solid:0.1.0"
+              imagePullPolicy: IfNotPresent
+              args:
+                - meta
+                - export
+                - -to=/exports
+                - -daily=7
+                - -weekly=4
+                - -every=24h
+                - -ctl=1=10.0.0.1:7000,2=10.0.0.2:7000,4=10.0.0.4:7000
+                - -peers=11=10.0.0.1:7100,12=10.0.0.2:7100
+                - -group=1
+              securityContext: {allowPrivilegeEscalation: false, readOnlyRootFilesystem: true}
+              volumeMounts:
+                - {name: exports, mountPath: /exports}
+          volumes:
+            - name: exports
+              persistentVolumeClaim: {claimName: rs-meta-exports}
+---
+# Source: rock-solid/templates/csi.yaml
+apiVersion: storage.k8s.io/v1
+kind: CSIDriver
+metadata:
+  name: csi.rock-solid.io
+spec:
+  # attachRequired gives each node's use of a volume a VolumeAttachment, which facts --diff reads.
+  attachRequired: true
+  podInfoOnMount: false
+  fsGroupPolicy: File
+  volumeLifecycleModes: [Persistent]
+---
+# Source: rock-solid/templates/alerts.yaml
+apiVersion: monitoring.coreos.com/v1
+kind: PrometheusRule
+metadata:
+  name: rs
+  labels:
+    release: kps
+spec:
+  groups:
+    - name: rock-solid
+      rules:
+        # The state is rock-solid status's: 1 degraded, 2 at risk, 3 unavailable, 4 safety check failed, 5 not enough read.
+        - alert: RockSolidDegraded
+          expr: rock_solid_state == 1
+          for: 5m
+          labels: {severity: warning}
+          annotations: {summary: "rock-solid is degraded: run rock-solid status"}
+        - alert: RockSolidAtRisk
+          expr: rock_solid_state == 2
+          labels: {severity: critical}
+          annotations: {summary: "rock-solid is at risk: one more failure can lose acknowledged writes; run rock-solid status"}
+        - alert: RockSolidUnavailable
+          expr: rock_solid_state == 3
+          labels: {severity: critical}
+          annotations: {summary: "rock-solid is unavailable: some data cannot be read or written; run rock-solid status"}
+        - alert: RockSolidSafetyCheckFailed
+          expr: rock_solid_state == 4
+          labels: {severity: critical}
+          annotations: {summary: "rock-solid's auditor found a fact the protocol forbids: collect a support bundle before changing anything"}
+        - alert: RockSolidNotEnoughRead
+          expr: rock_solid_state == 5
+          for: 5m
+          labels: {severity: critical}
+          annotations: {summary: "rock-solid's exporter reads too few nodes to tell a current cluster map from a stale one"}
+        - alert: RockSolidRule
+          expr: rock_solid_rule == 1
+          for: 5m
+          labels: {severity: info}
+          annotations: {summary: "rock-solid rule {{ $labels.id }} fires, raising {{ $labels.raises }}: rock-solid explain names its facts"}
+        - alert: RockSolidDiskFlickering
+          expr: rock_solid_disk_flickers >= 3 unless on (disk) rock_solid_disk_out == 1
+          labels: {severity: warning}
+          annotations: {summary: "disk {{ $labels.disk }} on {{ $labels.node }} stalled, failed or turned slow {{ $value }} times; at {{ $labels.limit }} (0: never) it is taken out of use: plan its replacement, and see rock-solid explain disk {{ $labels.disk }}"}
+        - alert: RockSolidDiskOut
+          expr: rock_solid_disk_out == 1
+          labels: {severity: critical}
+          annotations: {summary: "disk {{ $labels.disk }} on {{ $labels.node }} is out of use after flickering up to its limit: replace it, or take it back with rock-solid disk undrain {{ $labels.disk }}"}
+        - alert: RockSolidExporterAbsent
+          expr: absent(rock_solid_state{job="rs-exporter", namespace="rock-solid"})
+          for: 5m
+          labels: {severity: critical}
+          annotations: {summary: "rock-solid's exporter publishes nothing: it is down or cannot read the cluster"}
+---
+# Source: rock-solid/templates/alerts.yaml
+apiVersion: monitoring.coreos.com/v1
+kind: ServiceMonitor
+metadata:
+  name: rs-exporter
+  labels:
+    release: kps
+spec:
+  selector:
+    matchLabels: {app.kubernetes.io/name: rock-solid-exporter, app.kubernetes.io/instance: rs}
+  endpoints:
+    - {port: metrics, interval: 15s}
+---
+# Source: rock-solid/templates/metaexport.yaml
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: rs-meta-exports
+  labels: {app.kubernetes.io/name: rock-solid-meta-export, app.kubernetes.io/instance: rs}
+  annotations: {helm.sh/hook: "post-install,post-upgrade", helm.sh/hook-delete-policy: hook-failed, helm.sh/resource-policy: keep}
+spec:
+  accessModes: [ReadWriteOnce]
+  resources: {requests: {storage: 10Gi}}
+---
+# Source: rock-solid/templates/incluster.yaml
+# Creates the pool once the voters have a leader, enough drives have joined and no running node waits for another, retried by its
+# pod's restarts; the same pool again changes nothing. Kubernetes waits 10 s before the first restart and twice as long before
+# each next one, up to 5 minutes, so 20 of them last 80 minutes.
+apiVersion: batch/v1
+kind: Job
+metadata:
+  name: rs-pool-1
+  annotations:
+    helm.sh/hook: post-install,post-upgrade
+    helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
+spec:
+  backoffLimit: 20
+  template:
+    spec:
+      restartPolicy: OnFailure
+      containers:
+        - name: pool
+          image: "ghcr.io/nvcnvn/rock-solid:0.1.0"
+          imagePullPolicy: IfNotPresent
+          args:
+            - pool
+            - "1"
+            - -preset=rep3
+            - -ctl=1=10.0.0.1:7000,2=10.0.0.2:7000,4=10.0.0.4:7000
+            - -group=1

@@ -4,7 +4,8 @@
 #   scripts/k8s-upgrade.sh upgrade   steps 1 and 2 on a cluster of the previous build: build cluster:prev load forward back finalize end
 #   scripts/k8s-upgrade.sh faults    steps 3 and 4 on a cluster of this checkout: build cluster:new load kills misapply end
 #   scripts/k8s-upgrade.sh teeth     each check fails on the fault it is there for: build cluster:new load teeth
-# These end with down. .github/workflows/k8s-upgrade.yml runs all three nightly. A step by itself needs those before it, whose cluster stays up until down:
+#   scripts/k8s-upgrade.sh podnet    another test on the same kind of cluster: storage on a network only some pods have (k8s-podnet.sh)
+# These end with down. .github/workflows/k8s-upgrade.yml runs all four nightly. A step by itself needs those before it, whose cluster stays up until down:
 #   build         the previous build (RS_PREV, a commit), this checkout's as the next release's (format level 2), the same
 #                 under another name, and one that misapplies metadata entries; an image each, published nowhere
 #   cluster:B     the Kubernetes cluster, a loop device a node, and the chart of build B, three voters and three storage nodes
@@ -125,7 +126,13 @@ step_build() {
 		cp "$work/rs-$b" "$work/image/rock-solid"
 		printf 'FROM scratch\nCOPY rock-solid /rock-solid\nENTRYPOINT ["/rock-solid"]\n' | docker build -q -t "rs-upgrade:$b" -f - "$work/image"
 	done
-	mkdir -p "$work/fsx"
+	load_image
+}
+
+# load_image builds the load's image, rs-upgrade:load.
+load_image() {
+	local b
+	mkdir -p "$work/fsx" "$work/image"
 	for b in ltp/fsx.c src/global.h src/statx.h; do curl -fsSL --retry 3 -o "$work/fsx/${b##*/}" "$XFSTESTS/$b"; done
 	: >"$work/fsx/config.h"
 	# fsx empties the machine's page cache at a reopen, which a pod may not: it drops its own file's pages here.
@@ -139,6 +146,18 @@ step_build() {
 	printf 'FROM %s\nCOPY fsx load.py /\nENTRYPOINT ["python3", "/load.py", "load"]\n' "$b" | docker build -q -t rs-upgrade:load -f - "$work/image"
 }
 
+# kubernetes IMAGE...: a Kubernetes cluster of the three nodes, with the images on each.
+kubernetes() {
+	say "a Kubernetes cluster of three nodes"
+	kind create cluster --name rs-upgrade --image "$KIND_IMAGE" --wait 180s --config - <<'YAML'
+kind: Cluster
+apiVersion: kind.x-k8s.io/v1alpha4
+nodes: [{role: control-plane}, {role: worker}, {role: worker}]
+YAML
+	kubectl taint nodes "${nodes[0]}" node-role.kubernetes.io/control-plane- || true
+	kind load docker-image --name rs-upgrade "$@"
+}
+
 step_cluster() { # the build the chart installs
 	local i dev=()
 	[ -e /dev/fuse ] || sudo modprobe fuse
@@ -148,14 +167,7 @@ step_cluster() { # the build the chart installs
 		dev[i]=$(sudo losetup -f --show "$work/disk-$i")
 		echo "${dev[i]}" >>"$work/loops"
 	done
-	say "a Kubernetes cluster of three nodes"
-	kind create cluster --name rs-upgrade --image "$KIND_IMAGE" --wait 180s --config - <<'YAML'
-kind: Cluster
-apiVersion: kind.x-k8s.io/v1alpha4
-nodes: [{role: control-plane}, {role: worker}, {role: worker}]
-YAML
-	kubectl taint nodes "${nodes[0]}" node-role.kubernetes.io/control-plane- || true
-	kind load docker-image --name rs-upgrade rs-upgrade:{prev,new,same,bad,load}
+	kubernetes rs-upgrade:{prev,new,same,bad,load}
 	addresses
 	{
 		echo "mode: incluster"
@@ -529,7 +541,11 @@ why() { # what a failed run leaves to read
 	sudo dmesg 2>/dev/null | tail -15 || true
 }
 
-[ $# -gt 0 ] || { sed -n '2,31p' "$root/scripts/k8s-upgrade.sh" >&2; exit 2; }
+# k8s-podnet.sh takes the functions above.
+[ "${BASH_SOURCE[0]}" = "$0" ] || return 0
+
+[ $# -gt 0 ] || { sed -n '2,32p' "$root/scripts/k8s-upgrade.sh" >&2; exit 2; }
+[ "$*" != podnet ] || exec "$root/scripts/k8s-podnet.sh"
 whole=
 case "$*" in
 upgrade) whole=upgrade && set -- build cluster:prev load forward back finalize end ;;

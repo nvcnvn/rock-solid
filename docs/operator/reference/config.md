@@ -16,9 +16,12 @@ The ones you set:
 | `cluster.ctl`, `cluster.peers`, `cluster.admin` | (external) the voters, the storage nodes and the voters' admin ports, as the command lines name them |
 | `pool` | (incluster) the pool the chart creates: `{id: 1, preset: rep3}` |
 | `storageClasses` | One StorageClass each; `caseIndex: true` for volumes shared over SMB |
+| `csi.mounter`, `csi.controller` | The pods' network, for [storage that only some pods reach](../how-to/external-cluster.md#storage-on-a-network-only-some-pods-have): `hostNetwork`, pod `annotations`, device `resources`; for the controller also `nodeSelector` and `tolerations` |
+| `labels` | Labels for every object and pod of the chart, the cluster-wide ones too |
 | `csi.nodeSelector` | The nodes whose pods mount volumes; each needs `/dev/fuse` |
 | `monitoring.enabled`, `monitoring.labels` | The ServiceMonitor and alert rules, and the labels your Prometheus selects on |
 | `metaExport.*` | The daily metadata export: schedule, retention, the claim's size and class |
+| `exporter.enabled` | `false` leaves out the exporter, and the ServiceMonitor and alerts with it |
 | `exporter.nodes` | (external) admin addresses the exporter starts reading from |
 | `tolerations` | For voters and storage nodes on tainted nodes |
 

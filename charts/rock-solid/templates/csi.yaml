@@ -4,6 +4,7 @@ apiVersion: storage.k8s.io/v1
 kind: CSIDriver
 metadata:
   name: csi.rock-solid.io
+  {{- include "rock-solid.labels" . }}
 spec:
   # attachRequired gives each node's use of a volume a VolumeAttachment, which facts --diff reads.
   attachRequired: true
@@ -15,11 +16,13 @@ apiVersion: v1
 kind: ServiceAccount
 metadata:
   name: {{ .Release.Name }}-csi-controller
+  {{- include "rock-solid.labels" . }}
 ---
 apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRole
 metadata:
   name: {{ .Release.Name }}-csi-controller
+  {{- include "rock-solid.labels" . }}
 rules:
   - {apiGroups: [""], resources: [persistentvolumes], verbs: [get, list, watch, create, delete, patch, update]}
   - {apiGroups: [""], resources: [persistentvolumeclaims], verbs: [get, list, watch, update]}
@@ -36,6 +39,7 @@ apiVersion: rbac.authorization.k8s.io/v1
 kind: ClusterRoleBinding
 metadata:
   name: {{ .Release.Name }}-csi-controller
+  {{- include "rock-solid.labels" . }}
 roleRef: {apiGroup: rbac.authorization.k8s.io, kind: ClusterRole, name: {{ .Release.Name }}-csi-controller}
 subjects:
   - {kind: ServiceAccount, name: {{ .Release.Name }}-csi-controller, namespace: {{ .Release.Namespace }}}
@@ -44,15 +48,20 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: {{ .Release.Name }}-csi-controller
-  labels: {app.kubernetes.io/name: rock-solid-csi-controller, app.kubernetes.io/instance: {{ .Release.Name }}}
+  labels: {app.kubernetes.io/name: rock-solid-csi-controller, app.kubernetes.io/instance: {{ .Release.Name }}{{ include "rock-solid.moreLabels" . }}}
 spec:
   replicas: 1
+  {{- if or .Values.csi.controller.hostNetwork .Values.csi.controller.resources }}
+  strategy: {rollingUpdate: {maxSurge: 0, maxUnavailable: 1}}   # the old pod may hold the port or device the new one needs
+  {{- end }}
   selector:
     matchLabels: {app.kubernetes.io/name: rock-solid-csi-controller, app.kubernetes.io/instance: {{ .Release.Name }}}
   template:
     metadata:
-      labels: {app.kubernetes.io/name: rock-solid-csi-controller, app.kubernetes.io/instance: {{ .Release.Name }}}
+      labels: {app.kubernetes.io/name: rock-solid-csi-controller, app.kubernetes.io/instance: {{ .Release.Name }}{{ include "rock-solid.moreLabels" . }}}
+      {{- with include "rock-solid.annotations" . }}{{ . | trim | nindent 6 }}{{ end }}
     spec:
+      {{- with include "rock-solid.dialer" . }}{{ . | trim | nindent 6 }}{{ end }}
       serviceAccountName: {{ .Release.Name }}-csi-controller
       containers:
         - name: controller
@@ -64,6 +73,7 @@ spec:
             - -endpoint=unix:///csi/csi.sock
             {{- include "rock-solid.cluster" . | nindent 12 }}
             - -admin={{ include "rock-solid.admin" . }}
+          {{- with include "rock-solid.resources" . }}{{ . | trim | nindent 10 }}{{ end }}
           volumeMounts:
             - {name: socket, mountPath: /csi}
         - name: provisioner
@@ -90,14 +100,14 @@ apiVersion: apps/v1
 kind: DaemonSet
 metadata:
   name: {{ .Release.Name }}-csi-node
-  labels: {app.kubernetes.io/name: rock-solid-csi-node, app.kubernetes.io/instance: {{ .Release.Name }}}
+  labels: {app.kubernetes.io/name: rock-solid-csi-node, app.kubernetes.io/instance: {{ .Release.Name }}{{ include "rock-solid.moreLabels" . }}}
 spec:
   updateStrategy: {type: OnDelete}
   selector:
     matchLabels: {app.kubernetes.io/name: rock-solid-csi-node, app.kubernetes.io/instance: {{ .Release.Name }}}
   template:
     metadata:
-      labels: {app.kubernetes.io/name: rock-solid-csi-node, app.kubernetes.io/instance: {{ .Release.Name }}}
+      labels: {app.kubernetes.io/name: rock-solid-csi-node, app.kubernetes.io/instance: {{ .Release.Name }}{{ include "rock-solid.moreLabels" . }}}
     spec:
       nodeSelector: {{- toYaml .Values.csi.nodeSelector | nindent 8 }}
       containers:
@@ -142,17 +152,20 @@ apiVersion: apps/v1
 kind: DaemonSet
 metadata:
   name: {{ .Release.Name }}-mounter
-  labels: {app.kubernetes.io/name: rock-solid-mounter, app.kubernetes.io/instance: {{ .Release.Name }}}
+  labels: {app.kubernetes.io/name: rock-solid-mounter, app.kubernetes.io/instance: {{ .Release.Name }}{{ include "rock-solid.moreLabels" . }}}
 spec:
   updateStrategy: {type: OnDelete}
   selector:
     matchLabels: {app.kubernetes.io/name: rock-solid-mounter, app.kubernetes.io/instance: {{ .Release.Name }}}
   template:
     metadata:
-      labels: {app.kubernetes.io/name: rock-solid-mounter, app.kubernetes.io/instance: {{ .Release.Name }}}
+      labels: {app.kubernetes.io/name: rock-solid-mounter, app.kubernetes.io/instance: {{ .Release.Name }}{{ include "rock-solid.moreLabels" . }}}
+      {{- with .Values.csi.mounter.annotations }}
+      annotations: {{- toYaml . | nindent 8 }}
+      {{- end }}
     spec:
       nodeSelector: {{- toYaml .Values.csi.nodeSelector | nindent 8 }}
-      hostNetwork: true
+      hostNetwork: {{ .Values.csi.mounter.hostNetwork }}
       dnsPolicy: ClusterFirstWithHostNet
       # hostPID: a mount takes its maker's PID namespace, and from one of its own every pod's request
       # reaches the daemon as PID 0. Each daemon dies with the mounter (PR_SET_PDEATHSIG).
@@ -180,6 +193,9 @@ spec:
           # Privileged for /dev/fuse and mount(2); Bidirectional so a mount under the kubelet
           # directory reaches the host, and the pods, rather than staying in this container.
           securityContext: {privileged: true}
+          {{- with .Values.csi.mounter.resources }}
+          resources: {{- toYaml . | nindent 12 }}
+          {{- end }}
           volumeMounts:
             - {name: kubelet, mountPath: {{ .Values.csi.kubeletDir }}, mountPropagation: Bidirectional}
             - {name: host, mountPath: /var/lib/rock-solid}
@@ -194,6 +210,7 @@ apiVersion: storage.k8s.io/v1
 kind: StorageClass
 metadata:
   name: {{ .name }}
+  {{- include "rock-solid.labels" $ }}
 provisioner: csi.rock-solid.io
 parameters:
   pool: {{ .pool | quote }}

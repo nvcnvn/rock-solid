@@ -118,6 +118,7 @@ script_test cfg-constants-test.sh 'scripts/cfg-constants*'
 script_test fault-cost-test.sh 'scripts/fault-cost*' docs/operator/reference/config.md
 script_test sizes-test.sh 'scripts/sizes*'
 script_test dep-paths-test.sh 'scripts/dep-paths*'
+script_test chart-test.sh 'scripts/chart-test*' 'charts/*'
 script_test private-check-test.sh 'scripts/private-check*' scripts/pre-push.sh
 script_test dev/selftest.sh 'scripts/dev/*' scripts/lint.sh scripts/mac-runners.sh scripts/gate-keep.sh
 script_test sqlite-test.sh 'scripts/sqlite*'

@@ -52,7 +52,9 @@ each used once, below 16,777,216):
     until rock-solid pool 1 -ctl $CTL -preset rep3; do sleep 2; done
     ```
 
-3. Install the chart with [the install's `helm install`](install.md#2-let-the-chart-form-the-cluster)
+3. [Test that Kubernetes reaches the storage](#test-that-kubernetes-reaches-the-storage).
+
+4. Install the chart with [the install's `helm install`](install.md#2-let-the-chart-form-the-cluster)
    and this values file, with `monitoring` and `csi` as there (`--set` would split the addresses at the
    commas):
 
@@ -67,8 +69,65 @@ each used once, below 16,777,216):
       nodes: "10.0.0.1:9401,10.0.0.2:9401,10.0.0.3:9401,10.0.0.1:9400,10.0.0.2:9400,10.0.0.3:9400"
     ```
 
-4. **Check:** as in the install, [a volume shared by pods on two
+5. **Check:** as in the install, [a volume shared by pods on two
    nodes](install.md#3-a-volume-shared-by-pods-on-two-nodes) and [Check health](install.md#4-check-health).
+
+## Test that Kubernetes reaches the storage
+
+With the voters and storage nodes running, connect to each of their ports from an ordinary pod, as the CSI
+controller does, and then from every Kubernetes node, as the mounts do:
+
+```sh
+for h in "" $(kubectl get nodes -o jsonpath='{.items[*].metadata.name}'); do
+  echo "from ${h:-an ordinary pod}:"
+  kubectl run reach --rm -i -q --restart=Never --image=busybox:1.36 \
+    --overrides='{"spec": {"hostNetwork": '$([ -n "$h" ] && echo true || echo false)', "nodeName": "'$h'"}}' -- \
+    sh -c 'sleep 2; for a; do nc -z -w 3 ${a%:*} ${a##*:} && echo "reaches $a" || echo "CANNOT reach $a"; done' reach \
+    10.0.0.1:7000 10.0.0.1:9401 10.0.0.1:7100 10.0.0.1:7101 10.0.0.1:9400
+done
+```
+
+Name every host's ports: 7000, 9401, 7100, 9400, and 7101 on for each drive. With the chart's `mode: incluster` nothing
+listens before the install, so run it after. A line that says `CANNOT reach` is a firewall, a missing route or a
+network that pods don't have. Installed like that:
+
+| What cannot reach the storage | What you see |
+| --- | --- |
+| An ordinary pod | The claim stays `Pending`, and `kubectl describe pvc` names the address the CSI controller got no answer from |
+| A Kubernetes node | The claim binds, the pod stays in `ContainerCreating`, and `kubectl describe pod` says `this node's mounter pod cannot reach node 1 (dial tcp 10.0.0.1:7000: ...)` |
+
+## Storage on a network only some pods have
+
+Where the storage listens on a second network that a pod gets by asking for it, through a network plugin such as
+Multus, neither the Kubernetes nodes nor ordinary pods reach it. Take the chart's pods off the host's network and
+have them ask:
+
+```yaml
+csi:
+  mounter:
+    hostNetwork: false
+    annotations: {k8s.v1.cni.cncf.io/networks: storage}   # the name your network plugin gives the network
+    resources: {}   # limits: {example.com/nic: 1} where the network takes a device of the node
+  controller:       # the exporter's and the metadata export's pods take these too
+    annotations: {k8s.v1.cni.cncf.io/networks: storage}
+    resources: {}
+```
+
+The voters and storage nodes need fixed addresses, so this is for a cluster outside Kubernetes. Before the install, run the
+[test above](#test-that-kubernetes-reaches-the-storage) once more with `--annotations k8s.v1.cni.cncf.io/networks=storage` and
+`-n` the chart's namespace, for the ordinary pod alone: every line should read `reaches`. The namespace must exist by then, and where the network takes a device,
+the test's pod needs it too, as `resources` in its `--overrides`.
+
+**What a mounter's restart does.** The same as on the host's network. The mounts stay, calls on them wait, about 2 seconds in our tests, and the new pod's
+daemons take them over, under whatever address the new pod gets. A planned restart, a crash and an upgrade are alike. Two
+things are particular to it:
+
+- **The new pod starts only once it has the network.** While the network plugin is down, or the node has no device
+  left, calls on that node's mounts wait. After about 10 seconds the cluster ends the node's session: the calls go on once
+  the mounter is back, but a file that was open may then fail with an input/output error (EIO) and has to be opened again. What
+  an `fsync` had confirmed is kept; what was written since the last one may be lost, and the error is how the program hears of it.
+- **A change of these values reaches a running mounter only when its pod is deleted**, one node at a time, each ready before the next:
+  `kubectl -n rock-solid delete pod <the node's rs-mounter pod>`.
 
 Later changes to the cluster follow [Nodes](nodes.md) and [Disks](disks.md), whose steps say what differs
 outside Kubernetes ("Externally").

@@ -1,6 +1,7 @@
 # The rolling upgrade on a real Kubernetes cluster, three kind nodes on one hosted runner (scripts/k8s-upgrade.sh), nightly
 # and on demand: the walk from the previous build and back under load, pods and the walk killed, a build that misapplies
-# metadata stopped at its first node, and each check seen failing on the fault it is there for.
+# metadata stopped at its first node, and each check seen failing on the fault it is there for;
+# and the chart's mounters on a second network of their own, restarted under load (scripts/k8s-podnet.sh).
 name: k8s-upgrade
 
 on:
@@ -25,7 +26,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        part: [upgrade, faults, teeth]
+        part: [upgrade, faults, teeth, podnet]
     runs-on: ubuntu-latest
     timeout-minutes: 50
     steps:

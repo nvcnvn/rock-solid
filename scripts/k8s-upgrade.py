@@ -60,13 +60,12 @@ def load(me, everyone):
                 seen[tag] = max(seen[tag], n)
             time.sleep(2)
 
-    dev, n, longest, said = os.stat(DATA).st_dev, 0, 0.0, 0.0
+    dev, n, longest, said, at = os.stat(DATA).st_dev, 0, 0.0, 0.0, time.monotonic()
     fd = os.open(f"{DATA}/ledger-{me}", os.O_WRONLY | os.O_CREAT | os.O_APPEND, 0o644)
     threads = [threading.Thread(target=f) for f in (fsx, read)]
     for t in threads:
         t.start()
     while not os.path.exists(f"{DATA}/stop"):
-        at = time.monotonic()
         try:
             os.write(fd, f"{me} {n + 1}\n".encode())
             n += 1
@@ -81,8 +80,9 @@ def load(me, everyone):
         longest = max(longest, now - at)
         if now - said >= 3:
             said = now
-            print(f"progress {n} lines, {runs[0]} fsx runs, longest write {longest:.1f} s", flush=True)
+            print(f"progress {n} lines, {runs[0]} fsx runs, longest wait {longest:.1f} s", flush=True)
         time.sleep(0.05)
+        at = time.monotonic()
     stopping.set()
     for t in threads:
         t.join()
@@ -109,7 +109,7 @@ def load(me, everyone):
                 error(f"{tag}'s fsx file reads other bytes here than there")
     except OSError as e:
         error(f"the last check: {e}")
-    print(f"end: {n} lines, {runs[0]} fsx runs, longest write {longest:.1f} s, {len(errors)} errors", flush=True)
+    print(f"end: {n} lines, {runs[0]} fsx runs, longest wait {longest:.1f} s, {len(errors)} errors", flush=True)
     return bool(errors)
 
 

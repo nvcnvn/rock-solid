@@ -3,7 +3,12 @@ image:
   tag: ""
   pullPolicy: IfNotPresent
 
+# labels go on every object and pod, the cluster-wide ones too.
+labels: {}
+
 exporter:
+  # enabled: false leaves the exporter out, and monitoring's ServiceMonitor and alerts with it.
+  enabled: true
   # nodes are the admin addresses the exporter starts reading from, comma-separated, such as
   # "10.0.0.1:9400,10.0.0.2:9400"; it finds the rest from their answers. Replace the placeholder
   # for an external cluster; incluster reads its voters and storage nodes.
@@ -90,6 +95,23 @@ csi:
   # mount on top of what its daemons use: the writes a crashed daemon had buffered stay on the pod's bill for the next.
   # nodeSelector picks the nodes that mount volumes: every node a pod using one may run on.
   nodeSelector: {}
+  # The mounter on each node and the controller dial the storage at the addresses cluster or voters and storage name. Where only
+  # a network that a pod asks for reaches them, such as one Multus attaches, mounter.hostNetwork is false, annotations name the
+  # network and resources the device it takes (limits: {example.com/nic: 1}), for both. A mounter on a network of
+  # its own restarts as one on the host's does: its mounts wait and go on. But its new pod starts only once it has the network;
+  # after about 10 s without one, open files may fail with an input/output error and have to be opened again.
+  mounter:
+    hostNetwork: true
+    annotations: {}
+    resources: {}
+  # controller's settings are also those of the chart's other pods that dial the storage: the exporter, the metadata export and
+  # the job that creates pool.
+  controller:
+    hostNetwork: false
+    annotations: {}
+    resources: {}
+    nodeSelector: {}
+    tolerations: []
 
 # storageClasses each make volumes in pool; caseIndex keeps case-folded names, for volumes shared over SMB.
 storageClasses:

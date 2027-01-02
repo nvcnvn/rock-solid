@@ -6,14 +6,14 @@ apiVersion: apps/v1
 kind: DaemonSet
 metadata:
   name: {{ $.Release.Name }}-voter-{{ .node }}
-  labels: {app.kubernetes.io/name: rock-solid-voter, app.kubernetes.io/instance: {{ $.Release.Name }}}
+  labels: {app.kubernetes.io/name: rock-solid-voter, app.kubernetes.io/instance: {{ $.Release.Name }}{{ include "rock-solid.moreLabels" $ }}}
 spec:
   updateStrategy: {type: OnDelete}
   selector:
     matchLabels: {app.kubernetes.io/name: rock-solid-voter, app.kubernetes.io/instance: {{ $.Release.Name }}, rock-solid.io/node: {{ .node | quote }}}
   template:
     metadata:
-      labels: {app.kubernetes.io/name: rock-solid-voter, app.kubernetes.io/instance: {{ $.Release.Name }}, rock-solid.io/node: {{ .node | quote }}}
+      labels: {app.kubernetes.io/name: rock-solid-voter, app.kubernetes.io/instance: {{ $.Release.Name }}, rock-solid.io/node: {{ .node | quote }}{{ include "rock-solid.moreLabels" $ }}}
     spec:
       nodeSelector: {kubernetes.io/hostname: {{ .name }}}
       hostNetwork: true
@@ -49,13 +49,19 @@ apiVersion: batch/v1
 kind: Job
 metadata:
   name: {{ .Release.Name }}-pool-{{ .Values.pool.id }}
+  {{- include "rock-solid.labels" . }}
   annotations:
     helm.sh/hook: post-install,post-upgrade
     helm.sh/hook-delete-policy: before-hook-creation,hook-succeeded
 spec:
   backoffLimit: 20
   template:
+    {{- with .Values.csi.controller.annotations }}
+    metadata:
+      annotations: {{- toYaml . | nindent 8 }}
+    {{- end }}
     spec:
+      {{- with include "rock-solid.dialer" . }}{{ . | trim | nindent 6 }}{{ end }}
       restartPolicy: OnFailure
       containers:
         - name: pool
@@ -67,4 +73,5 @@ spec:
             - -preset={{ .Values.pool.preset }}
             - -ctl={{ include "rock-solid.ctl" . }}
             - -group={{ .Values.cluster.group }}
+          {{- with include "rock-solid.resources" . }}{{ . | trim | nindent 10 }}{{ end }}
 {{- end }}

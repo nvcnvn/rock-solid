@@ -6,14 +6,14 @@ apiVersion: apps/v1
 kind: DaemonSet
 metadata:
   name: {{ $.Release.Name }}-storage-{{ .node }}
-  labels: {app.kubernetes.io/name: rock-solid-storage, app.kubernetes.io/instance: {{ $.Release.Name }}}
+  labels: {app.kubernetes.io/name: rock-solid-storage, app.kubernetes.io/instance: {{ $.Release.Name }}{{ include "rock-solid.moreLabels" $ }}}
 spec:
   updateStrategy: {type: OnDelete}
   selector:
     matchLabels: {app.kubernetes.io/name: rock-solid-storage, app.kubernetes.io/instance: {{ $.Release.Name }}, rock-solid.io/node: {{ .node | quote }}}
   template:
     metadata:
-      labels: {app.kubernetes.io/name: rock-solid-storage, app.kubernetes.io/instance: {{ $.Release.Name }}, rock-solid.io/node: {{ .node | quote }}}
+      labels: {app.kubernetes.io/name: rock-solid-storage, app.kubernetes.io/instance: {{ $.Release.Name }}, rock-solid.io/node: {{ .node | quote }}{{ include "rock-solid.moreLabels" $ }}}
     spec:
       nodeSelector: {kubernetes.io/hostname: {{ .name }}}
       hostNetwork: true

@@ -1,5 +1,42 @@
 {{- define "rock-solid.monitoringLabels" -}}
-{{- toYaml .Values.monitoring.labels }}
+{{- toYaml (merge dict .Values.monitoring.labels .Values.labels) }}
+{{- end }}
+{{- /* moreLabels is .Values.labels behind an object's own labels in its flow map, labels the whole entry of an object with none. */}}
+{{- define "rock-solid.moreLabels" -}}
+{{- range $k, $v := .Values.labels }}
+{{- if or (has $k (list "app.kubernetes.io/name" "app.kubernetes.io/instance")) (hasPrefix "rock-solid.io/" $k) }}{{ fail (printf "labels: the chart sets %s itself" $k) }}{{ end }}
+{{- printf ", %s: %s" (quote $k) (quote $v) }}
+{{- end }}
+{{- end }}
+{{- define "rock-solid.labels" -}}
+{{- with include "rock-solid.moreLabels" . }}
+  labels: {{ printf "{%s}" (trimPrefix ", " .) }}
+{{- end }}
+{{- end }}
+{{- /* annotations, dialer and resources put csi.controller's network and placement on a pod that dials the cluster. */}}
+{{- define "rock-solid.annotations" -}}
+{{- with .Values.csi.controller.annotations }}
+annotations: {{- toYaml . | nindent 2 }}
+{{- end }}
+{{- end }}
+{{- define "rock-solid.dialer" -}}
+{{- with .Values.csi.controller }}
+{{- if .hostNetwork }}
+hostNetwork: true
+dnsPolicy: ClusterFirstWithHostNet
+{{- end }}
+{{- with .nodeSelector }}
+nodeSelector: {{- toYaml . | nindent 2 }}
+{{- end }}
+{{- with .tolerations }}
+tolerations: {{- toYaml . | nindent 2 }}
+{{- end }}
+{{- end }}
+{{- end }}
+{{- define "rock-solid.resources" -}}
+{{- with .Values.csi.controller.resources }}
+resources: {{- toYaml . | nindent 2 }}
+{{- end }}
 {{- end }}
 {{- define "rock-solid.image" -}}
 "{{ .Values.image.repository }}:{{ .Values.image.tag | default .Chart.AppVersion }}"

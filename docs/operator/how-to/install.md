@@ -31,6 +31,10 @@ and storage nodes, runs either:
   one or two for a trial, and the local disk space each node needs).
 - **Ports open** between the nodes: a voter's port (7000 below) and admin port (9401), a storage node's
   first port and one more per drive (7100 and 7101 for one drive) and its admin port (9400).
+- **The storage's addresses answer from the machines and from pods.** Every Kubernetes node that mounts
+  volumes connects to every voter and storage node, and so do ordinary pods of the chart, such as the CSI
+  controller, which makes the volumes. [Test it](external-cluster.md#test-that-kubernetes-reaches-the-storage);
+  storage on a network that only some pods have needs [settings of its own](external-cluster.md#storage-on-a-network-only-some-pods-have).
 - **Privileged pods** with `hostNetwork`, `hostPID` (the CSI mounter,
   [why](https://github.com/nvcnvn/rock-solid/blob/main/docs/design/kubernetes.md#kubernetes-integration-for-rwx)) and Bidirectional mount
   propagation (label the namespace `pod-security.kubernetes.io/enforce=privileged` if Pod Security
