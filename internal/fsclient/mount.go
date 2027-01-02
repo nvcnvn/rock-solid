@@ -417,6 +417,8 @@ func (g *Mount) take(ctx *core.Context, session uint64) {
 		cfg.Session, cfg.Pool = session, cmp.Or(cfg.Pool, g.keptPool)
 		g.m = New(cfg)
 		g.m.nextFh, g.m.lockVal, g.m.inc = g.resumedInc, binary.BigEndian.AppendUint64(nil, g.resumedInc), g.resumedInc
+		// A grant's thread left from a dead start names its Drop's token (grantAsks), which no later start gives again.
+		g.m.next = g.inc << 32 &^ (1 << 63)
 		g.m.floor, g.m.gen, g.m.firstSent, g.m.plant = g.resumedFloor, g.smap.Generation(), g.resumedSent, g.plant
 		g.m.adoptAppends(g.resumedAppends)
 	}
@@ -709,11 +711,11 @@ func (g *Mount) Flush(ctx *core.Context, out *MountOutput, creds func(Opener) *C
 	g.forgetSent()
 }
 
-// DropDone takes the end of the Drop of token.
-func (g *Mount) DropDone(ctx *core.Context, token uint64, out *MountOutput) {
+// DropDone takes the end of the Drop of token (Machine.DropDone).
+func (g *Mount) DropDone(ctx *core.Context, token uint64, end DropEnd, out *MountOutput) {
 	g.out = out
 	if g.m != nil {
-		g.feed(ctx, func(o *Output) { g.m.DropDone(ctx, token, o) })
+		g.feed(ctx, func(o *Output) { g.m.DropDone(ctx, token, end, o) })
 	}
 }
 

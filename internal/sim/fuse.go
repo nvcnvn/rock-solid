@@ -47,11 +47,12 @@ const (
 )
 
 const (
-	enoent = 2
-	eio    = 5
-	enodev = 19
-	enosys = 38
-	estale = 116
+	enoent  = 2
+	eio     = 5
+	enodev  = 19
+	enosys  = 38
+	enodata = 61
+	estale  = 116
 
 	// maxPagesLimit is fuse_max_pages_limit's default.
 	maxPagesLimit = 256
@@ -101,6 +102,9 @@ type Mount struct {
 	lag  *core.Rand
 	// NoGap is a kernel that lets no reader in between, for tests of what the daemon alone decides.
 	NoGap bool
+	// AskOnce has a Grant take the first answer for good, for tests of the rule that it does not.
+	AskOnce bool
+	asks    uint32
 	// resends counts the daemons that adopted the mount, each of which had the kernel resend its requests.
 	resends int
 
@@ -641,7 +645,7 @@ func (p *Process) opened(in *inode, o fuseproto.Open, flags uint32) {
 		done()
 		return
 	}
-	p.m.dropLate(in, done)
+	p.m.dropLate(in, false, done)
 }
 
 // read follows fuse_file_read_iter (file.c): a direct handle reads from the daemon, a cached one
@@ -693,11 +697,12 @@ func (p *Process) updateAttributes(fh bool, then func()) {
 				p.finishRead(eio)
 				return err
 			}
+			was := in.size
 			if !p.storeAttributes(in, &a, m.expiry(valid, nsec), version) {
 				then()
 				return nil
 			}
-			m.dropLate(in, then)
+			m.dropLate(in, was != a.Size, then)
 			return nil
 		})
 }

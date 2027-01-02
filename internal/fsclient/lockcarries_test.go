@@ -139,7 +139,7 @@ func TestAnUnlockWaitingOnItsCommitIsAnsweredAcrossANewSession(t *testing.T) {
 }
 
 // Another node commits the counter page the kernel holds, and a process of the holder's node
-// writes past the size, its WRITE in flight across the holder's lock and read: the kernel
+// writes past the size, its WRITE in flight across the holder's read: the kernel
 // discards the read's GETATTR answer (FUSE_I_SIZE_UNSTABLE), and the read returns the commit all the
 // same, as the grant dropped the page. So it does with the writer holding the whole file's write lock
 // around its write.
@@ -156,21 +156,23 @@ func TestALockedReadSeesTheCommitBesideAWritePastTheSize(t *testing.T) {
 		a := h.attr(ino)
 		a.Mtime++
 		h.setAttr(ino, a)
+		first := r // A grant waits for the page of a WRITE in flight.
 		if locked {
-			w.Lock(true)
-			h.kernel(k, -1)
+			first = w
 		}
+		first.Lock(true)
+		h.kernel(k, -1)
 		w.Write(sim.PageSize, words(9, sim.PageSize, 8))
 		write, ok := k.Read()
 		if !ok {
 			t.Fatal("no WRITE sent")
 		}
-		r.Lock(true)
-		h.kernel(k, -1)
-		if !locked {
+		if locked {
+			r.Lock(true)
+		} else {
 			r.Read(0, 8)
-			h.kernel(k, -1)
 		}
+		h.kernel(k, -1)
 		h.frame(k, write)
 		h.kernel(k, -1)
 		if locked {

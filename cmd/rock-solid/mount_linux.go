@@ -52,7 +52,7 @@ type mount struct {
 	unorderedLogged          bool
 	// dropper makes the mount's drops, and dropped are those that ended, for the loop's next pass.
 	dropper *fuse.Dropper
-	dropped []uint64
+	dropped []dropEnd
 }
 
 // heldTo is where the daemon tells the mounter that started it whether the holder has its mount (csi.HeldFD), 0 for no mounter.
@@ -75,22 +75,38 @@ func newMount(cfg nodeConfig, td *tcp.Driver, pr *node.Process) *mount {
 	}
 	m.Daemon = fuse.New(fuse.Config{Volume: cfg.Mount, Inc: rand.Uint64(), StateFailed: m.unhold, Drop: m.drop})
 	m.dropper = fuse.NewDropper(m.holder, m.path)
+	m.dropper.Says = m.lockPromise
 	return m
+}
+
+// dropEnd is the end of a drop (fsclient.Machine.DropDone).
+type dropEnd struct {
+	token uint64
+	end   fsclient.DropEnd
+}
+
+// lockPromise logs why the mount's locks lack a part of their promise, "" for none.
+func (m *mount) lockPromise(why string) {
+	if why == "" {
+		log.Printf("mount %s: a lock taken here now learns the file's size from the kernel's own request", m.path)
+		return
+	}
+	log.Printf("mount %s: a lock taken here can leave the node with an old size of a file that another node changed, if that one cut it or a process reads it without the lock, as %s (docs/operator/how-to/troubleshoot.md)", m.path, why)
 }
 
 // drop makes dr beside the loop and mails its end.
 func (m *mount) drop(dr fsclient.Drop) {
 	m.dropper.Drop(dr, func(err error) {
 		log.Printf("mount %s: the kernel did not drop its pages of inode %#x, whose lock waits; trying again in a second: %v", m.path, dr.Ino, err)
-	}, func() {
-		m.mail.post(func(*core.Context) { m.dropped = append(m.dropped, dr.Token) })
+	}, func(end fsclient.DropEnd) {
+		m.mail.post(func(*core.Context) { m.dropped = append(m.dropped, dropEnd{dr.Token, end}) })
 	})
 }
 
 // drops hands the daemon the drops that ended.
 func (m *mount) drops(ctx *core.Context, acts []core.Action) []core.Action {
-	for _, token := range m.dropped {
-		acts = m.DropDone(ctx, token, acts)
+	for _, d := range m.dropped {
+		acts = m.DropDone(ctx, d.token, d.end, acts)
 	}
 	m.dropped = m.dropped[:0]
 	return acts

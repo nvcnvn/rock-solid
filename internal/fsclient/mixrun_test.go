@@ -845,7 +845,7 @@ func TestTheMixedClientsRunKeepsItsInvariants(t *testing.T) {
 // as the size, cutting another node's range; and an O_APPEND write placed at the offset the
 // kernel sent, over another node's record. A mount that goes on refusing changes once the holder of a lock
 // of the session it left has closed the file fails calls no fault excuses, as does one, writing back, that tells every
-// handle of the mount of one file's loss.
+// handle of the mount of one file's loss. Two are planted with a grant that leaves the kernel's size old, as a right one hides them.
 func TestPlantedBugsFailTheMixedClientsRun(t *testing.T) {
 	budget := seeds.Budget{Seeds: plantBudget}
 	for _, c := range []struct {
@@ -857,9 +857,9 @@ func TestPlantedBugsFailTheMixedClientsRun(t *testing.T) {
 		{plants{lockKeepsAttrs: true}, 0, seeds.For(11, 20), invCounter},
 		{plants{lockLocal: true}, 0, seeds.For(28, 30), invHolders},
 		{plants{sizeOwn: true}, 0, seeds.For(30, 30), invRanges},
-		{plants{appendAtKernel: true}, 0, seeds.For(30, 30), invAppends},
+		{plants{appendAtKernel: true, lockKeepsKernelSize: true}, 0, seeds.For(1, 30), invAppends},
 		{plants{piecesApart: true}, 0, seeds.For(30, 30), invAppends},
-		{plants{undoCuts: true}, 2, seeds.For(8, 30), invAppends},
+		{plants{undoCuts: true, lockKeepsKernelSize: true}, 0, seeds.For(1, 30), invAppends},
 		{plants{leftSticks: true}, 0, seeds.For(2, 30), invErrno},
 		{plants{lossToAll: true}, 2, seeds.For(57, 60), invErrno},
 	} {

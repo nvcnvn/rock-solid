@@ -65,9 +65,14 @@ type fileLocks struct {
 	adopted bool
 	// dropped says that the kernel dropped its pages of the file since the session took the key.
 	dropped bool
-	refused error
-	busy    *op
-	waiting []*op
+	// drop is the token of the Drop busy waits for, asker the PID of the thread that asks the kernel for the size for it, once known, and
+	// holdEnds when other answers wait no longer.
+	drop     uint64
+	asker    uint32
+	holdEnds core.Tick
+	refused  error
+	busy     *op
+	waiting  []*op
 	// releasing is the request whose release of the key a trace has started.
 	releasing *op
 	// turn counts the changes of owners, for the writes an owner let go of since a commit (carry).
@@ -564,8 +569,19 @@ func (m *Machine) setlk(o *op, out *Output) {
 			m.failFor(o, causeSession, EIO, out)
 			return
 		}
+		// With no size known, another owner that holds its lock through the restart may be changing the last byte; the kernel's size is then right.
+		if o.dropEnd == DropUnsized && (o.grantSize > 0 || len(fl.owners) == 0) {
+			o.step, fl.holdEnds = 5, m.tick+grantHold
+			m.fetch(o, o.req.NodeID, false, out)
+			return
+		}
+		if o.dropEnd != DropSized {
+			out.Replies = fuseproto.AppendInvalInode(out.Replies, o.req.NodeID, -1, 0)
+		}
 		fl.dropped = true
 		m.granted(o, fl, o.kept, out)
+	case 5, 6:
+		m.raiseSize(o, fl, out)
 	}
 }
 
@@ -702,16 +718,21 @@ func (m *Machine) granted(o *op, fl *fileLocks, kept bool, out *Output) {
 		o.step = 0
 		fl.waiting = append(fl.waiting, o)
 		if busy {
+			m.letBehind(out)
 			m.wake(fl, out)
 		}
 		return
 	}
 	if lockMode(o.req.Lock.Type) != 0 && fl.key != 0 && !fl.dropped && !m.plant.lockKeepsAttrs {
 		fl.busy, o.step, o.lsess, o.kept = o, 4, m.cfg.Session, kept
-		if n := m.node(o.req.NodeID); n.lookups > 0 {
+		fl.asker, fl.holdEnds = 0, m.tick+grantHold
+		n := m.node(o.req.NodeID)
+		if n.lookups > 0 {
 			n.dropped = true
 		}
-		out.Drops = append(out.Drops, Drop{Token: m.token(o, -1, waitDrop), Ino: o.req.NodeID})
+		o.grantSize, o.grantRead = shown(n).Size, false
+		fl.drop = m.token(o, -1, waitDrop)
+		out.Drops = append(out.Drops, Drop{Token: fl.drop, Ino: o.req.NodeID, Gen: uint32(m.generation(o.req.NodeID))})
 		return
 	}
 	if kept {
@@ -719,19 +740,6 @@ func (m *Machine) granted(o *op, fl *fileLocks, kept bool, out *Output) {
 	}
 	m.holds(o, fl)
 	m.empty(o, out)
-}
-
-// DropDone takes the end of the Drop of token: the kernel holds no page of the file from before it, or
-// holds the file no more.
-func (m *Machine) DropDone(ctx *core.Context, token uint64, out *Output) {
-	m.pool, m.tick = ctx.Pool, ctx.Now
-	w, ok := m.waits[token]
-	if !ok {
-		return
-	}
-	delete(m.waits, token)
-	w.o.pending--
-	m.run(w.o, out)
 }
 
 // holds has o's owner hold in memory what o asks for.
@@ -801,6 +809,7 @@ func (m *Machine) lockEnded(o *op, out *Output) {
 		fl.busy = nil
 	}
 	fl.waiting = slices.DeleteFunc(fl.waiting, func(p *op) bool { return p == o })
+	m.letBehind(out)
 	m.wake(fl, out)
 	o.dropped = o.dropped || m.mayLeave(o, fl)
 	m.weaken(o, fl, out)
