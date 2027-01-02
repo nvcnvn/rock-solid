@@ -38,9 +38,9 @@ gate:sweep:scripted) first=0 count=1 RUN='^TestConformSc' ;;
 gate:sweep:[0-9]*-[0-9]*)
 	# Go's regexp has no lookahead, so the pattern spells out "TestConform but not TestConformSc".
 	first=${part%-*} count=$((${part#*-} - ${part%-*} + 1)) RUN="^TestConform([^S]|S[^c])|$seeded" ;;
-# The nightly sweep's 300 seeds, about 1,200 traces, take about 3 hours on the SYS-2 at 4 traces at once: 500 took 2 h 38 m
-# to 5 h 04 m (12-01 to 12-07), too near DEADLINE on a loaded box. It checks the same window every night, so its failures
-# are the ones conform.sh lists in expected and any other is a regression.
+# The nightly sweep's 300 seeds, about 5,100 traces, took 4 h 31 m and 5 h 09 m on the SYS-2 (12-27, 12-29) at 4 traces at once, near
+# DEADLINE, an hour of it go test's one process of the mounts' runs, which conform.sh splits since. It checks the same window every
+# night, so its failures are the ones conform.sh lists in expected and any other is a regression.
 nightly:sweep:*) first=${part:-0} count=300 RUN=$seeded ;;
 explore:sweep:) count=300 first=$(($(date -u +%s) / 86400 % 2000 * 300 + 300)) RUN=$seeded ;;
 # Plants run from seed 0: conform.sh fails a caught plant that fires on none of seeds 0 to 39, the nightly run's 40, which

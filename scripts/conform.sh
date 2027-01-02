@@ -204,9 +204,14 @@ check() {
 	fi
 	# TLC recurses over a long trace's steps, past Linux x86-64's default stack of 1 MB.
 	# TLC unpacks its standard modules into java.io.tmpdir and deletes them on exit, so a shared one fails a parse beside it.
-	mkdir -p "$dir/tmp"
-	rc=0
-	(cd "$dir" && perl -e 'alarm shift; exec @ARGV or die "exec $ARGV[0]: $!\n"' "$limit" java -Xmx"${HEAP:-2g}" -Xss16m -Djava.io.tmpdir="$dir/tmp" -XX:+UseSerialGC -cp "$jar" tlc2.TLC -workers 1 -config "trace_$t.cfg" "trace_$t.tla") >"$dir/out" 2>&1 || rc=$?
+	# 137 is a SIGKILL, as of a machine out of memory beside other runs: that trace is checked once more, in what is left of its time.
+	for _ in 1 2; do
+		mkdir -p "$dir/tmp"
+		rc=0
+		(cd "$dir" && perl -e 'alarm shift; exec @ARGV or die "exec $ARGV[0]: $!\n"' "$((limit - SECONDS + start))" java -Xmx"${HEAP:-2g}" -Xss16m -Djava.io.tmpdir="$dir/tmp" -XX:+UseSerialGC -cp "$jar" tlc2.TLC -workers 1 -config "trace_$t.cfg" "trace_$t.tla") >"$dir/out" 2>&1 || rc=$?
+		[ "$rc" = 137 ] && [ $((SECONDS - start)) -lt "$limit" ] || break
+		echo "$name: TLC was killed after $((SECONDS - start))s" >&2
+	done
 	# 142 is the alarm's SIGALRM: TLC ran out of the limit, which the deadline cut short.
 	[ "$rc" != 142 ] || [ "$limit" -ge "${TLC_SECONDS:-400}" ] || : >"$tmp/late"
 	rm -rf "$dir/states" "$dir/tmp"
@@ -774,8 +779,24 @@ if [ $# -eq 0 ]; then
 	CONFORM_DIR=$tmp/traces go test -run "${RUN:-TestConform}" ./internal/lease -seeds.first "${FIRST:-0}" -seeds "${COUNT:-10}" ${seed[@]+"${seed[@]}"}
 	CONFORM_DIR=$tmp/traces go test -run "${RUN:-TestConform}" ./internal/meta -seeds.first "${FIRST:-0}" -seeds "${COUNT:-10}" ${seed[@]+"${seed[@]}"}
 	CONFORM_DIR=$tmp/traces GOMEMLIMIT=4GiB go test -timeout 60m -run "${RUN:-TestConform}" ./internal/node -seeds.first "${FIRST:-0}" -seeds "${COUNT:-10}" ${seed[@]+"${seed[@]}"}
-	CONFORM_DIR=$tmp/traces GOMEMLIMIT=4GiB go test -timeout 60m -run "${RUN:-TestConform}" ./internal/fsclient \
-		-seeds.first "${FIRST:-0}" -seeds "${COUNT:-10}" ${seed[@]+"${seed[@]}"}
+	# A run of the mounts takes over a second a seed on the M4 Pro, and the three of 300 seeds an hour on the SYS-2 one after another: each
+	# of JOBS processes takes a part of the seeds, the first the scripts too.
+	parts=$((${COUNT:-10} < ${JOBS:-1} ? ${COUNT:-10} : ${JOBS:-1}))
+	[ -z "${SEED:-}" ] || parts=1
+	pids=() failed=0
+	for ((i = 0; i < parts; i++)); do
+		part=(-seeds.shard "$i/$parts")
+		[ "$parts" != 1 ] || part=()
+		[ "$i" = 0 ] || part+=(-skip '^TestConformSc')
+		CONFORM_DIR=$tmp/traces GOMEMLIMIT=4GiB go test -timeout 60m -run "${RUN:-TestConform}" ./internal/fsclient \
+			-seeds.first "${FIRST:-0}" -seeds "${COUNT:-10}" ${part[@]+"${part[@]}"} ${seed[@]+"${seed[@]}"} >"$tmp/part$i" 2>&1 &
+		pids+=($!)
+	done
+	for i in "${!pids[@]}"; do
+		wait "${pids[i]}" || failed=1
+		cat "$tmp/part$i"
+	done
+	[ "$failed" = 0 ] || exit 1
 	set -- "$tmp"/traces/*.trace
 fi
 go build -o "$tmp/tracedata" ./tools/tracedata
