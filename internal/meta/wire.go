@@ -15,7 +15,7 @@ import (
 // inline when all of it fits in core.MaxInlineMsg bytes, or else the body's length inline and the
 // body in a pool buffer. A Txn's body is its entry encoding. An Answer's is its error's code, a
 // NotLeader's group, leader, node and term, FailedCheck+1 as a uvarint, Actual as a presence byte
-// (2 for none and Replayed, which carries none) and its bytes, and Updated as a count and 8 bytes each. A Read's is its start's bytes, its end as
+// (2 for none and Replayed, which carries none; 3 for none and Opened, whose bytes follow) and its bytes, and Updated as a count and 8 bytes each. A Read's is its start's bytes, its end as
 // a presence byte and its bytes, its limit as a uvarint and, for an open or release, Reg, Session
 // and Mount; a ReadAnswer's is its error's code and
 // a NotLeader's fields as an Answer's, then, with no error, More as a byte and its KVs as a count
