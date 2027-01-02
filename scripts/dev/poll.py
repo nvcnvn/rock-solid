@@ -1,8 +1,8 @@
 """How GitHub's runs stand, asked by one: preempt.py --act calls poll each minute (preempt-loop.sh) and every other script reads runs/github.json:
 {at, runs, jobs: {run id: [job]}, failed_before: {run id: [job's name, attempt]} (of a run under way that is a rerun, the jobs that failed), runners, mac_runners (the variable MAC_RUNNERS), pulls (open ones' branches), left, reset (of the
 account's 5,000 requests an hour), hours: {hour: [requests that count, answers "not modified", which do not]}}. A dozen scripts that each asked for
-every run took 140 requests a minute at 47 runs (2026-12-22). runs holds the newest 100, every queued or running one, and the gate/ branches' of
-4 days; jobs those of the runs not completed. A reader that finds the file OLD waits: it never asks by itself.
+every run took 140 requests a minute at 47 runs (2026-12-22). runs holds the newest 100, every queued or running one, and those of main and the gate/ branches
+of 4 days; jobs those of the runs not completed. A reader that finds the file OLD waits: it never asks by itself.
 A cloud machine has no such loop, and cannot read the Mac's file: there every read first asks through refresh, which lets one ask a minute, whoever and
 however many they are; so does this file run as a program. GitHub refuses a cloud session the runners and MAC_RUNNERS, which stay empty there."""
 import concurrent.futures, fcntl, json, os, re, subprocess, sys, time
@@ -13,7 +13,7 @@ with open(os.path.join(os.path.dirname(os.path.realpath(__file__)), "hosted-jobs
 HELD_BACK = ("models", "sqlite", "sweep")  # workflows whose queued hosted jobs, past their max-parallel, wait on the run, not for a runner
 FEW = 300  # requests left this hour: the rest is for pushes, dispatches and land.sh
 TRY_STARTED = 240  # a try run whose jobs have all started: they can only end, and a run that ended leaves the active ones
-KEEP_GATES = 4 * 86400
+KEEP, KEPT = 4 * 86400, ("gate/", "main")  # main's too: a nightly of hours ends when the newest 100 have left it behind
 RUN = ("id", "path", "name", "display_title", "event", "head_branch", "head_sha", "status", "conclusion", "created_at", "run_started_at", "run_attempt")
 JOB = ("id", "run_id", "name", "status", "conclusion", "labels", "created_at", "started_at", "completed_at", "run_attempt")
 
@@ -125,8 +125,8 @@ def poll(env):
         newest = {r["id"]: r for r in ask.get("actions/runs?per_page=100", runs_of) or []}
         if not newest:
             raise Refused("no runs in the answer")
-        since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - KEEP_GATES))
-        runs = {r["id"]: r for r in was.get("runs", []) if (r["head_branch"] or "").startswith("gate/") and r["created_at"] > since}
+        since = time.strftime("%Y-%m-%dT%H:%M:%SZ", time.gmtime(now - KEEP))
+        runs = {r["id"]: r for r in was.get("runs", []) if (r["head_branch"] or "").startswith(KEPT) and r["created_at"] > since}
         for rid, r in runs.items():
             if r["status"] != "completed" and rid not in active and rid not in newest:
                 runs[rid] = ask.get(f"actions/runs/{rid}", pick(RUN)) or dict(r, status="completed", conclusion="cancelled")
