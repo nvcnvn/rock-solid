@@ -154,6 +154,8 @@ mkdir gobin && cat >gobin/go <<'EOF'
 #!/bin/bash
 case "$*" in
 "env GOOS") echo linux ;;
+"test -list . ./broken") echo "FAIL ./broken [build failed]"; exit 1 ;;
+"test -list . "*) printf '%s\n' Test{A,B,C,D,Long,Longer} FuzzX ExampleY BenchmarkZ "ok  	m	0.1s" ;;
 "list -e "*) shift 2; for p; do echo "example.com/m/${p#./}"; done ;;
 *) echo "${RS_CRASH_SEED:+seed $RS_CRASH_SEED }$*" >>calls
 	if [[ $BAD == "one gone" && "$*" == *TestRecorder* ]]; then
@@ -173,6 +175,20 @@ gotest() {
 }
 gotest "pass 3" "" ./cmd/rock-solid
 gotest "pass 4" "" ./internal/driver/uring ./third_party/raft
+# A package in parts: every test, fuzz and example in exactly one part, one nobody timed too, the long ones apart; what runs beside a package with its first part.
+printf './internal/a\tTestLong\t50\n./internal/a\tTestLonger\t60\n./internal/b\tTestA\t900\n' >scripts/test-times.tsv
+names() { PATH=$PWD/gobin:$PATH scripts/gate-test.sh --names "$1" 2>/dev/null; }
+is "the parts of a package" "ExampleY FuzzX TestA TestB TestC TestD TestLong TestLonger" "$(for i in 1 2 3; do names "./internal/a#$i/3"; done | sort | paste -s -d' ' -)"
+for i in 1 2; do is "a long test in part $i of 2" 1 "$(names "./internal/a#$i/2" | grep -c Long)"; done
+for p in '#0/2' '#3/2' '#1/0' '#x/2' '#1'; do ! names "./internal/a$p" || fail "gate-test.sh took the part $p"; done
+! names "./broken#1/2" && ! names "./internal/a#9/9" || fail "gate-test.sh passed a part it can't list, or one with no test"
+gotest "fail 0" "" "./broken#1/2"
+gotest "pass 1" "" "./internal/a#2/2"
+grep -qF -- "-run ^(" calls && grep -q ' ./internal/a$' calls || fail "gate-test.sh ran for a part: $(cat calls)"
+gotest "fail 1" "none:-run" "./internal/a#2/2"
+gotest "pass 3" "" "./cmd/rock-solid#1/2"
+gotest "pass 1" "" "./cmd/rock-solid#2/2"
+gotest "pass 3" "" ./internal/b "./internal/a#1/2" "./internal/a#2/2"
 gotest "fail 1" "-timeout" ./cmd/rock-solid
 gotest "fail 2" "-race" ./cmd/rock-solid
 gotest "fail 2" "none:-race" ./cmd/rock-solid

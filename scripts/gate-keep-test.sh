@@ -86,7 +86,7 @@ keeps() {
 ran 100 "$P"
 job 100 changes success
 job 100 lint success
-for j in ./internal/chunkstore './internal/lsm ./internal/fsclient' rest; do job 100 "test ($j)" success; done
+for j in ./internal/chunkstore#{1,2,3}/3 ./internal/fsclient#{1,2}/2 rest; do job 100 "test ($j)" success; done
 job 100 'test (./cmd/rock-solid)' failure
 for j in 'sweep scripted' 'sweep 0-6' 'plants slow'; do job 100 "conform / traces ($j)" success; done
 job 100 'seeds (1.1)' success
@@ -100,9 +100,9 @@ conform='conform plants slow@100,conform sweep 0-6@100,conform sweep scripted@10
 cmd='seeds cmd/rock-solid TestCmd@100'
 chunk='seeds internal/chunkstore TestLong@100,seeds internal/chunkstore TestStore@100'
 meta='seeds internal/meta TestMeta@100'
-store='test ./internal/chunkstore@100' lsm='test ./internal/lsm ./internal/fsclient@100'
+store='test ./internal/chunkstore#1/3@100,test ./internal/chunkstore#2/3@100,test ./internal/chunkstore#3/3@100' fs='test ./internal/fsclient#1/2@100,test ./internal/fsclient#2/2@100'
 # rest runs again after any fix, for internal/ops, whose test reads every package's test files.
-all="$conform,$chunk,$meta,$store,$lsm"
+all="$conform,$chunk,$meta,$store,$fs"
 
 keeps "the same commit again" ""
 echo '// fix' >>cmd/rock-solid/a_test.go; commit fix
@@ -118,9 +118,9 @@ for stage in 1 2; do
 done
 got=$(CHANGED_FILE=$T/changed KEPT=$T/d/kept scripts/gate-plan.sh --tests)
 [ "$got" = '["./cmd/rock-solid","rest"]' ] || fail "the test jobs after kept ones: $got"
-grep -q '^conform	sweep 0-6	' "$T/d/kept.out" && grep -q '^test	./internal/chunkstore	' "$T/d/kept.out" || fail "what was left out is not named: $(cat "$T/d/kept.out")"
+grep -q '^conform	sweep 0-6	' "$T/d/kept.out" && grep -q '^test	./internal/chunkstore#2/3	' "$T/d/kept.out" || fail "what was left out is not named: $(cat "$T/d/kept.out")"
 got=$(CHANGED_FILE=$T/changed scripts/gate-plan.sh --tests)
-[ "$got" = '["./internal/chunkstore","./cmd/rock-solid","rest"]' ] || fail "the test jobs with nothing kept: $got"
+[ "$got" = '["./internal/chunkstore#1/3","./internal/chunkstore#2/3","./internal/chunkstore#3/3","./cmd/rock-solid","rest"]' ] || fail "the test jobs with nothing kept: $got"
 echo 'var Y = 1' >>cmd/rock-solid/a.go; commit product; keeps "a product file beside it" ""; back
 
 mkdir internal/csi/testdata; echo x >internal/csi/testdata/x; echo '// fix' >>internal/csi/a_test.go; commit testdata; keeps "a file of testdata" ""; back
@@ -131,10 +131,10 @@ git mv cmd/rock-solid/b_test.go cmd/rock-solid/c_test.go; commit rename; keeps "
 git rm -q cmd/rock-solid/b_test.go; commit gone; keeps "a deleted test file" "$all"; back
 git mv cmd/rock-solid/b_test.go cmd/rock-solid/b.go; commit product; keeps "a test file that turns product code" ""; back
 git rm -q internal/meta/a_test.go internal/meta/b_test.go; commit gone; keeps "a seeded package's last test files" ""; back
-printf 'package meta\n\nvar Z = 1\n' >internal/meta/export_test.go; commit export; keeps "an export_test.go" "$cmd,$chunk,$store,$lsm"; back
-echo '// fix' >>internal/chunkstore/a_test.go; commit fix; keeps "a file that conformance and the plants run" "$cmd,$meta,$lsm"; back
+printf 'package meta\n\nvar Z = 1\n' >internal/meta/export_test.go; commit export; keeps "an export_test.go" "$cmd,$chunk,$store,$fs"; back
+echo '// fix' >>internal/chunkstore/a_test.go; commit fix; keeps "a file that conformance and the plants run" "$cmd,$meta,$fs"; back
 echo '// fix' >>internal/csi/a_test.go; commit fix
-rest="$conform,$cmd,$chunk,$meta,$store,$lsm"
+rest="$conform,$cmd,$chunk,$meta,$store,$fs"
 keeps "a package of rest with no seeded test" "$rest"
 echo internal/csi/a_test.go >"$T/changed"
 got=$(scripts/gate-keep.sh --reached "$T/changed" | paste -s -d, -)
@@ -156,14 +156,14 @@ printf '#!/bin/bash\necho "[]"\n' >scripts/gate-plan.sh; seeded all internal/csi
 # A read of another package's files that the planner can't follow: the reader runs again after any change, and lint names the line.
 jobs() { echo "$1" >"$T/changed"; CHANGED_FILE=$T/changed scripts/gate-plan.sh --tests; }
 quiet() { scripts/gate-plan.sh --unseen >"$T/out" 2>&1 || fail "$1: lint names $(cat "$T/out")"; }
-reader=internal/lsm/probe_test.go
+reader=internal/fsclient/probe_test.go
 unseen() {
-	printf 'package lsm\n\n%s\n' "$2" >$reader
-	for f in internal/meta/a_test.go internal/meta/a.go; do [[ $(jobs $f) == *internal/lsm* ]] || fail "$1: a change of $f leaves out the test that reads it"; done
+	printf 'package fsclient\n\n%s\n' "$2" >$reader
+	for f in internal/meta/a_test.go internal/meta/a.go; do [[ $(jobs $f) == *internal/fsclient* ]] || fail "$1: a change of $f leaves out the test that reads it"; done
 	! scripts/gate-plan.sh --unseen >"$T/out" 2>&1 && grep -q "^  ${named:-$reader}:[0-9]*: " "$T/out" || fail "$1: lint does not name it: $(cat "$T/out")"
 	rm $reader
 }
-for f in internal/meta/a_test.go internal/meta/a.go; do [[ $(jobs $f) != *internal/lsm* ]] || fail "internal/lsm reads internal/meta before it does"; done
+for f in internal/meta/a_test.go internal/meta/a.go; do [[ $(jobs $f) != *internal/fsclient* ]] || fail "internal/fsclient reads internal/meta before it does"; done
 quiet "a tree with no such read"
 unseen "a Join of a variable" 'var p = filepath.Join("..", dir, "a_test.go")'
 unseen "a walk of the folder above" 'var _ = filepath.WalkDir("..", nil)'
@@ -180,9 +180,9 @@ unseen "a shell in the folder above" 'var c = exec.Command("sh", "-c", "cd .. &&
 unseen "a package found by import path" 'var p, _ = build.Import("example.com/m/internal/meta", "", 0)'
 unseen "packages by import path" 'var c, _ = packages.Load(cfg, "example.com/m/internal/meta")'
 echo 'const Path = "../meta/a_test.go"' >>internal/csi/a.go; named=internal/csi/a.go unseen "a path that an imported package holds" 'import _ "example.com/m/internal/csi"'; git checkout -q internal/csi/a.go
-printf 'package lsm\n\n// Not ".." or os.Getwd here.\nvar p = fmt.Sprintf("../%%s/a_test.go", dir)\n' >$reader; quiet "a path with a verb"
-[[ $(jobs internal/meta/a_test.go) == *internal/lsm* ]] || fail "a path with a verb is taken for a name"
-echo 'package lsm' >$reader; echo 'var up = name == ".."' >>internal/fsclient/a.go; quiet "the name of a parent folder"
+printf 'package fsclient\n\n// Not ".." or os.Getwd here.\nvar p = fmt.Sprintf("../%%s/a_test.go", dir)\n' >$reader; quiet "a path with a verb"
+[[ $(jobs internal/meta/a_test.go) == *internal/fsclient* ]] || fail "a path with a verb is taken for a name"
+echo 'package fsclient' >$reader; echo 'var up = name == ".."' >>internal/fsclient/a.go; quiet "the name of a parent folder"
 echo 'var up = filepath.Join("..", dir)' >>internal/fsclient/a.go; ! scripts/gate-plan.sh --unseen 2>"$T/out" && grep -q '^  internal/fsclient/a.go:3: ' "$T/out" || fail "a read beside an excused line: $(cat "$T/out")"
 back; git checkout -q .; rm $reader
 # A tool runs in the root, where a path to another package has no "..".
@@ -198,9 +198,9 @@ echo '// fix' >>internal/csi/a_test.go; commit fix
 cp "$gh/jobs/100" "$T/jobs"
 edit() { jq --arg n "$1" --arg c "$2" '(.jobs[] | select(.name == $n)).conclusion = $c' "$T/jobs" >"$gh/jobs/100"; }
 for c in cancelled skipped failure; do
-	edit 'test (./internal/chunkstore)' $c; keeps "a test job $c there" "$conform,$cmd,$chunk,$meta,$lsm"
+	edit 'test (./internal/chunkstore#1/3)' $c; keeps "a test job $c there" "$conform,$cmd,$chunk,$meta,${store#*,},$fs"
 	edit 'conform / traces (sweep 0-6)' $c; keeps "a trace job $c there" "${rest/conform sweep 0-6@100,/}"
-	edit 'seeds (2.1 sys2)' $c; keeps "a seeds job $c there, with a part of a test" "$conform,$cmd,seeds internal/chunkstore TestStore@100,$store,$lsm"
+	edit 'seeds (2.1 sys2)' $c; keeps "a seeds job $c there, with a part of a test" "$conform,$cmd,seeds internal/chunkstore TestStore@100,$store,$fs"
 done
 cp "$T/jobs" "$gh/jobs/100"
 cp -R "$gh/log" "$T/log"
@@ -228,7 +228,7 @@ check() { KEPT=${1-$good} scripts/gate-keep.sh --check >"$T/out" 2>&1; }
 refused() { ! check "${2-$good}" || fail "--check takes $1: $(cat "$T/out")"; }
 check || fail "--check of what passed: $(cat "$T/out")"
 check '[]' && check '' || fail "--check of nothing left out"
-for j in 'test (./internal/chunkstore)' 'conform / traces (plants slow)' 'seeds (2.1 sys2)'; do for c in cancelled skipped; do edit "$j" $c; refused "$j, $c"; done; done
+for j in 'test (./internal/chunkstore#1/3)' 'conform / traces (plants slow)' 'seeds (2.1 sys2)'; do for c in cancelled skipped; do edit "$j" $c; refused "$j, $c"; done; done
 cp "$T/jobs" "$gh/jobs/100"
 jq '.head_branch = "try/x"' "$T/run" >"$gh/runs/100"; refused "a run of a try/ branch"; cp "$T/run" "$gh/runs/100"
 refused "another commit" "${good//$P/$(git rev-parse HEAD)}"
@@ -252,17 +252,17 @@ onto docs/operator/x.md first; keeps "a rebase over a page, with no fix" ""
 unmoved() { git checkout -q -B main "$base"; git push -qf origin main; back; }
 unmoved
 echo '// fix' >>internal/meta/a_test.go; commit fix
-onto docs/y.md more; keeps "a rebase over a page" "$cmd,$chunk,$store,$lsm"
-onto docs/operator/x.md more; keeps "a rebase over a page that cmd/rock-solid's tests read" "$chunk,$store,$lsm"
+onto docs/y.md more; keeps "a rebase over a page" "$cmd,$chunk,$store,$fs"
+onto docs/operator/x.md more; keeps "a rebase over a page that cmd/rock-solid's tests read" "$chunk,$store,$fs"
 at=$(git rev-parse HEAD)
 echo mine >>docs/y.md; commit page; keeps "a page the fix changes" ""; git reset -q --hard "$at"
 onto scripts/new.sh x; keeps "a rebase over a script" ""
-unmoved; echo mine >>docs/y.md; commit page; ran 102 "$(git rev-parse HEAD)"; job 102 'test (./internal/chunkstore)' success
+unmoved; echo mine >>docs/y.md; commit page; ran 102 "$(git rev-parse HEAD)"; job 102 'test (./internal/chunkstore#1/3)' success
 git revert --no-edit HEAD >/dev/null; echo '// fix' >>internal/csi/a_test.go; commit fix
 keeps "a page the fix takes back" "$rest"
 mv "$gh/runs/102" "$T/run102"
 unmoved
-git checkout -q --orphan alone "$P"; echo mine >>docs/y.md; commit alone; ran 103 "$(git rev-parse HEAD)"; job 103 'test (./internal/chunkstore)' success
+git checkout -q --orphan alone "$P"; echo mine >>docs/y.md; commit alone; ran 103 "$(git rev-parse HEAD)"; job 103 'test (./internal/chunkstore#1/3)' success
 back; echo '// fix' >>internal/csi/a_test.go; commit fix; keeps "a commit of another history, whose own pages nothing tells" "$rest"; rm "$gh/runs/103"
 back
 
@@ -283,7 +283,7 @@ job 101 'conform / traces (plants slow)' cancelled
 job 101 'seeds (1.1)' success
 ok internal/meta TestMeta 0/1 10
 echo '// fix' >>cmd/rock-solid/a_test.go; commit two
-keeps "a second fix" "conform sweep 0-6@101,$chunk,seeds internal/meta TestMeta@101,$store,$lsm"
+keeps "a second fix" "conform sweep 0-6@101,$chunk,seeds internal/meta TestMeta@101,$store,$fs"
 
 # A real fix on the real tree. Run 52105191963 of 71c23d645: cmd/rock-solid failed, which cancelled the other test jobs and the slow plants.
 cd "$root"
@@ -298,7 +298,7 @@ ran 100 $p
 # A test it renames is one more thing the plan has to say.
 gone=$(sed -n 's/^func \(Test[A-Za-z0-9]*\)(t .*/\1/p' cmd/rock-solid/status_test.go | head -1)
 sed "s/^func $gone(/func ${gone}Renamed(/" cmd/rock-solid/status_test.go >"$T/x"; cat "$T/x" >cmd/rock-solid/status_test.go; git -c core.hooksPath=/dev/null commit -qm rename cmd/rock-solid/status_test.go
-for j in ./internal/chunkstore ./cmd/rock-solid './internal/lsm ./internal/fsclient' rest; do job 100 "test ($j)" cancelled; done
+for j in ./internal/chunkstore#{1,2,3}/3 ./cmd/rock-solid ./internal/fsclient#{1,2}/2 ./internal/disklog ./internal/node rest; do job 100 "test ($j)" cancelled; done
 for j in 'sweep scripted' 'sweep 0-6' 'sweep 7-13' 'sweep 14-20' 'sweep 21-27' 'sweep 28-33' 'sweep 34-39' 'plants rest1' 'plants rest2' 'plants resend'; do job 100 "conform / traces ($j)" success; done
 job 100 'conform / traces (plants slow)' cancelled
 job 100 'seeds (1.1)' success
@@ -308,7 +308,7 @@ grep -qx conform=true "$T/kind" || fail "the real fix's change has no conformanc
 CODE=true CONFORM=true MAC_RUNNERS='' SYS2_LOAD=9 scripts/gate-changes.sh --jobs "$T/d" >"$T/lists" 2>"$T/err" || fail "the real fix's lists: $(tail -3 "$T/err")"
 list() { sed -n "s/^$1=//p" "$T/lists"; }
 got=$(list tests; { list seeds; list moreseeds; } | jq -sc '[.[][].units | split("\n")[] | split(" ")[0]] | unique'; list sweeps; list plants)
-[ "$got" = '["./internal/chunkstore","./cmd/rock-solid","./internal/lsm ./internal/fsclient","rest"]
+[ "$got" = '["./internal/chunkstore#1/3","./internal/chunkstore#2/3","./internal/chunkstore#3/3","./cmd/rock-solid","./internal/fsclient#1/2","./internal/fsclient#2/2","./internal/node","rest"]
 ["cmd/rock-solid"]
 []
 [{"mode":"plants","part":"slow"}]' ] || fail "the real fix runs: $got"

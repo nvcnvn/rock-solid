@@ -148,7 +148,7 @@ fplan "no Go change" CODE=false
 # A change reaching one test job's packages runs that job alone: the others' hosted runners take model jobs.
 fplan "one test job" TESTS='["rest"]'
 [ "$(selfsecs "$jobs")" -lt "$(selfsecs "$fidle")" ] ||
-	{ echo "gate-branch-test: plan with TESTS=[rest]: no less self-hosted work than with the four test jobs" >&2; exit 1; }
+	{ echo "gate-branch-test: plan with TESTS=[rest]: no less self-hosted work than with every test job" >&2; exit 1; }
 # 12-24: a change of epoch.tla planned 258 model jobs, and GitHub starts none of a matrix of more than 256.
 many=$XDG_CACHE_HOME/many
 cp -R "$fixed" "$many"
@@ -160,11 +160,11 @@ configs=300 gp=$many/scripts/gate-plan.sh plan "300 configurations of 290 s" "ho
 [ "$(jq length <<<"$jobs")" -le 256 ] || { echo "gate-branch-test: plan of 300 configurations: $(jq length <<<"$jobs") jobs, more than one matrix takes" >&2; exit 1; }
 # --seeds: each test of seeds.sh's list split into parts 0/k to k-1/k for one k, each part in one job,
 # so the jobs run every seed once; rs-mac takes jobs only while the Mac is up and never on a pull
-# request; with conform, the gate's hosted jobs stay within 20.
+# request; with conform, the gate's hosted jobs stay within the account's 40.
 seedsplan() {
 	local what=$1 want=$2 got
 	shift 2
-	seeds=$(env PATH="$XDG_CACHE_HOME/bin:$PATH" EVENT=push MAC_RUNNERS=2@1000000 SYS2_UP=yes SYS2_LOAD=0 NOW=1200 GH_REPO=o/r "$@" scripts/gate-plan.sh --seeds)
+	seeds=$(env PATH="$XDG_CACHE_HOME/bin:$PATH" EVENT=push MAC_RUNNERS=2@1000000 SYS2_UP=yes SYS2_LOAD=0 NOW=1200 GH_REPO=o/r HOSTED_JOBS=40 "$@" scripts/gate-plan.sh --seeds)
 	got=$(jq -r '[.[].runner] | unique | join(" ")' <<<"$seeds")
 	[ "$got" = "$want" ] || { echo "gate-branch-test: --seeds, $what: runners \"$got\", want \"$want\"" >&2; exit 1; }
 	got=$(jq -r '.[].units' <<<"$seeds" | awk '{ split($3, p, "/"); k[$1 " " $2] = k[$1 " " $2] " " p[2]; seen[$1 " " $2 " " $3]++ }
@@ -178,8 +178,8 @@ seedsplan "the box's load at 6.5" "hosted rs-mac" SYS2_LOAD=6.5
 seedsplan "the Mac's heartbeat 10 minutes old" "hosted sys2" MAC_RUNNERS=2@999700
 seedsplan "the Mac up, with conform" "hosted rs-mac sys2" CONFORM=true
 [ $(($(jq '[.[] | select(.runner == "hosted")] | length' <<<"$seeds") + $(scripts/gate-plan.sh --tests | jq length) +
-	$(CONFORM=true scripts/gate-plan.sh --conform | jq length))) -le 20 ] ||
-	{ echo "gate-branch-test: --seeds with conform: over 20 hosted jobs" >&2; exit 1; }
+	$(CONFORM=true scripts/gate-plan.sh --conform | jq length))) -le 40 ] ||
+	{ echo "gate-branch-test: --seeds with conform: over 40 hosted jobs" >&2; exit 1; }
 seedsplan "the Mac up" "hosted rs-mac sys2"
 idleseeds=$seeds idlemac=$(jq '[.[] | select(.runner == "rs-mac") | .units | split("\n")[]] | length' <<<"$seeds")
 # A Mac job's parts, by their hosted seconds in scripts/seed-times.tsv, end by the hosted jobs' at 2.06 times a hosted
@@ -214,7 +214,7 @@ reachplan "a file under docs/operator, which cmd/rock-solid's tests read" "cmd/r
 reachplan "cmd/rock-solid's testdata, which internal/node's tests read" "cmd/rock-solid internal/node" cmd/rock-solid/testdata/operator/x.json
 reachplan "a design page" "" docs/design/x.md
 reachplan "a root .md file, a script and a workflow" "" README.md scripts/lint.sh .github/workflows/sweep.yml
-for f in go.mod go.sum scripts/seeds.sh .github/workflows/gate.yml scripts/gate-plan.sh scripts/gate-changes.sh scripts/gate-test.sh scripts/gate-keep.sh; do
+for f in go.mod go.sum scripts/seeds.sh .github/workflows/gate.yml scripts/gate-plan.sh scripts/gate-changes.sh scripts/gate-test.sh scripts/test-times.tsv scripts/gate-keep.sh; do
 	reachplan "$f changed" all "$f" internal/sim/toy/toy.go
 done
 reachplan "a .go file outside every package" all internal/nowhere/x.go
@@ -298,12 +298,13 @@ testplan() {
 	got=$(CHANGED_FILE="$XDG_CACHE_HOME/changed" scripts/gate-plan.sh --tests | jq -r 'join(", ")')
 	[ "$got" = "$want" ] || { echo "gate-branch-test: --tests, $what: jobs \"$got\", want \"$want\"" >&2; exit 1; }
 }
-alljobs="./internal/chunkstore, ./cmd/rock-solid, ./internal/lsm ./internal/fsclient, rest"
+alljobs="./internal/chunkstore#1/3, ./internal/chunkstore#2/3, ./internal/chunkstore#3/3, ./cmd/rock-solid, ./internal/fsclient#1/2, ./internal/fsclient#2/2, ./internal/disklog, ./internal/node, rest"
 test_cases() {
 testplan "a change to the toy simulator" rest internal/sim/toy/toy.go
 testplan "a file cmd/rock-solid embeds" ./cmd/rock-solid cmd/rock-solid/ui/app.js
 testplan "a blog, which cmd/rock-solid's tests read by filepath.Join" ./cmd/rock-solid blogs/x.md
 testplan "a design page, which internal/ops's tests read" rest docs/design/x.md
+testplan "a test of a package in parts" "./internal/chunkstore#1/3, ./internal/chunkstore#2/3, ./internal/chunkstore#3/3, rest" internal/chunkstore/x_test.go
 testplan "scripts/raft-tests.sh" rest scripts/raft-tests.sh
 testplan "a file internal/ops's tests embed" rest internal/ops/status-v1.schema.json
 testplan "a script no test reads" "" scripts/lint.sh
@@ -311,8 +312,14 @@ testplan "a test of cmd/rock-solid, a seeded package internal/sim/seeds parses" 
 testplan "internal/core, which every job's packages hold" "$alljobs" internal/core/pool.go
 testplan "go.mod" "$alljobs" go.mod
 testplan "an empty change list" "$alljobs" ""
-[ "$( (scripts/gate-plan.sh --rest; go list ./internal/chunkstore ./cmd/rock-solid ./internal/lsm ./internal/fsclient) | sort)" = "$(go list ./... | sort)" ] ||
+[ "$( (scripts/gate-plan.sh --rest; go list ./internal/chunkstore ./cmd/rock-solid ./internal/fsclient ./internal/disklog ./internal/node) | sort)" = "$(go list ./... | sort)" ] ||
 	{ echo "gate-branch-test: --rest and the named test jobs are not go list's packages once" >&2; exit 1; }
+# A package in parts has all of them, each once, and no job of its own beside them.
+got=$(scripts/gate-plan.sh --tests | jq -r '.[] | split(" ")[] | select(. != "rest")' | awk -F'[#/]' '{ p = $0; sub(/#.*/, "", p); all[p]++ }
+	/#/ { n[p] = $NF; if ($(NF - 1) >= 1 && $(NF - 1) <= $NF && !(($(NF - 1), p) in had)) k[p]++; had[$(NF - 1), p] } END { for (p in all) if (all[p] != (p in n ? n[p] : 1) || k[p] != n[p]) print p }')
+[ -z "$got" ] || { echo "gate-branch-test: the test jobs do not hold every part of $got once" >&2; exit 1; }
+got=$(awk -F'\t' 'NR == FNR { p[$1]; next } !($1 in p) || $3 !~ /^[0-9]+$/' <(scripts/gate-plan.sh --tests | jq -r '.[]' | sed -n 's/#.*//p') scripts/test-times.tsv)
+[ -z "$got" ] || { echo "gate-branch-test: rows of scripts/test-times.tsv of no package in parts, or with no seconds: $got" >&2; exit 1; }
 }
 aside test_cases
 # --seed-times: from the run's seeds jobs that have ended, a test's seconds over its own count from its hosted parts,

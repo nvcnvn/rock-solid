@@ -207,7 +207,7 @@ P
 # repository's root reads the seeded packages' .go files, as internal/sim/seeds's tests parse them, and every _test.go
 # file, as internal/ops's do; and when it holds a package with a read that can't be followed. A line of
 # scripts/seeds.sh's list that the change adds or removes, in SEEDS_DIFF (git diff -U0 of scripts/seeds.sh), reaches
-# its own package. Every package is reached when the change touches go.mod or go.sum, gate.yml, gate-changes.sh, gate-test.sh, gate-keep.sh or this script, a line
+# its own package. Every package is reached when the change touches go.mod or go.sum, gate.yml, gate-changes.sh, gate-test.sh, test-times.tsv, gate-keep.sh or this script, a line
 # of seeds.sh off its list or seeds.sh with no SEEDS_DIFF, a .go file outside every package, a file under internal/,
 # cmd/, tools/ or third_party/ that no package embeds or keeps in its testdata, or any other path not under docs/,
 # blogs/, models/, scripts/, charts/ or .github/ and not a root .md file (go.work, a name git quotes); when a seeded
@@ -215,7 +215,7 @@ P
 reached() {
 	local changed list reads lists seeded own=
 	changed=$(cat "${CHANGED_FILE:-/dev/null}" 2>/dev/null) || true
-	if [ -z "$changed" ] || grep -qxE 'go\.(mod|sum)|scripts/gate-(plan|changes|test|keep)\.sh|\.github/workflows/gate\.yml' <<<"$changed"; then
+	if [ -z "$changed" ] || grep -qxE 'go\.(mod|sum)|scripts/(gate-(plan|changes|test|keep)\.sh|test-times\.tsv)|\.github/workflows/gate\.yml' <<<"$changed"; then
 		echo all
 		return
 	fi
@@ -265,10 +265,16 @@ reached() {
 		  end' <<<"$lists"
 }
 
-# The gate's test jobs: the two slowest packages alone, the next two together, the rest together.
-testjobs='./internal/chunkstore
+# The gate's test jobs, each to end within 15 minutes of a hosted runner: the slowest packages alone, those too long for that
+# in parts (scripts/gate-test.sh), which must be all of 1/n to n/n, and the rest together.
+testjobs='./internal/chunkstore#1/3
+./internal/chunkstore#2/3
+./internal/chunkstore#3/3
 ./cmd/rock-solid
-./internal/lsm ./internal/fsclient
+./internal/fsclient#1/2
+./internal/fsclient#2/2
+./internal/disklog
+./internal/node
 rest'
 
 # The gate's conformance jobs, "stage mode part": conform-part.sh's.
@@ -347,11 +353,11 @@ case ${1:-} in
 		if [ "$keep" = all ]; then
 			echo "$job"
 		elif [ "$job" = rest ]; then
-			named=$(tr ' ' '\n' <<<"$testjobs" | grep -vx rest | sed 's|^\./||')
+			named=$(tr ' ' '\n' <<<"$testjobs" | grep -vx rest | sed 's|^\./||; s/#.*//')
 			if grep -vxF "$named" <<<"$keep" | grep -q . || grep -qx scripts/raft-tests.sh "${CHANGED_FILE:-/dev/null}"; then echo rest; fi
 		else
 			for p in $job; do
-				if grep -qx "${p#./}" <<<"$keep"; then echo "$job"; break; fi
+				if p=${p#./} && grep -qx "${p%#*}" <<<"$keep"; then echo "$job"; break; fi
 			done
 		fi
 	done <<<"$testjobs" | drop test | jq -Rnc '[inputs]'
@@ -372,7 +378,7 @@ case ${1:-} in
 	exit 0
 	;;
 --rest)
-	go list ./... | grep -vxF "$(go list $(grep -vx rest <<<"$testjobs"))"
+	go list ./... | grep -vxF "$(go list $(grep -vx rest <<<"$testjobs" | sed 's/#[^ ]*//g'))"
 	exit 0
 	;;
 --measured)

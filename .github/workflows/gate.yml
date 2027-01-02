@@ -73,7 +73,7 @@ jobs:
     needs: [changes, first]
     if: ${{ !cancelled() && needs.first.result == 'success' && needs.changes.outputs.tests != '[]' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 40
     permissions:
       contents: read
       actions: write
@@ -108,6 +108,7 @@ jobs:
       - run: scripts/gate-test.sh $PKGS
         env:
           PKGS: ${{ matrix.pkgs }}
+          TEST_TIMEOUT: 25m
       - if: failure()
         run: echo "::error::$GITHUB_JOB failed and cancels the run (fail-fast), so every job it ends reads cancelled, this one included"
       - if: failure() || cancelled()
