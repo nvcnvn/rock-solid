@@ -16,7 +16,7 @@ The ones you set:
 | `cluster.ctl`, `cluster.admin` | (external) the voters and their admin ports, as the command lines name them |
 | `cluster.peers` | storage nodes the other daemons must dial at another address than the one they listen on, as `-peers` names them; empty for none. The chart names the others of `storage.nodes` itself |
 | `pool` | (incluster) the pool the chart creates: `{id: 1, preset: rep3}` |
-| `storageClasses` | One StorageClass each; `caseIndex: true` for volumes shared over SMB |
+| `storageClasses` | One StorageClass each, its volumes in the pool `pool` names, which must exist: the chart creates pool 1 only, `rock-solid pool 2` makes another; `caseIndex: true` for volumes shared over SMB |
 | `csi.mounter`, `csi.controller` | The pods' network, for [storage that only some pods reach](../how-to/external-cluster.md#storage-on-a-network-only-some-pods-have): `hostNetwork`, pod `annotations`, device `resources`; for the controller also `nodeSelector` and `tolerations` |
 | `labels` | Labels for every object and pod of the chart, the cluster-wide ones too |
 | `csi.nodeSelector` | The nodes whose pods mount volumes; each needs `/dev/fuse` |

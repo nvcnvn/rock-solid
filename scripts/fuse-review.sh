@@ -39,7 +39,7 @@ names=(TestAnRmdirOfAReplacedDirectoryLeavesTheMovedOneUsable TestARenameOfARepl
 	TestARenameOverAReplacedDirectoryLeavesTheMovedOneUsable TestAStickyDirectorysFileOfAnotherUserStays TestAKilledRmOfANameReplacedAtEveryTryEnds)
 (cd "$work" && sudo env CI="${CI:-}" RS_FUSE_DIR="$work" "$work/fsclient.test" -test.run "^($(IFS='|'; echo "${names[*]}"))\$" -test.count=1 -test.v -test.timeout 5m) | tee "$work/fsclient.out"
 [ "$(grep -c '^--- PASS: ' "$work/fsclient.out")" = ${#names[@]} ] || { echo "fuse-review: internal/fsclient's root tests did not all run and pass" >&2; exit 1; }
-tests=$(echo TestAMountCreatesWritesReadsAndUnlinksThroughTheKernel TestAMountNobodyServesLeavesNothingMounted \
+tests=$(echo TestVolumeInItsClassPool TestAMountCreatesWritesReadsAndUnlinksThroughTheKernel TestAMountNobodyServesLeavesNothingMounted \
 	TestAMountOnEachOfTwoNodesKeepsCloseToOpenAcrossAPauseAndAKill TestWhatIsWrittenAfterAFilesLastFlushIsSeenOnTheOtherNodeOnceClosed \
 	TestALargeDirectAppendUnderALockLandsWhole TestAFailedDirectWriteCutsNothingOfTheOtherNodes TestAFailedDirectWriteLeavesTheOtherNodesUnsyncedPage \
 	TestDirectGrowthCountsInTheVolumesSizeOnTheOtherNode TestWhatAPodWroteLastIsSeenAfterItsVolumeIsUnmounted TestAMountWhoseStateWriteFailsIsReleasedBeforeItsReplies \

@@ -67,7 +67,6 @@ What you can rely on today, and what you can't yet. Each row links to the detail
 | Restoring metadata needs a stop and loses every change since the export; the control plane itself is not restored | [Backup](../how-to/backup.md) |
 | With one voter, losing its disk loses the cluster; with three, losing two at once does | [Replace a voter](../how-to/nodes.md#replace-a-control-plane-voter) |
 | The space of a deleted PVC comes back only once every disk is up, or declared lost and its data copied again | |
-| Every StorageClass writes to pool 1 | |
 | A grown PVC shows its new size on a node only after its pods there stopped and it is mounted again. A PVC never shrinks | |
 
 ### Not built

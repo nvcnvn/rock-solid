@@ -34,7 +34,7 @@ What a walk of the [install guide](../operator/how-to/install.md) and the day-tw
 - [x] **A rebuild with nowhere to go says so** (component, `internal/ops`)
 - [x] **A rebuild's nowhere comes from placement** (component, `internal/node`, `internal/ops`)
 - [x] **A group's voters count as up only while they follow** (component, `internal/ops`, `cmd/rock-solid`; [#92](https://github.com/nvcnvn/rock-solid/issues/92))
-- [ ] **Volumes in their class's pool** (component, `internal/csi`, `internal/fsclient`, `cmd/rock-solid`). A CSI volume's record is made in pool 1 and its mount writes there whatever the StorageClass's `pool` says, so the install guide tells operators to use pool 1 only. The controller makes the record in the class's pool, refusing one that does not exist with its name, and a mount writes in its volume's pool. Tests: a volume of a class naming pool 2 has its record and its chunks in pool 2 (`TestVolumeInItsClassPool`); a class naming no such pool fails the create with the pool's ID (`TestCreateInAMissingPoolNamesIt`).
+- [x] **Volumes in their class's pool** (test, `cmd/rock-solid`)
 - [x] **Replace a control-plane voter** (test, `models`, then component, `internal/meta`, `cmd/rock-solid`, the Helm chart)
 - [x] **Correct a control-plane voter's address** (component, `internal/meta`, `cmd/rock-solid`)
 - [x] **A silent removed voter still awaits its deletion** (component, `internal/meta`)
