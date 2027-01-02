@@ -36,7 +36,7 @@ sequenceDiagram
 3. Once each member has persisted its list and a table [records the interval active](#a-table-records-the-interval-before-it-serves), the primary *activates*: it takes client writes and, holding leases, serves reads.
 4. Recovery copies each listed chunk onto the members that list it ([Recovery](#recovery)); when no member lists anything the interval is *recovered*, and the leader may start or end a [move](chunkstore.md#data-layer-chunkstore).
 
-**A failure.** Each disk's owner loop heartbeats the control-plane leader every second. A disk silent for `node_down_after` (5 s), or found hung, is marked down in a new table, which starts a new interval of each PG with a member on it; those PGs peer as above and write to their live members, degraded. If the disk returns it is marked up in another interval and receives only what it missed. If it stays down for `refill_after` (10 minutes), the leader adds a member on another disk, which recovery fills, and removes the down one once the PG reports recovered ([Down is not gone](#down-is-not-gone)).
+**A failure.** Each disk's owner loop heartbeats the control-plane leader every second. A disk silent for `node_down_after` (5 s), or found hung, is marked down in a new table, which starts a new interval of each PG with a member on it; those PGs peer as above and write to their live members, degraded. If the disk returns it is marked up in another interval and receives only what it missed. If it stays down for `refill_after` (10 minutes), the leader adds a member on another disk, which recovery fills, and removes the down one once the PG reports recovered ([Down is not gone](down-members.md#down-is-not-gone)).
 
 ## Promises
 

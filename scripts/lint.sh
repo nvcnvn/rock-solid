@@ -63,6 +63,8 @@ scripts/gate-plan.sh --unseen
 scripts/conform.sh actions
 scripts/cfg-constants.sh
 scripts/private-check.sh
+scripts/doc-checks.py
+scripts/commit-lines.sh
 binaries=$(git diff --cached --numstat "$(git hash-object -t tree /dev/null)" -- ':!:third_party/**' ':!:spikes/**' ':!:studies/**' ':!:docs/operator/images/*.png' | awk -F'\t' '$1 == "-" {print $3}')
 [ -z "$binaries" ] || { printf 'binary files in the index; build with scripts/build.sh, which writes to bin/:\n%s\n' "$binaries" >&2; exit 1; }
 for f in scripts/*.sh scripts/dev/*.sh; do bash -n "$f"; done
