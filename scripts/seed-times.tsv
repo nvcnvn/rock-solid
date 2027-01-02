@@ -136,6 +136,7 @@ internal/lsm	TestRangeRemovalsMatchModel	372
 internal/lsm	TestViewsCopyOnWrite	1
 internal/meta	TestAVoterHaltedOnALostLogIsReplacedAcrossFailovers	30
 internal/meta	TestAnOrphanIsNeverFreedWhileALiveSessionHasItOpen	385
+internal/meta	TestAnOrphanIsNeverFreedWhileTheSessionThatMadeItHasItOpen	385
 internal/meta	TestCheckedTxnsDecodeToThemselves	1
 internal/meta	TestKeyByteOrderIsLogicalOrder	4
 internal/meta	TestNoGrantedFlushIsRefusedForSpace	139
