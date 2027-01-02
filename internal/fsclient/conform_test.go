@@ -908,8 +908,9 @@ func fencedCommit(grown bool) *fileTrace {
 }
 
 // foundUnheard is a session that has a file settled for the bytes of another live one's write, which are on the disk though
-// their writer has yet to hear so. With heard it does right after; without, nothing in the trace says that they landed.
-func foundUnheard(heard bool) *fileTrace {
+// their writer has yet to hear so. With heard it does right after, and with dies its session is fenced before it could; with
+// neither, nothing in the trace says that they landed.
+func foundUnheard(heard, dies bool) *fileTrace {
 	f, of, file := openedByTwo()
 	file(5, trace.FileSent, 100, 0)
 	file(5, trace.FileWrote, 100, 1)
@@ -923,18 +924,23 @@ func foundUnheard(heard bool) *fileTrace {
 	if heard {
 		file(6, trace.FileWrote, 300, 100<<1|1)
 	}
+	if dies {
+		of(0, trace.PurgeFences, 6, 3, 0)
+		of(0, trace.PurgeTable, 3, 3, 0)
+	}
 	return f
 }
 
 func TestConformScriptedPurge(t *testing.T) {
 	truncScript(t, plants{}).write(t, "purge-scripted-truncates")
 	fencedCommit(false).write(t, "purge-scripted-late-commit")
-	foundUnheard(true).write(t, "purge-scripted-found-unheard")
+	foundUnheard(true, false).write(t, "purge-scripted-found-unheard")
+	foundUnheard(false, true).write(t, "purge-scripted-found-unheard-fenced")
 	if os.Getenv("CONFORM_PLANTS") == "" {
 		return
 	}
 	fencedCommit(true).write(t, "purge-plant-lateCommitUnchecked-scripted")
-	foundUnheard(false).write(t, "purge-plant-foundUnsaid-scripted")
+	foundUnheard(false, false).write(t, "purge-plant-foundUnsaid-scripted")
 	for _, c := range scriptedTruncPlants {
 		truncScript(t, c.p).write(t, "purge-plant-"+c.name+"-scripted")
 	}
