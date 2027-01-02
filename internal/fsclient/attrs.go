@@ -199,6 +199,10 @@ func (m *Machine) current(o *op, out *Output) bool {
 	}
 	ino, dir := attrWait(o)
 	m.share(o, ino, dir)
+	if m.behindGrant(o, ino) {
+		m.runWoken(0, out)
+		return false
+	}
 	if !m.stale(o, ino) {
 		if !resizes(o) {
 			m.runWoken(o.seq, out)

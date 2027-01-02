@@ -74,7 +74,7 @@ func (m *Mount) Grant(frame []byte, done func(sized bool)) error {
 
 func (m *Mount) ask(in *inode, until core.Tick, taken *fuseproto.SizeTaken, done func(sized bool)) {
 	p, before, version := &Process{m: m}, in.size, m.attrVersion
-	m.send(&fuseproto.Request{Opcode: fuseproto.OpGetattr, NodeID: in.id}, func(errno int32, body []byte) error {
+	m.send(&fuseproto.Request{Opcode: fuseproto.OpGetattr, NodeID: in.id, GID: 0x52534744}, func(errno int32, body []byte) error {
 		if errno != 0 {
 			done(false)
 			return nil

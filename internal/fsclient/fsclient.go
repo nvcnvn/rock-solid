@@ -327,9 +327,10 @@ type Machine struct {
 	// left is the session lease's time left at the call in hand, parked the READs whose
 	// chunks, and the LOOKUPs and GETATTRs whose fetch, answered once it had run out, to read again
 	// when it runs, and ran seq when it last ran again, before which every fetch is stale.
-	left   core.Tick
-	parked []*op
-	ran    uint64
+	left        core.Tick
+	parked      []*op
+	grantBehind []*op
+	ran         uint64
 	// behind are the READs waiting for WRITEs of their bytes sent before them.
 	behind []*op
 	// tick is the call in hand's ctx.Now, and lat the latencies of the kernel's requests finished in

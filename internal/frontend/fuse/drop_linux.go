@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"net"
+	"runtime"
 	"sync/atomic"
 	"time"
 
@@ -261,6 +262,11 @@ func askSize(path string, dr fsclient.Drop) error {
 				return st.Size, err
 			}
 		}
+	}
+	runtime.LockOSThread()
+	defer runtime.UnlockOSThread()
+	if err := unix.Setfsgid(fsclient.GrantGID); err == nil {
+		defer func() { _ = unix.Setfsgid(0) }()
 	}
 	var taken fuseproto.SizeTaken
 	before, err := size(unix.AT_STATX_DONT_SYNC)

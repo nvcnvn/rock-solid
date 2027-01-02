@@ -846,6 +846,7 @@ func (m *Machine) lockEnded(o *op, out *Output) {
 		fl.busy = nil
 	}
 	fl.waiting = slices.DeleteFunc(fl.waiting, func(p *op) bool { return p == o })
+	m.letBehind(out)
 	m.wake(fl, out)
 	o.dropped = o.dropped || m.mayLeave(o, fl)
 	m.weaken(o, fl, out)
