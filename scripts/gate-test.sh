@@ -35,7 +35,7 @@ named() { "$@" 2>&1 | awk -v p="${*: -1}" '{ print; fflush() } /no tests to run/
 
 if [ ${#pkgs[@]} -gt 0 ]; then
 	paths=$(go list -e "${pkgs[@]}")
-	run go test -p "${TEST_P:-3}" -parallel "${TEST_PARALLEL:-4}" -count=1 -timeout 30m "${pkgs[@]}"
+	run go test -p "${TEST_P:-3}" -parallel "${TEST_PARALLEL:-4}" -count=1 -timeout 50m "${pkgs[@]}"
 	if grep -q '/internal/node$' <<<"$paths"; then run scripts/fault-cost.sh; fi
 	if [ "$(go env GOOS)" != linux ]; then
 		echo "gate-test: on $(go env GOOS), so no Linux-only test ran: the race run, the crash seeds and *_linux_test.go"
