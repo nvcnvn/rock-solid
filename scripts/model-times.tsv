@@ -750,6 +750,7 @@ sessions/neg-grant-floor-unchecked.cfg	23
 connect/ci.cfg	2
 connect/neg-keeps-older.cfg	1
 connect/neg-no-wait.cfg	1
+refill/ci.cfg	129
 replay/ci.cfg	10
 replay/ci-three.cfg	20
 replay/neg-mark-in-memory.cfg	1
