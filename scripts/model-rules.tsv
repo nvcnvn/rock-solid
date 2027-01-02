@@ -163,6 +163,7 @@ peerpages/neg-silent-list	chunkstore.silentList,olderList	TestAnAckedWriteSurviv
 peerpages/neg-taken-back	chunkstore.listTakenBack	TestAListMadeFromAnAnswerTakenBackIsRefused
 peerpages/neg-two-answers	chunkstore.mixAnswers	TestAMembersAnswerIsWholeAndOfOneMoment
 peerpages/neg-two-decisions	chunkstore.mixLists	TestAMemberPersistsAListWholeAndOfOneDecision
+refill/neg-decision-ends-doubt	chunkstore.decisionEndsLost	TestADecisionEndsTheDoubtOfACopyOnlyOnceAnOperatorKnows
 refill/neg-give-up-skipped	chunkstore.giveUpSkipped	TestPlantedReplayBugsChangeARefilledChunk
 refill/neg-name-unchecked	none	The check is the reader's match of the block's record header against the chunk and version asked for (disklog.BlocksCRCs), which every read makes and no switch leaves out; TestAReadWhoseDiskHoldsAnotherChunksBlocksGetsItsOwn fails without it
 refill/neg-no-doubt	chunkstore.lostReplayClears	TestPlantedReplayBugsChangeARefilledChunk
@@ -398,6 +399,7 @@ epoch/neg-give-up-candidate	chunkstore.giveUpWithCandidate	TestPlantedGiveUpBugs
 epoch/neg-skip-past-give-up	chunkstore.skipPastGiveUp	TestPeeringPastAGiveUpKeepsLaterWrites
 epoch/neg-give-up-not-stopped	chunkstore.giveUpNotStopped	TestPlantedGiveUpBugsLoseWrites
 epoch/neg-give-up-keeps-activated	chunkstore.giveUpKeepsActivated	TestPlantedGiveUpsZeroWhatADiskStillHolds
+epoch/neg-give-up-trusts-copy	chunkstore.decisionEndsLost	TestADecisionEndsTheDoubtOfACopyOnlyOnceAnOperatorKnows
 epoch/neg-give-up-wipes-lost	chunkstore.lostCopyWiped	TestPlantedGiveUpsZeroWhatADiskStillHolds
 epoch/neg-lost-not-stopped	chunkstore.lostNotStopped	TestAGiveUpNeedsEveryMemberMute
 epoch/neg-every-copy-kept	chunkstore.everyCopyKept	TestASecondGiveUpTakesThePrimarysCopyOnEveryDisk

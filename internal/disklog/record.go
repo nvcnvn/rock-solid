@@ -29,6 +29,8 @@ const (
 
 	// lastFlag marks a write's, punch's or slot write's entry as the last of its version.
 	lastFlag = 0x01
+	// givenUpFlag, in a decision marker's PG, which stays below it, marks the decision of a PG an operator gave up whole.
+	givenUpFlag = 1 << 31
 
 	recVersion      = 4
 	recHeaderBlocks = 6
@@ -96,7 +98,7 @@ type Entry struct {
 	Source   core.LBA
 	Segment  uint32
 	Slot     uint16
-	// Last marks a write, punch or slot write as its version's last entry.
+	// Last marks a write, punch or slot write as its version's last entry, and a decision marker as that of a PG an operator gave up whole.
 	Last     bool
 	Interval uint32
 	// Session, Incarnation and Request are a client write's identity, and Oldest the oldest request
@@ -257,7 +259,7 @@ func (e *Entry) ofKind() Entry {
 	case EntryDropped:
 		return DroppedEntry(e.Pool, e.Chunk, e.Version, e.Interval)
 	case EntryDecision:
-		return Entry{Kind: e.Kind, Pool: e.Pool, Owner: e.Owner, Length: e.Length, Interval: e.Interval}
+		return Entry{Kind: e.Kind, Pool: e.Pool, Owner: e.Owner, Length: e.Length, Interval: e.Interval, Last: e.Last}
 	case EntryWriter, EntryResend:
 		return Entry{Kind: e.Kind, Pool: e.Pool, Chunk: e.Chunk, Version: e.Version, Length: e.Length, Session: e.Session,
 			Incarnation: e.Incarnation, Request: e.Request, Oldest: e.Oldest}
@@ -485,8 +487,12 @@ func appendEntries(dst []byte, entries []Entry) []byte {
 			dst = binary.LittleEndian.AppendUint64(dst, e.Version)
 			dst = binary.LittleEndian.AppendUint32(dst, e.Interval)
 		case EntryDecision:
+			owner := e.Owner
+			if e.Last {
+				owner |= givenUpFlag
+			}
 			dst = binary.LittleEndian.AppendUint32(dst, uint32(e.Pool))
-			dst = binary.LittleEndian.AppendUint32(dst, e.Owner)
+			dst = binary.LittleEndian.AppendUint32(dst, owner)
 			dst = binary.LittleEndian.AppendUint32(dst, uint32(e.Length))
 			dst = binary.LittleEndian.AppendUint32(dst, e.Interval)
 		case EntryWriter, EntryResend:
@@ -582,7 +588,8 @@ func decodeEntry(b []byte, e *Entry) (int, error) {
 			return 0, ErrMalformed
 		}
 		e.Pool = core.PoolID(binary.LittleEndian.Uint32(b[1:]))
-		e.Owner = binary.LittleEndian.Uint32(b[5:])
+		owner := binary.LittleEndian.Uint32(b[5:])
+		e.Owner, e.Last = owner&^givenUpFlag, owner&givenUpFlag != 0
 		e.Length = uint64(binary.LittleEndian.Uint32(b[9:]))
 		e.Interval = binary.LittleEndian.Uint32(b[13:])
 	case EntryWriter, EntryResend:

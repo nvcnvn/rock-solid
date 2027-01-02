@@ -289,6 +289,20 @@ func (st refillState) run(t *testing.T, plant plants) error {
 			}
 		}
 	}
+	// The chunk is then listed for a version no disk left holds, and an operator gives it up.
+	for k := range 2 {
+		r.decide(MakeVersion(r.interval, 1))
+		if r.revert(); k == 1 || lost == 0 {
+			break // The copy is the only one left, taken as it is.
+		}
+		if err := r.claims(); err != nil {
+			return fmt.Errorf("a give-up after the decision: %w", err)
+		}
+		restartServing(h)
+		if err := r.claims(); err != nil {
+			return fmt.Errorf("the restart after the give-up: %w", err)
+		}
+	}
 	// Whatever is left of the chunk, the next refill makes it whole.
 	r.decide(MakeVersion(r.interval, 1))
 	h.sync(r.refill())

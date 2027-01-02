@@ -403,7 +403,7 @@ func TestAGiveUpEndsAnAheadListing(t *testing.T) {
 	c := chunkIn(pg0, 1, 0)
 	v := MakeVersion(1, 1)
 	x.putChunk(testPool, c, Chunk{Version: v, Whole: v, Listed: v, ListedIn: 2, Ahead: true})
-	x.revert(&disklog.Entry{Kind: disklog.EntryDropped, Pool: testPool, Chunk: c, Version: v, Interval: 2})
+	x.revert(&disklog.Entry{Kind: disklog.EntryDropped, Pool: testPool, Chunk: c, Version: v, Interval: 2}, 1)
 	if ch, _ := x.Chunk(testPool, c); ch.ListedIn != 0 || ch.Ahead {
 		t.Errorf("after the give-up: %+v", ch)
 	}
@@ -411,8 +411,9 @@ func TestAGiveUpEndsAnAheadListing(t *testing.T) {
 
 // Y is acknowledged on both members over X. It rots on disk 2, which restarts holding it in doubt over X, and disk 1 restarts past
 // the lost record of X, so it claims no version of the chunk whole, though it holds Y. Peering keeps Y,
-// unfound, rather than roll it back to X, and an operator's give-up brings Y back from disk 1 (#312, seed 429657622246 of the
-// rot run). Counting the lost member's reply as a proof it lacks Y would lose the write.
+// unfound, rather than roll it back to X (#312, seed 429657622246 of the rot run). Counting the lost member's reply as a proof it lacks Y would
+// lose the write. Disk 1's copy of Y may miss what the lost record held, so an operator's first give-up leaves the chunk unfound (#734), though
+// disk 2 holds X with nothing listed since, and the second brings Y back from disk 1.
 func TestAVersionInDoubtBesideALostMemberIsUnfoundUntilAGiveUp(t *testing.T) {
 	c := newUnfoundRig(t, Member{Disk: 1}, Member{Disk: 2})
 	c.acked(c.ch, 9)
@@ -426,8 +427,12 @@ func TestAVersionInDoubtBesideALostMemberIsUnfoundUntilAGiveUp(t *testing.T) {
 		t.Fatalf("acknowledged Y, whole on no disk that can prove it, reads as status %v, byte %#x", st, b[:min(1, len(b))])
 	}
 	c.giveUp(3)
+	if st, b := readBlock(c.rcluster, c.ch); st != StatusUnfound {
+		t.Fatalf("after a first give-up the chunk, whose copy may miss a write, reads as status %v, byte %#x", st, b[:min(1, len(b))])
+	}
+	c.giveUp(4)
 	if st, b := readBlock(c.rcluster, c.ch); st != StatusOK || b[0] != 8 {
-		t.Fatalf("after the give-up Y reads as status %v, byte %#x", st, b[:min(1, len(b))])
+		t.Fatalf("after the second give-up Y reads as status %v, byte %#x", st, b[:min(1, len(b))])
 	}
 }
 

@@ -265,8 +265,8 @@ type plants struct {
 	fenceNotCarried bool
 	// clearListed has a persisted missing list clear, in the index alone, every listing of its PG
 	// from an earlier peering that it leaves out; recoveredClearsLater has a recovered entry clear a
-	// listing from a peering later than its interval (the epoch change model's ReplayClearsLaterList); revertTrustsCopy has a give-up leave unlisted a chunk with a recovery above the version it keeps; giveUpSkipped has replay leave out a give-up of a chunk the index holds a later write of.
-	clearListed, recoveredClearsLater, revertTrustsCopy, giveUpSkipped bool
+	// listing from a peering later than its interval (the epoch change model's ReplayClearsLaterList); revertTrustsCopy has a give-up leave unlisted a chunk with a recovery above the version it keeps; giveUpSkipped has replay leave out a give-up of a chunk the index holds a later write of; decisionEndsLost has the next decision end what the index keeps of a chunk named after a lost record, though the copy is still the same.
+	clearListed, recoveredClearsLater, revertTrustsCopy, giveUpSkipped, decisionEndsLost bool
 	// settleSubset has Settle drop the first gated version below the kept one, as a peering that drops any subset of pending versions rather than a suffix would (sub-block spike M7).
 	settleSubset bool
 	// settleByNumber has Settle keep every gated version up to the kept one by number, whatever interval it was ordered in.

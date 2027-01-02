@@ -61,6 +61,7 @@ epoch/ci-full.cfg	152
 epoch/ci-gates-left.cfg	147
 epoch/ci-gates-left-back.cfg	344
 epoch/ci-gates.cfg	8
+epoch/ci-giveup-hole.cfg	9
 epoch/ci-giveup-lose-lost.cfg	150
 epoch/ci-giveup-lose.cfg	477
 epoch/ci-giveup-mute-again.cfg	377
@@ -379,6 +380,7 @@ epoch/neg-serve-after-other-primary.cfg	37
 epoch/neg-serve-refused.cfg	1
 epoch/neg-settle-by-number.cfg	295
 epoch/neg-settle-left-early.cfg	19
+epoch/neg-give-up-trusts-copy.cfg	6
 epoch/neg-skip-past-give-up.cfg	53
 epoch/neg-source-unproven.cfg	76
 epoch/neg-stay-keeps-interval.cfg	40
@@ -750,7 +752,8 @@ sessions/neg-grant-floor-unchecked.cfg	23
 connect/ci.cfg	2
 connect/neg-keeps-older.cfg	1
 connect/neg-no-wait.cfg	1
-refill/ci.cfg	129
+refill/ci.cfg	330
+refill/neg-decision-ends-doubt.cfg	12
 replay/ci.cfg	10
 replay/ci-three.cfg	20
 replay/neg-mark-in-memory.cfg	1

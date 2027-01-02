@@ -18,16 +18,71 @@ const DoubtPool core.PoolID = ResendPool - 1
 // record, a key of LostPool alone valued the newest LSN that replay applied; a decision key of each
 // PG that logged a decision past that LSN, with DecisionPool's layout and value; and, laid out as
 // under DoubtPool, the chunks the replay found named after the lost record, which the store reports
-// whole at no version until their PG decides.
+// whole at no version until their PG decides. The key of a chunk the disk then lists stays until a refill replaces the copy: its value
+// is followed by the interval of the give-up that left the chunk unfound over that doubt, if one did (giveUpLost).
 const LostPool core.PoolID = DoubtPool - 1
 
-const doubtKeySize = 4 + chunkKeySize
+const (
+	doubtKeySize  = 4 + chunkKeySize
+	lostValueSize = 8 + 4
+)
 
 // KeepDoubt keeps version v of chunk c in doubt, unless the index keeps a newer one already.
 func (x *Index) KeepDoubt(pool core.PoolID, c core.ChunkID, v uint64) { x.keep(DoubtPool, pool, c, v) }
 
 // KeepLost keeps chunk c, named at version v after a lost record, unless the index keeps a newer one.
-func (x *Index) KeepLost(pool core.PoolID, c core.ChunkID, v uint64) { x.keep(LostPool, pool, c, v) }
+func (x *Index) KeepLost(pool core.PoolID, c core.ChunkID, v uint64) {
+	if old, at, ok := x.lostAt(pool, c); ok && at != 0 {
+		v = max(v, old)
+		x.must(x.tree.Delete(x.key))
+	}
+	x.keep(LostPool, pool, c, v)
+}
+
+// lostAt is the version the index keeps chunk c at as named after a lost record, and the interval of the give-up that left it unfound over that,
+// 0 for none. It leaves the key in x.key.
+func (x *Index) lostAt(pool core.PoolID, c core.ChunkID) (v uint64, givenUp uint32, ok bool) {
+	x.key = appendChunkPrefix(binary.BigEndian.AppendUint32(x.key[:0], uint32(LostPool)), pool, c)
+	val, ok := x.tree.Get(x.key)
+	if !ok {
+		return 0, 0, false
+	}
+	if len(val) == lostValueSize {
+		givenUp = binary.LittleEndian.Uint32(val[8:])
+	}
+	return binary.LittleEndian.Uint64(val), givenUp, true
+}
+
+// pastLost reports whether an entry logged at LSN lsn came after the start that found the disk's lost record, so that what the index keeps of it
+// was there when the entry was logged.
+func (x *Index) pastLost(lsn uint64) bool {
+	found, ok := x.markedAt(LostPool)
+	return ok && lsn > found
+}
+
+// endLost ends what the index keeps of entry e's chunk as named after a lost record: e, logged at LSN lsn, ends a refill of the whole chunk.
+func (x *Index) endLost(e *disklog.Entry, lsn uint64) {
+	if _, _, ok := x.lostAt(e.Pool, e.Chunk); ok && x.pastLost(lsn) {
+		x.must(x.tree.Delete(x.key))
+	}
+}
+
+// giveUpLost reports whether give-up entry e, logged at LSN lsn, leaves its chunk unfound: the disk's copy may miss an acknowledged write that a
+// lost record held, and no give-up said so yet. It notes the give-up's interval, so that e replayed again does the same, and one of a later interval
+// takes the copy as it is.
+func (x *Index) giveUpLost(e *disklog.Entry, lsn uint64) bool {
+	v, at, ok := x.lostAt(e.Pool, e.Chunk)
+	if !ok || !x.pastLost(lsn) {
+		return false
+	}
+	if e.Version == 0 || at != 0 && at < e.Interval {
+		x.must(x.tree.Delete(x.key))
+		return false
+	}
+	x.val = binary.LittleEndian.AppendUint32(binary.LittleEndian.AppendUint64(x.val[:0], v), max(at, e.Interval))
+	x.must(x.tree.Put(x.key, x.val))
+	return true
+}
 
 // Doubts appends the versions the index keeps in doubt, as chunk writes.
 func (x *Index) Doubts(dst []disklog.Entry) []disklog.Entry { return x.kept(DoubtPool, dst) }
@@ -64,7 +119,8 @@ func (x *Index) kept(under core.PoolID, dst []disklog.Entry) []disklog.Entry {
 }
 
 // decideDoubt applies decision marker e, which also ends the doubt and lostness of its PG's chunks:
-// the decision kept such a version and lists the chunk for it, or dropped it. One it lists as never served stays in doubt (Unserved). One logged before the
+// the decision kept such a version and lists the chunk for it, or dropped it. What it lists of those named after a lost record stays kept so, as the
+// copy is still the one that may miss a write, unless an operator gave the whole PG up before e and was told of such copies. One it lists as never served stays in doubt (Unserved). One logged before the
 // start that found the disk lost, and replayed again since, knew of no lost record and ends no lostness.
 // It may end the doubt of a torn tail: the mark that tail left on the disk brings it back when replay ends. A stood entry, which no PG's decision ended
 // yet, it marks.
@@ -89,6 +145,11 @@ func (x *Index) decideDoubt(e *disklog.Entry, lsn uint64) {
 		}
 	}
 	for _, k := range gone {
+		if core.PoolID(binary.BigEndian.Uint32(k)) == LostPool && !e.Last && (x.plant == nil || !x.plant.decisionEndsLost) {
+			if ch, _ := x.Chunk(e.Pool, core.ChunkIDFromBytes([core.ChunkIDSize]byte(k[16:doubtKeySize]))); ch.ListedIn != 0 {
+				continue
+			}
+		}
 		x.must(x.tree.Delete(k))
 	}
 	for _, cv := range x.imaged {
@@ -193,7 +254,7 @@ func lostOrDoubtKey(k, v []byte) bool {
 	case len(k) == decisionSize:
 		return len(v) == 4 && k[8] <= 31 && binary.BigEndian.Uint32(k[9:]) < 1<<k[8]
 	}
-	return (len(k) == 4 || len(k) == doubtKeySize) && len(v) == 8
+	return (len(k) == 4 || len(k) == doubtKeySize) && len(v) == 8 || len(k) == doubtKeySize && len(v) == lostValueSize
 }
 
 // keepDoubt is the versions in doubt the store opens with: those replay dropped or found marked

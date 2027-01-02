@@ -256,7 +256,7 @@ Forgets3 ==
     /\ persIv' = [persIv EXCEPT ![2][1] = 1]
     /\ miss' = [miss EXCEPT ![2] = [c \in Chunk |-> IF ChunkPG[c] = 1 THEN NoMiss ELSE @[c]]]
     /\ gat' = [gat EXCEPT ![2] = @ \cup {g \in [c : ChunksOf(1), v : UNION {dlog[2][c] : c \in Chunk}] : g.v \in dlog[2][g.c]}]
-    /\ UNCHANGED <<rot, fix, ids, wm, ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, dlog, rcv, drp, rdrp, ahd, ldrp, dbt, lost,
+    /\ UNCHANGED <<rot, fix, ids, wm, ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, dlog, rcv, drp, rdrp, ahd, ldrp, dbt, hol, lost,
                    mrecv, failed, priVars, dataVars, leaseVars, clockVars, raftVars>>
 SpecServedForgot == Init /\ [][IF run[2] = 2 /\ Holds3Only THEN Forgets3 ELSE Next /\ (run'[2] = run[2] \/ Holds3Only)]_vars
 

@@ -461,7 +461,10 @@ func (r *Replica) persist(ctx *core.Context, q persistReq, pgs uint32, list, ima
 	r.peerID++
 	q.id, q.run = persistBit|r.peerID, r.run
 	r.persists = append(r.persists, q)
-	r.st.Persist(ctx, q.id, q.pg.Pool, q.pg.Index, pgs, q.interval, list, image, &r.sout)
+	d := disklog.DecisionEntry(q.pg.Pool, q.pg.Index, pgs, q.interval)
+	_, e := r.table.entry(q.pg)
+	d.Last = e != nil && e.decisionGivenUp()
+	r.st.persist(ctx, q.id, d, list, image, &r.sout)
 }
 
 // pgInterval is an interval of a PG.

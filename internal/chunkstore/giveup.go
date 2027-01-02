@@ -214,11 +214,17 @@ func (s *Store) Revert(ctx *core.Context, id uint64, pool core.PoolID, c core.Ch
 // revert applies give-up entry e, unless the chunk holds or lists anything later than e's interval: its listing
 // cleared and the resend entries above the version e keeps forgotten, or, for version 0, the chunk dropped whole. A
 // recovery above the version e keeps is one an older build dropped in memory alone, which this replay just mapped
-// again: the chunk is listed at that version, for a refill to replace what it holds. A chunk that holds something later
+// again: the chunk is listed at that version, for a refill to replace what it holds. So is one whose copy may miss what a
+// lost record held (giveUpLost), which the next give-up takes as it is. A chunk that holds something later
 // loses only a listing of no later interval: the index replay started from holds what came after the give-up, and replay has just
 // listed the chunk again by a decision before it.
-func (x *Index) revert(e *disklog.Entry) {
-	if ch, ok := x.Chunk(e.Pool, e.Chunk); ch.after(e.Interval) {
+func (x *Index) revert(e *disklog.Entry, lsn uint64) {
+	doubted := x.giveUpLost(e, lsn)
+	ch, ok := x.Chunk(e.Pool, e.Chunk)
+	if !ch.after(e.Interval) && x.Unserved(e.Pool, e.Chunk, ch) {
+		x.must(x.tree.Delete(x.key)) // Other disks' listings end too, and one that lists nothing proves no client heard of a version never served.
+	}
+	if ch.after(e.Interval) {
 		if ch.ListedIn <= e.Interval && intervalOf(ch.Listed) <= e.Interval && (x.plant == nil || !x.plant.giveUpSkipped) {
 			ch.Listed, ch.ListedIn, ch.Ahead = 0, 0, false
 			x.putChunk(e.Pool, e.Chunk, ch)
@@ -228,7 +234,7 @@ func (x *Index) revert(e *disklog.Entry) {
 		x.forget(e.Pool, e.Chunk, 0, math.MaxUint32)
 	} else {
 		ch.Listed, ch.ListedIn, ch.Ahead = 0, 0, false
-		if ch.Recovered > e.Version && (x.plant == nil || !x.plant.revertTrustsCopy) {
+		if doubted || ch.Recovered > e.Version && (x.plant == nil || !x.plant.revertTrustsCopy) {
 			ch.Listed, ch.ListedIn = e.Version, e.Interval
 		}
 		x.putChunk(e.Pool, e.Chunk, ch)

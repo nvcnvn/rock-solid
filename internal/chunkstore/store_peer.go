@@ -792,6 +792,12 @@ func foldDoubt(dst []ChunkPeer, from int, e *disklog.Entry, pool core.PoolID, pg
 // no room fails with NoSpace, making the store Full. Once the list is durable, each listed or imaged chunk's gated
 // versions that its kept version does not keep are dropped, as replay drops them at the marker; those it keeps wait for Settle.
 func (s *Store) Persist(ctx *core.Context, id uint64, pool core.PoolID, pg, pgs, interval uint32, missing, image []ChunkVersion, out *Output) {
+	s.persist(ctx, id, disklog.DecisionEntry(pool, pg, pgs, interval), missing, image, out)
+}
+
+// persist is Persist of decision marker d, which says whether an operator gave the PG up whole before it (decideDoubt).
+func (s *Store) persist(ctx *core.Context, id uint64, d disklog.Entry, missing, image []ChunkVersion, out *Output) {
+	pool, pg, pgs, interval := d.Pool, d.Owner, uint32(d.Length), d.Interval
 	err := s.unavailable()
 	if err == nil && (core.CheckPGCount(pgs) != nil || pg >= pgs || interval == 0 || Reserved(pool) ||
 		slices.ContainsFunc(slices.Concat(missing, image), func(m ChunkVersion) bool { return core.PGIndexOf(m.Chunk.Hash(), pgs) != pg })) {
@@ -820,6 +826,6 @@ func (s *Store) Persist(ctx *core.Context, id uint64, pool core.PoolID, pg, pgs,
 			o.items = append(o.items, item{entry: e})
 		}
 	}
-	o.items = append(o.items, item{entry: disklog.DecisionEntry(pool, pg, pgs, interval)})
+	o.items = append(o.items, item{entry: d})
 	s.submitPersist(ctx, oi, out)
 }

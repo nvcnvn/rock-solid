@@ -12,7 +12,8 @@ import (
 // recovered applies recovery's end: the chunk is whole at its version, and a missing-list entry
 // for it from a peering no later than the version's interval is removed, recovery being the only
 // thing that removes one.
-func (x *Index) recovered(e *disklog.Entry) {
+func (x *Index) recovered(e *disklog.Entry, lsn uint64) {
+	x.endLost(e, lsn)
 	ch, _ := x.Chunk(e.Pool, e.Chunk)
 	ch.Version, ch.Whole, ch.Recovered = e.Version, e.Version, e.Version
 	if ch.ListedIn <= e.Interval || x.plant != nil && x.plant.recoveredClearsLater {

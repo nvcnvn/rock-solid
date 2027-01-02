@@ -392,7 +392,8 @@ func TestADecisionIsNeverTakenWithoutItsList(t *testing.T) {
 
 // Y, acknowledged as 8s, is unfound: it rotted on disk 2, which lists it, and disk 1 lost a record. An operator gives the chunk up, disk 2 logs that its
 // listing ends, and the header of that record, its newest, rots before the disk hears the next interval's decision. After its restart the listing is
-// there again: the table still names the give-up, so the disk ends it once more before it answers, and Y reads from disk 1.
+// there again: the table still names the give-up, so the disk ends it once more before it answers, and the next give-up reads Y from disk 1, whose
+// copy may miss what the lost record held.
 func TestAGiveUpWhoseRecordRottedIsMadeAgain(t *testing.T) {
 	t.Parallel()
 	c := newUnfoundRig(t, upAs(1), upAs(2))
@@ -423,5 +424,8 @@ func TestAGiveUpWhoseRecordRottedIsMadeAgain(t *testing.T) {
 	c.s.Heal(0, 1)
 	c.untilActive()
 	c.runFor(100 * RetryAfter)
-	c.reads("after the give-up", StatusOK, 8)
+	c.reads("after the give-up", StatusUnfound, 0)
+	c.giveUp(4)
+	c.runFor(100 * RetryAfter)
+	c.reads("after the second give-up", StatusOK, 8)
 }

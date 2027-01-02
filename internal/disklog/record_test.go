@@ -587,6 +587,19 @@ func TestTornSlotRecord(t *testing.T) {
 	}
 }
 
+// The decision of a PG an operator gave up whole round-trips with its flag, in the largest PG too, and is no other decision.
+func TestTheDecisionOfAPGGivenUpWhole(t *testing.T) {
+	for _, pg := range []uint32{0, 5, 1<<30 - 1} {
+		plain := DecisionEntry(1, pg, 1<<30, 4)
+		givenUp := plain
+		givenUp.Last = true
+		tr := encodeRecord(t, Record{Place: testPlace, LSN: 12, Durable: 11}, []Entry{plain, givenUp}, [][]byte{nil, nil})
+		if d := decodeExact(t, tr); d.Entries[0] != plain || d.Entries[1] != givenUp {
+			t.Errorf("PG %d: decoded %+v, want %+v and %+v", pg, d.Entries, plain, givenUp)
+		}
+	}
+}
+
 // A writer entry round-trips its identity and needs a version, a session and a power of two of PGs.
 func TestWriterEntry(t *testing.T) {
 	w := WriterEntry(1, testChunk, 0x100000002, 8, 7, 3, 41, 40)

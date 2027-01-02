@@ -80,6 +80,16 @@ FoundOrder ==
     /\ \A n \in Node : ep'[n] = ep[n] \/ ep'[n] = Len(tbl)
 SpecFound == Init /\ [][Next /\ FoundOrder]_vars
 
+\* PG 1 on disks 1 and 2, with a min_live of 1. Disk 1 restarts past the record of a write, and the next decision lists the chunk from disk 2, which is
+\* lost before it refills disk 1, or after. The chunk left unfound is given up, and given up again. Two writes to two blocks, as above.
+HolePlans == {[Plan(<<Mark(2, "down"), LostM(2), GiveUpM(1), GiveUpM(1)>>, TwoBlocks, {"lostrec", "restart", "aimed1"}) EXCEPT !.k = 1, !.s = 2]}
+\* Both writes are acknowledged before disk 1 restarts, and that comes before the mark; a node adopts only the newest table.
+HoleOrder ==
+    /\ run' = run \/ (step = 1 /\ \A i \in DOMAIN wst : wst[i] = 2)
+    /\ step' = step \/ step # 1 \/ (run[1] = 2 /\ 1 \notin lost[1])
+    /\ \A n \in Node : ep'[n] = ep[n] \/ ep'[n] = Len(tbl)
+SpecHole == Init /\ [][Next /\ HoleOrder]_vars
+
 \* PG 1 on disks 1 and 2, with a min_live of 1, and each may restart past a lost record: once both did, no disk can say
 \* what the PG keeps, though both are up and hold it. A give-up takes their copies, and another the chunk that leaves unfound.
 MutePlans == {[Plan(<<GiveUpM(1), GiveUpM(1)>>, OneWhole, {"lostrec", "lostother", "restart"}) EXCEPT !.k = 3, !.s = 2]}

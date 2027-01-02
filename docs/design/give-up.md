@@ -49,7 +49,7 @@ A chunk with no entry after the record can miss a write too: the record may have
 
 The price is a doubt for a sound write that starts past block 0, once its writer's entry was logged again and its first blocks were not yet, and for one whose order a lost record broke.
 
-A decision's marker after the record ends no doubt the disk had before: a decision logs its lists before its marker, and the record may have held the list that named the chunk (`TestAChunkStaysInDoubtPastADecisionWhoseListIsLost`). Nor does a marker that a later start reads again, once a checkpoint passed the record: it was logged before the start that found the loss. Only a decision the disk persists after that start ends the doubt (`TestASecondStartKeepsTheDoubtOfAChunk`).
+A decision's marker after the record ends no doubt the disk had before: a decision logs its lists before its marker, and the record may have held the list that named the chunk (`TestAChunkStaysInDoubtPastADecisionWhoseListIsLost`). Nor does a marker that a later start reads again, once a checkpoint passed the record: it was logged before the start that found the loss. Only a decision the disk persists after that start ends it (`TestASecondStartKeepsTheDoubtOfAChunk`), and for a chunk that decision lists, [not even that](#a-decision-does-not-make-a-copy-whole).
 
 In every other case the disk names the version in doubt: a gap, a decision logged after the record, a recovery or a cleaner's copy of the chunk after it. One gap remains for snapshots: a freeze is an entry of its own with no number, so the disk does not notice one lost alone and the snapshot would show later writes; no client sends a snapshot epoch yet, and one must not before the freeze is covered. Rejected: a doubt for every chunk logged after the record. Two disks past one lost record each then both doubt a chunk that one of them holds whole, and the second give-up may take the other's copy, losing an acknowledged write.
 
@@ -79,6 +79,18 @@ An unfound chunk reverts, as Ceph's `mark_unfound_lost revert`, rather than bein
 
 - A recovery logged above it took the blocks it copied with it. The chunk is dropped (`Chunk.Recovered`, as `Store.Images` counts an image).
 - Its blocks are rotten, or went to another chunk before the record that freed them was lost. The give-up reads no block, so it keeps that copy, and its reads fail. If the PG has a member to refill, the chunk is unfound again after each give-up (#608).
-- A [lost record](lost-records.md) held a write of it, and the PG decided since. Today one give-up then brings back a copy that misses an acknowledged write, and the chunk reads old bytes with no error and no warning, so an operator should check the chunk's file against a backup ([#734](https://github.com/nvcnvn/rock-solid/issues/734)).
+- A [lost record](lost-records.md) may have held a write of it: [below](#a-decision-does-not-make-a-copy-whole).
 
 `GiveUpKeepsImage` checks that a revert keeps on each disk the newest version every block of which it holds (`ci-giveup-revert.cfg`, `neg-revert-non-whole.cfg`). The give-up is never automatic: reverting goes back past an acknowledged write, so an operator decides the newer one is gone.
+
+### A decision does not make a copy whole
+
+A disk past a lost record names each chunk the record may have held a write of. The PG's next decision ends the disk's lostness, since it fixes what each disk must hold, but the copy is still the one that may miss a write. So for a chunk that decision lists, the index keeps the name until the copy is replaced. Ended with the decision, one give-up brought back a copy that misses an acknowledged write, and the chunk read old bytes with no error (#734).
+
+- **A refill ends it,** as it replaces the whole copy.
+- **The first give-up leaves the chunk unfound** and listed at the version the disk holds, so its reads fail, and a disk with a sound copy of that version still refills it (`GiveUpSaysDoubt` in `ci-giveup-hole`, `neg-give-up-trusts-copy`; `HoldsWhole` in `models/refill`, `neg-decision-ends-doubt`). An older sound copy on another disk does not win over it: that disk's listing ended with the same give-up, so its silence proves nothing of the newer version (`TestAVersionInDoubtBesideALostMemberIsUnfoundUntilAGiveUp`).
+- **The next give-up takes the copy as it is.** The index notes the interval of the first beside the name, so a replay of either does the same.
+- **After a give-up of the whole PG the decision does end it,** and its log entry says so: the operator was told then that the disks left may miss a write, and [a second give-up takes them as they are](#an-operators-give-up).
+- **A restart may ask for one more give-up:** one that reads the lost record again, before a checkpoint passed it, cannot tell that the first give-up knew of it.
+
+Rejected: dropping the copy at the first give-up, as it may be the only one and miss nothing; and a warning alone, as nobody reads one before the program reads the file.

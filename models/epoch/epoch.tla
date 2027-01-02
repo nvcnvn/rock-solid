@@ -138,6 +138,8 @@ VARIABLES
     dbt,      \* [Disk -> [Chunk -> Nat]]: the newest version of each chunk a replay left in doubt, 0 for none,
               \* until the disk persists a decision of its PG; or the version a decision listed the chunk
               \* for as never served (Unserved), until its recovery or the disk's next decision
+    hol,      \* [Disk -> [Chunk -> 0..2]]: 1 where the disk lists a chunk whose copy may miss what a lost record held, until a
+              \* refill replaces it or a give-up said so; 2 where one said so while the disk still answers its PG as lost
     lost,     \* [Disk -> SUBSET PG]: the PGs whose peering the disk answers as lost, since a replay passed a
               \* record it could not read, until it persists a decision of each
     rot,      \* [Disk -> SUBSET [c, b, v, w]]: block b of chunk c, whose record at version v on the disk
@@ -186,7 +188,7 @@ VARIABLES
     rterm, rlead, fort, fby, xfer, xto, xt
 
 ctlVars == <<tbl, ivs, reqIv, reports, recd, plan, step>>
-nodeVars == <<ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, dlog, rcv, miss, persIv, drp, rdrp, ahd, ldrp, dbt, lost, mrecv, gat, failed, ids, wm, rot, fix>>
+nodeVars == <<ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, dlog, rcv, miss, persIv, drp, rdrp, ahd, ldrp, dbt, hol, lost, mrecv, gat, failed, ids, wm, rot, fix>>
 priVars == <<pr, pv, pin, known, sf, cf, dec, act>>
 dataVars == <<rm, vers, ackd, wst, sends, dmn, bad, lsrc, pend, refd, ownw>>
 leaseVars == <<gr, hl, rw>>
@@ -408,6 +410,7 @@ Init ==
     /\ failed = [d \in Disk |-> {}]
     /\ ids = [d \in Disk |-> {}]
     /\ dbt = [d \in Disk |-> [c \in Chunk |-> 0]]
+    /\ hol = [d \in Disk |-> [c \in Chunk |-> 0]]
     /\ lost = [d \in Disk |-> {}]
     /\ wm = [d \in Disk |-> {}]
     /\ rot = [d \in Disk |-> {}]
@@ -751,7 +754,7 @@ Lost(d) ==
     /\ \A p \in PG : d \in Mem(p, Cur(p)) => St(p, Cur(p), d) = "down"
     /\ dnode' = [dnode EXCEPT ![d] = 0]
     /\ UNCHANGED <<rot, fix, ids, wm, tbl, ivs, reqIv, reports, recd, plan, ep, ddisk, dhost, fmts, full, stale, run, rsIv, dlog, rcv,
-                   miss, persIv, drp, rdrp, ahd, ldrp, dbt, lost, mrecv, gat, failed, priVars, dataVars, leaseVars, clockVars, raftVars>>
+                   miss, persIv, drp, rdrp, ahd, ldrp, dbt, hol, lost, mrecv, gat, failed, priVars, dataVars, leaseVars, clockVars, raftVars>>
 
 LostPlanned ==
     /\ step <= Len(plan.m)
@@ -956,6 +959,26 @@ Reverted(d, c) ==
 \* listing says so by naming the version in doubt too. A replay's own doubt names
 \* no listed version, as it is of the disk's decided interval or later.
 Unserved(d, c) == ChunkPG[c] \notin lost[d] /\ miss[d][c] # NoMiss /\ dbt[d][c] = miss[d][c]
+\* A disk past a lost record cannot tell whether a version logged after it rests
+\* on what the record held, so it claims none whole, though it maps it.
+Unproven(d, c) ==
+    /\ ChunkPG[c] \in lost[d]
+    /\ dbt[d][c] # 0
+    /\ dbt[d][c] <= Newest(Held(d, c))
+
+\* Disk d's copy of c may miss an acknowledged write that a lost record held, and no give-up said so: the disk answers so now, or did when a decision
+\* listed the chunk, and no refill replaced the copy since. A give-up then does not clear the listing: it lists the chunk at the version the disk
+\* holds, so that the next peering leaves it unfound unless another disk holds that version, and the give-up after it takes the copy as it is.
+\* GiveUpTrustsCopy takes it at once.
+Untold(d, c) == hol[d][c] = 1 \/ (hol[d][c] = 0 /\ Unproven(d, c))
+RevertedTo(d, c, kept) ==
+    IF Untold(d, c) /\ kept # {} /\ ~Bug("GiveUpTrustsCopy") THEN [list |-> Newest(kept), hol |-> IF Unproven(d, c) THEN 2 ELSE 0]
+    ELSE [list |-> NoMiss, hol |-> 0]
+\* What a disk keeps in hol of a chunk once it persisted list entry l of a decision, made after an operator gave its whole PG up or not (all): then
+\* the operator was told that the disks left may miss a write.
+HolKept(d, c, l, all) ==
+    IF l = NoMiss \/ all \/ hol[d][c] = 2 THEN 0
+    ELSE IF Unproven(d, c) THEN 1 ELSE hol[d][c]
 GiveUpsAdopted(n, e) == UNION {g.cs : g \in {h \in UNION {tbl[e][p].gu \ tbl[ep[n]][p].gu : p \in PG} : h.drop}}
 
 Adopt(n, e) ==
@@ -983,7 +1006,8 @@ Adopt(n, e) ==
           /\ ldrp' = [ldrp EXCEPT ![d] = {g \in @ \cup {x \in L : ~Marked(d, x) \/ Bug("LeftOverMarker")} : g.c \notin W}]
           /\ dlog' = [dlog EXCEPT ![d] = [c \in Chunk |-> IF c \in W THEN kept[c] ELSE @[c]]]
           /\ rcv' = [rcv EXCEPT ![d] = [c \in Chunk |-> IF c \in W /\ kept[c] = {} THEN NoRcv ELSE @[c]]]
-          /\ miss' = [miss EXCEPT ![d] = [c \in Chunk |-> IF c \in W THEN NoMiss ELSE @[c]]]
+          /\ miss' = [miss EXCEPT ![d] = [c \in Chunk |-> IF c \in W THEN RevertedTo(d, c, kept[c]).list ELSE @[c]]]
+          /\ hol' = [hol EXCEPT ![d] = [c \in Chunk |-> IF c \in W THEN RevertedTo(d, c, kept[c]).hol ELSE @[c]]]
           /\ drp' = [drp EXCEPT ![d] = {g \in @ : g.c \notin W}]
           /\ rdrp' = [rdrp EXCEPT ![d] = {g \in @ : g.c \notin W \/ g.v \in kept[g.c]}]
           /\ ahd' = [ahd EXCEPT ![d] = @ \ W]
@@ -1058,14 +1082,7 @@ HeardLeft(e, p, J, V) ==
 \* kept version it lists (NoMiss for none), the newest interval whose
 \* decision it persisted and the newest version its replay left in doubt (0 for
 \* none). The keep rule sees nothing else of a member's log.
-\* A disk past a lost record cannot tell whether a version logged after it rests
-\* on what the record held (Unproven), so it claims none whole, though it maps
-\* it, and names the newest in doubt.
-Unproven(d, c) ==
-    /\ ChunkPG[c] \in lost[d]
-    /\ dbt[d][c] # 0
-    /\ dbt[d][c] <= Newest(Held(d, c))
-
+\* A disk past a lost record claims none whole where it is Unproven, and names the newest in doubt.
 Reply(d, c) ==
     LET s == AnsDisk(d)
     IN [whole |-> IF Unproven(s, c) THEN 0 ELSE Newest(Held(s, c)), list |-> miss[s][c], decided |-> persIv[s][ChunkPG[c]], doubt |-> dbt[s][c]]
@@ -1493,6 +1510,7 @@ PersistAll(P, p, k, ls, se, D, a) ==
                   ELSE rdrp[d]]
     /\ ahd' = [d \in Disk |-> IF d \in P THEN (ahd[d] \ ChunksOf(p)) \cup Ahead(d, p, ls[d]) ELSE ahd[d]]
     /\ dbt' = [d \in Disk |-> IF d \in P THEN [c \in Chunk |-> IF c \in ChunksOf(p) THEN DoubtKept(ls[d], D, c) ELSE dbt[d][c]] ELSE dbt[d]]
+    /\ hol' = [d \in Disk |-> IF d \in P THEN [c \in Chunk |-> IF c \in ChunksOf(p) THEN HolKept(d, c, ls[d][c], DecisionGivenUp(ep[dnode[d]], p)) ELSE hol[d][c]] ELSE hol[d]]
     /\ lost' = [d \in Disk |-> IF d \in P THEN lost[d] \ {p} ELSE lost[d]]
     /\ gat' = [d \in Disk |->
                  IF d = PrimDisk(p, k) /\ a THEN {g \in gat[d] : ChunkPG[g.c] # p}
@@ -1653,7 +1671,7 @@ PeerOn(n, p, J, P, U) ==
                                THEN mrecv[d] \cup {[p |-> p, k |-> k, ent |-> lists[d], se |-> se[d], dk |-> dk, pin |-> LeftPinned(d, p)]}
                                ELSE mrecv[d]]
                /\ Activated(n, p, k, K, lists)
-               /\ UNCHANGED <<rot, fix, miss, persIv, drp, rdrp, ahd, ldrp, dbt, lost, gat>>
+               /\ UNCHANGED <<rot, fix, miss, persIv, drp, rdrp, ahd, ldrp, dbt, hol, lost, gat>>
           ELSE IF CanStall(n, p, k) \/ ~MayServe(n, p)
           THEN /\ PersistAll(P, p, k, lists, se, dk, FALSE)
                /\ reports' = IF Bug("ReportBeforeActivate") THEN reports \cup {Rep(n, p, k)}
@@ -1734,6 +1752,7 @@ Persist(d) ==
        /\ rdrp' = [rdrp EXCEPT ![d] = @ \cup ReplayDrops(d, x.p, ReplayEntry(x.ent, x.se))]
        /\ ahd' = [ahd EXCEPT ![d] = (@ \ ChunksOf(x.p)) \cup Ahead(d, x.p, x.ent)]
        /\ dbt' = [dbt EXCEPT ![d] = [c \in Chunk |-> IF c \in ChunksOf(x.p) THEN DoubtKept(x.ent, x.dk, c) ELSE dbt[d][c]]]
+       /\ hol' = [hol EXCEPT ![d] = [c \in Chunk |-> IF c \in ChunksOf(x.p) THEN HolKept(d, c, x.ent[c], DecisionGivenUp(ep[dnode[d]], x.p)) ELSE @[c]]]
        /\ lost' = [lost EXCEPT ![d] = @ \ {x.p}]
        /\ LET G == IF "inflight" \in plan.f /\ d = PrimDisk(x.p, x.k) THEN gat[d] \ Drops(d, x.p, x.se)
                    ELSE {g \in gat[d] : ChunkPG[g.c] # x.p}
@@ -1756,7 +1775,7 @@ Fill(d) ==
     /\ dnode[d] # 0
     /\ Fault("fill")
     /\ full' = full \cup {d}
-    /\ UNCHANGED <<rot, fix, ctlVars, ep, dnode, ddisk, dhost, fmts, stale, run, rsIv, dlog, rcv, miss, persIv, drp, rdrp, ahd, ldrp, dbt, lost,
+    /\ UNCHANGED <<rot, fix, ctlVars, ep, dnode, ddisk, dhost, fmts, stale, run, rsIv, dlog, rcv, miss, persIv, drp, rdrp, ahd, ldrp, dbt, hol, lost,
                    mrecv, gat, failed, ids, wm, priVars, dataVars, leaseVars, now, raw, boot, rawR, bootR, slew, runId,
                    frz, suspAt, rstAt, rq, gm, hbm, lastAsk, lastHb, net, arrived, dirty, hs, raftVars>>
 
@@ -1963,6 +1982,7 @@ Found(x, c, d) ==
     LET lands == c \in x.dk
         asks == lands /\ Leads(x.n, x.p) /\ IvAt(x.n, x.p) = x.k /\ run[x.n] = x.r
     IN /\ dbt' = IF Unserved(d, c) THEN [dbt EXCEPT ![d][c] = 0] ELSE dbt
+       /\ hol' = [hol EXCEPT ![d][c] = 0]
        /\ pr' = IF asks /\ ~Bug("ServesUnproved") /\ ~Bug("ServesRecopied") THEN [pr EXCEPT ![x.n][x.p].ask = TRUE] ELSE pr
        /\ dec' = IF /\ lands
                     /\ \/ Bug("ServesUnproved") /\ d = PrimDisk(x.p, x.k)
@@ -2089,7 +2109,7 @@ RecoverLate(n, c, x) ==
        /\ ids' = [ids EXCEPT ![d] = {g \in @ : g.c # c \/ g.v \in dlog'[d][c]}]
        /\ miss' = [miss EXCEPT ![d][c] = NoMiss]
        /\ UNCHANGED <<rot, fix, ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, rcv, persIv, drp, rdrp, ahd,
-                      ldrp, dbt, lost, mrecv, gat, failed, wm, priVars, dataVars, leaseVars, clockVars, raftVars>>
+                      ldrp, dbt, hol, lost, mrecv, gat, failed, wm, priVars, dataVars, leaseVars, clockVars, raftVars>>
 
 \* What a recovery read of c on disk s returns.
 Image(s, c) ==
@@ -2326,7 +2346,7 @@ ApplyFence(n) ==
     /\ sf' = sf \cup {n}
     /\ ids' = [ids EXCEPT ![ddisk[n]] = {g \in @ : g.w # 1}]
     /\ wm' = [wm EXCEPT ![ddisk[n]] = @ \ {1}]
-    /\ UNCHANGED <<rot, fix, ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, dlog, rcv, miss, persIv, drp, rdrp, ahd, ldrp, dbt, lost, mrecv,
+    /\ UNCHANGED <<rot, fix, ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, dlog, rcv, miss, persIv, drp, rdrp, ahd, ldrp, dbt, hol, lost, mrecv,
                    gat, failed, pr, pv, pin, known, cf, dec, act, dataVars, leaseVars, clockVars, raftVars>>
 
 \* Whether a held or fenced write must be refused when it is ordered. One on an
@@ -2422,7 +2442,7 @@ Order(n, x) ==
                           d \in UpIn(p, k) \ {own}}
        /\ pend' = pend \cup {r}
        /\ ownw' = ownw \cup {r}
-       /\ UNCHANGED <<fix, wm, ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, rcv, miss, persIv, drp, rdrp, ahd, ldrp, dbt, lost, mrecv, gat, failed,
+       /\ UNCHANGED <<fix, wm, ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, rcv, miss, persIv, drp, rdrp, ahd, ldrp, dbt, hol, lost, mrecv, gat, failed,
                       pr, known, sf, cf, dec, act, ackd, wst, sends, dmn, bad, lsrc, refd, leaseVars, clockVars, raftVars>>
 
 \* A write sent again that an earlier attempt took effect for is answered with
@@ -2512,7 +2532,7 @@ Trim(d, i) ==
           ELSE /\ i \notin wm[d]
                /\ wm' = [wm EXCEPT ![d] = @ \cup W]
        /\ ids' = [ids EXCEPT ![d] = {g \in @ : g.w \notin W}]
-       /\ UNCHANGED <<rot, fix, ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, dlog, rcv, miss, persIv, drp, rdrp, ahd, ldrp, dbt, lost, mrecv,
+       /\ UNCHANGED <<rot, fix, ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, dlog, rcv, miss, persIv, drp, rdrp, ahd, ldrp, dbt, hol, lost, mrecv,
                       gat, failed, priVars, dataVars, leaseVars, clockVars, raftVars>>
 
 \* The primary refuses a write it may not order; the client retries.
@@ -2561,7 +2581,7 @@ Deliver(m) ==
        /\ ids' = AddIds(d, m.c, m.v, r.w)
        /\ bad' = IF IvAt(dnode[d], m.p) > m.iv THEN bad \cup {"late"} ELSE bad
        /\ UNCHANGED lsrc
-       /\ UNCHANGED <<rot, fix, wm, ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, rcv, miss, persIv, drp, rdrp, ahd, ldrp, dbt, lost, mrecv, gat, failed,
+       /\ UNCHANGED <<rot, fix, wm, ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, rcv, miss, persIv, drp, rdrp, ahd, ldrp, dbt, hol, lost, mrecv, gat, failed,
                       priVars, rm, vers, ackd, wst, sends, dmn, pend, refd, ownw, leaseVars, clockVars, raftVars>>
 
 \* The primary's own record of a version it ordered becomes durable, in the run
@@ -2586,7 +2606,7 @@ RefusalHeard(m) ==
              /\ refd' = refd \cup out
        /\ pr' = IF r \in pend /\ pr[m.from][m.p].iv = m.iv
                 THEN [pr EXCEPT ![m.from][m.p].ask = TRUE] ELSE pr
-       /\ UNCHANGED <<rot, fix, ids, wm, ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, dlog, rcv, miss, persIv, drp, rdrp, ahd, ldrp, dbt, lost, mrecv, gat,
+       /\ UNCHANGED <<rot, fix, ids, wm, ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, dlog, rcv, miss, persIv, drp, rdrp, ahd, ldrp, dbt, hol, lost, mrecv, gat,
                       pv, pin, known, sf, cf, dec, act, rm, vers, ackd, wst, sends, dmn, bad, lsrc, ownw,
                       leaseVars, now, raw, boot, rawR, bootR, slew, runId, frz, suspAt, rstAt,
                       rq, gm, hbm, lastAsk, lastHb, net, arrived, dirty, hs, raftVars>>
@@ -2746,7 +2766,7 @@ OwnFail(n, r) ==
        /\ refd' = refd \ {r}
        /\ ownw' = ownw \ {r}
        /\ pr' = IF Leads(n, p) THEN [pr EXCEPT ![n][p].ask = TRUE] ELSE pr
-       /\ UNCHANGED <<rot, fix, wm, ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, rcv, miss, persIv, drp, rdrp, ahd, ldrp, dbt, lost, mrecv, failed,
+       /\ UNCHANGED <<rot, fix, wm, ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, rcv, miss, persIv, drp, rdrp, ahd, ldrp, dbt, hol, lost, mrecv, failed,
                       pv, pin, known, sf, cf, dec, act, rm, vers, ackd, wst, sends, dmn, bad, lsrc,
                       leaseVars, now, raw, boot, rawR, bootR, slew, runId, frz, suspAt, rstAt,
                       rq, gm, hbm, lastAsk, lastHb, net, arrived, dirty, hs, raftVars>>
@@ -3089,7 +3109,7 @@ Isolate(n) ==
     /\ "isolate2" \in plan.f
     /\ stale = {}
     /\ stale' = {n}
-    /\ UNCHANGED <<rot, fix, ids, wm, ctlVars, ep, dnode, ddisk, dhost, fmts, full, run, rsIv, dlog, rcv, miss, persIv, drp, rdrp, ahd, ldrp, dbt, lost, mrecv, gat, failed,
+    /\ UNCHANGED <<rot, fix, ids, wm, ctlVars, ep, dnode, ddisk, dhost, fmts, full, run, rsIv, dlog, rcv, miss, persIv, drp, rdrp, ahd, ldrp, dbt, hol, lost, mrecv, gat, failed,
                    priVars, dataVars, leaseVars, clockVars, raftVars>>
 
 Taint(n) ==[h \in Node |-> [g \in Node |-> dirty[h][g] \/ h = n \/ g = n]]
@@ -3378,7 +3398,10 @@ RestartState(n) ==
              \E t \in [Chunk -> UNION {torn[c] : c \in Chunk}] :
                /\ \A c \in Chunk : t[c] \in torn[c]
                /\ dbt' = [dbt EXCEPT ![d] = [c \in Chunk |-> Max({IF Bug("DoubtInMemory") THEN 0 ELSE dbt[d][c], t[c]} \cup (IF k[c] # 0 THEN {Newest({v \in dlog[d][c] : v >= k[c] /\ ~hdr(c, v)})} ELSE {})
-                                                                        \cup (IF E.dk /\ c = E.c THEN {E.v} ELSE {}))]]
+                                                                        \cup (IF E.dk /\ c = E.c THEN {E.v} ELSE {})
+                                                                        \cup (IF X # NoLost /\ hol[d][c] = 1 THEN {Newest(dlog'[d][c])} ELSE {}))]]
+               \* Another lost record has the disk answer for such a copy by its doubt again.
+               /\ hol' = [hol EXCEPT ![d] = [c \in Chunk |-> IF X # NoLost /\ (t[c] # 0 \/ @[c] = 1) THEN 0 ELSE @[c]]]
           /\ ids' = [ids EXCEPT ![d] = {g \in @ : ~gone(g.c, g.v)}]
           /\ rot' = [rot EXCEPT ![d] = {e \in @ : ~gone(e.c, e.v)}]
           /\ \E ck \in IF ldrp[d] = {} THEN {FALSE} ELSE BOOLEAN :
@@ -3493,6 +3516,7 @@ Format(n) ==
             /\ ahd' = [ahd EXCEPT ![d] = {}]
             /\ ldrp' = [ldrp EXCEPT ![d] = {}]
             /\ dbt' = [dbt EXCEPT ![d] = [c \in Chunk |-> 0]]
+            /\ hol' = [hol EXCEPT ![d] = [c \in Chunk |-> 0]]
             /\ lost' = [lost EXCEPT ![d] = {}]
             /\ mrecv' = [mrecv EXCEPT ![d] = {}]
             /\ UNCHANGED <<rot, fix, dnode, ddisk, dhost>>
@@ -3500,7 +3524,7 @@ Format(n) ==
             /\ dnode' = [dnode EXCEPT ![x] = n, ![ddisk[n]] = 0]
             /\ ddisk' = [ddisk EXCEPT ![n] = x]
             /\ dhost' = [dhost EXCEPT ![x] = n]
-            /\ UNCHANGED <<rot, fix, dlog, rcv, miss, persIv, drp, rdrp, ahd, ldrp, dbt, lost, mrecv>>
+            /\ UNCHANGED <<rot, fix, dlog, rcv, miss, persIv, drp, rdrp, ahd, ldrp, dbt, hol, lost, mrecv>>
     /\ UNCHANGED <<rot, fix, ids, wm, ctlVars, ep, full, stale, run, rsIv, gat, priVars, dataVars, leaseVars, now, raw, boot, rawR, bootR,
                    slew, runId, frz, suspAt, rstAt, rq, gm, hbm, lastAsk, lastHb, net, arrived,
                    dirty, hs, raftVars>>
@@ -3622,7 +3646,7 @@ EndTransfer(n) ==
 \* version the disk holds the block at once the answer comes, as a copy entry
 \* whose source LBA a newer version reused would.
 notRepair == <<ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, dlog, rcv, miss, persIv, drp, rdrp, ahd,
-               ldrp, dbt, lost, mrecv, gat, failed, ids, wm, priVars, dataVars, leaseVars, now, raw, boot, rawR, bootR,
+               ldrp, dbt, hol, lost, mrecv, gat, failed, ids, wm, priVars, dataVars, leaseVars, now, raw, boot, rawR, bootR,
                slew, runId, frz, suspAt, rstAt, rq, gm, hbm, lastAsk, lastHb, net, arrived, dirty, hs, raftVars>>
 
 RotBlockOf(d, c, b, S) ==
@@ -4280,7 +4304,7 @@ GiveUpOnlyLost == [][\A p \in PG : (GU(p))' > GU(p) =>
 \* gives a chunk up keeps, of its disk's copy, the newest version it holds a
 \* true image of, every version that one rests on held, and nothing it did
 \* not hold. Where lost records took all that its newest lacks
-\* the disk cannot tell, and keeps that one (MayMix).
+\* the disk keeps that one (MayMix), which GiveUpSaysDoubt has it say first.
 TrueImage(d, c) == Newest({u \in Held(d, c) : Chain(c, u) \subseteq Held(d, c)})
 GiveUpKeepsImage == [][\A n \in Node : ep'[n] > ep[n] =>
     LET d == ddisk[n]
@@ -4288,6 +4312,19 @@ GiveUpKeepsImage == [][\A n \in Node : ep'[n] > ep[n] =>
          /\ Held(d, c)' \subseteq Held(d, c)
          /\ LET h == Newest(Held(d, c))
             IN Newest(Held(d, c)') = IF TookByLoss(d, c, Chain(c, h) \ Held(d, c)) THEN h ELSE TrueImage(d, c)]_vars
+
+\* 37. A give-up of an unfound chunk leaves no disk a copy that misses a write which a lost record took as if it were whole, unless an operator was
+\* told of it: by an earlier give-up of the whole PG, or one that named the chunk. Else old bytes read with no error (#734). A disk that
+\* copied from one that lost the write cannot know, as with GiveUpKeepsImage.
+GiveUpSaysDoubt == [][\A n \in Node : ep'[n] > ep[n] =>
+    LET d == ddisk[n]
+        e == ep'[n]
+    IN \A c \in GiveUpsAdopted(n, e) :
+         LET h == Newest(Held(d, c))
+             gone == Chain(c, h) \ Held(d, c)
+         IN (/\ h # 0 /\ gone # {} /\ gone \subseteq {y.v : y \in {z \in lsrc : z.c = c /\ z.d = d /\ ~z.last}}
+             /\ \A g \in tbl[e][ChunkPG[c]].gu : g.k < GuMax(tbl[e][ChunkPG[c]].gu) => c \notin g.cs)
+            => miss'[d][c] # NoMiss]_vars
 
 \* 30. Nor does the peering after a give-up of a stopped PG lose a write that a
 \* disk still holds, though the intervals it skips may have decided past it: it

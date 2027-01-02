@@ -370,10 +370,10 @@ func (x *Index) Apply(ev *disklog.Event) error {
 		case disklog.EntryResend:
 			x.copies = append(x.copies, *e)
 		case disklog.EntryRecovered:
-			x.recovered(e)
+			x.recovered(e, ev.LSN)
 			x.copied(e)
 		case disklog.EntryDropped:
-			x.revert(e)
+			x.revert(e, ev.LSN)
 		}
 	}
 	return nil

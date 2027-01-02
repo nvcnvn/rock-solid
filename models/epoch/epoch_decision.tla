@@ -23,7 +23,7 @@ ForgetIt(d, p) ==
     /\ persIv' = IF DropsIt(d, p) THEN [persIv EXCEPT ![d][p] = 1] ELSE persIv
     /\ miss' = [miss EXCEPT ![d] = [c \in Chunk |-> IF ChunkPG[c] = p THEN NoMiss ELSE @[c]]]
     /\ gat' = [gat EXCEPT ![d] = @ \cup IF DropsIt(d, p) THEN {g \in [c : ChunksOf(p), v : UNION {dlog[d][c] : c \in Chunk}] : g.v \in dlog[d][g.c]} ELSE {}]
-    /\ UNCHANGED <<rot, fix, ids, wm, ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, dlog, rcv, drp, rdrp, ahd, ldrp, dbt, lost,
+    /\ UNCHANGED <<rot, fix, ids, wm, ctlVars, ep, dnode, ddisk, dhost, fmts, full, stale, run, rsIv, dlog, rcv, drp, rdrp, ahd, ldrp, dbt, hol, lost,
                    mrecv, failed, priVars, dataVars, leaseVars, clockVars, raftVars>>
 
 \* The first thing after the restart, before the disk answers anyone.
