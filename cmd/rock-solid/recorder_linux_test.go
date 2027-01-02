@@ -7,6 +7,8 @@ import (
 	"net/http/httptest"
 	"os"
 	"path/filepath"
+	"reflect"
+	"runtime"
 	"runtime/debug"
 	"slices"
 	"strings"
@@ -163,15 +165,20 @@ func TestRecorderHeartbeatTimesStalls(t *testing.T) {
 	}
 	queued := 0
 	if got := measure(2*time.Second, func() {
+		m.post(func(*core.Context) {}) // as a device's loop does when it reports
 		time.Sleep(1500 * time.Millisecond)
 		m.mu.Lock()
-		queued = len(m.fs)
+		for _, f := range m.fs {
+			if strings.Contains(runtime.FuncForPC(reflect.ValueOf(f).Pointer()).Name(), ".beat.") {
+				queued++
+			}
+		}
 		m.mu.Unlock()
 	}); got < 1800*time.Millisecond || got > 2300*time.Millisecond {
 		t.Errorf("a 2 s stall timed as %v", got)
 	}
-	if queued > 1 {
-		t.Errorf("%d calls queued on a loop 0 stuck for 1.5 s, want at most the heartbeat's one", queued)
+	if queued != 1 {
+		t.Errorf("%d calls of the heartbeat queued on a loop 0 stuck for 1.5 s, want one", queued)
 	}
 }
 
