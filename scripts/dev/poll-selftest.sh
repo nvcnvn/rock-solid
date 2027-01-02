@@ -55,6 +55,15 @@ check "a gate run off the newest list is kept, a run that ended loses its jobs" 
 list status=in_progress_per_page=100; run 5 gate gate/a completed 600 >"$T/hub/actions/runs/5.x"; rm -rf "$T/hub/actions/runs/5"; mv "$T/hub/actions/runs/5.x" "$T/hub/actions/runs/5"
 check "a gate that ended off the list is asked for by itself, once" "$(pass)$(grep -c 'runs/5$' "$T/calls") $(jq -r '.runs[] | select(.id == 5).status' "$G") $(pass)$(grep -c 'runs/5$' "$T/calls")" "1 completed 0"
 
+# A nightly of main runs for hours and ends off the newest list: how it ended is asked for once, and kept for opscheck.py's red.
+list status=in_progress_per_page=100 "$(run 8 conform main in_progress 20000)"; jobs 8 in_progress; pass >/dev/null
+list status=in_progress_per_page=100; run 8 conform main completed 20000 | jq -c '.conclusion = "failure"' >"$T/hub/actions/runs/8.x"; rm -rf "$T/hub/actions/runs/8"; mv "$T/hub/actions/runs/8.x" "$T/hub/actions/runs/8"
+check "a nightly that ended off the list is asked for by itself, once, and kept" "$(pass)$(grep -c 'runs/8$' "$T/calls") $(pass)$(grep -c 'runs/8$' "$T/calls") $(jq -r '.runs[] | select(.id == 8) | "\(.status) \(.conclusion)"' "$G")" "1 0 completed failure"
+list status=in_progress_per_page=100 "$(run 9 conform main in_progress 20000)"; jobs 9 in_progress; pass >/dev/null
+list status=in_progress_per_page=100; echo "actions/runs/9 refuse" >"$T/bad"; at=$(jq .at "$G")
+check "one run that GitHub refuses to show stops no pass, and stays as it was" "$(pass)$(jq --argjson at "$at" -r '"\(.at > $at) \(.runs[] | select(.id == 9) | .status)"' "$G")" "true in_progress"
+rm "$T/bad"; pass >/dev/null
+
 # A rerun: which jobs failed before it, by their attempt; of a first attempt nothing is asked, and those that passed or still run are not named.
 rm -rf "$T/hub/actions/runs/5"; list status=in_progress_per_page=100 "$(run 5 gate gate/a queued 600 | jq -c '.run_attempt = 2')"; jobs 5 x 0
 jq -nc '{total_count: 4, jobs: [["kills", "failure", 1], ["posix", "success", 1], ["late", "failure", 2], ["slow", "timed_out", 1]] | map({name: .[0], conclusion: .[1], run_attempt: .[2]})}' >"$T/hub/actions/runs/5/jobs_per_page=50_page=1_filter=all"

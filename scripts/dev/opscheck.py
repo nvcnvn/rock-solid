@@ -115,7 +115,7 @@ def cases(env, dry):
                                     "start a session with the brief scripts/dev/workflow-check.md"
     def red(lanes, procs):
         """red tells of a failure once it stood for two passes, as a rerun, which keeps the run's id, may be about to start; one followed by
-        another run that passed is told too. What it remembers outlives the run in poll.py's file, which holds the newest 100."""
+        another run that passed is told too. What it remembers outlives the run in poll.py's file, which holds the newest 100 and some days of main's."""
         open_, told = kept.setdefault("red", {}), kept.setdefault("red_told", {})
         brief = []
         with contextlib.suppress(poll.Old):  # requests tells that
