@@ -578,6 +578,7 @@ func (sv *Server) opens(ctx *core.Context, w *wait, a *Answer) []byte {
 	at := inodeAt{w.group, o.Volume, o.Inode}
 	key := openKey{at, opener{w.from.Session, o.Mount}}
 	rd := Read{Start: start, Reg: RegOpen, Session: w.from.Session, Mount: o.Mount, Inc: w.from.Inc}
+	g.trace.note(o.Inode, trace.PurgeAsks, w.from.Session, uint64(o.Mount), 0)
 	err := g.register(w.group, &rd, sv.scan.KVs, g.own(w.shard))
 	_, there := g.index[key]
 	if err == ErrFenced && g.plant.createUnchecked && !there {

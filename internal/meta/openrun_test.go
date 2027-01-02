@@ -110,6 +110,10 @@ type openRun struct {
 	quiet core.Tick
 	// conform keeps the steps scripts/conform.sh checks, nil for none.
 	conform *purgeTrace
+	// carries has a create's Txn ask for its open, carried counting those the answer said are registered, and
+	// trusting has a client take its create for open whatever the answer said.
+	carries, trusting bool
+	carried           int
 }
 
 type openHeld struct{ inode, session uint64 }
@@ -588,7 +592,7 @@ func (c *openClient) reclaim(ctx *core.Context) {
 	if c.rtoken != 0 || !c.asked {
 		return
 	}
-	c.asked, c.again = false, c.again || c.step == stepOpen
+	c.asked, c.again = false, c.again || c.step == stepOpen || c.step == stepCreate && c.r.carries
 	reg, start := byte(RegReclaimed), c.key(RootInode, InodeAttr, nil)
 	if c.open {
 		reg, start = RegReopen, c.key(c.inode, InodeAttr, nil)
@@ -658,6 +662,10 @@ func (c *openClient) read(ctx *core.Context, start []byte, reg byte, step int) {
 }
 
 func (c *openClient) txn(ctx *core.Context, step int) {
+	if step == stepCreate && c.r.carries {
+		c.inode = c.r.next
+		c.fs.Txn.From = Sender{Mount: true, Session: c.session, Opens: Opens{Mount: 1, Volume: 1, Inode: c.inode}}
+	}
 	tok, err := c.c.Txn(ctx, &c.fs.Txn, &c.out)
 	if err != nil {
 		c.r.t.Fatal(err)
@@ -688,6 +696,7 @@ func (c *openClient) act(ctx *core.Context) {
 func (c *openClient) settle(ctx *core.Context) {
 	var kvs []KV
 	var err error
+	var opened []byte
 	got := false
 	for _, a := range c.out.Reads {
 		if a.Token == c.token {
@@ -696,7 +705,7 @@ func (c *openClient) settle(ctx *core.Context) {
 	}
 	for _, a := range c.out.Answers {
 		if a.Token == c.token {
-			err, got = a.Err, true
+			err, got, opened = a.Err, true, a.Result.Opened
 			if err == nil && a.Result.FailedCheck >= 0 {
 				err = errors.New("a check failed")
 			}
@@ -713,7 +722,23 @@ func (c *openClient) settle(ctx *core.Context) {
 		c.root(ctx)
 		return
 	}
-	if step == stepOpen {
+	if step == stepCreate && c.r.carries {
+		again := c.again
+		switch c.again = false; {
+		case err == nil && (opened != nil || c.r.trusting) && !again:
+			c.r.carried++
+			if opened == nil {
+				opened = AppendAttr(nil, &Attr{Mode: ModeFile | 0o644, Nlink: 1, AllocEnd: 1})
+			}
+			step, kvs = stepOpen, []KV{{Value: opened}}
+		case err == nil:
+			c.read(ctx, c.key(c.inode, InodeAttr, nil), RegOpen, stepOpen)
+			return
+		case err != ErrFenced && err.Error() != "a check failed":
+			c.read(ctx, c.key(c.inode, InodeAttr, nil), RegRelease, stepRelease)
+			return
+		}
+	} else if step == stepOpen {
 		again := c.again
 		c.again = false
 		if again && err == nil {
@@ -747,6 +772,8 @@ func (c *openClient) settle(ctx *core.Context) {
 			c.open = true
 			c.r.conform.file(c.inode, c.session, trace.FileOpened)
 			c.r.opens = append(c.r.opens, openHeld{c.inode, c.session})
+		} else if c.r.carries {
+			c.read(ctx, c.key(c.inode, InodeAttr, nil), RegRelease, stepRelease)
 		}
 	case stepAttr:
 		if len(kvs) == 1 && DecodeAttr(kvs[0].Value, &c.attr) == nil && c.attr.Nlink > 0 {
@@ -775,6 +802,33 @@ func TestAnOrphanIsNeverFreedWhileALiveSessionHasItOpen(t *testing.T) {
 	})
 	if seeds.Default() && (paused < 15 || regs < 15) {
 		t.Fatalf("the leader stopped %d times, %d re-registrations ended while it stood still", paused, regs)
+	}
+}
+
+// The same where a create's Txn asks for the create's open: the planted client takes the file
+// for open when the answer doesn't say so.
+func TestAnOrphanIsNeverFreedWhileTheSessionThatMadeItHasItOpen(t *testing.T) {
+	var carried int
+	seeds.Run(t, 1, 20, func(seed uint64) {
+		r := newOpenRun(t, seed, regPlants{}, slewedClocks)
+		r.carries = true
+		if err := r.run(); err != nil {
+			t.Fatalf("seed %d: %v", seed, err)
+		}
+		carried += r.carried
+	})
+	if seeds.Default() && carried < 20 {
+		t.Fatalf("%d opens were registered by a create's Txn", carried)
+	}
+	budget := seeds.Budget{Seeds: plantBudget}
+	if !seeds.Catch(t, &budget, 5, seeds.For(99, 99), func(seed uint64) (bool, error) {
+		var v *sim.Violation
+		r := newOpenRun(t, seed, regPlants{}, slewedClocks)
+		r.carries, r.trusting = true, true
+		err := r.run()
+		return errors.As(err, &v) && v.Name == invOrphanOpen, err
+	}) {
+		t.Errorf("a create taken for open unsaid broke no %q", invOrphanOpen)
 	}
 }
 
