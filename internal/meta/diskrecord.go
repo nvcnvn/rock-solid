@@ -53,12 +53,9 @@ func (c *Control) detect(now core.Tick) {
 				// A clock that reads less than the age could not count it; the disk refills at once.
 				c.refills = append(c.refills, e.ID)
 			}
-		} else if e.Maint && e.Cause == chunkstore.DownSilent {
-			// The record holds a disk in maintenance up while it is away (holdDown), and its silence as its cause.
-			ds[i].Up, ds[i].DownSince = false, now
-		} else if markedDown(&c.table, e.ID) && names(&c.table, e.ID, false) {
-			// A step over several tables holds the record up until the last PG's mark, so it names no cause: the disk is held as if stalled, and no flicker counted.
-			ds[i].Up, ds[i].DownSince, ds[i].Cause, ds[i].Weighed = false, now, chunkstore.DownStalled, true
+		} else if e.Cause != 0 || e.Damped || e.Out {
+			// Down, and held up in the record while a PG names it live (holdDown). The entry has no age, so its stall cannot be weighed against its pool's: no flicker is counted.
+			ds[i].Up, ds[i].DownSince, ds[i].Weighed = false, now, e.Cause != chunkstore.DownSilent
 		}
 	}
 	c.rec = chunkstore.NewDiskRecord(ds)
@@ -127,6 +124,18 @@ func (c *Control) liveRecord() []chunkstore.RecordedDisk {
 	return ds
 }
 
+// refilled is ds with each down disk to refill at once as gone, as PlaceVoters replaces a voter: a clock that reads less than
+// refill_after could not show the disk down for that long.
+func (c *Control) refilled(ds []chunkstore.RecordedDisk) []chunkstore.RecordedDisk {
+	ds = slices.Clone(ds)
+	for i := range ds {
+		if !ds[i].Up && slices.Contains(c.refills, ds[i].ID) {
+			ds[i].Gone = true
+		}
+	}
+	return ds
+}
+
 // healthStep is how finely the record keeps the ages of a disk's flickers.
 const healthStep = core.Tick(1_000_000)
 
@@ -156,12 +165,15 @@ func (c *Control) diskView(live []chunkstore.RecordedDisk, now core.Tick) []Disk
 	return v
 }
 
-// bare is e without what is written only beside another change: a cause found later, but for the silence of a disk in maintenance, whose return ends the mark, and ages that grow, a down disk's within an AgeStep.
+// bare is e without what is written only beside another change: a cause found later, but for a disk held up (holdDown), whose health alone
+// says it is down, and ages that grow, a down disk's within an AgeStep. A down mark's weighing is written, once a mark, as no later leader can weigh it again: the disks that shared its stall are up by then.
 func bare(e DiskEntry) []byte {
 	e.Age = e.Age / AgeStep * AgeStep
 	h := chunkstore.Health{Out: e.Out}
-	if e.Maint && e.Cause == chunkstore.DownSilent {
-		h.Cause = e.Cause
+	if e.Up {
+		h.Cause, h.Damped = e.Cause, e.Damped
+	} else {
+		h.Weighed = e.Weighed
 	}
 	e.Health = h
 	return appendDisk(nil, &e)
@@ -196,18 +208,17 @@ func (c *Control) memberOps(ops []Op, n *ctlState) []Op {
 
 // holdDown keeps up in v each disk committed up that a PG of v's table still names live, as a table
 // cut short of its last PG's mark leaves it, and reports whether it kept any: the session table's
-// acknowledgment counts a disk down in the record as holding every version. One in maintenance has as
-// its cause only whether its node was silent, which is all a later leader reads of it.
+// acknowledgment counts a disk down in the record as holding every version. Its health stays, by which a later
+// leader holds it down (detect). One in maintenance has silence as its cause only and always if its node was silent, as its return then ends the mark.
 func (c *Control) holdDown(n *ctlState) bool {
 	held := false
 	for i := range min(len(n.disks), len(c.disks)) {
 		if d := &n.disks[i]; c.disks[i].Up && !d.Up && !d.Gone && names(&n.table, d.ID, false) {
 			d.Up, d.Age, held = true, 0, true
-			if d.Maint {
+			if silent := c.det.Silent(d.ID); d.Maint && silent {
+				d.Cause = chunkstore.DownSilent
+			} else if d.Maint && d.Cause == chunkstore.DownSilent {
 				d.Cause = 0
-				if c.det.Silent(d.ID) {
-					d.Cause = chunkstore.DownSilent
-				}
 			}
 		}
 	}

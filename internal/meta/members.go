@@ -868,14 +868,3 @@ func (c *Control) halts() []Halt {
 	}
 	return hs
 }
-
-func markedDown(t *chunkstore.Table, id uint32) bool {
-	for _, pt := range t.Pools {
-		for _, e := range pt.PGs {
-			if slices.ContainsFunc(e.Members, func(m chunkstore.Member) bool { return m.Disk == id && m.Mark == chunkstore.MarkDown }) {
-				return true
-			}
-		}
-	}
-	return false
-}

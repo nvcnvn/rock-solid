@@ -581,7 +581,7 @@ func (d *Detector) markDown(id uint32, w *watched, now core.Tick, cause DownCaus
 		}
 		return
 	}
-	w.down, w.since, w.cause, w.slow, w.normal, w.probe, w.counted, w.silent = true, now, cause, false, false, 0, false, false
+	w.down, w.since, w.cause, w.slow, w.normal, w.probe, w.counted, w.judged, w.silent = true, now, cause, false, false, 0, false, false, false
 	if len(w.marks) == FlapCount {
 		w.marks = w.marks[1:]
 	}
@@ -700,7 +700,7 @@ func (d *Detector) live(e *PGEntry) int {
 	return n
 }
 
-// Held reports whether a PG disk id belongs to, or is leaving, cannot serve while the disk is down, being below min_live by the table's and the detector's marks or waiting in peering for it, and whether placement would not refill the disk's member in such a PG either, as it never does a leaving one.
+// Held reports whether a PG disk id belongs to, or is leaving, cannot serve while the disk is down, being below min_live by the table's and the detector's marks or waiting in peering for it, and whether placement would not refill the disk's member in such a PG either, as it never does a leaving one, which is known only once every up disk of the pool gave its size.
 func (d *Detector) Held(id uint32, now core.Tick) (stopped, unrefilled bool) {
 	if d.table == nil {
 		return false, false
@@ -717,7 +717,7 @@ func (d *Detector) Held(id uint32, now core.Tick) (stopped, unrefilled bool) {
 			waits, refilled := false, false
 			if in != nil {
 				waits, refilled = refills(in, p.MinLive, e, j, now)
-				refilled = refilled && !e.Members[j].Leaving
+				refilled = (refilled || !waits && !in.sized()) && !e.Members[j].Leaving
 			}
 			if waits || d.live(e) < int(p.MinLive) {
 				stopped, unrefilled = true, unrefilled || !refilled
@@ -725,6 +725,11 @@ func (d *Detector) Held(id uint32, now core.Tick) (stopped, unrefilled bool) {
 		}
 	}
 	return stopped, unrefilled
+}
+
+// sized reports whether every up disk of p gave its size, which a new leader hears with its node's first report.
+func (p *PoolInputs) sized() bool {
+	return !slices.ContainsFunc(p.Disks, func(x Disk) bool { return x.Mark == MarkUp && x.Blocks == 0 })
 }
 
 func (d *Detector) poolInputs(id core.PoolID) *PoolInputs {

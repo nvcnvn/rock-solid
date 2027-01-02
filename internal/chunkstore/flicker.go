@@ -79,6 +79,9 @@ func (w *watched) inherit(r *RecordedDisk, now core.Tick) {
 			w.marks = append(w.marks, t)
 		}
 	}
+	if !r.Up && !r.Weighed {
+		w.marks = append(w.marks, r.DownSince)
+	}
 	w.marks = w.marks[max(0, len(w.marks)-FlapCount):]
 	if r.Up {
 		return
@@ -94,7 +97,7 @@ func (w *watched) inherit(r *RecordedDisk, now core.Tick) {
 		w.failedAt, w.failedSeen, w.failedWhy = w.since, true, w.cause.Why()
 	}
 	if w.cause.flickers() {
-		w.stallFrom, w.stalledAt, w.stalledSeen = w.since, now, true
+		w.stallFrom, w.stalledAt, w.stalledSeen = w.since, w.since, true
 	}
 }
 

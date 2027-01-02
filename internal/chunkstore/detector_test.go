@@ -587,6 +587,10 @@ func TestADampedDiskPeeringWaitsForIsReleased(t *testing.T) {
 		at += 8 * sec
 	}
 	h.wantDown(1, at-2*sec)
+	// As at a new leader that has not heard the others' sizes yet.
+	for i := range h.d.pools[0].Disks {
+		h.d.pools[0].Disks[i].Blocks = 0
+	}
 	h.beat(at, 1, 0, false)
 	h.wantUp(1)
 }
