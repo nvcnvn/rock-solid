@@ -120,7 +120,7 @@ type CtlHost struct {
 	// judged is when hearing last looked.
 	judged lease.Time
 	wait   nodeWait
-	// starting are the session starts handed to the Control and not yet answered, each with the
+	// starting are the session starts handed to the Control and not yet answered, some dropped there since, each with the
 	// loop that asked.
 	starting []starter
 	// admins are the operator's commands the Control took and the host has not yet answered.
@@ -466,14 +466,12 @@ func (h *CtlHost) redirect(ctx *core.Context, to core.NodeID, out *CtlHostOutput
 	}
 }
 
-// startSession hands the Control a client's session start while it serves, once per request the client
-// is still waiting on; the client asks again for one it never hears of.
+// startSession hands the Control a client's session start while it serves. The client asks again for
+// one it never hears of, and the Control, which keeps one of each it has staged, may have dropped it
+// since, as the node went out of service: starting says only whom to answer.
 func (h *CtlHost) startSession(ctx *core.Context, at core.NodeID, request uint64) {
 	s := starter{at: at, request: request}
-	if slices.Contains(h.starting, s) || !h.ctl.Serves(lease.Now(ctx), h.leased(ctx)) {
-		return
-	}
-	if h.ctl.StartSession(at.Node, request) {
+	if h.ctl.Serves(lease.Now(ctx), h.leased(ctx)) && h.ctl.StartSession(at.Node, request) && !slices.Contains(h.starting, s) {
 		h.starting = append(h.starting, s)
 	}
 }
