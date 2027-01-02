@@ -366,7 +366,7 @@ func (r *Recovery) keepInUse(after uint64, inUse func(from, at core.LBA) bool) u
 			continue
 		} else if at := r.sb.LBA(h.seg, h.block); !inUse(at, at) {
 			hi = 0 // Data of a record whose header was not found, so no header.
-		} else if h.rot == h.lost {
+		} else if h.rot == h.lost || h.rot == 0 && !h.failed && len(h.img) >= core.BlockSize && r.shownLSN(h.img) == h.lost {
 			hi = max(hi, h.lost) // The index may hold records newer than after too, and this damaged header itself reads as the lost one's.
 		}
 		h.inUse, h.lo, h.hi = true, lo, hi
