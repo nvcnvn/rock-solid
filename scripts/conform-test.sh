@@ -33,6 +33,7 @@ case $(cat trace_data.tla) in
 *reject*) printf 'Error: Invariant LeaseSafe is violated.\n/\\ line = 2\n' ;;
 *nostep*) printf 'Error: Deadlock reached.\n/\\ line = 1\n' ;;
 *slow*) sleep 2; touch "$SURVIVED"; echo "Error: Invariant TraceIncomplete is violated." ;;
+*killed*) echo x >>"$KILLS"; [ "$(wc -l <"$KILLS")" -gt "$TIMES" ] || kill -9 $$; echo "Error: Invariant TraceIncomplete is violated." ;;
 *) echo "Error: Invariant TraceIncomplete is violated." ;;
 esac
 EOF
@@ -92,6 +93,16 @@ out=$(env PATH="$d/bin:$PATH" XDG_CACHE_HOME="$d/cache" SURVIVED="$d/survived" F
 	CONFORM_EXPECTED="b-reject: invariant LeaseSafe|#0, conform-test" scripts/conform.sh "$d/fast"/*.trace 2>&1) || rc=$?
 [ "$rc" = 0 ] && grep -q '^expected failure: b-reject' <<<"$out" && grep -q '^ok   a-slow' <<<"$out" ||
 	{ echo "conform-test: FAIL_FAST, an expected failure: exit $rc, output:"$'\n'"$out" >&2; failed=1; }
+# A TLC that is killed, as for memory, is run once more.
+echo killed >"$d/fast/c-killed.trace"
+for times in 1 2; do
+	rc=0
+	out=$(env PATH="$d/bin:$PATH" XDG_CACHE_HOME="$d/cache" KILLS="$d/kills$times" TIMES=$times scripts/conform.sh "$d/fast/c-killed.trace" 2>&1) || rc=$?
+	case $times:$rc:$out in
+	1:0:*"ok   c-killed"* | 2:1:*"FAIL c-killed: no verdict: TLC exited 137"*) ;;
+	*) echo "conform-test: TLC killed $times times: exit $rc, output:"$'\n'"$out" >&2; failed=1 ;;
+	esac
+done
 # Plants ignore FAIL_FAST: their traces are meant to fail.
 FAIL_FAST=1 lease "slowerClock=reject" 0 "^lease slowerClock: caught"
 # With no jar it asks for one by models-fetch.sh, which waits between its five tries.
