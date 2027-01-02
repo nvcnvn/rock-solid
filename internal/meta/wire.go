@@ -171,10 +171,10 @@ func EncodeAnswer(pool core.BufPool, group uint64, a *Answer, msg *core.Msg) err
 	switch {
 	case r.Actual != nil:
 		dst = appendBytes(append(dst, 1), r.Actual)
-	case r.Replayed:
-		dst = append(dst, 2)
 	case r.Opened != nil:
 		dst = appendBytes(append(dst, 3), r.Opened)
+	case r.Replayed:
+		dst = append(dst, 2)
 	default:
 		dst = append(dst, 0)
 	}
