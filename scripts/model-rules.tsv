@@ -359,6 +359,33 @@ epoch/neg-source-unproven	chunkstore.sourceUnproven	TestARecoverySourcePastALost
 epoch/neg-write-past-restart	chunkstore.writePastRestart	TestAMemberThatLostAWriteTakesNoLaterOneOfItsInterval
 epoch/neg-replay-forgets-drops	chunkstore.replayForgetsDrops	TestReplayRollbackPlantsLoseX
 epoch/neg-image-over-dropped-recovery	chunkstore.imageOverDroppedRecovery,writeOnLister	TestARecoveryDroppedWithItsVersionLeavesTheCopyLacking
+share/neg-absent-zeros	open	A copy's chunks
+share/neg-base-late	open	A copy's chunks
+share/neg-copy-unfiltered	open	Releasing frozen versions
+share/neg-copy-unknown	open	A copy's chunks
+share/neg-copy-unpinned	open	Making and deleting a copy
+share/neg-drop-keeps-epoch	open	A freeze is part of its write's record
+share/neg-freeze-alone	open	A freeze is part of its write's record
+share/neg-frozen-not-recovered	open	Recovery copies frozen versions
+share/neg-lineage-unpinned	open	Making and deleting a copy
+share/neg-member-reads	open	Writes stamped from the snapshot list
+share/neg-newer-dropped	open	Releasing frozen versions
+share/neg-punch-dropped	open	A copy's chunks
+share/neg-reach-freed	none	It removes no rule: it shows that the spec reaches the state its properties speak of
+share/neg-reach-lineage	none	It removes no rule: it shows that the spec reaches the state its properties speak of
+share/neg-read-unlisted	open	Writes stamped from the snapshot list
+share/neg-release-unlogged	open	Releasing frozen versions
+share/neg-take-undecided	open	Holding a volume's writes
+share/neg-up-disks-only	open	Releasing frozen versions
+snapshot/neg-down-counts	open	Taking and deleting a snapshot
+snapshot/neg-give-up-unchecked	open	Taking and deleting a snapshot
+snapshot/neg-marker-unnamed	open	Taking and deleting a snapshot
+snapshot/neg-mount-stamps	open	Writes stamped from the snapshot list
+snapshot/neg-no-drain	open	Holding a volume's writes
+snapshot/neg-not-held	open	Holding a volume's writes
+snapshot/neg-reach-cut	none	It removes no rule: it shows that the spec reaches the state its properties speak of
+snapshot/neg-release-undecided	open	Taking and deleting a snapshot
+snapshot/neg-table-behind	open	Writes stamped from the snapshot list
 voters/neg-campaign-unapplied	raftshard.campaignUnapplied	TestACampaignWithAConfigurationChangeUnappliedElectsTwoLeaders
 voters/neg-voter-first	raftshard.voterFirst	TestAddingTheReplacementAsAVoterStallsProposals
 voters/neg-eager	raftshard.eager	TestPromotingALearnerBeforeItCaughtUpBreaksTheInvariant
