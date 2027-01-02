@@ -376,9 +376,10 @@ type Machine struct {
 	lostFiles      uint64
 	forgotten      uint64
 	forgottenCalls uint64
-	// unnamed are the files of unreported with no name left that a handle or an open still has, and toLook
-	// the files lookFor has yet to ask for, the first in hand.
+	// unnamed are the files of unreported with no name left that a handle or an open still has, looksAt when lookForNames is
+	// due, 0 for none, and toLook the files lookFor has yet to ask for, the first in hand.
 	unnamed  []uint64
+	looksAt  core.Tick
 	toLook   []uint64
 	failures [causes]failures
 	// gone is set once the kernel ended the mount's connection (Gone).

@@ -28,12 +28,13 @@ A crash, a new session and the kernel's forgetting the inode keep a loss. The un
 
 - **A cut of the file to 0 bytes on the node,** an `O_TRUNC` open of an empty file too: the lost bytes are in the file no more, so reads go on through every handle, and one still to be told fails once, at its next `fsync` or `close`. One that may be the kernel's own, after a [failed direct write](failed-direct-writes.md#a-caller-that-cant-be-told), ends nothing: its caller can't be told, and its handle is `O_DIRECT`, opened for direct I/O, or from before a restart, which forgets the flag.
 - **The removal of its last name there,** once the last handle open on it is closed and no open is under way; such a handle can still read the file. A call that found another file under the name and went again ends the loss of the file it removed, not of the first. Whether the name was the last is read from the attributes the transaction checked, as the node's own can be from before another node's link. A removal answered from its replay record does not say which file it took, so the daemon then reads the attributes of each file with a loss.
+- **The removal of its last name on another node,** once the daemon finds out. It reads the attributes of the files `status` names for a loss every 30 s, and stops naming one that has no name left, as nobody can sync it. A file nobody reads is not looked at.
 
 A write does not end it, even one over the lost range: after a crash nobody knows which range that was.
 
 The handoff state carries the losses past the part an older release reads, so a rollback adopts the mount and forgets them. It names the handles still to be told, and the files whose loss every handle heard of or is to hear of, so a restart fails those handles alone and counts no loss again, however many restarts follow. A rollback forgets the second too, and can report one loss twice.
 
-The node keeps the losses of 65,536 files, as one of a file removed on another node waits for ever. Past that it lets go of the oldest, which no `fsync` then reports; the daemon logs how many, and `explain mount` counts them.
+The node keeps the losses of 65,536 files, as one of a file removed on another node that nobody reads here waits for ever. Past that it lets go of the oldest, which no `fsync` then reports; the daemon logs how many, and `explain mount` counts them.
 
 ## What reads return
 

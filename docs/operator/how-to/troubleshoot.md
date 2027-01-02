@@ -407,6 +407,7 @@ find <mount path> -xdev -inum <inode> -exec sync -d {} ';'
   `tail -f`, must open it again: restart it.
 - Keep the `-d`. On Ubuntu 26.04 `sync` without it reports nothing.
 - If it prints nothing, the file was removed, or its loss is reported already.
+  A file removed on another node leaves the list within 30 seconds.
 
 A program that restarts by itself does not get past this alone unless it syncs its files before it reads them.
 PostgreSQL does; SQLite does not. If a pod keeps failing with I/O errors, run the command.

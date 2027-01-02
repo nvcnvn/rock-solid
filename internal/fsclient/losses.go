@@ -103,6 +103,9 @@ func (m *Machine) unreadable(ino uint64, h *handle) fuseproto.Errno {
 			m.losses = append(m.losses, Loss{Ino: ino, Errno: l.errno, Unread: true})
 		}
 		l.refused, e = max(m.tick, 1), l.errno
+		if m.looksAt == 0 {
+			m.looksAt = m.tick + lookAgain
+		}
 	}
 	switch {
 	case h == nil:
@@ -139,7 +142,7 @@ func (m *Machine) unsynced(h *handle) bool {
 // unreadableFiles appends to dst the files a read failed of lately, as of now (unreadable).
 func (m *Machine) unreadableFiles(now core.Tick, dst []uint64) []uint64 {
 	for l := range m.unreported.all {
-		if l.refused != 0 && now < l.refused+unreadFor && len(dst) < ops.MaxMountLines {
+		if l.refused != 0 && now < l.refused+unreadFor && len(dst) < ops.MaxMountLines && !slices.Contains(m.unnamed, l.ino) {
 			dst = append(dst, l.ino)
 		}
 	}
@@ -180,6 +183,22 @@ func (m *Machine) nameGone(ino uint64) {
 func (m *Machine) closedUnnamed() {
 	for _, ino := range slices.Clone(m.unnamed) {
 		m.nameGone(ino)
+	}
+}
+
+// lookAgain is how long between two looks at a file the facts name for a loss.
+const lookAgain = core.Tick(30_000_000)
+
+// lookForNames asks the owners, every lookAgain, whether the files the facts name for a loss still have a name: one
+// another node deleted, nobody can sync.
+func (m *Machine) lookForNames(out *Output) {
+	if m.looksAt == 0 || m.tick < m.looksAt {
+		return
+	}
+	m.looksAt = 0
+	if named := m.unreadableFiles(m.tick, nil); len(named) > 0 {
+		m.looksAt = m.tick + lookAgain
+		m.lookFor(named, out)
 	}
 }
 
@@ -375,7 +394,7 @@ func (l *unreportedList) all(yield func(*unreported) bool) {
 }
 
 // unreadFor is how long after a read failed for a loss the mount's facts name the file. One nobody
-// reads troubles nobody, as one deleted since on another node.
+// reads troubles nobody.
 const unreadFor = core.Tick(600_000_000)
 
 // unheard counts the loss of what was written to ino if no handle that could write is open to report
