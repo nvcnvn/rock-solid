@@ -931,11 +931,35 @@ func foundUnheard(heard, dies bool) *fileTrace {
 	return f
 }
 
+// cutSettled is a session that truncates a file to below its own uncommitted write while a settle of the file waits for its
+// answer: the truncate cut the write, so the answer to the settle's drain claims none of it.
+func cutSettled() *fileTrace {
+	f, of, file := openedByTwo()
+	file(5, trace.FileSent, 100, 0)
+	file(5, trace.FileWrote, 100, 1)
+	of(0, trace.PurgeTxn, 1, 2<<32, 5)
+	of(9, trace.PurgeSize, 100, 1, 0)
+	file(6, trace.FileSent, 300, 100<<1)
+	file(6, trace.FileWrote, 300, 100<<1|1)
+	file(5, trace.FileSettles, 500, 300<<1|1)
+	of(0, trace.PurgeTxn, 2, 2<<32, 0)
+	of(9, trace.PurgeSize, 100, 1, 0)
+	of(9, trace.PurgeEntry, 100, 1, 1)
+	of(9, trace.PurgeDrain, 1, 2, 0)
+	of(0, trace.PurgeTxn, 3, 2<<32, 6)
+	of(9, trace.PurgeSize, 50, 1, 0)
+	of(9, trace.PurgeEntry, 50, 1, 0)
+	file(6, trace.FileDrain, 2|1<<32, 0)
+	of(9, trace.PurgeCounted, 6, 1, 0)
+	return f
+}
+
 func TestConformScriptedPurge(t *testing.T) {
 	truncScript(t, plants{}).write(t, "purge-scripted-truncates")
 	fencedCommit(false).write(t, "purge-scripted-late-commit")
 	foundUnheard(true, false).write(t, "purge-scripted-found-unheard")
 	foundUnheard(false, true).write(t, "purge-scripted-found-unheard-fenced")
+	cutSettled().write(t, "purge-scripted-cut-settled")
 	if os.Getenv("CONFORM_PLANTS") == "" {
 		return
 	}
