@@ -49,7 +49,7 @@ func (c *Control) detect(now core.Tick) {
 		}
 		if !e.Up {
 			ds[i].DownSince = now - min(e.Age+gap, now)
-			if e.Age >= chunkstore.RefillAfter && !e.Gone && !slices.Contains(c.refills, e.ID) {
+			if e.Age+gap >= chunkstore.RefillAfter && !e.Gone && !slices.Contains(c.refills, e.ID) {
 				// A clock that reads less than the age could not count it; the disk refills at once.
 				c.refills = append(c.refills, e.ID)
 			}

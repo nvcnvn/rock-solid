@@ -212,7 +212,9 @@ func (c *Control) Serves(t lease.Time, leased bool) bool {
 // would replace the grant whose window the daemon's next heartbeat must count. It measures the leader's raw rate over the client's
 // from the heartbeat and the answer it names, when that is this leader's first answer to the highest
 // request of the session's newest incarnation, as each daemon numbers its own: a later answer to the
-// same request would measure the rate too low. A session heard while its fence is proposed is counted from
+// same request would measure the rate too low. A heartbeat below that request came late and renews
+// nothing, and that request again leaves the count where its first answer put it, no lease of whose
+// starts later. A session heard while its fence is proposed is counted from
 // then, so that if the Txn does not commit its next heartbeat comes before the next fence.
 func (c *Control) Renew(t lease.Time, leased bool, b *SessionBeat, a *SessionAnswer) bool {
 	c.sessClock(t, leased)
@@ -248,12 +250,17 @@ func (c *Control) Renew(t lease.Time, leased bool, b *SessionBeat, a *SessionAns
 	if b.Answered != 0 && b.Answered == tm.req && tm.aRaw != 0 && b.Sent > b.Arrived && t.Raw > tm.aRaw {
 		wait = stretch(t.Raw-tm.aRaw, b.Sent-b.Arrived)
 	}
-	if b.Incarnation > tm.inc || b.Incarnation == tm.inc && b.Request > tm.req {
+	late := b.Incarnation < tm.inc || b.Incarnation == tm.inc && b.Request < tm.req
+	newer := b.Incarnation > tm.inc || b.Incarnation == tm.inc && b.Request > tm.req
+	if newer {
 		tm.inc, tm.req, tm.aRaw = b.Incarnation, b.Request, t.Raw
 	}
 	a.Status = SessionHeld
-	if !tm.evict && !tm.left || c.plant.evictedRenews {
-		tm.at, tm.wait, a.Status = t, wait, SessionRenewed
+	if !late && (!tm.evict && !tm.left || c.plant.evictedRenews) {
+		a.Status = SessionRenewed
+		if newer {
+			tm.at, tm.wait = t, wait
+		}
 	}
 	c.grant(t.Boot, b, true, !tm.evict && !tm.left || c.plant.evictedGrants, b.Incarnation == tm.inc && b.Request == tm.req, a)
 	return true
@@ -309,7 +316,8 @@ func (c *Control) PlantAckReachableOnly() { c.plant.ackReachableOnly = true }
 
 // Evict stops renewing session id, as node by asks at now (CLOCK_BOOTTIME), which is fenced once
 // its lease runs out on the leader's clocks. It refuses with ErrBarred, and the owner asks again,
-// while the session may be silent for a wait of the control plane's own: no session could renew, or
+// while the session may be silent for a wait of the control plane's own: no session could renew, as
+// before this leader's first step under its lease or since its loop fell behind, or
 // its incarnation, one of its first maxRestarts in a row, was not acknowledged, until less than a
 // session_lease ago. A fence would then wait for the same storage nodes as the incarnation.
 func (c *Control) Evict(id uint64, by uint32, now core.Tick) error {
@@ -318,7 +326,8 @@ func (c *Control) Evict(id uint64, by uint32, now core.Tick) error {
 	}
 	tm := c.timer(id, c.seen)
 	few := tm.restarts <= maxRestarts || c.plant.barEachRestart
-	if (now < c.excused || few && (now < tm.excused || tm.raised != 0)) && !c.plant.evictBarred {
+	behind := !c.leased || now-min(c.seen.Boot, now) > stallAfter
+	if (behind || now < c.excused || few && (now < tm.excused || tm.raised != 0)) && !c.plant.evictBarred {
 		tm.refusedBy, tm.refusedAt = by, max(now, 1)
 		return ErrBarred
 	}

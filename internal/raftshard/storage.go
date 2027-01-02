@@ -183,7 +183,7 @@ func (s *Storage) Append(ents []raftpb.Entry) {
 	// Only a replay on a recorded base meets this, as a live append starts above the commit index:
 	// the entries still replaced every one after the base.
 	if ents[len(ents)-1].Index <= s.base.Index {
-		s.ents = s.ents[:0]
+		s.ents, s.chunks, s.first, s.bytes = s.ents[:0], nil, 0, 0
 		return
 	}
 	for ents[0].Index <= s.base.Index {

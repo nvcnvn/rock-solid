@@ -193,7 +193,9 @@ func (s *SessionClient) Answer(leader core.NodeID, run uint64, a *SessionAnswer,
 	if s.id == 0 || a.Request < s.first || a.Request > s.last {
 		return false
 	}
-	s.answered, s.arrived = a.Request, t.Raw
+	if a.Request > s.answered {
+		s.answered, s.arrived = a.Request, t.Raw
+	}
 	s.settled = s.settled || a.Incarnation == s.inc
 	switch a.Status {
 	case SessionRenewed:

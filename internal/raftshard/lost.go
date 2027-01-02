@@ -7,7 +7,7 @@ import (
 )
 
 // Lose takes a record replay passed as lost at lsn, whose header holds a Raft blob of owner,
-// before the Replayed events past it. A shard on the round driver that needs it halts for good
+// before the Replayed events past it, a shard's in any order: the earliest counts. A shard on the round driver that needs it halts for good
 // under its ID: it is mailed none of its blobs from lsn on, so its storage holds a whole prefix of
 // its log, its MailRecovered names lsn, and every checkpoint names it with a replay LSN before
 // lsn, so each restart finds the record lost again and halts it again, until the control plane
@@ -18,8 +18,10 @@ func (h *Host) Lose(owner uint32, lsn uint64) bool {
 		return lsn <= h.shards[k].from
 	}
 	if r, ok := h.remoteAt[owner]; ok {
-		if rs := &h.remote[r]; lsn > rs.from && rs.lost == 0 {
-			rs.lost = lsn
+		if rs := &h.remote[r]; lsn > rs.from {
+			if rs.lost == 0 || lsn < rs.lost {
+				rs.lost = lsn
+			}
 			h.retire(owner, lsn)
 		}
 	}

@@ -409,10 +409,12 @@ func (r *Router) ReadAnswer(ctx *core.Context, a *ReadAnswer, out *RouterOutput)
 
 // answered resends the flight under token, a Read's if read, after a NotLeader, holds a Read
 // refused ErrGrace, or either refused ErrBehind or never sent as this node had no buffer for it, for the timer, or returns its index when err is final; it drops an answer to
-// no such flight in flight.
+// no such flight in flight, but for a held Read's that another copy of it got. A Read's NotLeader of an earlier term than the cached leader it
+// went to leads in left its node before that node led, or came from where the Read went before: the route stays, and the Read goes to that leader
+// again, as no other copy may be under way. It cannot go round: a node sent a copy as a term's leader answers in no earlier term. Term 0 is a node that hosts no replica.
 func (r *Router) answered(ctx *core.Context, token uint64, err error, read bool, out *RouterOutput) (int, bool) {
 	i, ok := r.at[token]
-	if !ok || r.flights[i].parked || (r.flights[i].read != nil) != read {
+	if !ok || (r.flights[i].read != nil) != read || r.flights[i].parked && (!read || err != nil) {
 		return 0, false
 	}
 	nl, ok := err.(NotLeader)
@@ -425,6 +427,10 @@ func (r *Router) answered(ctx *core.Context, token uint64, err error, read bool,
 	}
 	f := &r.flights[i]
 	c := r.route(f.group)
+	if read && c.known && c.node == f.node && nl.Term != 0 && nl.Term < c.term {
+		r.send(ctx, i, out)
+		return 0, false
+	}
 	// The cached leader saying it does not lead is newer than the cache, even within its term.
 	if c.known && c.node == f.node {
 		c.known = false

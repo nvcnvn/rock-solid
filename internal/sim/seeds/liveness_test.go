@@ -17,6 +17,7 @@ var noCalls = map[string]string{
 	"TestPoolIsFirstFit":                                  "a pure allocator",
 	"TestKeyByteOrderIsLogicalOrder":                      "a pure encoding",
 	"TestReplayInMatchesItsDefinition":                    "a pure function",
+	"TestEveryReadAndTxnSettlesOnceOneLeaderStays":        "one router fed answers, each Read and Txn counted settled at the run's end",
 	"TestEveryAcceptedItemDecodes":                        "a decoder",
 	"TestAnythingSubmitAcceptsDecodes":                    "a decoder",
 	"TestPoolFiguresHoldTheirBounds":                      "pure arithmetic",
