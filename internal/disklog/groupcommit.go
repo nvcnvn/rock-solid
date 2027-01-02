@@ -311,8 +311,8 @@ type cursor struct {
 
 // Lanes in the order rounds take turns: the hot stream's shared lane and its slot lane, the cold
 // stream's shared lane and the cleaner's, then merge worker w's lane of the metadata stream at
-// laneMeta + w. The slot lane takes the slot writes, one a round, so their record headers share
-// segments only with each other; the shared hot and cold lanes take the other ordinary items;
+// laneMeta + w. The slot lane takes the slot writes, one a round, each with the entry that names its writer,
+// so their record headers share segments only with each other; the shared hot and cold lanes take the other ordinary items;
 // the cleaner's lane takes its copies, the metadata lane the checkpoint's pieces and manifest, and
 // a merge lane its worker's output.
 const (
@@ -834,7 +834,7 @@ func (l *Log) FailStalled(ctx *core.Context, out *Output) {
 	}
 }
 
-// Submit queues an item for the hot or the cold stream, taking its buffer; a refused item's buffer stays with the caller. A write of a whole chunk to the hot stream goes to a chunk slot if SlotAvailable, its record alone to the hot stream's slot lane, and its Durable event names it as a slot write.
+// Submit queues an item for the hot or the cold stream, taking its buffer; a refused item's buffer stays with the caller. A write of a whole chunk to the hot stream goes to a chunk slot if SlotAvailable, its record to the hot stream's slot lane with the entry that names its writer if that was submitted right before it and is in no round yet, and its Durable event names it as a slot write.
 func (l *Log) Submit(ctx *core.Context, stream Stream, it Item, out *Output) (Ticket, error) {
 	if l.err != nil {
 		return 0, l.err
@@ -857,6 +857,7 @@ func (l *Log) Submit(ctx *core.Context, stream Stream, it Item, out *Output) (Ti
 	lane := laneOf(stream, 0)
 	if it.Entry.Kind == EntrySlot {
 		lane = laneSlot
+		l.joinWriter(&it.Entry)
 	}
 	t := l.enqueue(&l.lanes[lane].q, queued{entry: it.Entry, buf: it.Buf, keep: it.Keep && (it.Entry.Kind == EntryWrite || it.Entry.Kind == EntrySlot), rewrite: it.Rewrite})
 	l.startRounds(ctx, out)
@@ -1606,13 +1607,11 @@ func (l *Log) startRound(ctx *core.Context, t target, out *Output) {
 		if err != nil || nl.Blocks() > limit {
 			break
 		}
-		if e.Kind == EntrySlot {
-			// One slot write a round bounds how long its 4 MiB delays the rounds behind it.
-			if slotted {
-				break
-			}
-			slotted = true
+		// A slot write ends its round, which bounds how long its 4 MiB delays the rounds behind it.
+		if slotted {
+			break
 		}
+		slotted = e.Kind == EntrySlot
 		acc, lay = next, nl
 		if e.HasBlocks() {
 			writeBlocks += uint32(e.Count)

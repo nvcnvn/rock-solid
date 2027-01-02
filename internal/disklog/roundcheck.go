@@ -10,14 +10,17 @@ import (
 
 // check decodes a round as recovery would, under Config.Check, and panics where it differs from what the round was built from.
 func (l *Log) check(ctx *core.Context, t target, rec Record, r *round, items []queued) {
-	slots := 0
+	slots, writers := 0, 0
 	for i := range items {
-		if items[i].entry.Kind == EntrySlot {
+		switch items[i].entry.Kind {
+		case EntrySlot:
 			slots++
+		case EntryWriter:
+			writers++
 		}
 	}
-	if t.lane == laneSlot && (len(items) != 1 || slots != 1) || t.lane != laneSlot && slots > 0 {
-		panic(fmt.Sprintf("disklog: decode check: LSN %d on lane %d holds %d entries, %d of them slot writes; a slot write goes alone to the slot lane", rec.LSN, t.lane, len(items), slots))
+	if t.lane == laneSlot && (slots > 1 || writers > 1 || len(items) != slots+writers) || t.lane != laneSlot && slots > 0 {
+		panic(fmt.Sprintf("disklog: decode check: LSN %d on lane %d holds %d entries, %d of them slot writes and %d writers; a slot write goes to the slot lane, with its writer at most", rec.LSN, t.lane, len(items), slots, writers))
 	}
 	img := l.checkImg[:0]
 	for _, v := range r.vec {

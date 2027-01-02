@@ -33,7 +33,7 @@ sequenceDiagram
     O->>L: one durable notice per loop, each record's place
 ```
 
-**A whole-chunk write.** A chunk written whole, 4 MiB in one write-back, takes a free *chunk slot*; its data goes out in a write of its own from the producer's buffer, its record alone to the slot lane, and the round's flush covers both.
+**A whole-chunk write.** A chunk written whole, 4 MiB in one write-back, takes a free *chunk slot*; its data goes out in a write of its own from the producer's buffer, its record to the slot lane together with the entry that names the client's request, and the round's one flush covers all three.
 
 **A checkpoint.** Once `max_replay_bytes` of records follow the last manifest: flush every index's memtable to sorted runs in the metadata stream, write a manifest (a snapshot or an edit of the one before), and let the next segment headers name it. The manifest is what recovery starts from.
 
@@ -119,7 +119,7 @@ Records go to one of three streams, so that a segment holds data of one kind, wh
 
 A stream fills its segments in *lanes*, each a sequence of segments with at most one open at a time, so LSNs rise along a lane, which is what recovery reads it by. Lane 0 of each stream is shared, and the others each have one job:
 
-- Hot lane 1, the *slot lane*, takes each [chunk slot](#chunk-slots) write's record alone, so slot headers, which live as long as their chunks, share segments only with each other.
+- Hot lane 1, the *slot lane*, takes each [chunk slot](#chunk-slots) write's record, which holds besides only the entry that names its writer, so slot headers, which live as long as their chunks, share segments only with each other.
 - Cold lane 1 takes the cleaner's copies, so an ordinary item never appends to a segment opened from the reserve.
 - Metadata lane 0 takes checkpoints, and lane *w* merge worker *w*'s output, which continues one segment across merges so no tail is stranded behind run pieces the cleaner cannot move. `merge_workers` (default 1, at most 255) is one setting the log and the merge scheduler share; a lane left past it by a restart with fewer takes no more records.
 

@@ -267,3 +267,18 @@ func (l *Log) slotTrimDone(io core.IOID) bool {
 	l.free[s/64] |= 1 << (s % 64)
 	return true
 }
+
+// joinWriter moves to the slot lane the entry that names the writer of slot write e, if it is the hot stream's newest item and in
+// no round yet, so that one record holds both and a whole chunk costs one flush.
+func (l *Log) joinWriter(e *Entry) {
+	q := &l.lanes[laneHot].q
+	if q.len() == 0 {
+		return
+	}
+	w := *q.at(q.len() - 1)
+	if w.entry.Kind != EntryWriter || w.relog || w.ticket != l.nextTicket-1 || w.entry.Pool != e.Pool || w.entry.Chunk != e.Chunk || w.entry.Version != e.Version {
+		return
+	}
+	q.items = q.items[:len(q.items)-1]
+	l.lanes[laneSlot].q.push(w)
+}

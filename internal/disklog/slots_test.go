@@ -78,6 +78,37 @@ func TestSlotsPerSegment(t *testing.T) {
 	h.pool.Free(it.Buf)
 }
 
+// Who wrote a whole chunk, submitted right before it in one pass, shares the chunk's record in the slot lane and its flush. The
+// next chunk and its writer take the next record, and an entry that names another chunk's writer stays in the shared lane.
+func TestAWholeChunksWriterSharesItsRecord(t *testing.T) {
+	h := slotHarness(t, 4096, 8, testConfig(0))
+	writer := func(i uint32, v uint64) disklog.Item {
+		return disklog.Item{Entry: disklog.WriterEntry(1, chunkOf(i), v, 1, 7, 1, v, v), Buf: core.NoBuf}
+	}
+	h.log.Hold()
+	h.submit(disklog.Hot, writer(2, 2))
+	h.submit(disklog.Hot, h.whole(2, 2, chunkData(2, 2)))
+	h.submit(disklog.Hot, writer(3, 3))
+	h.submit(disklog.Hot, h.whole(3, 3, chunkData(3, 3)))
+	h.submit(disklog.Hot, writer(5, 5))
+	h.submit(disklog.Hot, h.whole(4, 4, chunkData(4, 4)))
+	h.log.Release(&h.ctx, &h.out)
+	h.absorb()
+	h.run()
+	var got [][]disklog.EntryKind
+	for _, ev := range h.eventsOf(disklog.Durable) {
+		var kinds []disklog.EntryKind
+		for _, e := range ev.Entries {
+			kinds = append(kinds, e.Kind)
+		}
+		got = append(got, kinds)
+	}
+	want := [][]disklog.EntryKind{{disklog.EntryWriter, disklog.EntrySlot}, {disklog.EntryWriter, disklog.EntrySlot}, {disklog.EntryWriter}, {disklog.EntrySlot}}
+	if !slices.EqualFunc(got, want, slices.Equal) {
+		t.Fatalf("records hold %v, want %v", got, want)
+	}
+}
+
 // A whole chunk goes to a slot of a slot segment, which no header precedes, in a DiskWrite of its
 // own beside its round's record; the round's one flush follows both writes, unlinked. The record
 // goes alone to lane 1 of the hot stream, so slot headers share segments only with each other,
