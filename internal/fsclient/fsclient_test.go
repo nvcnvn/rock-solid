@@ -75,6 +75,10 @@ type mount struct {
 	point func()
 	// noRoom, if set, says which chunk calls the disks have no room for.
 	noRoom func(ChunkCall) bool
+	// purger has each poll of a purge entry run it at once.
+	purger bool
+	// midCall, if set, is called before each answer the machine gets.
+	midCall func()
 }
 
 func (h *mount) at() {
@@ -246,17 +250,29 @@ func (h *mount) serve() {
 			if !ok {
 				c = &Creds{Call: h.call}
 			}
+			if h.midCall != nil {
+				h.midCall()
+			}
 			h.m.OpenerDone(&h.ctx, p.Token, c, &h.out)
 		}
 		for _, rd := range o.Reads {
+			if h.midCall != nil {
+				h.midCall()
+			}
 			h.answerRead(rd)
 		}
 		for _, s := range o.Txns {
 			h.at()
+			if h.midCall != nil {
+				h.midCall()
+			}
 			h.answerTxn(s)
 		}
 		for _, c := range o.Chunks {
 			h.at()
+			if h.midCall != nil {
+				h.midCall()
+			}
 			if h.slowDisks && !c.Read {
 				c.Data = bytes.Clone(c.Data) // The chunk client copies what it takes.
 				h.chunks = append(h.chunks, c)

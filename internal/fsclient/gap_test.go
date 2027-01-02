@@ -43,6 +43,20 @@ func (h *mount) punch(ino uint64, key []byte) {
 // peers, zeroes the file from the highest mark they answer and removes the entry.
 func (h *mount) runSettle(key []byte) {
 	kvs := h.scanNow(Read{Start: key, End: append(bytes.Clone(key), 0), Limit: 1})
+	if len(kvs) > 0 && h.purger {
+		var k meta.Key
+		if err := meta.DecodeKey(key, &k); err != nil {
+			h.t.Fatal(err)
+		}
+		mark := h.attr(k.ID).Size
+		if n := h.m.nodes[k.ID]; n != nil {
+			mark = max(mark, n.written)
+		}
+		b := h.data[k.ID]
+		clear(b[min(mark, uint64(len(b))):])
+		h.apply(&meta.Txn{Ops: []meta.Op{meta.Delete(key)}})
+		return
+	}
 	if len(kvs) == 0 || h.peers == nil {
 		return
 	}

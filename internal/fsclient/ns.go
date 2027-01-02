@@ -134,7 +134,7 @@ func (m *Machine) create(o *op, out *Output) {
 			m.setattr(o, out)
 			return
 		}
-		if o.req.Flags&oTrunc != 0 {
+		if o.req.Flags&oTrunc != 0 && o.session == m.cfg.Session {
 			m.lossGone(o.child) // As the truncate to 0 would that an empty file needs not.
 		}
 		m.handOut(o, n, o.child, true, out)
