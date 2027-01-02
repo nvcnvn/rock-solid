@@ -101,7 +101,8 @@
 ## Documents
 - `docs/design/` is the design, including every decision and why it was made, one topic per file
   and its README the map; `docs/checklist/` the reviewable pieces of phases 1 to 7, one file per
-  phase or part of one, each item with its test plan by test name; `docs/glossary.md` explains the
+  phase or part of one, each open item with its test plan by
+  test name, a finished one cut to one line by the commit that ticks it; `docs/glossary.md` explains the
   terms they use; `docs/operator/`, the operator's guide, is what the site publishes, with the blog
   and the glossary. One source: operator pages say how and what to expect, design pages why (linked,
   never copied). The `design-doc` skill says which change goes where.
