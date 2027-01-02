@@ -278,7 +278,7 @@ func (sv *Server) purge(ctx *core.Context, s *Shard, submit func(*Txn, uint64) e
 	return dst
 }
 
-// wake has group's purger read the lists now: a Txn put a purge entry or a mount answered a drain.
+// wake has group's purger read the lists now: a Txn put a purge entry, a mount answered a drain or a fence ended the wait for one.
 // Waiting PurgeIdle would hold an extension that waits for the purge that long.
 func (sv *Server) wake(group uint64) {
 	for i := range sv.purgers {

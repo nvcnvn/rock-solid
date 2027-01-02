@@ -167,11 +167,13 @@ type Control struct {
 	// seen is the time of the last input, leased whether the leader held its lease then,
 	// tableTurn whether a session commit went last, so the table's step goes next, and current
 	// whether a session Txn of this machine committed since it last read the state, its head check
-	// proving the session table current.
+	// proving the session table current. tables counts the tables proposed since that read: a step
+	// without one proves it, or the session's turn after tablesBeforeHead of them.
 	seen      lease.Time
 	leased    bool
 	tableTurn bool
 	current   bool
+	tables    int
 	plant     sessionPlants
 	// Space grants: this leader lease, each session's grants, the sessions heard from or started under it,
 	// each pool's room, each disk's fill, when this leader first stepped, a scratch report, and
@@ -384,6 +386,11 @@ func splitOf(t *chunkstore.Table, pool core.PoolID) uint64 {
 	return 0
 }
 
+// tablesBeforeHead is how many tables in a row may keep a new leader from proving its session table
+// current, for which every session start waits: few, each a StepInterval apart, yet more than a failover
+// needs to take its dead disks out and record the intervals that follow, which a step for the head would hold up.
+const tablesBeforeHead = 10
+
 // Step computes the next table and shard map and, with no commit in flight, proposes under token
 // whatever they and the staged pools change, or what the session table owes, the two taking turns.
 // A table holds the PG changes the rest of the Txn leaves room for, keeping every report and ask,
@@ -404,7 +411,7 @@ func (c *Control) Step(in *ControlInputs, token uint64, out *ControlOutput) erro
 	turn := c.tableTurn
 	c.tableTurn = false
 	if !turn {
-		if ok, err := c.sessionStep(lt, token, false, out); ok || err != nil {
+		if ok, err := c.sessionStep(lt, token, c.tables >= tablesBeforeHead, out); ok || err != nil {
 			c.tableTurn = ok
 			return err
 		}
@@ -526,7 +533,7 @@ func (c *Control) Step(in *ControlInputs, token uint64, out *ControlOutput) erro
 		}
 		return err
 	}
-	c.pending = p
+	c.pending, c.tables = p, c.tables+1
 	out.Propose, out.Txn, out.Token = true, t, token
 	return nil
 }
@@ -627,7 +634,7 @@ func (c *Control) Answer(st *State, a *Answer, out *ControlOutput) error {
 	}
 	c.pending = nil
 	if a.Err != nil || a.Result.FailedCheck >= 0 {
-		c.current = false
+		c.current, c.tables = false, 0
 		err := c.load(st)
 		c.det, c.round, c.resend = nil, c.round+1, true
 		c.resendPlans(out)

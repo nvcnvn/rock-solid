@@ -598,7 +598,7 @@ func (g *registry) answered(a *Answer) bool {
 // SetSessions takes t, the committed session table as storage nodes hold it, if no older than the
 // last, read after the FetchSessions answers names, or 0 for a table sent unasked: the opens of a
 // session no longer live close once t acknowledges a version at or above the one that first showed
-// it so, which frees each orphan it was the last to have open, and a grace period stops waiting on
+// it so, which frees each orphan it was the last to have open and wakes the purger that waits for it, and a grace period stops waiting on
 // such a session; one whose ask t answers takes the sessions it waits on.
 func (sv *Server) SetSessions(t *chunkstore.SessionTable, answers uint64) {
 	g := &sv.reg
@@ -627,6 +627,7 @@ func (sv *Server) SetSessions(t *chunkstore.SessionTable, answers uint64) {
 		keep := r.fenced == 0 || r.fenced > t.Acked && !g.plant.releaseOnCommit
 		if !keep {
 			g.trace.note(r.at.inode, trace.PurgeLeft, r.who.session, uint64(r.who.mount), 0)
+			sv.hint(r.at)
 		}
 		return keep
 	}, true)

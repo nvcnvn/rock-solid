@@ -937,6 +937,9 @@ func (sv *Server) refuse(ctx *core.Context, ev *core.Event, group, token uint64,
 // Txn came from, and leaves the others, which are their proposers'.
 func (sv *Server) Reply(ctx *core.Context, answers []Answer, acts []core.Action) []core.Action {
 	for i := range answers {
+		if at, ok := sv.reg.freeing[answers[i].Token]; ok && answers[i].Err == nil && answers[i].Result.FailedCheck < 0 {
+			sv.hint(at)
+		}
 		if sv.reg.answered(&answers[i]) || sv.reg.floorAnswered(&answers[i]) || sv.purgeAnswered(&answers[i]) {
 			continue
 		}
