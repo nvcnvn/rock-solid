@@ -653,7 +653,7 @@ func (m *Machine) untold(n *node, ino uint64) bool {
 		return false
 	}
 	for _, fh := range m.files {
-		if h := m.handles[fh]; h.ino == ino && (h.lost != 0 || m.unsynced(h) || h.session != m.cfg.Session) {
+		if h := m.handles[fh]; h.ino == ino && (m.toTell(h) || h.session != m.cfg.Session) {
 			return true
 		}
 	}
@@ -661,11 +661,11 @@ func (m *Machine) untold(n *node, ino uint64) bool {
 	return false
 }
 
-// untoldCached reports whether one of the handles untold counts takes the kernel's pages, or may.
+// untoldCached reports whether one of the handles untold counts takes the kernel's pages.
 func (m *Machine) untoldCached(n *node, ino uint64) bool {
 	return m.untold(n, ino) && slices.ContainsFunc(m.files, func(fh uint64) bool {
 		h := m.handles[fh]
-		return h.ino == ino && (h.session != m.cfg.Session || !h.direct && (h.lost != 0 || m.unsynced(h)))
+		return h.ino == ino && !h.direct && (h.session != m.cfg.Session || m.toTell(h))
 	})
 }
 

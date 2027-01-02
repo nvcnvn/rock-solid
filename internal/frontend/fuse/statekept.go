@@ -23,10 +23,11 @@ const (
 	keptODirect
 	keptUndoes
 	keptReadOnly
+	keptGone
 )
 
 func marksOf(h *fsclient.Handle) (m byte) {
-	for mark, set := range [...]bool{h.Untold, h.Unkept, h.ODirect, h.Undoes, h.ReadOnly} {
+	for mark, set := range [...]bool{h.Untold, h.Unkept, h.ODirect, h.Undoes, h.ReadOnly, h.Gone} {
 		if set {
 			m |= 1 << mark
 		}

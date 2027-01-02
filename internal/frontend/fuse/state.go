@@ -39,7 +39,7 @@ type State struct {
 	// Unreported is the losses no FSYNC reported (fsclient.Unreported), in statelosses.go's tail.
 	Unreported []fsclient.Unreported
 	// Generation is the one the kept area's entries count under, 0 for none, in which case neither Pool nor the
-	// Untold, Unkept, ODirect, Undoes and ReadOnly of Handles are written (statekept.go). Pool is the volume's, which a successor counts
+	// Untold, Unkept, ODirect, Undoes, ReadOnly and Gone of Handles are written (statekept.go). Pool is the volume's, which a successor counts
 	// the kept blocks in at its first heartbeat, before it can read the volume's record.
 	Generation uint64
 	Pool       core.PoolID
@@ -230,7 +230,7 @@ func DecodeState(b []byte) (State, error) {
 	for i, m := range marks {
 		h := &st.Handles[i]
 		h.Untold, h.Unkept, h.ODirect, h.Undoes = m&keptUntold != 0, m&keptUnkept != 0, m&keptODirect != 0, m&keptUndoes != 0
-		h.ReadOnly = m&keptReadOnly != 0
+		h.ReadOnly, h.Gone = m&keptReadOnly != 0, m&keptGone != 0
 	}
 	floors := lockEnd(b)
 	if v >= stateFloor {

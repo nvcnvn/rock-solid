@@ -106,7 +106,7 @@ func (m *Machine) unreadable(ino uint64, h *handle) fuseproto.Errno {
 	}
 	switch {
 	case h == nil:
-	case h.lost != 0:
+	case h.lost != 0 && !h.gone:
 		e = h.lost
 	case e == 0 && m.unsynced(h):
 		e = h.owes
@@ -121,6 +121,12 @@ func (m *Machine) unreadable(ino uint64, h *handle) fuseproto.Errno {
 // (fuse_perm_getattr), which must work for an fsync to report the loss, so those get that size.
 // A handle not told of a loss since reported gets no size either. It counts the refusal, as unreadable.
 func (m *Machine) sizeless(ino, fh uint64) fuseproto.Errno { return m.unreadable(ino, m.handles[fh]) }
+
+// toTell reports whether h has yet to be told of a loss of bytes its file may still lack: none once a cut took them (gone),
+// nor is there anybody to tell once it is closed (unheld).
+func (m *Machine) toTell(h *handle) bool {
+	return !h.unheld && (h.lost != 0 && !h.gone || m.unsynced(h))
+}
 
 // unsynced reports whether h, opened before an FSYNC through another handle reported the file's loss, or
 // told by a FLUSH alone, still waits for its own to: until then its reads and its size fail. The

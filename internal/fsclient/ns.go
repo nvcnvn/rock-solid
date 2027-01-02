@@ -119,7 +119,8 @@ func (m *Machine) create(o *op, out *Output) {
 			m.fail(o, EACCES, out)
 			return
 		}
-		if a := shown(n); o.req.Flags&oTrunc != 0 && (a.Size > 0 || o.req.UID != 0 && privsKept(o, a.Mode, a.GID) != a.Mode) {
+		a := shown(n)
+		if o.req.Flags&oTrunc != 0 && (a.Size > 0 || o.req.UID != 0 && privsKept(o, a.Mode, a.GID) != a.Mode) {
 			// The truncate goes under the second replay ID, as the first may record the create's
 			// failed check. Once a create went under the second too, the kernel walks the path
 			// again, and truncates by a SETATTR.
@@ -132,6 +133,9 @@ func (m *Machine) create(o *op, out *Output) {
 			o.req.Setattr = fuseproto.Setattr{Valid: fuseproto.AttrSize}
 			m.setattr(o, out)
 			return
+		}
+		if o.req.Flags&oTrunc != 0 {
+			m.lossGone(o.child) // As the truncate to 0 would that an empty file needs not.
 		}
 		m.handOut(o, n, o.child, true, out)
 	case createRegistered:

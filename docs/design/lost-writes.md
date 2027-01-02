@@ -26,7 +26,7 @@ The rules, for the node that lost the writes:
 
 A crash, a new session and the kernel's forgetting the inode keep a loss. The unmount ends it, as do:
 
-- **A cut of the file to 0 bytes on the node:** the lost bytes are in the file no more. One that may be the kernel's own, after a [failed direct write](failed-direct-writes.md#a-caller-that-cant-be-told), ends nothing: its caller can't be told, and its handle is `O_DIRECT`, opened for direct I/O, or from before a restart, which forgets the flag.
+- **A cut of the file to 0 bytes on the node,** an `O_TRUNC` open of an empty file too: the lost bytes are in the file no more, so reads go on through every handle, and one still to be told fails once, at its next `fsync` or `close`. One that may be the kernel's own, after a [failed direct write](failed-direct-writes.md#a-caller-that-cant-be-told), ends nothing: its caller can't be told, and its handle is `O_DIRECT`, opened for direct I/O, or from before a restart, which forgets the flag.
 - **The removal of its last name there,** once the last handle open on it is closed and no open is under way; such a handle can still read the file. A call that found another file under the name and went again ends the loss of the file it removed, not of the first. Whether the name was the last is read from the attributes the transaction checked, as the node's own can be from before another node's link. A removal answered from its replay record does not say which file it took, so the daemon then reads the attributes of each file with a loss.
 
 A write does not end it, even one over the lost range: after a crash nobody knows which range that was.
@@ -87,7 +87,7 @@ The [loss model](../../models/loss/loss.tla) checks the rules together: no `fsyn
 The cache belongs to the inode, not the handle. A `READ` answered through one handle fills the lost range with committed bytes, which an untold handle then reads with no `READ` the daemon could fail (issue #193). So while a handle of the file on the node is untold, or is one of a session the mount left whose writes it dropped:
 
 - **A new `OPEN` is answered with `FOPEN_DIRECT_IO`:** it reads around the cache, the committed bytes once an `fsync` reported the loss. The handoff state marks such handles, so a successor keeps them reading. A `WRITE` through one shows a new `mtime`, since a kernel before 6.6 keeps the pages it wrote past (`fuse_direct_io`), which the next cached read's attribute fetch then drops.
-- **A `READ` through a cached handle fails `EIO`,** a told one's too, while a cached handle is untold. The writer that keeps the file open is the usual last. An untold direct handle holds nobody up, as it takes no page.
+- **A `READ` through a cached handle fails `EIO`,** a told one's too, while a cached handle is untold. The writer that keeps the file open is the usual last. An untold direct handle holds nobody up, as it takes no page, nor does one the program has closed, whose commit may still be under way.
 - **A `READ` through an untold handle fails** with its error, without taking it, a copy's included: the kernel drops its pages for every range a `copy_file_range` wrote (`__fuse_copy_file_range`).
 
 Known gaps: the kernel refuses a shared `mmap` of a direct handle (`ENODEV`) for the whole window, and lets a private one through to the page cache (`fuse_file_mmap`), whose faults can fill the lost range again.
