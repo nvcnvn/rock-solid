@@ -1,4 +1,15 @@
 # configuration	seconds of TLC with 4 workers, from a hosted gate runner's log or the M4 Pro (about 3 times faster); gate-plan.sh packs model jobs by it and counts an unlisted configuration as 600
+appendpage/ci.cfg	79
+appendpage/ci-raise.cfg	1
+appendpage/deep.cfg	499
+appendpage/neg-asked-once.cfg	1
+appendpage/neg-not-held.cfg	1
+appendpage/neg-setattr-late.cfg	1
+appendpage/neg-size-kept.cfg	1
+appendpage/neg-size-kept-append.cfg	1
+appendpage/neg-size-known.cfg	1
+appendpage/neg-sleeps.cfg	1
+appendpage/neg-zero-stored.cfg	1
 asks/ci.cfg	6
 asks/ci-barred.cfg	47
 asks/ci-held.cfg	3
