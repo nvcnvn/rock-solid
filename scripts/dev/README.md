@@ -13,6 +13,7 @@ your own worktree, whose committed HEAD they check.
 | `tryrun.sh`, `deeprun.sh` (`ghrun.sh`) | a wide seed or test run, or a deep TLC configuration, on GitHub's runners |
 | `cloudwait.sh`, `cloudbrief.sh` | from and to cloud sessions: waits for the next report and takes it into the table; puts a brief, or a note for a session at work, on `cloud/briefs` |
 | `testsum.sh` (`testfail.py`) | what a log's run, or a run's at GitHub by its id, really ran, so a green run that ran nothing shows; what failed, why and how to replay it |
+| `after.sh` | waits for logs and runs at GitHub, says nothing until all have ended, then what each did: one call in the background instead of looks |
 | `land-after.sh` | lands a gated branch once the branch under it has landed; cancels its runs once that one failed or was cancelled for good |
 | `../land.sh --tidy` (`../tidy.sh`) | lands a branch of pages of text alone without a gate, once `../lint.sh --full` passed on it; `tidy.sh` says which files those are |
 | `cancel.sh` | cancels a GitHub run by hand, logged |
