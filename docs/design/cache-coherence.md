@@ -189,7 +189,7 @@ Configurations are in `models/recall` unless named otherwise; each `neg-` config
 | --- | --- | --- | --- |
 | The kernel keeps or drops an attribute answer in a race | Tier 1's kernel rules; step 4's revalidation | `CloseToOpen`, `NoStaleReadWriteShared` | `ci-kernel`, `ci-handles`; `sim.Mount` in Go |
 | A `READ` races the node's own `WRITE` of its bytes | A `READ` waits for earlier `WRITE`s | `ReadsOwnWrites` | `ci-handles` |
-| Another node's write lands over the node's own before the answer to that one | A `READ` flushes the buffer, then reads the chunks | `LockCarriesWrites` | `ci-lock-landed`, `neg-read-from-buffer`, `deep-lock-peers`, `deep-late-attrs-lock` |
+| Another node's write lands over the node's own before the answer to that one | A `READ` flushes the buffer, then reads the chunks | `LockCarriesWrites` | `ci-lock-landed`, `neg-read-from-buffer`, `deep-lock-peers` |
 | A page dropped in a write's fill window and read back old | A new `mtime` at the `WRITE`; a Tier 1 limit when the kernel discards it ([The fill window](fill-window.md#the-fill-window-of-a-cached-write)) | `OwnMoves` (the recall model folds the window) | Go tests in `internal/fsclient`, `sim.Mount` |
 | A recall or its acknowledgment is lost, delayed or duplicated | Resend every `ReclaimGap`; term and number on each | `NoStaleReadWriteShared` | `ci-resend`, `ci-failover` |
 | A recalled node paused or cut off | Wait for the fence, never a timeout; no attribute timeout past the lease | `NoStaleReadWriteShared` | `ci-failover`, `ci-raise-lapse`, `deep-raise-lapse` |

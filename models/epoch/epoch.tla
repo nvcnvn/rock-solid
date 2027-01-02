@@ -2886,6 +2886,12 @@ HbTrips(h, g, m) == ~Bug("StepOnGrantsOnly") /\ GrantTrips(h, g, m)
 Detected(h, g, trip) ==
     IF trip /\ dirty[h][g] THEN [dirty EXCEPT ![h] = [x \in Node |-> TRUE]] ELSE dirty
 
+\* The holder's raw clock at a grant, which only the rate_window check below
+\* reads: kept at 0 in a run too short to reach rate_window, or states that
+\* differ in nothing else double a plan whose grants arrive at any time. No raw
+\* clock here runs 1.5 times as fast as real time.
+GrantAt(r) == IF 3 * Min({MaxTime, plan.t}) <= 2 * RateWindow THEN 0 ELSE r
+
 \* The holder's leases after grant m from g: the step check, then the window,
 \* the bound, the margin and the lease, taken only once there is a bound. A
 \* grant arriving more than rate_window of the holder's raw clock after the
@@ -2904,7 +2910,7 @@ AfterGrant(h, g, m) ==
                w1s |-> IF nw THEN m.s ELSE x.w1s, w1r |-> IF nw THEN r ELSE x.w1r,
                w1g |-> IF nw THEN m.x ELSE x.w1g, B |-> B,
                lg |-> TRUE, a |-> lease, as |-> m.s, asB |-> m.sB, ag |-> m.x, am |-> mg,
-               ep |-> m.ep, lastg |-> m.x, lr |-> r, has |-> FALSE, rn |-> m.rn]]
+               ep |-> m.ep, lastg |-> m.x, lr |-> GrantAt(r), has |-> FALSE, rn |-> m.rn]]
 
 \* The holder's leases after a heartbeat m from g, which carries g's raw clock
 \* and run ID. A heartbeat that starts a new window also ends the lease from
@@ -5142,7 +5148,7 @@ RaftPartition == [Plan(<<>>, <<>>, {"raft", "cut", "heal", "fast"}) EXCEPT !.t =
 \* partition with a pause, a suspend or a reboot, at 1.6 to 7.6 million states
 \* each on 3 nodes, and those that stop the holder in place while its grantor
 \* pauses or restarts; the negative variants that need one run it alone. The
-\* plan with delayed messages, at over 3 million states, runs alone in
+\* plan with delayed messages, at 24 million states, runs alone in
 \* deep-slow at 3 nodes, since with the others at 4 nodes it passed 108 million
 \* states in 4 hours. ci-hide checks the hidden suspend apart with exact
 \* clocks, and ci-hide-clocks with the lease rates and slews, on which the
