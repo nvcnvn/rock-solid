@@ -506,19 +506,33 @@ func TestSlotRecord(t *testing.T) {
 	if _, _, err := BlockCRC(tr.image, testLogID, 1, 1); !errors.Is(err, ErrMalformed) {
 		t.Fatalf("data block 1 of 1: %v", err)
 	}
-	if crc, hb, err := SlotBlockCRC(tr.image, testLogID, 1, 3, 2, 1023); err != nil || crc != slotCRC || hb != 2 {
-		t.Fatalf("slot block 1023: %x, %d header blocks, %v", crc, hb, err)
+	last := tr.entries[0]
+	last.First, last.Count = 1023, 1
+	if crcs, hb, err := BlocksCRCs(tr.image, testLogID, 1, &last, 0); err != nil || len(crcs) != core.CRC32CSize || core.GetCRC32C(crcs) != slotCRC || hb != 2 {
+		t.Fatalf("slot block 1023: %x, %d header blocks, %v", crcs, hb, err)
 	}
-	for _, c := range []struct {
-		segment uint32
-		slot    uint16
-		block   uint16
-	}{{3, 1, 0}, {4, 2, 0}, {3, 2, 1024}} {
-		if _, _, err := SlotBlockCRC(tr.image, testLogID, 1, c.segment, c.slot, c.block); !errors.Is(err, ErrMalformed) {
-			t.Fatalf("slot %d of segment %d block %d: %v", c.slot, c.segment, c.block, err)
+	if crcs, _, err := BlocksCRCs(tr.image, testLogID, 1, &tr.entries[1], 2); err != nil || len(crcs) != core.CRC32CSize || core.GetCRC32C(crcs) != d.DataCRC(0) {
+		t.Fatalf("the write's block: %x, %v", crcs, err)
+	}
+	for name, c := range map[string]struct {
+		want Entry
+		at   uint32
+	}{
+		"another slot":        {SlotEntry(1, testChunk, 5, 3, 1), 0},
+		"another segment":     {SlotEntry(1, testChunk, 5, 4, 2), 0},
+		"the slot's version":  {SlotEntry(1, testChunk, 6, 3, 2), 0},
+		"another pool":        {SlotEntry(2, testChunk, 5, 3, 2), 0},
+		"another place":       {WriteEntry(1, testChunk, 6, 6, 1), 1},
+		"another block there": {WriteEntry(1, testChunk, 6, 5, 1), 2},
+		"past the write":      {WriteEntry(1, testChunk, 6, 6, 2), 2},
+		"the write's version": {WriteEntry(1, testChunk, 5, 6, 1), 2},
+		"another chunk":       {WriteEntry(1, core.ChunkID{Inode: 99}, 6, 6, 1), 2},
+	} {
+		if _, _, err := BlocksCRCs(tr.image, testLogID, 1, &c.want, c.at); !errors.Is(err, ErrOtherBlocks) {
+			t.Fatalf("%s: %v", name, err)
 		}
 	}
-	if _, hb, err := SlotBlockCRC(tr.image[:core.BlockSize], testLogID, 1, 3, 2, 0); !errors.Is(err, ErrTruncated) || hb != 2 {
+	if _, hb, err := BlocksCRCs(tr.image[:core.BlockSize], testLogID, 1, &last, 0); !errors.Is(err, ErrTruncated) || hb != 2 {
 		t.Fatalf("one header block of two: %d, %v", hb, err)
 	}
 	if _, err := AppendRecord(nil, tr.rec, tr.entries, nil); !errors.Is(err, ErrMalformed) {

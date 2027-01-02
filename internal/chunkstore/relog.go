@@ -205,20 +205,15 @@ func (s *Store) sendRelog(ctx *core.Context) {
 	if rl.hdr != core.NoBuf {
 		hdr := ctx.Pool.Bytes(rl.hdr)[:it.headerBlocks*core.BlockSize]
 		offset := uint32(uint64(it.lba) % uint64(s.sb.SegmentBlocks))
-		segment, index, _ := s.sb.SlotOf(rl.slot)
+		sums, _, err := disklog.BlocksCRCs(hdr, s.sb.LogID, offset, &it.entry, it.headerBlocks+uint32(it.payload/core.BlockSize))
+		if err != nil {
+			s.relogFailed(it.lsn)
+			s.endRelog(ctx)
+			return
+		}
 		crcs = make([]uint32, it.entry.Count)
 		for k := range crcs {
-			var err error
-			if it.entry.Kind == disklog.EntrySlot {
-				crcs[k], _, err = disklog.SlotBlockCRC(hdr, s.sb.LogID, offset, segment, index, uint16(k))
-			} else {
-				crcs[k], _, err = disklog.BlockCRC(hdr, s.sb.LogID, offset, uint32(it.payload/core.BlockSize)+uint32(k))
-			}
-			if err != nil {
-				s.relogFailed(it.lsn)
-				s.endRelog(ctx)
-				return
-			}
+			crcs[k] = core.GetCRC32C(sums[k*core.CRC32CSize:])
 		}
 	}
 	t, err := s.log.Relog(ctx, disklog.Item{Entry: it.entry, Buf: rl.data, CRCs: crcs}, &s.lout)

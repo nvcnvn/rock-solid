@@ -856,26 +856,68 @@ func (d *DecodedRecord) Payload(i int) []byte {
 
 // BlockCRC verifies the record header at the start of img, which must be logID's at offset in its segment, and returns the stored checksum of its data block i; when img holds less than the header, it returns ErrTruncated and the header's length in blocks.
 func BlockCRC(img []byte, logID uint64, offset uint32, i uint32) (crc uint32, headerBlocks uint32, err error) {
-	return storedCRC(img, logID, offset, func(entries []byte, n, dataBlocks uint32) (uint64, bool) {
-		return uint64(i), i < dataBlocks
-	})
+	h, headerBlocks, err := storedHeader(img, logID, offset)
+	if err != nil {
+		return 0, headerBlocks, err
+	}
+	at, err := entriesEnd(h)
+	if at += int(i) * core.CRC32CSize; err != nil || i >= binary.LittleEndian.Uint32(h[recDataBlocks:]) || at+core.CRC32CSize > len(h) {
+		return 0, headerBlocks, ErrMalformed
+	}
+	return core.GetCRC32C(h[at:]), headerBlocks, nil
 }
 
-// SlotBlockCRC is BlockCRC for block b of the record's write to slot slot of segment.
-func SlotBlockCRC(img []byte, logID uint64, offset uint32, segment uint32, slot uint16, b uint16) (crc uint32, headerBlocks uint32, err error) {
-	return storedCRC(img, logID, offset, func(entries []byte, n, dataBlocks uint32) (uint64, bool) {
-		at := uint64(dataBlocks)
-		for range n {
-			if EntryKind(entries[0]) == EntrySlot {
-				if binary.LittleEndian.Uint32(entries[34:]) == segment && binary.LittleEndian.Uint16(entries[38:]) == slot {
-					return at + uint64(b), b < core.BlocksPerChunk
-				}
-				at += core.BlocksPerChunk
-			}
-			entries = entries[entrySize(EntryKind(entries[0])):]
+// BlocksCRCs verifies the record header as BlockCRC does and returns the stored checksums of want's blocks, one after another, or
+// ErrOtherBlocks unless one entry of the record wrote them all: for a want of kind EntrySlot that chunk slot's write, else the write or
+// copy whose data puts the first of them at blocks past the header's start.
+func BlocksCRCs(img []byte, logID uint64, offset uint32, want *Entry, at uint32) (crcs []byte, headerBlocks uint32, err error) {
+	h, headerBlocks, err := storedHeader(img, logID, offset)
+	if err != nil {
+		return nil, headerBlocks, err
+	}
+	dataBlocks := uint64(binary.LittleEndian.Uint32(h[recDataBlocks:]))
+	data, slots, found, ok := uint64(headerBlocks), dataBlocks, uint64(0), false
+	pos := preludeSize
+	for range binary.LittleEndian.Uint32(h[recEntries:]) {
+		size := 0
+		if pos < len(h) {
+			size = entrySize(EntryKind(h[pos]))
 		}
-		return 0, false
-	})
+		if size == 0 || pos+size > len(h) {
+			return nil, headerBlocks, ErrMalformed
+		}
+		b := h[pos : pos+size]
+		pos += size
+		switch kind := EntryKind(b[0]); kind {
+		case EntryWrite, EntryCopy:
+			if start := data + uint64(want.First) - uint64(binary.LittleEndian.Uint16(b[29:])); want.Kind != EntrySlot && start == uint64(at) && holds(b, want) {
+				found, ok = start-uint64(headerBlocks), true
+			}
+			data += uint64(binary.LittleEndian.Uint16(b[31:]))
+		case EntrySlot:
+			if want.Kind == EntrySlot && binary.LittleEndian.Uint32(b[34:]) == want.Segment && binary.LittleEndian.Uint16(b[38:]) == want.Slot && holds(b, want) {
+				found, ok = slots+uint64(want.First), true
+			}
+			slots += core.BlocksPerChunk
+		}
+	}
+	lo := uint64(pos) + found*core.CRC32CSize
+	hi := lo + uint64(want.Count)*core.CRC32CSize
+	switch {
+	case data-uint64(headerBlocks) > dataBlocks || uint64(pos)+slots*core.CRC32CSize > uint64(len(h)):
+		return nil, headerBlocks, ErrMalformed
+	case !ok:
+		return nil, headerBlocks, ErrOtherBlocks
+	}
+	return h[lo:hi], headerBlocks, nil
+}
+
+// holds reports whether write, copy or slot entry b names want's pool, chunk and version and all of its blocks.
+func holds(b []byte, want *Entry) bool {
+	first, count := binary.LittleEndian.Uint16(b[29:]), binary.LittleEndian.Uint16(b[31:])
+	return binary.LittleEndian.Uint64(b[21:]) == want.Version && binary.LittleEndian.Uint32(b[1:]) == uint32(want.Pool) &&
+		core.ChunkIDFromBytes([core.ChunkIDSize]byte(b[5:21])) == want.Chunk &&
+		want.First >= first && uint32(want.First)+uint32(want.Count) <= uint32(first)+uint32(count)
 }
 
 func entrySize(k EntryKind) int {
@@ -902,47 +944,39 @@ func entrySize(k EntryKind) int {
 	return 0
 }
 
-// storedCRC verifies the header as BlockCRC does, as DecodeHeader would, and returns the checksum at the index pick
-// finds from its n entries' bytes and its data block count.
-func storedCRC(img []byte, logID uint64, offset uint32, pick func(entries []byte, n, dataBlocks uint32) (uint64, bool)) (uint32, uint32, error) {
-	h, err := soundHeader(img, func(h []byte) bool { return placeOf(h) == Place{logID, binary.LittleEndian.Uint64(h[recSeq:]), offset} }, false)
+// storedHeader is the record header at the start of img, verified as BlockCRC says, and its length in blocks.
+func storedHeader(img []byte, logID uint64, offset uint32) (h []byte, headerBlocks uint32, err error) {
+	h, err = soundHeader(img, func(h []byte) bool { return placeOf(h) == Place{logID, binary.LittleEndian.Uint64(h[recSeq:]), offset} }, false)
 	if len(img) < preludeSize {
-		return 0, 0, ErrTruncated
+		return nil, 0, ErrTruncated
 	}
-	headerBlocks := uint32(binary.LittleEndian.Uint16(img[recHeaderBlocks:]))
+	headerBlocks = uint32(binary.LittleEndian.Uint16(img[recHeaderBlocks:]))
 	switch {
 	case string(img[:len(recordMagic)]) != recordMagic:
-		return 0, 0, ErrBadMagic
+		return nil, 0, ErrBadMagic
 	case binary.LittleEndian.Uint16(img[recVersion:]) != FormatVersion:
-		return 0, 0, ErrBadVersion
+		return nil, 0, ErrBadVersion
 	case err != nil:
-		return 0, headerBlocks, err
+		return nil, headerBlocks, err
 	}
 	if binary.LittleEndian.Uint64(h[recLogID:]) != logID || binary.LittleEndian.Uint32(h[recOffset:]) != offset {
-		return 0, headerBlocks, ErrMismatch
+		return nil, headerBlocks, ErrMismatch
 	}
-	n := binary.LittleEndian.Uint32(h[recEntries:])
+	return h, headerBlocks, nil
+}
+
+// entriesEnd is where the entries of verified record header h end and its checksums start.
+func entriesEnd(h []byte) (int, error) {
 	pos := preludeSize
-	var crcs uint64
-	for range n {
+	for range binary.LittleEndian.Uint32(h[recEntries:]) {
 		size := 0
 		if pos < len(h) {
 			size = entrySize(EntryKind(h[pos]))
 		}
 		if size == 0 || pos+size > len(h) {
-			return 0, headerBlocks, ErrMalformed
-		}
-		if EntryKind(h[pos]) == EntrySlot {
-			crcs += core.BlocksPerChunk
+			return 0, ErrMalformed
 		}
 		pos += size
 	}
-	dataBlocks := binary.LittleEndian.Uint32(h[recDataBlocks:])
-	crcs += uint64(dataBlocks)
-	i, ok := pick(h[preludeSize:pos], n, dataBlocks)
-	at := uint64(pos) + i*core.CRC32CSize
-	if !ok || i >= crcs || at+core.CRC32CSize > uint64(len(h)) {
-		return 0, headerBlocks, ErrMalformed
-	}
-	return core.GetCRC32C(h[at:]), headerBlocks, nil
+	return pos, nil
 }

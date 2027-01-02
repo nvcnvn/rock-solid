@@ -145,37 +145,32 @@ func (r *repairs) noteLost(f BaseFetch, lost bool) {
 }
 
 // verify checks fetch fi's data against the checksums its record header gives, and lists in
-// s.rep.bad each block that fails, with its checksum when the header is sound. After a failed
-// data read every block is listed.
+// s.rep.bad each block that fails, with its checksum. Every block is listed after a failed data read, and, with no
+// checksum, where the header is not sound or names other blocks than the index does: the blocks
+// were given to another chunk, and their own checksums hold.
 func (s *Store) verify(ctx *core.Context, fi int32, failed bool) error {
 	f := &s.fetches[fi]
 	s.rep.bad = s.rep.bad[:0]
 	offset := uint32(uint64(f.header) % uint64(s.sb.SegmentBlocks))
 	hdr, data := ctx.Pool.Bytes(f.hdr)[:f.hdrLen*core.BlockSize], ctx.Pool.Bytes(f.data)
-	_, hb, err := disklog.BlockCRC(hdr, s.sb.LogID, offset, 0)
+	r := &s.ops[f.op].req
+	want := disklog.Entry{Kind: disklog.EntryWrite, Pool: r.Pool, Chunk: r.Chunk, Version: f.version, First: f.first, Count: f.n}
+	if slot, ok := s.ix.slotOf(Extent{First: f.first, LBA: f.lba, Header: f.header}); ok {
+		want.Kind = disklog.EntrySlot
+		want.Segment, want.Slot, _ = s.sb.SlotOf(slot)
+	}
+	crcs, hb, err := disklog.BlocksCRCs(hdr, s.sb.LogID, offset, &want, uint32(f.lba-f.header))
 	if errors.Is(err, disklog.ErrTruncated) && hb > f.hdrLen {
 		return s.rereadHeader(ctx, fi, hb)
 	}
-	slot, inSlot := s.ix.slotOf(Extent{First: f.first, LBA: f.lba, Header: f.header})
-	segment, index, _ := s.sb.SlotOf(slot)
+	if err != nil {
+		for k := range f.n {
+			s.rep.bad = append(s.rep.bad, badBlock{k: k})
+		}
+		return disklog.ErrBadChecksum
+	}
 	for k := range f.n {
-		var crc uint32
-		if inSlot {
-			crc, _, err = disklog.SlotBlockCRC(hdr, s.sb.LogID, offset, segment, index, f.first+k)
-		} else {
-			crc, _, err = disklog.BlockCRC(hdr, s.sb.LogID, offset, uint32(uint64(f.lba)+uint64(k)-uint64(f.header)-uint64(hb)))
-		}
-		if errors.Is(err, disklog.ErrBadChecksum) {
-			s.rep.bad = s.rep.bad[:0]
-			for k := range f.n {
-				s.rep.bad = append(s.rep.bad, badBlock{k: k})
-			}
-			return err
-		}
-		if err != nil {
-			s.rep.bad = s.rep.bad[:0]
-			return err
-		}
+		crc := core.GetCRC32C(crcs[int(k)*core.CRC32CSize:])
 		if failed || core.CRC32C(data[int(k)*core.BlockSize:][:core.BlockSize]) != crc {
 			s.rep.bad = append(s.rep.bad, badBlock{k: k, sum: crc, summed: true})
 		}

@@ -138,5 +138,7 @@ reads is found too. The scrub reads about 14 MB/s on a full 8 TiB disk, one chun
 while the disk is short of free segments. `explain disk` gives the blocks repaired since the daemon
 started, the scrub's whole passes, when the last one ended and how far the current one has read. A
 repaired block still counts as a checksum or I/O error, so the disk shows as failing for the hour after.
+A block that turns out to belong to other data, which a damaged log record can leave behind, is never
+handed out: it counts as a checksum failure and is repaired the same way.
 A block no copy holds clean is lost: [A read fails with EIO and status names lost
 blocks](troubleshoot.md#a-read-fails-with-eio-and-status-names-lost-blocks).

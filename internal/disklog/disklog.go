@@ -32,6 +32,8 @@ var (
 	ErrTruncated = errors.New("truncated record")
 	// ErrMismatch reports a record that names another log, segment incarnation or offset.
 	ErrMismatch = errors.New("record names another place")
+	// ErrOtherBlocks reports a record that holds other blocks than the reader looks for.
+	ErrOtherBlocks = errors.New("record holds other blocks")
 	// ErrTooLarge reports a record the header fields cannot describe.
 	ErrTooLarge = errors.New("record too large to encode")
 )

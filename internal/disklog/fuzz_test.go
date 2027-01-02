@@ -2,8 +2,8 @@ package disklog
 
 import (
 	"bytes"
+	"errors"
 	"math"
-	"slices"
 	"testing"
 
 	"github.com/nvcnvn/rock-solid/internal/core"
@@ -77,8 +77,8 @@ func FuzzDecodeRecord(f *testing.F) {
 	})
 }
 
-// BlockCRC and SlotBlockCRC never panic, and on every header DecodeHeader accepts they find each
-// data block's and each slot write's blocks' stored checksums.
+// BlockCRC and BlocksCRCs never panic, and on every header DecodeHeader accepts they find each
+// data block's stored checksum and those of each entry's blocks, and none of a block no entry names.
 func FuzzBlockCRC(f *testing.F) {
 	rec := goldenRecord(f)
 	f.Add(rec.image, uint32(0), uint32(3), uint16(2), uint16(0))
@@ -87,7 +87,7 @@ func FuzzBlockCRC(f *testing.F) {
 	f.Add(goldenSlotRecord(f).image, uint32(0), uint32(3), uint16(2), uint16(1023))
 	f.Fuzz(func(t *testing.T, img []byte, i, segment uint32, slot, b uint16) {
 		crc, _, err := BlockCRC(img, testPlace.LogID, testPlace.Offset, i)
-		scrc, _, serr := SlotBlockCRC(img, testPlace.LogID, testPlace.Offset, segment, slot, b)
+		_, _, _ = BlocksCRCs(img, testPlace.LogID, testPlace.Offset, &Entry{Kind: EntrySlot, Segment: segment, Slot: slot, First: b, Count: 1}, i)
 		h, herr := DecodeHeader(img, testPlace, math.MaxUint32, nil)
 		if herr != nil {
 			return
@@ -98,12 +98,46 @@ func FuzzBlockCRC(f *testing.F) {
 		case i >= h.Layout.DataBlocks && err == nil:
 			t.Fatalf("block %d of %d: checksum %x", i, h.Layout.DataBlocks, crc)
 		}
-		k := slices.IndexFunc(h.Entries, func(e Entry) bool { return e.Kind == EntrySlot && e.Segment == segment && e.Slot == slot })
-		switch {
-		case k >= 0 && b < core.BlocksPerChunk && (serr != nil || scrc != h.SlotCRC(k, b)):
-			t.Fatalf("slot %d of segment %d block %d: checksum %x, %v; the header holds %x", slot, segment, b, scrc, serr, h.SlotCRC(k, b))
-		case (k < 0 || b >= core.BlocksPerChunk) && serr == nil:
-			t.Fatalf("slot %d of segment %d block %d, not written: checksum %x", slot, segment, b, scrc)
+		for k, e := range h.Entries {
+			slots := 0
+			for _, o := range h.Entries {
+				if e.Kind == EntrySlot && o.Kind == EntrySlot && o.Segment == e.Segment && o.Slot == e.Slot {
+					slots++
+				}
+			}
+			if !e.HasBlocks() && e.Kind != EntrySlot || slots > 1 {
+				continue
+			}
+			lo, data := b%e.Count, int(PayloadOffset(h.Entries, k)/core.BlockSize)
+			want := e
+			want.First, want.Count = e.First+lo, e.Count-lo
+			at := h.Layout.HeaderBlocks + uint32(data) + uint32(lo)
+			crcs, _, err := BlocksCRCs(img, testPlace.LogID, testPlace.Offset, &want, at)
+			if err != nil || len(crcs) != int(want.Count)*core.CRC32CSize {
+				t.Fatalf("the blocks of entry %+v from %d: %d bytes, %v", e, lo, len(crcs), err)
+			}
+			for n := range want.Count {
+				held := uint32(0)
+				if e.Kind == EntrySlot {
+					held = h.SlotCRC(k, lo+n)
+				} else {
+					held = h.DataCRC(data + int(lo+n))
+				}
+				if got := core.GetCRC32C(crcs[int(n)*core.CRC32CSize:]); got != held {
+					t.Fatalf("block %d of entry %+v: checksum %x; the header holds %x", lo+n, e, got, held)
+				}
+			}
+			for _, other := range []func(*Entry){
+				func(w *Entry) { w.Version++ }, func(w *Entry) { w.Pool++ }, func(w *Entry) { w.Chunk.Index++ }, func(w *Entry) { w.Count++ }, func(w *Entry) { w.First-- },
+			} {
+				w := want
+				if other(&w); w.First == want.First-1 && lo > 0 && e.Kind == EntrySlot {
+					continue
+				}
+				if _, _, err := BlocksCRCs(img, testPlace.LogID, testPlace.Offset, &w, at); !errors.Is(err, ErrOtherBlocks) {
+					t.Fatalf("%+v at %d, which entry %+v does not hold: %v", w, at, e, err)
+				}
+			}
 		}
 	})
 }

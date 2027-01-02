@@ -25,7 +25,7 @@ func (f *faultRun) passRestarted(d int, acts []core.Action) {
 }
 
 // mapsOwnCRCs is the first block of the run's chunks node n's index maps whose bytes, a rotted bit
-// put back, fail the checksum its record's header stores, or whose header is no longer there: a
+// put back, fail the checksum its record's header stores, or whose header is no longer there or names another block: a
 // segment or chunk slot freed and reused while replay would map it again.
 func (f *faultRun) mapsOwnCRCs(n int) error {
 	st := f.c.reps[n].Store()
@@ -35,7 +35,7 @@ func (f *faultRun) mapsOwnCRCs(n int) error {
 			if !ok || e.LBA == 0 {
 				continue
 			}
-			crc, err := storedBlockCRC(st, f.c.s.Node(uint32(n)).Disk(0), e, b)
+			crc, err := storedBlockCRC(st, f.c.s.Node(uint32(n)).Disk(0), f.pg().Pool, ch, e, b)
 			if err == nil && core.CRC32C(f.block(n, ch, b)) != crc {
 				err = disklog.ErrBadChecksum
 			}
@@ -47,22 +47,24 @@ func (f *faultRun) mapsOwnCRCs(n int) error {
 	return nil
 }
 
-// storedBlockCRC is the checksum the record header of extent e stores for block b, read off disk d
+// storedBlockCRC is the checksum the record header of extent e, chunk c's, stores for block b, read off disk d
 // as Store.verify reads it.
-func storedBlockCRC(st *Store, d *sim.Disk, e Extent, b uint16) (uint32, error) {
+func storedBlockCRC(st *Store, d *sim.Disk, pool core.PoolID, c core.ChunkID, e Extent, b uint16) (uint32, error) {
 	offset := uint32(uint64(e.Header) % uint64(st.sb.SegmentBlocks))
-	hdr := d.Read(e.Header, 1)
-	if _, hb, err := disklog.BlockCRC(hdr, st.sb.LogID, offset, 0); errors.Is(err, disklog.ErrTruncated) && hb > 1 {
-		hdr = d.Read(e.Header, uint64(hb))
-	}
-	hb := len(hdr) / core.BlockSize
+	want := disklog.Entry{Kind: disklog.EntryWrite, Pool: pool, Chunk: c, Version: e.Version, First: b, Count: 1}
 	if slot, ok := st.ix.slotOf(e); ok {
-		segment, index, _ := st.sb.SlotOf(slot)
-		crc, _, err := disklog.SlotBlockCRC(hdr, st.sb.LogID, offset, segment, index, b)
-		return crc, err
+		want.Kind = disklog.EntrySlot
+		want.Segment, want.Slot, _ = st.sb.SlotOf(slot)
 	}
-	crc, _, err := disklog.BlockCRC(hdr, st.sb.LogID, offset, uint32(uint64(e.BlockLBA(b))-uint64(e.Header)-uint64(hb)))
-	return crc, err
+	at := uint32(e.BlockLBA(b) - e.Header)
+	crcs, hb, err := disklog.BlocksCRCs(d.Read(e.Header, 1), st.sb.LogID, offset, &want, at)
+	if errors.Is(err, disklog.ErrTruncated) && hb > 1 {
+		crcs, _, err = disklog.BlocksCRCs(d.Read(e.Header, uint64(hb)), st.sb.LogID, offset, &want, at)
+	}
+	if err != nil {
+		return 0, err
+	}
+	return core.GetCRC32C(crcs), nil
 }
 
 // A cleaner that frees a segment or chunk slot replay would map again, the floor rule planted off,

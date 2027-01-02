@@ -163,6 +163,25 @@ func benchRead(b *testing.B, headers int) {
 	}
 }
 
+// BenchmarkStoreReadLong reads the 1 MiB one record holds.
+func BenchmarkStoreReadLong(b *testing.B) {
+	bs := newBenchStore(b, sim.NewDisk(diskBytes/core.BlockSize))
+	bs.write(chunkC, 0, 1<<20)
+	bs.complete()
+	op := func() {
+		bs.s.Read(&bs.ctx, Request{Pool: testPool, Chunk: chunkC, Len: 1 << 20}, &bs.out)
+		bs.complete()
+	}
+	for range 100 {
+		op()
+	}
+	b.SetBytes(1 << 20)
+	b.ReportAllocs()
+	for b.Loop() {
+		op()
+	}
+}
+
 // BenchmarkStoreWriteWholeChunk writes one of 8 chunks whole to a chunk slot, through its record's
 // durability, mapping and the freeing of the slot it rewrote.
 func BenchmarkStoreWriteWholeChunk(b *testing.B) {

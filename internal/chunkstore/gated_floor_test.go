@@ -56,6 +56,47 @@ func TestAnUndecidedGatedWriteDoesNotStallTheCleanerIntoNoSpace(t *testing.T) {
 	}
 }
 
+// Held writes that share a record are each logged again from their own place in it, with their own checksums.
+func TestHeldWritesOfOneRecordAreEachLoggedAgain(t *testing.T) {
+	t.Parallel()
+	h := newHarnessOn(t, relogConfig(8), relogGeometry)
+	h.inv.Off(invReads)
+	h.sync(h.persist(0, 1, 2, nil))
+	chunks := []core.ChunkID{chunk(3), chunk(4)}
+	h.write(chunk(1), 0, fill(core.BlockSize, 1), 0)
+	for i, c := range chunks {
+		h.gated(c, 0, fill(2*core.BlockSize, 0x5a+byte(i)), 2)
+	}
+	h.settle()
+	second := uint64(0)
+	for i := range h.s.ops {
+		for _, it := range h.s.ops[i].items {
+			if it.entry.Chunk == chunks[1] && it.payload > 0 {
+				second = it.lsn
+			}
+		}
+	}
+	if second == 0 {
+		t.Fatal("the two writes share no record")
+	}
+	for i := 0; h.s.Log().ReplayFloor() <= second; i++ {
+		if i == 4000 {
+			t.Fatalf("replay floor %+v: a write of the record at LSN %d was never logged again", h.s.ReplayFloor(), second)
+		}
+		h.sync(h.write(chunk(1), 0, fill(4*core.BlockSize, byte(i)), 0))
+	}
+	h.inv.Off(invReplay)
+	restart(h)
+	v := []uint64{h.s.Newest(testPool, chunks[0]), h.s.Newest(testPool, chunks[1])}
+	h.sync(h.persist(0, 1, 3, nil))
+	for i, c := range chunks {
+		h.settleChunk(c, v[i])
+		if got := h.readNow(c, 0, 2*core.BlockSize); !bytes.Equal(got, fill(2*core.BlockSize, 0x5a+byte(i))) {
+			t.Fatalf("write %d reads %x", i, got[:8])
+		}
+	}
+}
+
 // A member's slot write that replay holds is logged again by its header alone, once it lags a
 // replay window: a restart before the floor passes the first header replays both and holds one
 // copy, its slot pinned once, and the decision maps the chunk from its slot.

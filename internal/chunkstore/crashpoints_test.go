@@ -62,18 +62,19 @@ func replayReuseConfig() Config {
 }
 
 // mapsOwnCRCs is the first block the store's index maps whose bytes on disk fail the checksum its
-// record's header stores, or whose header is gone: a segment or chunk slot freed and reused while
+// record's header stores, or whose header is gone or names another block: a segment or chunk slot freed and reused while
 // replay would map it again.
 func (h *harness) mapsOwnCRCs() error {
 	var it lsm.Iter
 	h.s.ix.Tree().Iter(&it)
 	for ok := it.SeekGE(nil); ok; ok = it.Next() {
 		e, ok := decodeExtent(it.Key(), it.Value())
-		if !ok || e.LBA == 0 {
+		k, err := DecodeKey(it.Key())
+		if !ok || e.LBA == 0 || err != nil {
 			continue
 		}
 		for b := e.First; b < e.First+e.Count; b++ {
-			crc, err := storedBlockCRC(h.s, h.disk, e, b)
+			crc, err := storedBlockCRC(h.s, h.disk, k.Pool, k.Chunk, e, b)
 			if err == nil && core.CRC32C(h.disk.Read(e.BlockLBA(b), 1)) != crc {
 				err = disklog.ErrBadChecksum
 			}
