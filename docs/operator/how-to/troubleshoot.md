@@ -483,6 +483,24 @@ file's lock: the mount then hangs instead of ending. Abort the mount's connectio
 node (`echo 1 > /sys/fs/fuse/connections/<n>/abort`) and restart its pods. Restart mounters while no I/O is
 stuck on their mounts.
 
+### The log says that a lock can leave an old size
+
+`mount /data: a lock taken here can leave the node with an old size of a file that another node changed`: locks on
+this mount keep other nodes out as always, but after one the node may still go by the file's old size. Two nodes that
+append to one file under its lock can then read a record wrong. They can lose one if the program also writes the file
+through a shared mapping (`mmap`), and in rare cases if another process reads the file without the lock. Without a
+holder that can ask, this is left only for a file that another node shortened, or that a process here read without the
+lock. The line ends with the reason:
+
+- **No descriptor holder:** run `rock-solid holder -socket=<path>` beside the daemon, and start the daemon with
+  `-holder=<path>`. While a holder restarts the line can come and go.
+- **The holder could not ask the kernel:** run it as root with the capability `CAP_DAC_READ_SEARCH` (Docker leaves
+  that out unless you add it), in the PID namespace the mount was made in or one inside that, where it sees the mount under the same path as the daemon.
+- **The holder is of an older release:** upgrade it. On Kubernetes it runs in the `rs-csi-node` pod, which
+  `rock-solid upgrade` restarts after the daemons.
+
+The Helm chart's pods meet all of this. Once it is right, the log says `a lock taken here now learns the file's size`.
+
 ### Writes are slow and links close for want of a buffer
 
 `rock-solid explain node node-<id>` shows lines such as `link to node-7: closed 12 times for want of a buffer, the last

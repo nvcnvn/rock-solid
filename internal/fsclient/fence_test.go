@@ -839,10 +839,14 @@ func TestAWriteSplitByAFenceReturnsShortAndItsCloseFails(t *testing.T) {
 func (h *mount) kernel(k *sim.Mount, frames int) {
 	for ; frames != 0; frames-- {
 		fr, ok := k.Read()
-		if !ok {
+		switch {
+		case ok:
+			h.frame(k, fr)
+		case len(h.ended) > 0: // With the page drop the Read had made.
+			h.deliver(k)
+		default:
 			return
 		}
-		h.frame(k, fr)
 	}
 }
 
@@ -864,7 +868,7 @@ func (h *mount) frame(k *sim.Mount, fr []byte) {
 	if rq.Opcode == fuseproto.OpRead {
 		h.kreads++
 	}
-	h.replies = h.replies[:0]
+	h.kern, h.replies = k, h.replies[:0]
 	if rq.Opcode == fuseproto.OpInit {
 		o, err := Negotiate(&rq.Init)
 		if err != nil {
@@ -880,16 +884,44 @@ func (h *mount) frame(k *sim.Mount, fr []byte) {
 
 // deliver writes the machine's replies to kernel k.
 func (h *mount) deliver(k *sim.Mount) {
-	for _, b := range h.replies {
-		write := k.Write
-		if bytes.Equal(b[:16], Drop{}.AppendDrop(nil)[:16]) && binary.LittleEndian.Uint64(b[24:]) == 0 {
-			write = func(b []byte) error { return k.Drop(b, func() {}) }
+	h.kern = k
+	defer func() { h.kern = nil }()
+	for len(h.replies)+len(h.ended) > 0 || !h.keepDrops && len(h.drops) > 0 {
+		for _, b := range h.replies {
+			write := k.Write
+			if bytes.Equal(b[:16], Drop{}.AppendDrop(nil)[:16]) && binary.LittleEndian.Uint64(b[24:]) == 0 {
+				write = func(b []byte) error { return k.Drop(b, func() {}) }
+			}
+			if err := write(b); err != nil {
+				h.t.Fatal(err)
+			}
 		}
-		if err := write(b); err != nil {
-			h.t.Fatal(err)
+		h.replies = h.replies[:0]
+		if h.keepDrops {
+			return
+		}
+		ds := h.drops
+		h.drops = nil
+		for _, d := range ds {
+			h.grant(k, d)
+		}
+		for _, e := range h.ended {
+			h.m.DropDone(&h.ctx, e.token, e.end, &h.out)
+		}
+		if h.ended = nil; len(h.out.Replies)+len(h.out.Reads)+len(h.out.Txns)+len(h.out.Chunks)+len(h.out.Drops) > 0 {
+			h.serve()
 		}
 	}
-	h.replies = h.replies[:0]
+}
+
+// grant has kernel k make d, whose end deliver hands the machine.
+func (h *mount) grant(k *sim.Mount, d Drop) {
+	if d.Size > 0 && h.onRaise != nil {
+		h.onRaise(d)
+	}
+	if err := grant(k, &h.m.plant, h.unasked, d, func(e dropEnd) { h.ended = append(h.ended, e) }); err != nil {
+		h.t.Fatal(err)
+	}
 }
 
 // A resumed mount numbers its handles from its incarnation, a start time above every handle its
