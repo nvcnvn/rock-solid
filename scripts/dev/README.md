@@ -12,7 +12,7 @@ your own worktree, whose committed HEAD they check.
 | `boxrun.sh` | one heavy command on the first Linux machine with room: the Mac's VMs, the laptop, the server, GitHub's hosted runners; while none has room it asks each again every 10 s |
 | `tryrun.sh`, `deeprun.sh` (`ghrun.sh`) | a wide seed or test run, or a deep TLC configuration, on GitHub's runners |
 | `cloudwait.sh`, `cloudbrief.sh` | from and to cloud sessions: waits for the next report and takes it into the table; puts a brief, or a note for a session at work, on `cloud/briefs` |
-| `testsum.sh` | what a log's run really ran, so a green run that ran nothing shows |
+| `testsum.sh` (`testfail.py`) | what a log's run, or a run's at GitHub by its id, really ran, so a green run that ran nothing shows; what failed, why and how to replay it |
 | `land-after.sh` | lands a gated branch once the branch under it has landed; cancels its runs once that one failed or was cancelled for good |
 | `../land.sh --tidy` (`../tidy.sh`) | lands a branch of pages of text alone without a gate, once `../lint.sh --full` passed on it; `tidy.sh` says which files those are |
 | `cancel.sh` | cancels a GitHub run by hand, logged |
