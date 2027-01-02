@@ -621,6 +621,33 @@ func TestAWriteThatSyncsAcrossAnAdoptionMayReportARefusalFromBeforeTheCall(t *te
 	}
 }
 
+// A successor lists lost a handle whose open has yet to return, and a flush it sends is refused before that: the handle
+// holds its latest loss, so its close may return ENOSPC. A refusal from before the successor excuses none (#735).
+func TestARefusalBeforeTheOpenReturnsMayReplaceTheLossItsHandleHas(t *testing.T) {
+	const ino, listed = 5, 10
+	for _, refused := range []core.Tick{5, 20} {
+		r := &fsRun{s: sim.New(1, sim.DefaultSettings()), clients: 1, nodeOf: []int{0}, reps: [3]*metaRep{{}, {}, {}}, writeBack: true}
+		r.hist = sim.NewHistory(r.s, 16)
+		d := &daemon{r: r}
+		r.ds = []*daemon{d}
+		r.refusedAt[0] = map[uint64][]core.Tick{ino: {refused}}
+		pr := &runProc{d: d, p: &sim.Process{}, open: true, ino: ino, openAt: 1}
+		d.procs = []*runProc{pr}
+		r.adopt.unclaimed[0] = map[uint64]core.Tick{pr.p.Fh(): listed}
+		pr.op = r.hist.Invoke(0, [sim.OpWords]uint64{sim.FileOpen})
+		r.s.Advance(30)
+		r.hist.Complete(pr.op, [sim.OpWords]uint64{0, ino})
+		r.opened(pr)
+		r.s.Advance(40)
+		pr.op = r.hist.Invoke(0, [sim.OpWords]uint64{sim.FileClose | ino<<8})
+		pr.p.Errno = int32(ENOSPC)
+		r.hist.Complete(pr.op, [sim.OpWords]uint64{uint64(ENOSPC)})
+		if told, want := r.lostCall(pr), refused > listed; told != want || (r.adopt.err == nil) != want {
+			t.Errorf("refused at %d: the close counts as a report of the loss: %v, want %v (%v)", refused, told, want, r.adopt.err)
+		}
+	}
+}
+
 // A crash loses writes of a file, and the call that syncs it next fails with that. Before its process takes the call's
 // result, a second crash loses writes again: the first loss is told, or, had the call returned 0, was hidden, and the second is
 // owed to the next sync (issue #599).

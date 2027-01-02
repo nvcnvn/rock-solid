@@ -43,7 +43,7 @@ type adoptRun struct {
 		// unreported are, per client node and inode, the windows in which its mount held a loss no
 		// fsync reported (seeUntold).
 		unreported    [maxClients]map[uint64][][2]core.Tick
-		unclaimed     [maxClients]map[uint64]bool
+		unclaimed     [maxClients]map[uint64]core.Tick
 		resumed, woke [maxClients][]core.Tick
 		// lossy are those of resumed that lost what the predecessor had buffered.
 		lossy                   [maxClients][]core.Tick
@@ -259,7 +259,7 @@ func (r *fsRun) resume(d, old *daemon) {
 // listed checks that the state st d resumed lists every handle the kernel holds, and marks each
 // listed Lost, a close in flight's included: the successor fails its resent FLUSH with the loss.
 func (r *fsRun) listed(d *daemon, st []Handle, lost []Unreported) {
-	held, unclaimed := map[uint64]bool{}, map[uint64]bool{}
+	held, unclaimed := map[uint64]bool{}, map[uint64]core.Tick{}
 	for _, pr := range d.procs {
 		held[pr.fh()] = true
 	}
@@ -268,7 +268,7 @@ func (r *fsRun) listed(d *daemon, st []Handle, lost []Unreported) {
 			r.lostAgain(d.k, h.Ino)
 		}
 		if h.Lost && d.raised != 0 && !held[h.Fh] {
-			unclaimed[h.Fh] = true
+			unclaimed[h.Fh] = r.s.Time()
 		}
 	}
 	r.adopt.unclaimed[d.k] = unclaimed
@@ -310,9 +310,11 @@ func (r *fsRun) lose(pr *runProc, op int, returned bool) {
 // opened marks Lost the handle pr's open just returned, if an adoption listed it Lost while no
 // process held it.
 func (r *fsRun) opened(pr *runProc) {
-	if fh := pr.p.Fh(); r.adopt.unclaimed[pr.d.k][fh] {
+	fh := pr.p.Fh()
+	if at, ok := r.adopt.unclaimed[pr.d.k][fh]; ok {
 		delete(r.adopt.unclaimed[pr.d.k], fh)
 		r.lose(pr, pr.op, true)
+		pr.lostAt = at // A flush refused before the open returned is the later loss.
 	}
 }
 
