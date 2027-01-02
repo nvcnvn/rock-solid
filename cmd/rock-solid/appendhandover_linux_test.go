@@ -161,10 +161,12 @@ func appendsBesideReaders(t *testing.T, mnts [2]string, n int) {
 		under(t, f[1], func() { appendRecord(t, f[1], 2) })
 		var b []byte
 		under(t, f[0], func() { appendRecord(t, f[0], 3); b = readLog(t, f[0]) })
-		if !bytes.Equal(storedRecords(t, f[1]), []byte{1, 2, 3}) {
+		stored := storedRecords(t, f[1])
+		if !bytes.Equal(stored, []byte{1, 2, 3}) {
 			lost++
 		}
 		if got := heads(b); !bytes.Equal(got, []byte{1, 2, 3}) {
+			t.Logf("round %d: read %v, stored %v", rounds, got, stored)
 			if bytes.HasPrefix([]byte{1, 2, 3}, got) {
 				short++
 			} else {
