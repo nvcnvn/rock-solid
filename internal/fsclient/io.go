@@ -268,6 +268,10 @@ func (m *Machine) raised(o *op, out *Output) {
 		if !m.lock(o, n) || !m.flush(o, n, out) {
 			return
 		}
+		if m.fenced(&o.req) {
+			m.fail(o, EIO, out)
+			return
+		}
 		retry := o.again && past(o, n)
 		if retry && !m.purged(o, n) || !retry && (extends(o, n) || past(o, n)) && m.unpurged(n) {
 			m.unlock(o, out)

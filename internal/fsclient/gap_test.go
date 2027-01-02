@@ -325,3 +325,52 @@ func TestARaiseAfterAMetadataRestoreReadsZeros(t *testing.T) {
 	b.ok(b.send(fuseproto.Request{Opcode: fuseproto.OpSetattr, NodeID: ino, Setattr: fuseproto.Setattr{Valid: fuseproto.AttrSize, Size: 8192}}))
 	b.allZero(t, ino, b.open(ino).Fh, 4096, 4096, "the bytes written after the export")
 }
+
+// A write still looking at its gap when the mount leaves its handle's session fails, and has nothing settled under the new
+// session, whose files' owner has no open of it.
+func TestALookAcrossASessionChangeSettlesNothing(t *testing.T) {
+	h, ino, fh := gapMount(t)
+	dead := otherNode(h)
+	dead.ok(dead.write(ino, dead.open(ino).Fh, 8192, pattern(4096)))
+	h.held, h.heldLooks = true, true
+	w := h.write(ino, fh, 12288, pattern(4096))
+	for len(h.chunks) == 0 && h.step() {
+	}
+	if len(h.chunks) != 1 || !h.chunks[0].Read {
+		t.Fatalf("the write sent %+v, want its look", h.chunks)
+	}
+	h.m.SetSession(8, &h.out)
+	for len(h.sent) == 0 && h.step() {
+	}
+	if len(h.sent) != 0 {
+		t.Fatalf("the write sent %d Txns under the new session", len(h.sent))
+	}
+	h.held = false
+	for h.step() {
+	}
+	h.errno(w, EIO)
+}
+
+// A write whose settle went in, and that waits behind the drain of it as the mount leaves its handle's session, fails and
+// raises no allocation under the new session, whose files' owner has no open of it.
+func TestASettleAcrossASessionChangeRaisesNothing(t *testing.T) {
+	h, ino, fh := gapMount(t)
+	dead := otherNode(h)
+	dead.ok(dead.write(ino, dead.open(ino).Fh, 8192, pattern(4096)))
+	h.held, h.heldLooks = true, true
+	w := h.write(ino, fh, core.ChunkSize, pattern(4096))
+	for (len(h.reads) == 0 || h.reads[0].Drain == 0) && h.step() {
+	}
+	if len(h.reads) != 1 || h.reads[0].Drain == 0 {
+		t.Fatalf("the mount waits for %+v, want the answer to its drain", h.reads)
+	}
+	h.m.SetSession(8, &h.out)
+	h.serve()
+	h.txns = nil
+	for h.step() {
+	}
+	h.errno(w, EIO)
+	if len(h.txns) != 0 {
+		t.Errorf("the write sent %d Txns under the new session, and alloc_end is %d", len(h.txns), h.attr(ino).AllocEnd)
+	}
+}

@@ -193,7 +193,13 @@ func (m *Machine) peeked(o *op, c *chunkstore.Completion, out *Output) {
 // look stopped there.
 func (m *Machine) lookDone(o *op, out *Output) {
 	ino, l := o.req.NodeID, &o.look
-	if o.pending > 0 || o.errno == 0 && !l.dirty && m.lookOn(o, ino, out) {
+	if o.pending > 0 {
+		return
+	}
+	if o.errno == 0 && m.fenced(&o.req) {
+		o.errno = EIO
+	}
+	if o.errno == 0 && !l.dirty && m.lookOn(o, ino, out) {
 		return
 	}
 	l.busy = false
