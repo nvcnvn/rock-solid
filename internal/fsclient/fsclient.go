@@ -252,6 +252,8 @@ type plants struct {
 	piecesApart, undoCuts, undoFlagAlone bool
 	// syncOwed counts a WRITE that syncs as answered once its bytes landed.
 	syncOwed bool
+	// stopBuffers buffers WRITEs on once the daemon is to stop.
+	stopBuffers bool
 	// listedLate buffers an append before a state lists it (neg-append-again).
 	listedLate bool
 	// leftKeepsGeneration leaves a session under the generation of its entries (neg-leave-keeps-generation).
@@ -313,6 +315,8 @@ type Machine struct {
 	seq     uint64
 	blocked []*op
 	plant   plants
+	// stopping is set once the daemon is to stop (quit).
+	stopping bool
 	// resending is set from a request the kernel resent after a restart until one it did not.
 	resending bool
 	// looked is the entry the last LOOKUP read, which an UNLINK or RMDIR of the name until its

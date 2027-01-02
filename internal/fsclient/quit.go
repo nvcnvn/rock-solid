@@ -23,7 +23,8 @@ func (g *Mount) releaseGone(ctx *core.Context) {
 }
 
 // Quit starts a commit of each open file's writes acknowledged so far, at wall-clock time now, before
-// the daemon stops (Owing). Writes that come after it stay as at any stop: a successor adopts them.
+// the daemon stops (Owing). A write answered after it is stored and committed first (mustSync), as a successor of
+// another layout of the kept area takes no buffer.
 func (g *Mount) Quit(ctx *core.Context, now int64, out *MountOutput) {
 	g.out = out
 	if g.m != nil {
@@ -100,6 +101,7 @@ func (m *Machine) releaseGone(out *Output) {
 }
 
 func (m *Machine) quit(now int64, out *Output) {
+	m.stopping = !m.plant.stopBuffers
 	started := map[uint64]bool{}
 	for _, fh := range slices.Clone(m.files) {
 		h := m.handles[fh]

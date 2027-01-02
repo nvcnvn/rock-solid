@@ -185,8 +185,8 @@ func (m *Machine) lossGone(ino uint64) {
 // error what the file lost, and so does a WRITE that syncs, but through a direct handle (lostToWrite).
 func (m *Machine) refusedSync(o *op) {
 	h := m.handles[o.req.Fh]
-	synced := o.write || o.req.Opcode == fuseproto.OpWrite && m.mustSync(o)
-	if synced && (h == nil || !h.direct) || !synced && o.req.Opcode == fuseproto.OpFsync {
+	write := o.write || o.req.Opcode == fuseproto.OpWrite
+	if write && !o.copy && m.syncsAlone(&o.req) && (h == nil || !h.direct) || !write && o.req.Opcode == fuseproto.OpFsync {
 		m.reported(o.req.NodeID)
 	}
 }

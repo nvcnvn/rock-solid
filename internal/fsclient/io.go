@@ -394,13 +394,14 @@ func (m *Machine) landed(o *op, n *node, out *Output) {
 // through, never buffered, so that its error is its own: the kernel fails an O_DIRECT call when any
 // of its WRITEs fails (fuse_get_res_by_io), and one through a direct handle returns the bytes before
 // it (fuse_direct_io), so the program hears of each and nothing is owed to a later call. What the file
-// lost before it reports too, as the FSYNC would (lostToWrite).
-func (m *Machine) mustSync(o *op) bool {
-	if o.req.Flags&openDsync == 0 || o.copy {
-		return false
-	}
-	h := m.handles[o.req.Fh]
-	return o.req.Flags&openDirect != 0 || h != nil && h.direct
+// lost before it reports too, as the FSYNC would (lostToWrite). So must each WRITE, a copy's too, once the daemon is
+// to stop (quit), which reports no earlier loss.
+func (m *Machine) mustSync(o *op) bool { return m.stopping || !o.copy && m.syncsAlone(&o.req) }
+
+// syncsAlone reports that r, a WRITE, asks to be durable at its answer with no FSYNC behind it.
+func (m *Machine) syncsAlone(r *fuseproto.Request) bool {
+	h := m.handles[r.Fh]
+	return r.Flags&openDsync != 0 && (r.Flags&openDirect != 0 || h != nil && h.direct)
 }
 
 // syncWrite goes on with o, a WRITE whose bytes the node counts, as the FSYNC no kernel sends for it.

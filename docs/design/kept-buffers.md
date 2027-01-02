@@ -119,8 +119,8 @@ The generation, the area's layout version, the volume's pool and a byte of marks
 
 - **From today's release:** its state names no generation, so nothing in the memfd counts. The successor goes by the handles' marks, as today, and draws a generation.
 - **Back to it:** the older release reads the slots alone. The daemon goes on marking the handles of a file with unsaved writes lost, so the older one tells of them after a crash. It writes a state that names no generation, so a newer release that comes after it takes none of the entries it left (`neg-no-generation`). A handle that state calls lost gets the mark of an old loss in the next state that names a generation.
-- **A planned stop** flushes and commits first, as today, so neither direction loses anything unless the daemon crashed.
-- **Another layout** has another version in the area's header; this one's is 2. A release that finds a version it does not know treats the area as the release without one does: after a crash that is also an upgrade or a rollback between two layouts, unsynced writes are lost, and told. A planned stop leaves nothing to lose.
+- **A planned stop** flushes and commits first, and a write answered after that is [stored before its answer](file-frontend-ops.md#a-daemons-stop). So neither direction loses anything unless the daemon crashed or gave up on a commit after 8 s.
+- **Another layout** has another version in the area's header; this one's is 2. A release that finds a version it does not know treats the area as the release without one does: unsynced writes the old daemon left in its buffers are lost, and told. It leaves some in the two cases above.
 
 ### What the holder must do
 

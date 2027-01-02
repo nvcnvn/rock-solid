@@ -312,6 +312,9 @@ func (m *Machine) lost(r *fuseproto.Request) fuseproto.Errno {
 // and the kernel then returns the bytes before and drops the error (fuse_direct_io): so that one counts
 // as a FLUSH's does, and the handle's next sync fails too. One from before the open meets a call's first.
 func (m *Machine) lostToWrite(r *fuseproto.Request) fuseproto.Errno {
+	if !m.syncsAlone(r) {
+		return 0
+	}
 	f := *r
 	if h := m.handles[r.Fh]; h != nil && h.direct && (h.lost != 0 || h.failed == r.Unique&^fuseproto.UniqueResend) {
 		f.Opcode = fuseproto.OpFlush

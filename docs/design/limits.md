@@ -96,8 +96,11 @@ next `fsync` or `close` (`EIO`, or `ENOSPC` for space). Check the result of both
     may hold a later write and not an earlier one. Sync between two writes whose order matters; no setting
     brings back the older, smaller loss.
 - **A daemon crash alone loses none:** the next daemon takes the mount over with them. They are lost if none
-    does before the mount's session ends, about 10 seconds after the crash, if you went back to a
-    build from before this, or for the files past 8,192 with such writes at once.
+    does before the mount's session ends, about 10 seconds after the crash, if the next daemon is of a
+    build that keeps them in another form, newer or older, or for the files past 8,192 with such writes
+    at once.
+- **An upgrade or rollback of a running mount loses none** if the daemon it stops could store them, which
+    it tries for 8 seconds.
 - **The first `fsync` of the file on that node fails,** whichever program calls it, or the first write
     through `O_SYNC` or `O_DSYNC`, whose own bytes are then stored all the same. So a database whose
     checkpoint syncs files other processes wrote, such as PostgreSQL, learns of the loss.
