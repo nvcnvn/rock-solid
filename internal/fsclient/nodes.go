@@ -492,7 +492,19 @@ func (m *Machine) unlock(o *op, out *Output) {
 	}
 	m.unhold(o, o.req.NodeID, out)
 	if o.req.Opcode == fuseproto.OpCreate {
-		m.unhold(o, o.child, out)
+		m.leaveMade(o, out)
+	}
+}
+
+// leaveMade has CREATE o let go of the file it opens, or meant to make, whose node goes if the machine learned nothing of it.
+func (m *Machine) leaveMade(o *op, out *Output) {
+	n := m.nodes[o.child]
+	if n == nil || n.busy != o {
+		return
+	}
+	m.unhold(o, o.child, out)
+	if n.attr == (meta.Attr{}) {
+		m.drop(o.child, n)
 	}
 }
 

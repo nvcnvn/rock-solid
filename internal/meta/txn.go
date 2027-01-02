@@ -148,7 +148,10 @@ type Result struct {
 	Replayed bool
 	// Updated is each Update's new field value, in op order.
 	Updated []uint64
-	buf     []byte
+	// Opened is the attributes of the file whose open the Txn's sender asked for (Opens), as its owner registered
+	// it; nil if it did not, and the sender opens the file by a Read.
+	Opened []byte
+	buf    []byte
 }
 
 // A Txn's encoding: the replay key's length and bytes, Oldest when there is a key, the op count,

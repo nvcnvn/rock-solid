@@ -82,6 +82,7 @@ func (m *Machine) create(o *op, out *Output) {
 			m.remake(o, out)
 			return
 		}
+		m.leaveMade(o, out)
 		if !m.child(o, out) {
 			return
 		}
@@ -105,6 +106,7 @@ func (m *Machine) create(o *op, out *Output) {
 		}
 		n, ok := m.took(o, o.child)
 		if !ok || m.unregistered(n) {
+			m.unregister(o, out)
 			m.unhold(o, o.child, out)
 			o.child = 0
 			m.remake(o, out)
@@ -191,6 +193,9 @@ func (m *Machine) create(o *op, out *Output) {
 		if o.child == 0 && !m.inode(o, mkdir, out) {
 			return
 		}
+		if o.req.Opcode == fuseproto.OpCreate && !m.lockOpen(o, m.node(o.child)) {
+			return
+		}
 		p := o.attr
 		o.attr = meta.Attr{Mode: uint64(o.req.Mode), Nlink: 1, UID: uint64(o.req.UID), GID: uint64(o.req.GID), Atime: o.now, Mtime: o.now, Ctime: o.now}
 		var setgid uint64
@@ -222,6 +227,7 @@ func (m *Machine) create(o *op, out *Output) {
 		if opens && !m.lockOpen(o, m.node(o.child)) {
 			return
 		}
+		brought := o.brought && !m.older(o, o.child)
 		if o.fresh {
 			m.alloc.Adopt(o.child)
 		}
@@ -244,9 +250,12 @@ func (m *Machine) create(o *op, out *Output) {
 			e := m.madeEntry(o, o.child, &a)
 			out.Replies = fuseproto.AppendEntry(out.Replies, o.req.Unique, &e)
 			m.end(o, out)
+		} else if o.step = createRegistered; brought {
+			m.asks(o, o.child)
+			o.fetch = m.seq
+			m.create(o, out)
 		} else {
 			m.opening(o, o.child, out)
-			o.step = createRegistered
 		}
 	}
 }

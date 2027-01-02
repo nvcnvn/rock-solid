@@ -152,8 +152,11 @@ func EncodeAnswer(pool core.BufPool, group uint64, a *Answer, msg *core.Msg) err
 	if code == codeNotLeader {
 		n += notLeaderLen
 	}
-	if r.Actual != nil {
+	switch {
+	case r.Actual != nil:
 		n += bytesLen(r.Actual)
+	case r.Opened != nil:
+		n += bytesLen(r.Opened)
 	}
 	dst, err := frameMsg(pool, group, KindAnswer, a.Token, n, msg)
 	if err != nil {
@@ -170,6 +173,8 @@ func EncodeAnswer(pool core.BufPool, group uint64, a *Answer, msg *core.Msg) err
 		dst = appendBytes(append(dst, 1), r.Actual)
 	case r.Replayed:
 		dst = append(dst, 2)
+	case r.Opened != nil:
+		dst = appendBytes(append(dst, 3), r.Opened)
 	default:
 		dst = append(dst, 0)
 	}
@@ -207,15 +212,18 @@ func DecodeAnswer(pool core.BufPool, msg *core.Msg, a *Answer) error {
 	f := d.uvarint()
 	present := d.byte()
 	var actual []byte
-	if present == 1 {
+	if present == 1 || present == 3 {
 		actual = d.bytes()
 	}
 	count := d.uvarint()
-	if d.bad || f > MaxCtlTxnBytes || present > 2 || len(actual) > MaxValue || count*8 != uint64(len(d.b)) {
+	if d.bad || f > MaxCtlTxnBytes || present > 3 || len(actual) > MaxValue || count*8 != uint64(len(d.b)) {
 		return ErrMalformed
 	}
 	r := &a.Result
-	r.FailedCheck, r.Actual, r.Updated, r.Replayed = int(f)-1, nil, nil, present == 2
+	r.FailedCheck, r.Actual, r.Updated, r.Opened, r.Replayed = int(f)-1, nil, nil, nil, present == 2
+	if present == 3 {
+		r.Opened = append([]byte{}, actual...)
+	}
 	if present == 1 {
 		r.Actual = bytes.Clone(actual)
 		if r.Actual == nil {
@@ -775,6 +783,9 @@ type wait struct {
 	orphaned bool
 	purge    inodeAt
 	purges   bool
+	// from is who sent it, and shard the replica, where it asks for an open.
+	from  Sender
+	shard *Shard
 }
 
 // NewServer makes a server.
@@ -807,7 +818,7 @@ func (sv *Server) Serve(ctx *core.Context, ev *core.Event, s *Shard, out *Output
 		sv.next++
 		local := ServerToken | sv.next
 		if err = s.submit(ctx, &sv.t, local, out); err == nil {
-			sv.waits[local] = sv.wait(group, ev.Peer, token)
+			sv.waits[local] = sv.wait(group, s, ev.Peer, token)
 		}
 	}
 	return sv.refuse(ctx, ev, group, token, ok, err, acts)
@@ -835,7 +846,7 @@ func (sv *Server) ServeRound(ctx *core.Context, ev *core.Event, a *RoundShard, a
 		}
 		sv.next++
 		local := ServerToken | sv.next
-		sv.waits[local] = sv.wait(group, ev.Peer, token)
+		sv.waits[local] = sv.wait(group, a.Shard(), ev.Peer, token)
 		sv.held[group]++
 		if a.Shard() != nil {
 			acts = sv.free(ctx, a.Shard(), acts, func(t *Txn, token uint64) error { return a.gather(ctx, t, token) })
@@ -951,17 +962,21 @@ func (sv *Server) Reply(ctx *core.Context, answers []Answer, acts []core.Action)
 			sv.hint(w.purge)
 		}
 		sv.a = answers[i]
-		sv.a.Token = w.token
+		sv.a.Token, sv.a.Result.Opened = w.token, sv.opens(ctx, &w, &answers[i])
 		acts = sv.answer(ctx, w.group, w.peer, acts)
 	}
 	return acts
 }
 
-// wait is the wait of sv.t, sent to group under token from peer.
-func (sv *Server) wait(group uint64, peer core.NodeID, token uint64) wait {
+// wait is the wait of sv.t, sent to s of group under token from peer.
+func (sv *Server) wait(group uint64, s *Shard, peer core.NodeID, token uint64) wait {
 	at, ok := puts(group, &sv.t, SlotOrphan)
 	purge, purges := puts(group, &sv.t, SlotPurge)
-	return wait{group, peer, token, at, ok, purge, purges}
+	w := wait{group: group, peer: peer, token: token, orphan: at, orphaned: ok, purge: purge, purges: purges}
+	if sv.t.From.Opens.Inode != 0 {
+		w.from, w.shard = sv.t.From, s
+	}
+	return w
 }
 
 // release forgets the Txn proposed under token, if it waits, and returns its wait.

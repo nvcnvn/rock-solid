@@ -31,6 +31,38 @@ func (m *Machine) opening(o *op, ino uint64, out *Output) {
 	m.asks(o, ino)
 	m.fetch(o, ino, false, out)
 	m.reg(meta.RegOpen, o.session, out)
+	o.registers = ino
+}
+
+// unregister closes at its owner the file whose open o asked for and has no handle of, as the owner may have
+// registered it: left there, it would keep an unlinked file's space until the session ends.
+func (m *Machine) unregister(o *op, out *Output) {
+	ino := o.registers
+	if o.registers = 0; ino == 0 || o.session != m.cfg.Session || m.plant.failedOpenLeft {
+		return
+	}
+	c := m.newOp()
+	c.req.Opcode, c.req.NodeID = opUnopen, ino
+	m.run(c, out)
+}
+
+// unopen sends unregister's close, in its turn among the file's opens and closes, unless the mount has the file open by then.
+func (m *Machine) unopen(o *op, out *Output) {
+	ino := o.req.NodeID
+	n := m.node(ino)
+	if o.step == 0 {
+		if !m.lock(o, n) {
+			return
+		}
+		if o.session == m.cfg.Session && m.opens(n) == 0 {
+			m.get(o, 0, ino, meta.InodeAttr, nil, out)
+			m.reg(meta.RegRelease, o.session, out)
+			o.step = 1
+			return
+		}
+	}
+	m.end(o, out)
+	m.drop(ino, n)
 }
 
 // reg makes the Read just sent an open or a release of the file by this mount under session.
@@ -581,6 +613,7 @@ func (m *Machine) handOut(o *op, n *node, ino uint64, create bool, out *Output) 
 	if n.sess != m.cfg.Session {
 		n.sess, n.opens = m.cfg.Session, 0
 	}
+	o.registers = 0
 	var flags uint32
 	same := n.opened == n.attr && n.openedAs == n.reported
 	if same && (n.emptied || m.plant.keepsAtAnswer) && !create || m.plant.keepsAlways {

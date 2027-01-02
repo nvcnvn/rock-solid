@@ -16,26 +16,47 @@ var ErrBehind = errors.New("meta: the leader's session table is behind the reque
 // Sender is who sent a Txn: the cluster's own, as a purger, the control plane or the CLI, which no
 // session's end stops, or a mount under Session, in its start Inc, whose sessions table's floor is
 // Floor: the leader takes the Txn only once its own table is as new, and refuses it if that shows
-// the session fenced or a newer start.
+// the session fenced or a newer start. Opens is the open a mount's CREATE asks for with the Txn.
 type Sender struct {
 	Mount               bool
 	Session, Inc, Floor uint64
+	Opens               Opens
 }
 
-const senderLen = 3 * 8
+// Opens is the file a Txn makes that its sender's Mount opens with it, or none with no Inode.
+type Opens struct {
+	Mount, Volume uint32
+	Inode         uint64
+}
+
+const (
+	senderLen = 3 * 8
+	opensLen  = 2*4 + 8
+)
 
 func (s *Sender) len() int {
-	if s.Mount {
+	switch {
+	case !s.Mount:
+		return 1
+	case s.Opens.Inode == 0:
 		return 1 + senderLen
 	}
-	return 1
+	return 1 + senderLen + opensLen
 }
 
 func appendSender(dst []byte, s *Sender) []byte {
 	if !s.Mount {
 		return append(dst, 0)
 	}
-	return le.AppendUint64(le.AppendUint64(le.AppendUint64(append(dst, 1), s.Session), s.Inc), s.Floor)
+	form := byte(1)
+	if s.Opens.Inode != 0 {
+		form = 2
+	}
+	dst = le.AppendUint64(le.AppendUint64(le.AppendUint64(append(dst, form), s.Session), s.Inc), s.Floor)
+	if form == 2 {
+		dst = le.AppendUint64(le.AppendUint32(le.AppendUint32(dst, s.Opens.Mount), s.Opens.Volume), s.Opens.Inode)
+	}
+	return dst
 }
 
 func decodeSender(b []byte, s *Sender) ([]byte, error) {
@@ -43,14 +64,20 @@ func decodeSender(b []byte, s *Sender) ([]byte, error) {
 	switch {
 	case len(b) > 0 && b[0] == 0:
 		return b[1:], nil
-	case len(b) <= senderLen || b[0] != 1:
+	case len(b) <= senderLen || b[0] > 2 || b[0] == 2 && len(b) <= senderLen+opensLen:
 		return nil, ErrMalformed
 	}
 	*s = Sender{Mount: true, Session: le.Uint64(b[1:]), Inc: le.Uint64(b[9:]), Floor: le.Uint64(b[17:])}
+	if b[0] == 2 {
+		o := b[1+senderLen:]
+		if s.Opens = (Opens{Mount: le.Uint32(o), Volume: le.Uint32(o[4:]), Inode: le.Uint64(o[8:])}); s.Opens.Inode == 0 {
+			return nil, ErrMalformed
+		}
+	}
 	if s.Session == 0 {
 		return nil, ErrMalformed
 	}
-	return b[1+senderLen:], nil
+	return b[s.len():], nil
 }
 
 // floorKey is, in each group's state, the version of the session table every leader of the group

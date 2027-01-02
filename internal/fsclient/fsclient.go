@@ -119,6 +119,9 @@ type plants struct {
 	// noReclaim re-registers none of the mount's open files when a new owner asks, and handOutFirst
 	// marks no open in flight then, so the old owner's answer hands out its handle.
 	noReclaim, handOutFirst bool
+	// failedOpenLeft sends no close of an open that gave no handle (neg-create-open-failed), and
+	// createOwnAttrs takes the attributes a CREATE wrote for those its open was registered with (neg-create-open-attrs).
+	failedOpenLeft, createOwnAttrs bool
 	// keepOnResume drops none of the kernel's pages on a resume, and writeLapsed sends a chunk write
 	// while the lease has lapsed.
 	keepOnResume, writeLapsed bool
@@ -487,6 +490,10 @@ type op struct {
 	tracedAs      trace.FileStep
 	// opening is the file whose open of o's in flight a trace has a record of, 0 for none.
 	opening uint64
+	// registers is the file whose open the owner may have registered for o, which has no handle of it yet, and
+	// brought that its Txn's answer brought the file's attributes with that open.
+	registers uint64
+	brought   bool
 	// rereads counts a pieced read's reads again from its head.
 	rereads int
 	// flush is set while a flush of its file's buffer that it sent is in flight, failed with flushErr; granting once its WRITE asked the grant to buffer it; sized once
@@ -704,6 +711,7 @@ func (m *Machine) empty(o *op, out *Output) {
 func (m *Machine) end(o *op, out *Output) {
 	m.unlock(o, out)
 	write, commit, kernels, ino := o.req.Opcode == fuseproto.OpWrite, ownCommit(o), o.req.Unique != 0, o.req.NodeID
+	m.unregister(o, out)
 	m.done(o)
 	if write {
 		m.wroteFile(ino, out)
@@ -930,6 +938,8 @@ func (m *Machine) run(o *op, out *Output) {
 		if n := m.nodes[ino]; n != nil {
 			m.drop(ino, n)
 		}
+	case opUnopen:
+		m.unopen(o, out)
 	case opReadFree:
 		m.alloc.FreeRead(o.got[0].ok)
 		if m.alloc.Free() {
