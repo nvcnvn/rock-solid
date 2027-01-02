@@ -15,6 +15,7 @@ your own worktree, whose committed HEAD they check.
 | `testsum.sh` (`testfail.py`) | what a log's run, or a run's at GitHub by its id, really ran, so a green run that ran nothing shows; what failed, why and how to replay it |
 | `after.sh` | waits for logs and runs at GitHub, says nothing until all have ended, then what each did: one call in the background instead of looks |
 | `mutants.py` | which of the changes planted in the code the tests catch: a list of old and new texts and a test command, several at once, the worktree untouched |
+| `fn.sh` | a Go function, method, type or constant by its name, whole, or the places that use it |
 | `land-after.sh` | lands a gated branch once the branch under it has landed; cancels its runs once that one failed or was cancelled for good |
 | `../land.sh --tidy` (`../tidy.sh`) | lands a branch of pages of text alone without a gate, once `../lint.sh --full` passed on it; `tidy.sh` says which files those are |
 | `cancel.sh` | cancels a GitHub run by hand, logged |
