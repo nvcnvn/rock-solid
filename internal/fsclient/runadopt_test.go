@@ -284,7 +284,9 @@ func (r *fsRun) listed(d *daemon, st []Handle, lost []Unreported) {
 		case i < 0 || !st[i].Lost || d.raised == 0:
 		default:
 			r.lose(pr, pr.op, !pr.p.Busy())
-			pr.lostMtime = pr.crashMtime
+			if !st[i].ReadOnly { // Its close commits nothing.
+				pr.lostMtime = pr.crashMtime
+			}
 		}
 	}
 }

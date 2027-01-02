@@ -14,7 +14,7 @@ The rules, for the node that lost the writes:
 
 ## Who is told
 
-- **Each handle open at the loss** fails once, at its next `fsync` or `close` (the kernel's `FUSE_FLUSH`). One told at `fsync` is not told again at `close`: `errseq_t`'s rule for local filesystems, extended to `close` as NFS does. A handle holds one error, the latest; a successor that adopts a handle with lost writes reports `EIO`, whatever was pending.
+- **Each handle open at the loss** fails once, at its next `fsync` or `close` (the kernel's `FUSE_FLUSH`). One told at `fsync` is not told again at `close`: `errseq_t`'s rule for local filesystems, extended to `close` as NFS does. A handle holds one error, the latest: one that owes a crash's `EIO` reports `ENOSPC` once a flush of the file is refused for space. A successor that adopts a handle with lost writes reports `EIO`, whatever was pending.
 - **A `close` does not count as the report.** Programs ignore its error, and every copy of a descriptor sends a `FUSE_FLUSH` when it closes, one a forked child's exit closes too. So the handle fails its next `fsync` as well, and its reads until then; `nfs_file_flush` leaves the error unseen in the same way.
 - **The loss belongs to the file until an `fsync` fails with it.** The program that syncs a file need not be the one that wrote it: PostgreSQL's checkpointer opens a table's file anew, calls `fsync`, and once that returns 0 recycles the log that could repair the page (issue #494). So a handle opened after the loss, read-only or not, fails its next `fsync` too. That is Linux's rule for an error nobody has seen (`errseq_sample`).
 - **A later handle's `close` does not fail,** as on ext4 and unlike NFS: a `cp` run again after a failed one succeeds.
@@ -71,8 +71,7 @@ So the operator is told what ends it. The daemon logs the file at the first read
 
 **Once reported, the size is the one the daemon still knows:**
 
-- **After a refused flush with a writer's handle left to tell,** the size the acknowledged writes reached, which the next `fsync` or `close` commits: the lost range then reads as zeros on every node. That is ext4's outcome in its default mode, and the CephFS kernel client's.
-- **After a refused flush with no writer left,** the end of the writes that landed, so that no node reads zeros nobody announced, as XFS shows it. The `mtime` moves all the same.
+- **After a refused flush,** the end of the writes that landed or are still on their way, as XFS shows it, whether or not a handle is left to tell. Another node hears of no loss, so it must not read zeros where the lost bytes would be, and the next holder of a lock appends behind stored bytes. A later write past the lost range leaves it as a hole. The `mtime` moves all the same. A successor whose flush is refused shows the committed size, as [its state does not say what landed](kept-buffers.md#the-memory).
 - **After a crash, a new session, or a lock release whose commit failed,** the committed size, as the Linux NFS client takes the server's once a write fails. The successor never had the other one, the old handles fail every call, and once the lock let go the next holder may append at the committed size ([Locks](cache-coherence.md#locks)). Until the kernel's next attribute fetch it serves the lost bytes it still holds in its pages.
 
 ## What the rules leave open
@@ -109,7 +108,7 @@ Two reads end short with no error, both answered by the kernel alone. One that c
 - **Failing every read until each handle is told, past an `fsync` that reported the loss:** a writer that keeps the file open and never syncs would hold up everyone.
 - **A successor that counts every adopted handle as cached:** a reader opened in the window would fail on every read after a restart until the writer is told.
 - **Keeping the buffer across a crash by writing it into the handoff state:** a state write on every buffered write. An [index entry](kept-buffers.md#the-memory) beside buffers in shared memory costs 23 ns.
-- **After a refused flush, raising the size only for writes that landed,** as XFS does: a change to the commit for an outcome no more correct, as the writer is told either way.
+- **After a refused flush, keeping the size the acknowledged writes reached,** as ext4 in its default mode and the CephFS kernel client do: the writer is told, but every other node, and the next holder of the file's lock, reads zeros with no error.
 - **After a crash** (issue #30), each turning the early end of file into an error or zeros:
   - Keeping the acknowledged size in the handoff state. It moves with every extending `WRITE`, so every sequential writer would pay a state write per `write()`. Nor would the read fail on today's kernels, which keep the pages a write-through `WRITE` filled and serve them within that size; only a page drop the loop cannot write (`inval_inode` with pages, [issue #21](cache-coherence.md#the-kernel-rules)) or an attribute answer the kernel may discard ([Old handles](old-handles.md#what-step-4-leaves-open)) would end them.
   - Failing every attribute request for such a file: no open would pass its permission check, so nothing could report the loss.

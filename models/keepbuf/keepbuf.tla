@@ -42,8 +42,8 @@
 \* - The node's own truncate is Truncate too: the owner asks every node with the file open to drain, that
 \*   one as well (docs/design/freeing-space.md).
 \* - The machine's crash and the holder's death take the memory with the daemon: as today.
-\* - After a refused flush the daemon drops the claim on the size. The code keeps it while a writer has the
-\*   file open, for a commit that shows zeros; the loss is told either way.
+\* - After a refused flush the daemon drops the claim on the size but for what it still holds. The code keeps it
+\*   for what landed too, so that a commit shows those bytes, and no zeros past them.
 \* - No write syncs. One that does is answered once its commit is, so the entry never counts it: a crash before
 \*   that leaves it to the kernel, which sends it again (TestASyncedWriteNobodyWasAnsweredForIsNoKeptLoss).
 \* - No direct write fails. The kernel undoes one by a truncate to the size it holds, and the daemon lowers the

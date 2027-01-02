@@ -25,10 +25,12 @@ import (
 // successor that takes its file's unsaved writes back must not clear with Lost, and Unkept on one whose
 // file's writes no entry of the kept area holds, as its index was full. ODirect is set on one whose open file is
 // O_DIRECT, and Undoes on one of a file a direct WRITE of failed, whose undoing by the kernel may be to come (mayUndo).
+// ReadOnly is set on one opened O_RDONLY.
 type Handle struct {
 	Fh, Ino, Open, Failed, AttrLost     uint64
 	Lost, Wrote, Fenced, Unheld, Direct bool
 	Untold, Unkept, ODirect, Undoes     bool
+	ReadOnly                            bool
 }
 
 // Sleep is where a host's suspends had brought its clocks: Slept, CLOCK_BOOTTIME less
@@ -69,7 +71,7 @@ func (m *Machine) Handles(dst []Handle) []Handle {
 		}
 		lost := !fenced && (h.lost != 0 || n != nil && unsaved(n))
 		a := Handle{Fh: fh, Ino: h.ino, Open: h.open, Failed: h.failed, Fenced: fenced, Lost: lost, Wrote: !fenced && !lost && n != nil && n.wrote, Direct: h.direct, Untold: !fenced && h.lost != 0, Unkept: !fenced && n != nil && n.unkept,
-			ODirect: h.odirect, Undoes: !fenced && n != nil && n.failed}
+			ODirect: h.odirect, Undoes: !fenced && n != nil && n.failed, ReadOnly: h.readOnly}
 		if n != nil && !fenced {
 			a.AttrLost = n.attrLost
 		}
@@ -164,7 +166,7 @@ func (m *Machine) adopt(handles []Handle, out *Output) {
 		if n.opens++; n.opens == 1 {
 			m.held = append(m.held, a.Ino)
 		}
-		m.handles[a.Fh] = &handle{ino: a.Ino, session: m.cfg.Session, file: true, lost: lostErr(told), open: a.Open, failed: a.Failed, adopted: true, released: a.Unheld, direct: a.Direct, odirect: a.ODirect}
+		m.handles[a.Fh] = &handle{ino: a.Ino, session: m.cfg.Session, file: true, lost: lostErr(told), open: a.Open, failed: a.Failed, adopted: true, released: a.Unheld, direct: a.Direct, odirect: a.ODirect, readOnly: a.ReadOnly}
 		m.files = append(m.files, a.Fh)
 	}
 	m.changed = true

@@ -51,18 +51,16 @@ Restart ==
                  t |-> MaxTruncs, u |-> MaxUnlinks, r |-> MaxRefusals, d |-> MaxOld,
                  a |-> MaxAppends, g |-> MaxGiveUps, q |-> MaxAsks, m |-> MaxChmods, e |-> MaxExtends]
 
-\* A flush's answer that leaves the end of the writes in the entry, where the spec's clears it:
-\* - A successor's, before it has read the file's size, though the store has the end already. Touch clears it. A commit that landed with
-\*   its answer lost leaves the same state (CoveredClears), which keepbuf.tla's runs cover.
-\* - A refused one. The code keeps the claim on the size, for a commit that shows zeros, as keepbuf.tla's header says; the loss is told.
+\* A successor's flush is answered before it has read the file's size: the end of the writes stays in the entry, where the spec's
+\* clears it, though the store has the end already. Touch clears it. A commit that landed with its answer lost leaves the same
+\* state (CoveredClears), which keepbuf.tla's runs cover.
 KeepsEnd(F) == <<[o |-> "ent", e |-> [NoEnt EXCEPT !.on = TRUE, !.g = st.g, !.R = Landed(F).R, !.end = v.end, !.c = v.c]], [o |-> "reuse", R |-> Flown(F)]>>
 AckFlushEnd ==
-    /\ up /\ q = <<>>
+    /\ up /\ q = <<>> /\ inc > 1 /\ v.end <= v.ks
     /\ \E f \in fack :
-       /\ \/ f.a = "ok" /\ inc > 1 /\ v.end <= v.ks /\ q' = KeepsEnd(f.R) /\ UNCHANGED hist
-          \/ f.a = "refused" /\ q' = <<Losing(Landed(f.R))>> \o KeepsEnd(f.R) /\ hist' = [hist EXCEPT !.why = TRUE]
-       /\ fack' = fack \ {f} /\ v' = Landed(f.R) /\ wait' = Waits(Landed(f.R))
-    /\ UNCHANGED <<file, owner, fenced, sinc, net, ack, thru, kept, up, old, inc, settled, lazy, app, gmax, budget>>
+       /\ f.a = "ok" /\ fack' = fack \ {f} /\ q' = KeepsEnd(f.R)
+       /\ v' = Landed(f.R) /\ wait' = Waits(Landed(f.R))
+    /\ UNCHANGED <<file, owner, fenced, sinc, net, ack, thru, kept, up, old, inc, settled, lazy, app, gmax, hist, budget>>
 
 Acts ==
     \/ Step /\ took' = "Step"

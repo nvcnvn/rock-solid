@@ -273,7 +273,7 @@ func TestADrainAndAnUnlockWaitForTheChunksInFlight(t *testing.T) {
 
 // Of two chunks on their way that nobody waits for, the disks take or refuse each, in either order, with a third begun behind them or
 // none, inside the file's size or past it. Whatever was refused, each open handle hears of a loss once, at its next fsync, and of a
-// file closed meanwhile the loss is counted; what was taken is stored, and the size covers it: that, and no more, where no handle was left.
+// file closed meanwhile the loss is counted; what was taken is stored, and the size covers that, and no more.
 func TestARefusedChunkNobodyWaitsForLosesItsBytesAlone(t *testing.T) {
 	for c := range 128 {
 		if c&64 != 0 && c&(8|32) != 8|32 {
@@ -335,8 +335,7 @@ func TestARefusedChunkNobodyWaitsForLosesItsBytesAlone(t *testing.T) {
 			if got := b.data[b.ino]; !p.lost && !bytes.Equal(got[p.off:p.end], b.want[p.off:p.end]) {
 				t.Errorf("%s: chunk %d is not stored", name, i)
 			}
-			// An open file's claim stays, for a size that shows zeros where the loss was.
-			if past && (!p.lost || !closed) {
+			if past && !p.lost {
 				size = max(size, p.end)
 			}
 		}

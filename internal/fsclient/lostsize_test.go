@@ -88,10 +88,10 @@ func TestAReadCutAtALossReportsTheLossNext(t *testing.T) {
 	}
 }
 
-// A refused flush loses its bytes but not the size the writer's acknowledged writes reached: the
-// writer's close fails ENOSPC and commits that size, and a later handle on the node, once its fsync
-// failed too, and one on another node read the lost range as zeros, with no error.
-func TestARefusedFlushCommitsTheLostRangeAsZeros(t *testing.T) {
+// A refused flush loses its bytes and the size they reached: the writer's close fails ENOSPC and the file ends
+// where its stored bytes do, so that a handle on another node, which nobody tells of the loss, reads no zeros for
+// them. A later handle on the node reads the same once its fsync failed too.
+func TestARefusedFlushEndsTheFileAtItsStoredBytes(t *testing.T) {
 	h := newMount(t, Config{Grants: granted(0, 16), WriteBack: 1 << 20})
 	ino, fh := h.create(meta.RootInode, "f")
 	h.ok(h.write(ino, fh, 0, []byte("kept")))
@@ -99,10 +99,10 @@ func TestARefusedFlushCommitsTheLostRangeAsZeros(t *testing.T) {
 	h.ok(h.write(ino, fh, 4, []byte("lost")))
 	h.errno(h.refused(fuseproto.OpFlush, ino, fh), ENOSPC)
 	h.ok(h.send(fuseproto.Request{Opcode: fuseproto.OpRelease, NodeID: ino, Fh: fh}))
-	if a := h.attr(ino); a.Size != 8 {
-		t.Fatalf("the failed close committed size %d, want the acknowledged 8", a.Size)
+	if a := h.attr(ino); a.Size != 4 {
+		t.Fatalf("the failed close committed size %d, want the stored 4", a.Size)
 	}
-	want, later := []byte("kept\x00\x00\x00\x00"), h.open(ino).Fh
+	want, later := []byte("kept"), h.open(ino).Fh
 	h.errno(h.sync(fuseproto.OpFsync, ino, later), ENOSPC)
 	if got := h.read(ino, later, 0, 16); !bytes.Equal(got, want) {
 		t.Fatalf("a later handle on the node read %q", got)

@@ -135,10 +135,9 @@ type node struct {
 	xall   bool
 	wb     wbuf
 	sent   [flights]wbuf
-	// landed is the end of the file's uncommitted writes that are on the chunks, kept while a buffer holds others, and short says that
-	// a flush failed with no handle left to hear of it, so that the size the next commit sets is cut to landed.
+	// landed is the end of the file's uncommitted writes that are on the chunks, kept while a buffer holds others: the
+	// size is cut to it once their flushes failed (reach).
 	landed uint64
-	short  bool
 	// entry is the file's in the kept area, whose Ino is set by the first write counted, and unkept says that
 	// the index had no place for it.
 	entry  Entry
@@ -168,7 +167,7 @@ type handle struct {
 	// predecessor, released if it was Unheld there, its release in the predecessor's trace.
 	file, unheld, adopted, released bool
 	// direct is set when its open answered direct I/O (Handle.Direct), readOnly when it was opened
-	// O_RDONLY by this daemon: which mode a predecessor's had its state does not say.
+	// O_RDONLY (Handle.ReadOnly).
 	direct   bool
 	readOnly bool
 	// odirect is set while the kernel's open flags of it hold O_DIRECT, as its open or last WRITE but a mapped page's said.

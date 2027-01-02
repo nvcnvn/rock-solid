@@ -35,6 +35,17 @@ func (n *node) flying() int {
 	return k
 }
 
+// reach is the end of n's uncommitted writes but for those of flush i, which lost its bytes.
+func (n *node) reach(i int) uint64 {
+	end := max(n.landed, n.wb.hi)
+	for j := range n.flying() {
+		if j != i {
+			end = max(end, n.sent[j].hi)
+		}
+	}
+	return end
+}
+
 // holds reports bytes of n in a buffer, a flush in flight or not.
 func (n *node) holds() bool { return n.wb.buf != core.NoBuf || n.flying() > 0 }
 
@@ -289,8 +300,8 @@ func (m *Machine) flush(o *op, n *node, out *Output) bool {
 }
 
 // flushDone takes flush i of n, o's, completed with e: its blocks flushed, its buffer freed, and a failure told to
-// the file's handles. With none left that could write, a failure is counted instead, and the size the
-// next commit sets covers only the writes that landed, cut once no other bytes are on their way. A node that owes nothing lost its writes at a
+// the file's handles, or counted with none left that could write. The size the next commit sets then covers only what
+// landed or still may, so that no node reads zeros where the lost bytes were. A node that owes nothing lost its writes at a
 // fence, which told or counted them. The entry lets go of the flushed bytes here, before o goes on to whatever
 // waited for them, and of lost ones only once the state tells of the loss.
 func (m *Machine) flushDone(o *op, n *node, i int, e fuseproto.Errno, out *Output) {
@@ -301,11 +312,10 @@ func (m *Machine) flushDone(o *op, n *node, i int, e fuseproto.Errno, out *Outpu
 		n.landed = max(n.landed, w.hi)
 	} else {
 		n.lost = true
-		n.short = n.wrote && m.unheard(m.dataIno(o), e)
-	}
-	if n.short && n.wb.buf == core.NoBuf && n.flying() == 1 {
-		n.short = false
-		lower(n, m.dataIno(o), n.landed, out)
+		if n.wrote {
+			m.unheard(m.dataIno(o), e)
+			lower(n, m.dataIno(o), n.reach(i), out)
+		}
 	}
 	if e != 0 {
 		m.tellLoss(o, e)
