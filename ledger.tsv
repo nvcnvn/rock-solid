@@ -3849,3 +3849,4 @@ date	commit	range	seeds	jobs	cpu_min	result	failures
 2027-01-02T01:41:40Z	c43ebef27a6787df65a22dbed8cc5507ce8bd478	1778231012	7219	2	48.5	ok	-
 2027-01-02T01:55:55Z	c43ebef27a6787df65a22dbed8cc5507ce8bd478	1778231014	7331	2	59.3	ok	-
 2027-01-02T02:10:14Z	c43ebef27a6787df65a22dbed8cc5507ce8bd478	1778231016	7236	2	49.2	ok	-
+2027-01-02T02:22:27Z	c43ebef27a6787df65a22dbed8cc5507ce8bd478	1778231018	7264	2	49.8	fail	TestALeftMemberDownAtItsMovesEndKeepsAcknowledgedWritesOnTheRealGroup@325424840297
