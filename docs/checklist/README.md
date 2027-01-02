@@ -56,5 +56,7 @@ One file per phase, or per part of a long one, in build order:
   - Process wiring
 - [Phase 7: Tier 2 cache coherence](phase-7.md)
   - Cache modes · Real mounts and SMB · Seeing it work
+- [Phase 7: snapshots and copies](phase-7-snapshots.md)
+  - What a chunk and a key keep · Snapshots · Copies
 - [Later: nice to have](later.md)
   - Phase 1 · Phase 2 · Phase 4 · Phase 5 · Phase 6

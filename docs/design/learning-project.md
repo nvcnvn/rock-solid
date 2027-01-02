@@ -6,7 +6,7 @@ Each learning track starts with a small throwaway exercise, then lands as a real
 | --- | --- | --- | --- |
 | Go for systems code | Write a sans-IO echo state machine plus a tiny simulator that drops and reorders messages; check it allocates nothing per event and passes the sans-IO analyzer | `internal/core` and `internal/sim` | 1 |
 | Correctness and consensus | Fly.io Gossip Glomers challenges on Maelstrom, through to the linearizable key-value one; then read etcd-raft against the Raft paper, running its tests | The Raft shard and MetaStore shards (`internal/raftshard`, `internal/meta`) | 2, 4 |
-| Model checking | A TLA+ model of a 3-node lease, checked with TLC: at most one holder per epoch | Models of placement intervals, sessions, cache-mode recalls, purges; then snapshot cuts and pool moves, and cross-shard commit | 2, 11, 13 |
+| Model checking | A TLA+ model of a 3-node lease, checked with TLC: at most one holder per epoch | Models of placement intervals, sessions, cache-mode recalls, purges; snapshot cuts; then pool moves, and cross-shard commit | 2, 7, 11, 13 |
 | Consistency checking | Feed a recorded history from your simulator into Porcupine (Go) | History recorder plus checker in CI | 1, 3 |
 | io\_uring | Raw-device read/write benchmark through an io_uring ring driven by raw syscalls from Go, with and without fixed buffers, compared against fio | Default disk driver | 5 |
 | FUSE | Extend the coherence spike: add a second inode and directory-entry invalidation | `internal/frontend/fuse` | 6, 7 |

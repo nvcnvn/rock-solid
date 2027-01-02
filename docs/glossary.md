@@ -22,7 +22,7 @@ The file's name, size and directory live elsewhere, in the **MetaStore**: a set 
 
 **Primary.** The one member of a placement group that orders and coordinates every write to the PG's chunks. Clients send reads and writes to it. It gives each write a version, writes it to its own disk and forwards it to the other members in parallel, and acknowledges once every live member has it. One primary per chunk means one order of writes per chunk: two nodes writing the same bytes can never have their writes applied in one order on one copy and the other order on another. Primary is a role, not a kind of machine: every disk is primary for some PGs and a plain replica for others, which spreads the work. When the primary's node fails, the control plane publishes a new placement table naming another member as primary, and that member [peers](#coordination-and-failure) before it serves anything. This scheme is called primary-backup replication; Ceph uses the same word ("primary OSD"). See [Data layer](design/chunkstore.md#data-layer-chunkstore) and [Epoch changes](design/epochs.md#epoch-changes-and-failure-detection).
 
-**Replica.** A member of a PG other than the primary. It stores the writes the primary forwards, acknowledges them once they are durable, and serves reads of frozen snapshot versions. In Raft, "replica" means any copy of a shard, leader included.
+**Replica.** A member of a PG other than the primary. It stores the writes the primary forwards and acknowledges them once they are durable. In Raft, "replica" means any copy of a shard, leader included.
 
 **Member.** A disk listed for a PG in the placement table: the primary plus its replicas, or, for an erasure-coded chunk, the disks holding its shards. A member is **live** while the control plane has not marked it down.
 
@@ -122,13 +122,15 @@ The file's name, size and directory live elsewhere, in the **MetaStore**: a set 
 
 **Extent.** A run of consecutive blocks described by one entry: "blocks 8 to 15 of this chunk are at disk location X". Indexing extents rather than single blocks keeps indexes small.
 
-**Snapshot.** A read-only copy of a volume as it was at one instant. Making one copies nothing: the snapshot keeps the old blocks, and only blocks written afterwards get new space. A **crash-consistent** snapshot holds exactly what a crash at that instant would have left on disk. Each snapshot of a volume gets the next **snapshot epoch** of that volume, and writes after its cut carry it, so the first write to each chunk keeps the old version for the snapshot. See [Snapshots and clones](design/block-and-snapshots.md#snapshots-and-clones).
+**Snapshot.** A read-only copy of a volume as it was at one instant. It keeps the old blocks, and only later writes take new space. A **crash-consistent** snapshot holds exactly what a crash at that instant would have left on disk. Each gets the volume's next **snapshot epoch**, which primaries stamp on writes after its cut, so the first write to each chunk keeps the old version. See [Snapshots and copies](design/snapshots.md).
+
+**Cut, hold, marker.** The cut is the moment a snapshot shows. For it the storage nodes **hold** the volume's writes, and a **marker** in its metadata's log divides the changes before from those after.
 
 **Copy-on-write (COW).** Never modifying shared data in place: a write puts new data elsewhere and repoints the writer, so whoever still points at the old data (a snapshot, a reader) keeps seeing it.
 
-**Freeze.** The step that preserves a chunk's current version for a snapshot when the first write after the snapshot arrives. The frozen version keeps pointing at the old blocks. A chunk first written after a snapshot freezes version 0, the absent chunk, so the snapshot reads it as never written.
+**Freeze.** The step that preserves a chunk's current version for a snapshot when the first write after the snapshot arrives. The frozen version keeps pointing at the old blocks. A chunk first written after it freezes as absent.
 
-**Clone, restore, read-through, flatten.** A restore creates a new volume from a snapshot, and a clone creates one from a live volume. Neither copies data at first: a read of a block the new volume has not written **reads through** to the source. **Flatten** copies the remaining blocks in the background and then drops the link to the source.
+**Copy, clone, restore, read-through, flatten.** A copy is a new writable volume made from a snapshot, which Kubernetes calls a restore, or from a live volume, a clone. No data is copied at first: a read of a chunk the new volume has not written **reads through** to the source. **Flatten** copies the rest in the background and drops the link to the source.
 
 **Seal.** Marking a chunk immutable, which makes it eligible for erasure coding. A sealed chunk that is written again first returns to copies.
 

@@ -160,7 +160,7 @@ In an erasure-coded pool, a chunk's copies sit on the first `replicas` members o
 
 A pool's `data` and `parity` are fixed, so changing them means moving each volume to another pool. Snapshot and restore could do that, but the result is a new PVC, and Kubernetes does not let a PVC change its StorageClass, so the application would have to stop and rebind its claim. Instead a volume moves in place, keeping its `volume_id`, PVC and inode numbers, by reusing the [snapshot](block-and-snapshots.md#snapshots-and-clones) machinery:
 
-1. A cut at snapshot epoch E pauses every node using the volume.
+1. A [cut](snapshots.md#the-cut-is-taken-at-the-storage-nodes) at snapshot epoch E holds the volume's writes at their primaries.
 2. One transaction points the volume record at the new pool, with the old pool at E as its source.
 3. Writes go to the new pool's PGs, while a read of a block not yet written there falls through to the old pool at E.
 4. A background copy finishes the rest, as a flatten does.

@@ -1,6 +1,6 @@
 # Block frontend, snapshots and S3
 
-None of the block, snapshot or S3 operations is built yet (the freeze entries snapshots rely on are, in the chunk store): the block frontend is phase 8 of the [roadmap](roadmap.md#roadmap-and-open-questions), erasure coding phase 10, snapshots, clones and pool moves phase 11, and S3 phase 12. It is the design those phases build.
+None of it is built yet: the block frontend is phase 8 of the [roadmap](roadmap.md#roadmap-and-open-questions), erasure coding phase 10, snapshots of block volumes and pool moves phase 11, and S3 phase 12. It is the design those phases build. Snapshots of file volumes are phase 7's, on [a page of their own](snapshots.md).
 
 ## Block frontend
 
@@ -56,64 +56,13 @@ While writes are held, the node plugin posts a Warning event on the PVC naming t
 
 ## Snapshots and clones
 
-Volume snapshots are an optional CSI capability. Once the driver has it, backup tools such as Velero and Kasten work with no further integration: Velero's data mover creates a temporary PVC from the snapshot, mounts it and uploads it with Kopia. Without snapshots, Velero falls back to file-system backup from the live mount, which is not point-in-time.
+[Snapshots and copies](snapshots.md) owns the design, for file volumes first. A block volume uses the same cut, frozen versions and copies, with less to do:
 
-**Taking a snapshot.** The cut is taken at the writers, with the same fan-out and fencing as a [Tier 2 recall](cache-coherence.md#cache-coherence-tiers):
-
-```
-snapshot(volume):
-  E = next snapshot epoch of the volume
-  to every node with the volume attached or mounted, in parallel:
-    pause new writes and namespace operations on the volume
-    wait until in-flight ones are acknowledged, then ack    // or its session expires and is fenced
-  txn: put volume/{id}/snap/{E}, plus a marker key in each shard holding fs/{volume}/   // one shard until phase 13
-  resume every node; its writes now carry snapshot epoch E
-```
-
-Then, with no further pause: the first write carrying E to each chunk freezes the chunk's version before it applies, and each shard copies the volume's metadata as of its marker into `fs/{snapshot}/` in the background.
-
-**Restoring or cloning.** A restore makes a new volume with a parent pointer to `(source volume, E)`, copies the snapshot's metadata into it, and reads through to the source for every block it has not written. A clone from a PVC is a snapshot followed by a restore.
-
-**Promises.**
-
-- **A snapshot is a crash-consistent cut.** It holds what the volume would hold had every node using it crashed at one instant: every write acknowledged before the cut and none issued after. Each chunk has its own primary, so no single chunk can define that instant, which is why the cut is taken at the writers.
-- **A restored volume keeps its inode numbers**, so `st_ino` survives a restore.
-- **A backup loads no primary**: it reads the snapshot from any PG member holding the version.
-
-**Failure classes.** The phase 11 model of the cut will check these; until it exists, none is checked.
-
-| Failure | Mechanism |
-| --- | --- |
-| A paused node's session expires | It is fenced, as for a recall, which ends the wait for it |
-| The coordinator crashes with nodes paused | A paused node resumes only once it knows the cut's outcome (below) |
-| A node attaches or mounts the volume during the cut | Open: for the phase 11 model to settle |
-
-**A paused node resumes only once it knows the cut's outcome.** The cut is a two-phase commit: pausing prepares it and `volume/{id}/snap/{E}` commits it. A node whose coordinator crashed cannot resume on a timeout alone: if E committed and the node resumed on the old epoch, its next writes would not freeze, and the snapshot would hold a post-cut write. So it asks the MetaStore whether E exists. How the coordinator's commit is made conditional, so that a cut a node gave up on can never commit later, and how a node that attaches or mounts the volume during the cut is paused, are for the phase 11 model of the cut to settle.
-
-**Pause, not tags.** Writes pause for about one round trip to every node using the volume. Tagging writes without the pause would be cheaper but wrong: a node still on the old snapshot epoch could write data derived from a post-cut write it read from another node, and the snapshot would hold an effect without its cause. A block RWO volume has one node to pause; a volume nobody is using needs no pause.
-
-**The write-back buffer is not flushed by default.** Unflushed data in the daemon's [write-back buffer](file-frontend.md#client-design) is what a crash would lose too, and closed files are always included because `close` flushes. The `VolumeSnapshotClass` parameter `flush: true` makes each node flush its buffer for the volume before it acks. Application consistency (a database's own flush, `fsfreeze`) comes from backup-tool hooks.
-
-**Data: copy-on-write per block.** A write carrying snapshot epoch E to a chunk last written before E freezes the chunk's current version for the snapshot with a `freeze` entry in the [log](on-disk-format.md#on-disk-format), or version 0, the absent chunk, if it has never been written, then applies. The frozen and live versions share every 4K block the write does not touch, so the first write after a snapshot writes only the blocks it touches, not a 4 MiB chunk copy; the [on-disk format](on-disk-format.md#on-disk-format) shares them without reference counts. A backup reads the snapshot with `read(at_ver)`, which [any PG member](chunkstore.md#data-layer-chunkstore) holding the version can serve.
+- **Its metadata is its record**, so the marker alone is its metadata's moment and a copy has no keys to copy.
+- **A device's writes wait like any other** while the primaries hold them, and the pod sees one slow write. The filesystem on the device is as a power cut would leave it, and replays its journal when a copy is mounted.
+- **A full pool** pauses an overwrite of a block a snapshot shares, since it needs new space (above).
 
 **Frozen versions in an erasure-coded pool** keep the form their chunk has: copies while the chunk is held as copies, and when the chunk has been idle for `seal_after`, the [seal](pools.md#when-chunks-are-encoded) encodes every version, live and frozen, each into shards of its own, since it reads the whole chunk anyway. Encoding a frozen version as soon as it froze would read and write the whole chunk on the first 4 KiB write after a snapshot, the cost per-block copy-on-write exists to avoid. Encoded versions share nothing, so each frozen version of a sealed chunk costs a full encoded chunk, 1.5× in `ec4-2`, where as copies it cost 3× only the blocks that differ. A write to an encoded chunk after a snapshot [returns](pools.md#when-chunks-are-encoded) only the live version to copies.
-
-**Metadata.** On each shard, the marker key's Raft log index is the cut. When the shard applies the marker, it opens a point-in-time view of its LSM tree, the same kind of view a Raft snapshot is built from, and copies the `fs/{volume}/` range out of it into `fs/{snapshot}/` in the background. The view is closed once the copy is done, so it never holds back space reclamation for the life of the snapshot.
-
-**Restore and clone.** A restored volume gets a new `volume_id` and a parent pointer to `(source volume, E)`:
-
-- **Metadata** is copied from `fs/{snapshot}/` into the new volume's range: one pass over its inodes and directory entries, no data. Orphaned inodes are dropped, since nothing has them open.
-- **Data** is read through: a read of a block that chunk `(new, inode, k)` has not written falls through to `(source, inode, k)` as it was at snapshot epoch E, at the cost of an extra hop. Writes land in the new volume, block by block.
-- **Clone from a PVC** (`CLONE_VOLUME`) is a snapshot followed by a restore.
-- **Flatten.** With the StorageClass setting `flatten: true` (off by default), a background task copies every chunk the new volume has not written yet, then drops the parent pointer. Off saves space and suits Velero's temporary PVC, which is read once and deleted; a long-lived restored volume can turn it on. A restore into a different pool always flattens. To change a volume's pool without a new PVC, [move it](pools.md#moving-a-volume-to-another-pool).
-
-**Deletion.** Deleting a snapshot removes its record at once. A sweep over the volume's PGs then drops each frozen version that no remaining snapshot and no unflattened clone needs. A deleted volume that still has snapshots or clones is hidden from Kubernetes and keeps those chunks until they are gone. Snapshot space counts toward the pool (see [Volume size and capacity](capacity.md#volume-size-and-capacity)).
-
-**CSI side.**
-
-- Advertise the `CREATE_DELETE_SNAPSHOT` controller capability (`CreateSnapshot`, `DeleteSnapshot`, `ListSnapshots`) and `CLONE_VOLUME`, and support `CreateVolume` from a snapshot. Backup needs restore too, since the data mover reads through a restored PVC.
-- Ship the `csi-snapshotter` sidecar in the controller pod and a `VolumeSnapshotClass`. The snapshot CRDs and `snapshot-controller` are installed once per cluster and are missing from many distributions, so the Helm chart installs them optionally.
-- `csi-sanity` already has snapshot tests.
 
 ## S3 frontend (later)
 
@@ -146,7 +95,7 @@ LIST → MetaStore.scan(prefix)
 | Metadata | Heavy: directories, rename, stat, opens | Almost none | Sorted key index |
 | MetaStore on hot path | Open, close, fsync, namespace operations; extending writes while write-shared | Never (attach only) | Once per PUT commit, and on LIST |
 | Redundancy, in an erasure-coded pool | Encoded as written; copies while shared or edited, encoded once idle | Copies; chunks idle for a day encoded | Encoded as written |
-| Snapshot cut | Pause every node with the volume mounted | Pause the attached node (or nodes, for RWX block) | None |
+| Snapshot cut | Primaries hold the volume's writes; a marker in its metadata | Primaries hold the volume's writes | None |
 | Hot cost | Metadata round trips | Latency at queue depth 1 | Throughput, listing |
 
 ## Map
@@ -154,8 +103,7 @@ LIST → MetaStore.scan(prefix)
 | What | Where |
 | --- | --- |
 | Block frontend: ublk, attach records, held writes, NVMe-oF target | Phase 8; no package yet |
-| Freeze entries and frozen maps, which snapshots will use | `internal/chunkstore` (`index.go`), `internal/disklog` (`EntryFreeze`); [Log space and cleaning](log-cleaning.md#log-space-and-cleaning) |
-| Snapshot cut, restore, flatten, CSI snapshots | Phase 11; its TLA+ model of the cut comes before the cut's code |
+| Snapshots and copies | [Snapshots and copies](snapshots.md#map) |
 | S3 gateway, and a bucket's read-only mount | Phase 12; checked with Ceph `s3-tests` |
 | Held writes and `write_limit` | [Volume size and capacity](capacity.md#volume-size-and-capacity) |
 | Decisions in brief | [Alternatives considered](alternatives.md#alternatives-considered) |
